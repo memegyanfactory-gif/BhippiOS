@@ -5,7 +5,10 @@
 //!   `ConversationCleared` marker is recorded. The next message starts a
 //!   fresh session that hears nothing of what came before the marker
 //!   ([`bhippi_protocol::since_last_clear`]) and the chat shows only what
-//!   comes after it; the store and `/export` keep it all.
+//!   comes after it. An agent's clear only hides the rest.
+//! - **Erase** is the user's own `/clear`: a clear that also deletes, for
+//!   good, all that was said before it, the agent's session files, the
+//!   pasted images and the working notes. What was used stays counted.
 //! - **Compact** is sent to the agent as `/compact …` when the agent has
 //!   that command (Claude Code) and a session to compact. Otherwise the chat
 //!   forgets its native session and records `Compacted`: the next message
@@ -27,7 +30,16 @@ use crate::{ChatActor, ChatCommand, ChatTarget, Core, lock, read_long};
 /// Settings key of a chat's added folders (one per line).
 const DIRS_KEY: &str = "chat-dirs:";
 
+/// Says where the chats' files are now (accounts come and go).
+pub type FilePlaces = Box<dyn Fn() -> crate::delete_chat::ChatFilePlaces + Send + Sync>;
+
 impl Core {
+    /// Tells the core where agents keep their session files and where pasted
+    /// images are, so the user's `/clear` deletes them too. Once, at start.
+    pub fn set_file_places(&self, places: FilePlaces) {
+        let _ = self.inner.file_places.set(places);
+    }
+
     /// The agent's commands and skills as its last session reported them;
     /// before any session did, Claude Code's known stream-json commands.
     pub fn agent_commands(&self, agent_id: &str) -> Vec<AgentCommand> {
@@ -120,7 +132,7 @@ pub fn transcript_markdown(title: &str, events: &[AgentEvent]) -> String {
                 out.push_str(&format!("\n## Agent\n\n{}\n", text.trim()));
             }
             AgentEvent::ToolStart { title, .. } => tools.push(title.clone()),
-            AgentEvent::ConversationCleared => {
+            AgentEvent::ConversationCleared { .. } => {
                 flush(&mut out, &mut tools);
                 out.push_str("\n---\n\n*Conversation cleared: the agent started fresh here.*\n");
             }
@@ -244,8 +256,10 @@ impl ChatActor {
             ChatAction::Clear => {
                 self.forget_session().await;
                 self.dir_note = self.inner.chat_dirs(self.chat_id());
-                self.inner.record(self.chat_id(), AgentEvent::ConversationCleared);
+                self.inner
+                    .record(self.chat_id(), AgentEvent::ConversationCleared { erased: false });
             }
+            ChatAction::Erase => self.erase().await,
             ChatAction::Compact { instructions } => {
                 let has_native = lock(&self.inner.store)
                     .native_session_id(self.chat_id())
@@ -297,9 +311,110 @@ impl ChatActor {
         }
     }
 
+    async fn erase(&mut self) {
+        /// A long chat has hundreds of thousands of events: a bit at a time,
+        /// so the window never waits for the store.
+        const AT_ONCE: usize = 2_000;
+        self.forget_session().await;
+        self.dir_note = self.inner.chat_dirs(self.chat_id());
+        let (inner, id) = (self.inner.clone(), self.chat_id().to_string());
+        // Written after the /clear, while it waited for the turn to end: it
+        // belongs to the new conversation.
+        let waiting: Vec<String> =
+            self.pending.iter().filter_map(|m| m.message_id.clone()).collect();
+        let work = tokio::task::spawn_blocking(move || {
+            // Its turns count in the usage page, seen there yet or not.
+            if let Err(err) = lock(&inner.store).refresh_turn_metrics() {
+                log_line!("could not count the turns of {id}: {err}");
+            }
+            let mut newer =
+                lock(&inner.store).events_of_type(&id, "user-message").unwrap_or_default();
+            newer.retain(|e| {
+                matches!(e, AgentEvent::UserMessage { message_id, .. } if waiting.contains(message_id))
+            });
+            let needed: Vec<PathBuf> = newer
+                .iter()
+                .flat_map(|e| match e {
+                    AgentEvent::UserMessage { files, .. } => files.as_slice(),
+                    _ => &[],
+                })
+                .map(PathBuf::from)
+                .collect();
+            let places = inner.file_places.get().map(|places| places());
+            let mut files = places
+                .as_ref()
+                .map(|places| crate::delete_chat::conversation_files(&inner.store, places, &id))
+                .unwrap_or_default();
+            files.retain(|file| !needed.contains(file));
+            let sessions = places
+                .as_ref()
+                .and_then(|_| crate::delete_chat::own_sessions(&inner.store, &id).ok())
+                .unwrap_or_default();
+            crate::notes::start_over(&lock(&inner.store), &id);
+            let erase = |before: i64| loop {
+                let gone = lock(&inner.store).erase_events(&id, before, AT_ONCE);
+                match gone {
+                    Ok(0) => break,
+                    Ok(_) => std::thread::yield_now(),
+                    Err(err) => {
+                        log_line!("could not erase the conversation of {id}: {err}");
+                        break;
+                    }
+                }
+            };
+            // Gone before anyone hears of it. The last event goes after the
+            // marker: the numbers of a chat's events never start over.
+            let last = lock(&inner.store).last_event_seq(&id).unwrap_or(0);
+            erase(last);
+            if let Some(marker) =
+                inner.record(&id, AgentEvent::ConversationCleared { erased: true })
+            {
+                erase(marker);
+            }
+            let newer: Vec<(String, Option<i64>)> = newer
+                .into_iter()
+                .filter_map(|event| match &event {
+                    AgentEvent::UserMessage { message_id, .. } => {
+                        let message_id = message_id.clone();
+                        Some((message_id, inner.record(&id, event)))
+                    }
+                    _ => None,
+                })
+                .collect();
+            for file in files {
+                let gone = if file.is_dir() {
+                    std::fs::remove_dir_all(&file)
+                } else {
+                    std::fs::remove_file(&file)
+                };
+                if let Err(err) = gone {
+                    log_line!("could not delete {}: {err}", file.display());
+                }
+            }
+            // Takes seconds, and nobody has to wait for it.
+            if let Some(places) = places {
+                std::thread::spawn(move || places.forget_sessions(&sessions));
+            }
+            newer
+        });
+        match work.await {
+            Ok(newer) => {
+                for message in &mut self.pending {
+                    let id = message.message_id.as_ref();
+                    if let Some((_, seq)) = newer.iter().find(|(m, _)| Some(m) == id) {
+                        message.seq = *seq;
+                    }
+                }
+            }
+            Err(err) => log_line!("could not clear a chat: {err}"),
+        }
+    }
+
     async fn forget_session(&mut self) {
         self.end_session().await;
         let _ = lock(&self.inner.store).set_native_session_id(self.chat_id(), None);
+        // A fork that has not begun yet would start with its original's words.
+        self.inner.forget_fork_source(self.chat_id());
     }
 }
 
@@ -337,7 +452,7 @@ mod tests {
                 input: None,
             },
             AgentEvent::MessageDone { message_id: "a1".into(), text: "Fixed it.".into() },
-            AgentEvent::ConversationCleared,
+            AgentEvent::ConversationCleared { erased: false },
         ];
         let md = transcript_markdown("Mercury", &events);
         assert!(md.starts_with("# Mercury\n"));

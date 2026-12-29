@@ -7,6 +7,9 @@
 //! What cannot be undone, or loosens what agents may do, waits for the
 //! user's Yes on a card first ([`is_risky`], [`risky_setting`]).
 
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
 /// Something the app window does for the Orchestrator. Chats and projects
 /// are given by id.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,8 +29,6 @@ pub enum AppAction {
     RestoreChat(String),
     /// For good, with their files (asked first).
     DeleteChats(Vec<String>),
-    /// A file in the side file view.
-    OpenFile(String),
     /// A chat's agent, model, effort or permission mode, from its next
     /// message on (`None`: unchanged).
     ChatSettings {
@@ -45,6 +46,116 @@ pub enum AppAction {
     DeleteProject(String),
     /// A setting was saved: apply what it changes now.
     SettingChanged(String),
+}
+
+/// What an agent asks of the app window and waits for (the `panel` and
+/// `terminal` tools): answered when it has happened, not when it was asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WindowAsk {
+    /// Which panels are open, the file shown, files with unsaved edits.
+    Panels,
+    /// Shows a panel of [`PANES`], "file" (`at` a path, with `:line` when
+    /// wanted) or "settings" (`at` a page). Never closes one.
+    Show {
+        panel: &'static str,
+        at: Option<String>,
+    },
+    /// Closes a panel of [`PANES`], "file" or "settings".
+    Close {
+        panel: &'static str,
+    },
+    /// Which terminal tab is meant: this one, else the one selected.
+    Tab(Option<u64>),
+    /// Runs a command in a new terminal tab, in the chat's folder.
+    Run {
+        command: String,
+        wait: Duration,
+        lines: usize,
+    },
+    /// The newest lines of a terminal tab.
+    Read {
+        tab: Option<u64>,
+        lines: usize,
+    },
+    /// Sends these keys to a terminal tab.
+    Keys {
+        tab: u64,
+        keys: String,
+        wait: Duration,
+        lines: usize,
+    },
+    CloseTab(u64),
+}
+
+impl WindowAsk {
+    /// How long it looks at what a program prints before it answers.
+    fn wait(&self) -> Duration {
+        match self {
+            Self::Run { wait, .. } | Self::Keys { wait, .. } => *wait,
+            _ => Duration::ZERO,
+        }
+    }
+}
+
+/// The terminal tab an answer is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AskedTab {
+    pub id: u64,
+    /// The user opened it, not an agent.
+    pub by_user: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WindowAnswer {
+    pub said: String,
+    pub tab: Option<AskedTab>,
+}
+
+impl From<String> for WindowAnswer {
+    fn from(said: String) -> Self {
+        Self { said, tab: None }
+    }
+}
+
+type Answered = Result<WindowAnswer, String>;
+
+/// How long the window has to do what is asked.
+const WINDOW_TIME: Duration = Duration::from_secs(10);
+
+/// A [`WindowAsk`] on its way to the window.
+#[derive(Debug, Clone)]
+pub struct WindowCall {
+    /// The chat that asks; empty for the Orchestrator's `app_action`.
+    pub chat: String,
+    pub ask: WindowAsk,
+    until: Instant,
+    reply: mpsc::Sender<Answered>,
+}
+
+impl PartialEq for WindowCall {
+    fn eq(&self, other: &Self) -> bool {
+        self.chat == other.chat && self.ask == other.ask && self.until == other.until
+    }
+}
+
+impl Eq for WindowCall {}
+
+impl WindowCall {
+    pub fn new(chat: &str, ask: WindowAsk) -> (Self, mpsc::Receiver<Answered>) {
+        let (reply, answer) = mpsc::channel();
+        let until = Instant::now() + WINDOW_TIME + ask.wait();
+        (Self { chat: chat.into(), ask, until, reply }, answer)
+    }
+
+    /// The time left. After it nobody waits any more, and it must not
+    /// happen behind the agent's back.
+    pub fn left(&self) -> Duration {
+        self.until.saturating_duration_since(Instant::now())
+    }
+
+    pub fn answer(&self, answer: Answered) {
+        let _ = self.reply.send(answer);
+    }
 }
 
 /// The side panels, by the names the tool takes.
@@ -80,7 +191,7 @@ pub fn pane(name: &str) -> Option<&'static str> {
 }
 
 /// The actions, with what each needs, for the tool's description.
-pub const ACTIONS: [(&str, &str); 26] = [
+pub const ACTIONS: [(&str, &str); 28] = [
     ("new_chat", "project"),
     ("stop_chat", "chat"),
     ("rename_chat", "chat, value = new title"),
@@ -98,6 +209,8 @@ pub const ACTIONS: [(&str, &str); 26] = [
     ("get_setting", "value = key"),
     ("set_setting", "value = key, setting = new value; a card first for ones that loosen safety"),
     ("open_file", "value = path (in the chat's or project's folder)"),
+    ("show_pane", "value = pane"),
+    ("close_pane", "value = pane"),
     ("toggle_pane", "value = pane"),
     ("toggle_sidebar", ""),
     ("switch_theme", ""),
@@ -276,6 +389,17 @@ mod tests {
         assert_eq!(pane("Mission-Control"), Some("mission control"));
         assert_eq!(pane("kitchen"), None);
         assert!(PANES.iter().all(|p| pane(p) == Some(*p)));
+    }
+
+    #[test]
+    fn a_window_call_carries_its_answer_back() {
+        let (call, answer) = WindowCall::new("c1", WindowAsk::Panels);
+        assert!(!call.left().is_zero());
+        call.answer(Ok("done".to_string().into()));
+        assert_eq!(answer.recv().unwrap().unwrap().said, "done");
+        // A window that drops the call answers nothing.
+        drop(call);
+        assert!(answer.recv().is_err());
     }
 
     #[test]

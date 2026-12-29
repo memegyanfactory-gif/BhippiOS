@@ -239,7 +239,8 @@ impl ChatView {
             .min_w_0()
             .text_size(px(TEXT_UI))
             .when(!agent_id.is_empty(), |row| {
-                row.child(super::picker::provider_mark(&agent_id, 14., theme))
+                let model = self.picker.chip().map(|chip| chip.model);
+                row.child(super::picker::chat_mark(&agent_id, model.as_deref(), 14., theme))
             })
             .when_some(shown_agent, |row, agent| {
                 row.child(
@@ -607,6 +608,8 @@ impl ChatView {
                     })
                     .child(
                         div()
+                            .flex()
+                            .flex_col()
                             .flex_none()
                             .mt(px(gap))
                             .w_full()
@@ -940,6 +943,9 @@ impl ChatView {
             send_button("stop", Icon::Stop, theme, ButtonLook::Stop)
                 .tooltip(tooltip("Stop (Esc)"))
                 .on_click(cx.listener(|this, _, window, cx| this.stop(&Stop, window, cx)))
+        } else if let Some(model) = self.local_model().filter(|m| !busy && !m.takes_messages()) {
+            send_button("send", Icon::ArrowUp, theme, ButtonLook::Off)
+                .tooltip(tooltip(model.waits_for()))
         } else if has_text {
             send_button("send", Icon::ArrowUp, theme, ButtonLook::Send)
                 .tooltip(tooltip(if busy { "Queue after this turn" } else { "Send" }))
@@ -991,6 +997,8 @@ impl ChatView {
         // last paint): the ring goes first, then the mode's word, the
         // quality pass's, the model's name; +, QP, mic and send always stay.
         let (mode_chars, model_chars) = self.chip_chars();
+        // The ring of a model on this PC has its percent beside it.
+        let model_chars = model_chars + if self.local_model().is_some() { 5 } else { 0 };
         let qp_chars = self.qp.label_chars();
         let wave = self.dictation_wave_width();
         let fits =
@@ -998,9 +1006,11 @@ impl ChatView {
         let fit = fits(self.composer_w.get());
         let measure = {
             let width = self.composer_w.clone();
+            let place = self.composer_at.clone();
             let entity = cx.entity_id();
             gpui::canvas(
                 move |bounds, _, cx| {
+                    place.set(bounds);
                     let now = f32::from(bounds.size.width);
                     if fits(width.replace(now)) != fits(now) {
                         cx.notify(entity);
@@ -1119,11 +1129,13 @@ impl ChatView {
             .child(div().min_w_0().px(px(SPACE_SM)).py(px(2.)).child(self.input.clone()))
             .children(self.render_dictation_hint(theme, cx))
             .child(
+                // Stretched by the box, not a share of its width: such a share
+                // came out too small in a narrow start screen, and mic and
+                // send stood in the middle.
                 div()
                     .flex()
                     .items_center()
                     .gap(px(ROW_GAP))
-                    .w_full()
                     .min_w_0()
                     .h(px(SEND_SIZE + 2.))
                     .text_size(px(TEXT_UI))

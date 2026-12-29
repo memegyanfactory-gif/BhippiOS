@@ -16,8 +16,9 @@ use std::thread;
 
 use alacritty_terminal::Term;
 use alacritty_terminal::event::{Event, EventListener};
-use alacritty_terminal::grid::{Dimensions, Scroll};
+use alacritty_terminal::grid::{Dimensions, Grid, Scroll};
 use alacritty_terminal::index::{Column, Line, Point};
+use alacritty_terminal::term::cell::{Cell, Flags};
 use alacritty_terminal::term::{Config, TermMode};
 use alacritty_terminal::vte::ansi::Processor;
 use anyhow::Context as _;
@@ -513,6 +514,12 @@ impl Terminal {
         self.with_term(|term| screen_text(term))
     }
 
+    /// The newest `lines` lines with what scrolled away, as plain text, and
+    /// whether there is more above them.
+    pub fn tail_text(&self, lines: usize) -> (String, bool) {
+        self.with_term(|term| tail_text(term, lines))
+    }
+
     /// The selected text, if anything is selected.
     pub fn selection_text(&self) -> Option<String> {
         self.with_term(|term| term.selection_to_string()).filter(|text| !text.is_empty())
@@ -525,25 +532,51 @@ impl Drop for Terminal {
     }
 }
 
+/// One row's text, as wide as the grid.
+fn row_text(grid: &Grid<Cell>, line: Line) -> String {
+    let mut text = String::new();
+    for col in 0..grid.columns() {
+        let cell = &grid[Point::new(line, Column(col))];
+        if !cell.flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
+            text.push(cell.c);
+        }
+    }
+    text
+}
+
+/// The newest `lines` lines of `term`, oldest first, and whether there are
+/// more above. A line that was too long for the screen is one line again.
+pub fn tail_text<T>(term: &Term<T>, lines: usize) -> (String, bool) {
+    let grid = term.grid();
+    let top = grid.topmost_line().0;
+    let last = grid.last_column();
+    let mut row = grid.bottommost_line().0;
+    let mut found: Vec<String> = Vec::new();
+    while row >= top && found.len() < lines {
+        let mut parts = vec![row_text(grid, Line(row))];
+        while row > top && grid[Point::new(Line(row - 1), last)].flags.contains(Flags::WRAPLINE) {
+            row -= 1;
+            parts.push(row_text(grid, Line(row)));
+        }
+        row -= 1;
+        parts.reverse();
+        let text = parts.concat().trim_end().to_string();
+        // The empty rows under the newest line are not lines yet.
+        if !(found.is_empty() && text.is_empty()) {
+            found.push(text);
+        }
+    }
+    found.reverse();
+    (found.join("\n"), row >= top)
+}
+
 /// The visible rows of `term` as text.
 pub fn screen_text<T>(term: &Term<T>) -> String {
     let grid = term.grid();
     let offset = grid.display_offset() as i32;
     let mut lines = Vec::with_capacity(grid.screen_lines());
     for row in 0..grid.screen_lines() as i32 {
-        let line = Line(row - offset);
-        let mut text = String::new();
-        for col in 0..grid.columns() {
-            let cell = &grid[Point::new(line, Column(col))];
-            if cell.flags.intersects(
-                alacritty_terminal::term::cell::Flags::WIDE_CHAR_SPACER
-                    | alacritty_terminal::term::cell::Flags::LEADING_WIDE_CHAR_SPACER,
-            ) {
-                continue;
-            }
-            text.push(cell.c);
-        }
-        lines.push(text.trim_end().to_string());
+        lines.push(row_text(grid, Line(row - offset)).trim_end().to_string());
     }
     while lines.last().is_some_and(String::is_empty) {
         lines.pop();
@@ -712,6 +745,20 @@ mod tests {
         assert!(wait_until(&terminal, |t| t.exit_status().is_some()));
         assert_eq!(terminal.exit_status(), Some(ExitStatus { code: Some(0) }));
         Ok(())
+    }
+
+    #[test]
+    fn the_newest_lines_reach_into_the_scrollback() {
+        use alacritty_terminal::event::VoidListener;
+        let mut term = Term::new(Config::default(), &TerminalSize::new(10, 3), VoidListener);
+        let mut parser: Processor = Processor::new();
+        let text = "one\r\n\x1b[31mtwo\x1b[0m\r\n0123456789abcde\r\nfour\r\nfive\r\n";
+        parser.advance(&mut term, text.as_bytes());
+        // No colour codes, and the long line is whole.
+        assert_eq!(tail_text(&term, 3), ("0123456789abcde\nfour\nfive".into(), true));
+        assert_eq!(tail_text(&term, 60), ("one\ntwo\n0123456789abcde\nfour\nfive".into(), false));
+        let empty = Term::new(Config::default(), &TerminalSize::new(10, 3), VoidListener);
+        assert_eq!(tail_text(&empty, 5), (String::new(), false));
     }
 
     #[test]

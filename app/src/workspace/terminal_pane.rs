@@ -2,13 +2,44 @@
 //! agent's own CLI in a tab ("raw CLI" mode) for working without the chat.
 
 use bhippi_core::account_env;
-use bhippi_terminal::{TerminalTabs, TerminalTabsEvent};
+use bhippi_core::app_actions::{AskedTab, WindowAnswer, WindowAsk, WindowCall};
+use bhippi_terminal::{TabId, TerminalTabs, TerminalTabsEvent};
 use bhippi_ui::icons::{Icon, icon};
 use bhippi_ui::theme::{RADIUS_SM, TEXT_META, TOOLBAR_H, Theme};
-use gpui::{AnyElement, Context, Window, div, prelude::*, px};
+use gpui::{AnyElement, Context, Focusable as _, Window, div, prelude::*, px};
 
 use super::Workspace;
 use super::agents::{cli_command, resume_args};
+
+/// Tabs agents may have open in one project at a time.
+const AGENT_TABS: usize = 8;
+/// While an agent waits for output, the tab is looked at so often.
+const LOOK: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// The tab meant among a project's own: the one asked for, else the
+/// selected one, else the only one.
+fn pick_tab(own: &[TabId], selected: Option<TabId>, wanted: Option<u64>) -> Option<TabId> {
+    match (wanted, own) {
+        (Some(id), _) => own.iter().copied().find(|t| t.0 == id),
+        (None, [only]) => Some(*only),
+        (None, _) => selected.filter(|t| own.contains(t)),
+    }
+}
+
+/// The program that runs an agent's command, and its arguments. The command
+/// itself is printed first, as it would stand behind a prompt.
+fn command_program(command: &str) -> (&'static str, Vec<String>) {
+    if cfg!(windows) {
+        // PowerShell takes the curly ones for quotes too.
+        let quote = |c: char| matches!(c, '\'' | '\u{2018}'..='\u{201b}');
+        let said: String =
+            command.chars().flat_map(|c| [Some(c), quote(c).then_some(c)]).flatten().collect();
+        let script = format!("Write-Host '> {said}' -ForegroundColor DarkGray\n{command}");
+        ("powershell.exe", vec!["-NoLogo".into(), "-Command".into(), script])
+    } else {
+        ("sh", vec!["-c".into(), command.into()])
+    }
+}
 
 impl Workspace {
     pub(crate) fn terminal_inventory(
@@ -19,21 +50,7 @@ impl Workspace {
         let tabs = tabs.read(cx);
         tabs.inventory()
             .map(|(id, cwd, kind, state)| {
-                let explicit = self
-                    .project_terminals
-                    .iter()
-                    .find(|(tab, _)| *tab == id)
-                    .map(|(_, p)| p.as_str());
-                let owner = explicit.or_else(|| {
-                    let roots = self
-                        .projects
-                        .iter()
-                        .map(|p| (std::path::Path::new(&p.path), p.id.as_str()));
-                    let worktrees = self.chats.iter().filter_map(|c| {
-                        Some((self.cwds.get(&c.id)?.as_path(), c.project_id.as_str()))
-                    });
-                    bhippi_core::app_nav::terminal_owner(cwd?, roots.chain(worktrees))
-                });
+                let owner = self.tab_project(id, cwd);
                 let project = owner.and_then(|id| self.projects.iter().find(|p| p.id == id));
                 bhippi_core::app_nav::TerminalInfo {
                     id: id.0,
@@ -45,6 +62,278 @@ impl Workspace {
                 }
             })
             .collect()
+    }
+
+    /// The id of the project a tab belongs to.
+    fn tab_project(&self, id: TabId, cwd: Option<&std::path::Path>) -> Option<&str> {
+        let explicit =
+            self.project_terminals.iter().find(|(tab, _)| *tab == id).map(|(_, p)| p.as_str());
+        explicit.or_else(|| {
+            let roots =
+                self.projects.iter().map(|p| (std::path::Path::new(&p.path), p.id.as_str()));
+            let worktrees = self
+                .chats
+                .iter()
+                .filter_map(|c| Some((self.cwds.get(&c.id)?.as_path(), c.project_id.as_str())));
+            bhippi_core::app_nav::terminal_owner(cwd?, roots.chain(worktrees))
+        })
+    }
+
+    // ------------------------------------------ the agents' `terminal` tool
+
+    /// The tab a chat means, with its name for people (`#3 "PowerShell"`).
+    /// Only tabs of the chat's own project; others are refused.
+    pub(super) fn agent_tab(
+        &self,
+        chat: &str,
+        tab: Option<u64>,
+        cx: &gpui::App,
+    ) -> Result<(TabId, String), String> {
+        let project = self.hub().chat(chat).map_err(|e| e.to_string())?.project_id;
+        let none = "This project has no terminal tab; run starts one.";
+        let tabs = self.terminals.as_ref().ok_or(none)?.read(cx);
+        let own: Vec<TabId> = tabs
+            .inventory()
+            .filter(|(id, cwd, ..)| self.tab_project(*id, *cwd) == Some(project.as_str()))
+            .map(|(id, ..)| id)
+            .collect();
+        let name = |id: TabId| {
+            let title = tabs.title(id).map(|t| t.to_string()).unwrap_or_default();
+            format!("#{} \"{title}\"", id.0)
+        };
+        if let Some(id) = pick_tab(&own, tabs.active_tab(), tab) {
+            return Ok((id, name(id)));
+        }
+        let names = own.iter().map(|id| name(*id)).collect::<Vec<_>>().join(", ");
+        Err(match tab {
+            Some(id) if own.is_empty() => {
+                format!("Terminal #{id} is not a tab of this project. {none}")
+            }
+            Some(id) => {
+                format!("Terminal #{id} is not a tab of this project. Its tabs: {names}.")
+            }
+            None if own.is_empty() => none.to_string(),
+            None => format!("Say which `tab`: {names}."),
+        })
+    }
+
+    /// What a chat asks of the terminal tabs. Works while the panel is
+    /// closed, and never moves the keyboard. Only a new command's tab comes
+    /// into view.
+    pub(super) fn on_terminal_ask(
+        &mut self,
+        call: WindowCall,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let no_wait = std::time::Duration::ZERO;
+        let done = match call.ask.clone() {
+            WindowAsk::Tab(tab) => {
+                let found = self.agent_tab(&call.chat, tab, cx).map(|(id, name)| {
+                    let by_user = !self.agent_terminals.contains(&id);
+                    WindowAnswer { said: name, tab: Some(AskedTab { id: id.0, by_user }) }
+                });
+                return call.answer(found);
+            }
+            WindowAsk::CloseTab(tab) => {
+                let closed = self.close_agent_tab(&call.chat, tab, window, cx);
+                return call.answer(closed.map(Into::into));
+            }
+            WindowAsk::Run { command, wait, lines } => {
+                let run = self.run_for_agent(&call.chat, &command, window, cx);
+                if let Ok(id) = run {
+                    self.reveal_run(&call.chat, id, window, cx);
+                }
+                run.map(|id| (id, wait, lines))
+            }
+            WindowAsk::Read { tab, lines } => {
+                self.agent_tab(&call.chat, tab, cx).map(|(id, _)| (id, no_wait, lines))
+            }
+            WindowAsk::Keys { tab, keys, wait, lines } => {
+                self.keys_from_agent(&call.chat, tab, &keys, window, cx).map(|id| (id, wait, lines))
+            }
+            _ => return,
+        };
+        match done {
+            Ok((id, wait, lines)) => self.answer_with_output(call, id, wait, lines, cx),
+            Err(why) => call.answer(Err(why)),
+        }
+    }
+
+    /// A command an agent runs here is for the user's eyes: its tab comes
+    /// into view, but not under busy hands or over another project. The
+    /// command runs either way.
+    fn reveal_run(&mut self, chat: &str, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.away_from(chat).is_none() && !self.has_hands_full(cx) {
+            let _ = self.show_for_agent(chat, "terminal", Some(&id.0.to_string()), window, cx);
+        }
+    }
+
+    /// Starts `command` in a tab of its own, in the chat's folder.
+    fn run_for_agent(
+        &mut self,
+        chat: &str,
+        command: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<TabId, String> {
+        let asking = self.hub().chat(chat).map_err(|e| e.to_string())?;
+        let dir = self.chat_folder(chat).unwrap_or_else(|| self.orchestrator_dir.clone());
+        if !dir.is_dir() {
+            return Err(format!("There is no folder {}.", dir.display()));
+        }
+        if self.terminals.is_none() {
+            self.make_terminals(cx);
+        }
+        let Some(tabs) = self.terminals.clone() else { return Err("No terminals.".into()) };
+        let open = tabs.read(cx).tab_ids();
+        self.agent_terminals.retain(|id| open.contains(id));
+        let here = self
+            .project_terminals
+            .iter()
+            .filter(|(id, p)| *p == asking.project_id && self.agent_terminals.contains(id))
+            .count();
+        if here >= AGENT_TABS {
+            return Err(format!(
+                "Agents have {here} terminal tabs open in this project; close one that is done \
+                 first, or use `tab`."
+            ));
+        }
+        let env = self.project_shell_env();
+        let (program, args) = command_program(command);
+        // Every project's chats see a tab's title: never the command.
+        let title = asking.planet_name.clone();
+        let id = tabs
+            .update(cx, |tabs, cx| {
+                tabs.new_program_behind(title, program, args, Some(dir), env, window, cx)
+            })
+            .map_err(|e| format!("The terminal could not start: {e:#}"))?;
+        self.project_terminals.push((id, asking.project_id));
+        self.agent_terminals.push(id);
+        cx.notify();
+        Ok(id)
+    }
+
+    /// Types into a tab, unless the user is typing there.
+    fn keys_from_agent(
+        &mut self,
+        chat: &str,
+        tab: u64,
+        keys: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<TabId, String> {
+        let (id, name) = self.agent_tab(chat, Some(tab), cx)?;
+        let view = self.terminals.as_ref().and_then(|tabs| tabs.read(cx).view(id).cloned());
+        let view = view.ok_or_else(|| format!("Terminal {name} could not start."))?;
+        if view.read(cx).focus_handle(cx).is_focused(window) && self.has_hands_full(cx) {
+            return Err(format!("The user is typing in terminal {name}; try again in a moment."));
+        }
+        view.read(cx)
+            .terminal()
+            .input(keys.as_bytes())
+            .map_err(|_| format!("What ran in terminal {name} has ended; run starts a new tab."))?;
+        cx.notify();
+        Ok(id)
+    }
+
+    fn close_agent_tab(
+        &mut self,
+        chat: &str,
+        tab: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<String, String> {
+        let (id, name) = self.agent_tab(chat, Some(tab), cx)?;
+        let Some(tabs) = self.terminals.clone() else { return Err("No terminals.".into()) };
+        // The next tab takes the keyboard only from the one that goes.
+        let before = window.focused(cx);
+        let view = tabs.read(cx).view(id).cloned();
+        let inside = view.is_some_and(|v| v.read(cx).focus_handle(cx).is_focused(window));
+        tabs.update(cx, |tabs, cx| tabs.close(id, window, cx));
+        if !inside {
+            give_back_focus(before, window);
+        }
+        self.agent_terminals.retain(|t| *t != id);
+        self.project_terminals.retain(|(t, _)| *t != id);
+        cx.notify();
+        let away = self.away_from(chat).map(|a| format!(" Note: {a}.")).unwrap_or_default();
+        Ok(format!("Closed terminal {name}.{away}"))
+    }
+
+    /// Answers with the tab's newest lines, once `wait` is over or its
+    /// program has ended.
+    fn answer_with_output(
+        &mut self,
+        call: WindowCall,
+        id: TabId,
+        wait: std::time::Duration,
+        lines: usize,
+        cx: &mut Context<Self>,
+    ) {
+        if wait.is_zero() {
+            return call.answer(self.tab_report(&call.chat, id, lines, cx).map(Into::into));
+        }
+        let until = std::time::Instant::now() + wait;
+        cx.spawn(async move |this, cx| {
+            while std::time::Instant::now() < until {
+                cx.background_executor().timer(LOOK).await;
+                let ended = this.update(cx, |this, cx| {
+                    let tabs = this.terminals.as_ref().map(|t| t.read(cx));
+                    tabs.is_none_or(|t| t.view(id).is_none() || t.exit_status(id).is_some())
+                });
+                if ended.unwrap_or(true) {
+                    // Its last words may still be on their way.
+                    cx.background_executor().timer(LOOK).await;
+                    break;
+                }
+            }
+            let report = this.update(cx, |this, cx| this.tab_report(&call.chat, id, lines, cx));
+            let report = report.unwrap_or_else(|_| Err("Bhippi's window was closed.".into()));
+            call.answer(report.map(Into::into));
+        })
+        .detach();
+    }
+
+    /// Whether the tab's program still runs, and its newest lines.
+    fn tab_report(
+        &self,
+        chat: &str,
+        id: TabId,
+        lines: usize,
+        cx: &gpui::App,
+    ) -> Result<String, String> {
+        let Some(tabs) = &self.terminals else { return Err("No terminals.".into()) };
+        let tabs = tabs.read(cx);
+        if let Some((why, tried)) = tabs.failure(id) {
+            return Err(format!("{why}\nCommand: {tried}"));
+        }
+        let gone = || format!("Terminal #{} was closed.", id.0);
+        let terminal = tabs.view(id).ok_or_else(gone)?.read(cx).terminal();
+        let (text, more) = terminal.tail_text(lines);
+        let state = match terminal.exit_status() {
+            None if tabs.is_shell(id) => "its shell is open".to_string(),
+            None => "still running".to_string(),
+            Some(status) => match status.code {
+                Some(code) => format!("ended with code {code}"),
+                None => "ended".to_string(),
+            },
+        };
+        let title = tabs.title(id).unwrap_or_default();
+        let mut said = format!("Terminal #{} \"{title}\", {state}.", id.0);
+        if let Some(away) = self.away_from(chat) {
+            said.push_str(&format!(" Note: {away}."));
+        }
+        if text.is_empty() {
+            said.push_str(" It shows nothing yet.");
+        } else if more {
+            said.push_str(&format!(" Its newest {lines} lines (`lines`, up to 1000, gives more):"));
+        }
+        if !text.is_empty() {
+            said.push('\n');
+            said.push_str(&text);
+        }
+        Ok(said)
     }
 
     /// The terminal tabs, created the first time the Terminal tab is shown.
@@ -479,5 +768,37 @@ impl Workspace {
                 theme,
             ),
         }
+    }
+}
+
+/// The keyboard goes back to where it was before something took it.
+pub(super) fn give_back_focus(before: Option<gpui::FocusHandle>, window: &mut Window) {
+    match before {
+        Some(focus) => focus.focus(window),
+        None => window.blur(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_chat_reaches_only_its_projects_tabs() {
+        let own = [TabId(3), TabId(5)];
+        assert_eq!(pick_tab(&own, Some(TabId(9)), Some(5)), Some(TabId(5)));
+        assert_eq!(pick_tab(&own, Some(TabId(9)), Some(9)), None, "another project's");
+        assert_eq!(pick_tab(&own, Some(TabId(3)), None), Some(TabId(3)));
+        assert_eq!(pick_tab(&own, Some(TabId(9)), None), None, "it has to say which");
+        assert_eq!(pick_tab(&own[..1], None, None), Some(TabId(3)));
+        assert_eq!(pick_tab(&[], None, None), None);
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn a_command_is_shown_and_run_as_written() {
+        let (_, args) = command_program("echo 'a' b");
+        let shown = "Write-Host '> echo ''a'' b' -ForegroundColor DarkGray\necho 'a' b";
+        assert_eq!(args[2], shown);
     }
 }

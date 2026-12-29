@@ -215,7 +215,7 @@ impl LiveChat {
             self.log.seq = seq;
         }
         match &update.event {
-            AgentEvent::ConversationRewound { .. } | AgentEvent::ConversationCleared => {
+            AgentEvent::ConversationRewound { .. } | AgentEvent::ConversationCleared { .. } => {
                 self.stale = true;
             }
             AgentEvent::ThinkingDelta { .. }
@@ -505,7 +505,7 @@ mod tests {
         assert!(!live.is_stale());
         let patch = live.patch().unwrap();
         assert_eq!(patch["ops"][0]["items"].as_array().unwrap().len(), 3);
-        live.on_update(&update(AgentEvent::ConversationCleared, Some(5)), 3);
+        live.on_update(&update(AgentEvent::ConversationCleared { erased: false }, Some(5)), 3);
         assert!(live.is_stale());
     }
 

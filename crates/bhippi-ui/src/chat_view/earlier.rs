@@ -1,4 +1,5 @@
-//! Messages from before the last `/clear`: hidden, never lost. A row above
+//! Messages from before an agent cleared the chat: hidden, not lost (the
+//! user's own `/clear` deletes them). A row above
 //! the conversation brings them back into view, a page at a time; the agent
 //! is not told about them again.
 
@@ -42,7 +43,7 @@ impl Earlier {
 fn past_messages<'a>(events: impl DoubleEndedIterator<Item = &'a AgentEvent>) -> HashSet<String> {
     events
         .rev()
-        .skip_while(|event| !matches!(event, AgentEvent::ConversationCleared))
+        .skip_while(|event| !matches!(event, AgentEvent::ConversationCleared { .. }))
         .filter_map(|event| match event {
             AgentEvent::UserMessage { message_id, .. } => Some(message_id.clone()),
             _ => None,
@@ -157,7 +158,7 @@ mod tests {
 
     #[test]
     fn only_messages_before_the_last_clear_are_past() {
-        let cleared = AgentEvent::ConversationCleared;
+        let cleared = AgentEvent::ConversationCleared { erased: false };
         let log = [user("a"), cleared.clone(), user("b"), cleared, user("c")];
         let earlier = Earlier { past: past_messages(log.iter()), ..Default::default() };
         assert!(earlier.is_past("a") && earlier.is_past("b"));
@@ -168,7 +169,8 @@ mod tests {
     #[test]
     fn a_page_with_nothing_left_to_show_still_moves_the_start_back() {
         // Everything on the page was taken back by a rewind.
-        let page = Earlier::page([AgentEvent::ConversationCleared].iter(), 40, true);
+        let page =
+            Earlier::page([AgentEvent::ConversationCleared { erased: false }].iter(), 40, true);
         assert!(page.past.is_empty());
         assert_eq!((page.from, page.more), (Some(40), true));
         assert_eq!(Earlier::default().from, None);

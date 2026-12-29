@@ -362,7 +362,7 @@ impl ChatView {
             .flex_shrink()
             .min_w_0()
             .overflow_hidden()
-            .child(provider_mark(&agent_id, 14., theme))
+            .child(chat_mark(&agent_id, Some(&chip.model), 14., theme))
             .when(label, |row| {
                 row.child(
                     div()
@@ -582,6 +582,10 @@ impl ChatView {
                     cx,
                 ))
                 .into_any_element()
+        } else if !favorites_mode
+            && let Some(p) = provider.as_ref().filter(|p| p.lacks_open_models())
+        {
+            self.status_panel(p, theme, cx).into_any_element()
         } else if searching || provider.as_ref().is_none_or(|p| p.status.is_ready()) {
             empty_state("No models found", theme).into_any_element()
         } else if let Some(provider) = &provider {
@@ -791,12 +795,19 @@ impl ChatView {
             }
             RowKind::Model(_) => {
                 let model = model.expect("model row");
-                let detail = model.description.clone().unwrap_or_else(|| model.id.clone());
+                let local = crate::composer::on_this_pc(model);
+                let detail = if local {
+                    crate::composer::local_source(model).to_string()
+                } else {
+                    model.description.clone().unwrap_or_else(|| model.id.clone())
+                };
                 let secondary =
                     if searching { format!("{} · {detail}", provider.name) } else { detail };
                 // "Default (recommended)": which model that is stands beside it.
                 let name = if model.is_default && model.display_name.starts_with("Default") {
                     "Default".to_string()
+                } else if local {
+                    crate::composer::model_label(model)
                 } else {
                     model.display_name.clone()
                 };
@@ -809,6 +820,9 @@ impl ChatView {
                 (format!("Use “{query}”"), format!("Custom model id for {}", provider.name))
             }
         };
+        let maker = model
+            .filter(|_| provider.id.as_ref() == "open-models")
+            .and_then(|_| crate::logos::chat_logo("open-models", Some(&name)));
         // The model's own limit, when its provider reports one.
         let now = bhippi_protocol::now_ms() / 1000;
         let own_limit = provider
@@ -869,6 +883,8 @@ impl ChatView {
             .child(div().flex_none().w(px(14.)).text_color(theme.accent).when(current, |check| {
                 check.child(icon(Icon::Check).size(px(14.)).text_color(theme.accent))
             }))
+            // Open models come from many makers: each shows its own.
+            .children(maker.map(|logo| logo.on_tile(18.)))
             .child(div().flex_none().font_weight(FontWeight::MEDIUM).child(name))
             .when(marked_default, |line| line.child(badge("default", theme.text_faint)))
             .child(
@@ -1026,6 +1042,11 @@ impl ChatView {
     ) -> Div {
         let name = &provider.name;
         let (title, body, button) = match &provider.status {
+            ProviderStatus::NotInstalled { .. } if provider.is_open_models() => (
+                "OpenCode is missing".to_string(),
+                crate::composer::OPEN_MODELS_NEED.to_string(),
+                "Get OpenCode".to_string(),
+            ),
             ProviderStatus::NotInstalled { install_page } => (
                 format!("{name} isn't installed"),
                 format!("Get it from {install_page}, then reopen this menu."),
@@ -1040,6 +1061,11 @@ impl ChatView {
             ProviderStatus::Error(message) => {
                 (format!("{name} isn't working"), message.to_string(), "Open settings".to_string())
             }
+            ProviderStatus::Ready if provider.is_open_models() => (
+                "No open models yet".to_string(),
+                "Models you download, and those of LM Studio and Ollama while they run, are listed here.".to_string(),
+                "Get models".to_string(),
+            ),
             ProviderStatus::Ready => return div(),
         };
         let agent_id = provider.id.clone();
@@ -1287,7 +1313,12 @@ fn mark_text(name: &str) -> String {
 
 /// The provider's logo on a rounded tile, or a short letter mark when Bhippi has no logo for it.
 pub fn provider_mark(name: &str, size: f32, theme: &Theme) -> gpui::AnyElement {
-    if let Some(logo) = crate::logos::provider_logo(name) {
+    chat_mark(name, None, size, theme)
+}
+
+/// The same for a chat: an open model has the logo of who made it.
+pub fn chat_mark(name: &str, model: Option<&str>, size: f32, theme: &Theme) -> gpui::AnyElement {
+    if let Some(logo) = crate::logos::chat_logo(name, model) {
         return logo.on_tile(size).into_any_element();
     }
     let letter = mark_text(name);

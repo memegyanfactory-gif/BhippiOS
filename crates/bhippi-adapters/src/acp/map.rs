@@ -75,19 +75,33 @@ pub(crate) fn tool_content_text(content: &Value) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join("\n"))
 }
 
+/// Unchanged lines shown before and after a change.
+const DIFF_CONTEXT: usize = 2;
+
 fn render_diff(diff: &Value) -> String {
     let path = diff.get("path").and_then(Value::as_str).unwrap_or("?");
     let mut out = format!("--- {path}\n+++ {path}");
-    if let Some(old) = diff.get("oldText").and_then(Value::as_str) {
-        for line in old.lines() {
-            out.push_str("\n-");
-            out.push_str(line);
-        }
-    }
-    for line in diff.get("newText").and_then(Value::as_str).unwrap_or_default().lines() {
-        out.push_str("\n+");
-        out.push_str(line);
-    }
+    let text = |key: &str| diff.get(key).and_then(Value::as_str).unwrap_or_default();
+    let (old, new): (Vec<&str>, Vec<&str>) =
+        (text("oldText").lines().collect(), text("newText").lines().collect());
+    // Some agents send the whole file for one changed line: only what is
+    // between the same start and the same end was changed.
+    let start = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+    let end = old[start..]
+        .iter()
+        .rev()
+        .zip(new[start..].iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let mut line = |mark: char, text: &str| {
+        out.push('\n');
+        out.push(mark);
+        out.push_str(text);
+    };
+    old[start.saturating_sub(DIFF_CONTEXT)..start].iter().for_each(|l| line(' ', l));
+    old[start..old.len() - end].iter().for_each(|l| line('-', l));
+    new[start..new.len() - end].iter().for_each(|l| line('+', l));
+    old[old.len() - end..].iter().take(DIFF_CONTEXT).for_each(|l| line(' ', l));
     out
 }
 
@@ -286,6 +300,35 @@ pub(crate) fn session_modes(result: &Value) -> Vec<(String, String)> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// A setting's id, the mode it starts in, and the modes as (id, name).
+pub(crate) type ModeOption = (String, String, Vec<(String, String)>);
+
+/// The modes of an agent that offers them as a setting (OpenCode).
+pub(crate) fn mode_option(result: &Value) -> Option<ModeOption> {
+    let id = config_id(result, "mode")?;
+    let options = result.get("configOptions")?.as_array()?;
+    let option = options.iter().find(|o| o.get("id").and_then(Value::as_str) == Some(&*id))?;
+    let start = option.get("currentValue").and_then(Value::as_str)?.to_owned();
+    let text =
+        |choice: &Value, key: &str| choice.get(key).and_then(Value::as_str).map(str::to_owned);
+    let modes = select_choices(option)
+        .into_iter()
+        .filter_map(|c| Some((text(c, "value")?, text(c, "name").unwrap_or_default())))
+        .collect();
+    Some((id, start, modes))
+}
+
+/// The mode such an agent works in when it does not plan. A session that is
+/// resumed says the mode it was left in, which may be planning.
+pub(crate) fn working_mode(now: &str, modes: &[(String, String)]) -> String {
+    let plan = find_mode(modes, PermissionMode::Plan);
+    if plan.as_deref() != Some(now) {
+        return now.to_owned();
+    }
+    let others = || modes.iter().map(|(id, _)| id).filter(|id| Some(*id) != plan.as_ref());
+    others().find(|id| *id == "build").or_else(|| others().next()).map_or(now, |id| id).to_owned()
 }
 
 /// How a session lets the client switch its model.
@@ -637,6 +680,32 @@ mod tests {
             Some("bypassPermissions")
         );
         assert_eq!(find_mode(&modes, PermissionMode::Plan), None);
+
+        // OpenCode offers its modes as a setting.
+        let setup = json!({ "sessionId": "s", "configOptions": [{
+            "id": "mode", "name": "Session Mode", "category": "mode", "type": "select",
+            "currentValue": "build",
+            "options": [{ "value": "build", "name": "Build" }, { "value": "plan", "name": "Plan" }],
+        }]});
+        let (id, start, modes) = mode_option(&setup).unwrap();
+        assert_eq!((&*id, &*start), ("mode", "build"));
+        assert_eq!(find_mode(&modes, PermissionMode::Plan).as_deref(), Some("plan"));
+        assert_eq!(mode_option(&json!({ "sessionId": "s" })), None);
+        // Resumed after a turn that planned: there is a way out of it.
+        assert_eq!(working_mode("plan", &modes), "build");
+        assert_eq!(working_mode("build", &modes), "build");
+        assert_eq!(working_mode("plan", &modes[1..]), "plan");
+    }
+
+    #[test]
+    fn a_diff_is_only_what_changed() {
+        let all = "a\r\nb\r\nc\r\nold\r\nd\r\ne\r\nf";
+        let diff = json!({ "path": "x", "oldText": all, "newText": "a\nb\nc\nnew\nd\ne\nf" });
+        assert_eq!(render_diff(&diff), "--- x\n+++ x\n b\n c\n-old\n+new\n d\n e");
+        let new = json!({ "path": "x", "newText": "a\nb" });
+        assert_eq!(render_diff(&new), "--- x\n+++ x\n+a\n+b");
+        let grown = json!({ "path": "x", "oldText": "a\na", "newText": "a\na\na" });
+        assert_eq!(render_diff(&grown), "--- x\n+++ x\n a\n a\n+a");
     }
 
     #[test]

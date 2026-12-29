@@ -4181,7 +4181,7 @@ fn a_native_fork_copies_the_session_and_rewinds_the_copy() {
 // ----- Slash commands: /clear, /compact, /add-dir -----
 
 fn is_cleared(event: &AgentEvent) -> bool {
-    matches!(event, AgentEvent::ConversationCleared)
+    matches!(event, AgentEvent::ConversationCleared { .. })
 }
 
 #[test]
@@ -4209,6 +4209,82 @@ fn clear_starts_a_fresh_session_that_hears_nothing_of_before() {
         |e| matches!(e, AgentEvent::MessageDone { text, .. } if text == "Hello, Fix the login page")
     ));
     assert!(stored.iter().any(is_cleared));
+}
+
+#[test]
+fn the_users_own_clear_leaves_nothing_to_read() {
+    let adapter = ScriptedAdapter::new(Script::Reply);
+    let received = adapter.received.clone();
+    let h = harness(adapter);
+    let dir = std::env::temp_dir().join(format!("bhippi-erase-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (pasted, theirs) = (dir.join("pasted.png"), dir.with_extension("txt"));
+    std::fs::write(&pasted, "picture").unwrap();
+    std::fs::write(&theirs, "the user's own file").unwrap();
+    let at = dir.clone();
+    h.core.set_file_places(Box::new(move || crate::delete_chat::ChatFilePlaces {
+        pasted: Some(at.clone()),
+        ..Default::default()
+    }));
+    lock(&h.store)
+        .append_event(
+            &h.target.chat_id,
+            &AgentEvent::UserMessage {
+                message_id: "with-files".into(),
+                text: "the secret word".into(),
+                files: vec![pasted.display().to_string(), theirs.display().to_string()],
+            },
+        )
+        .unwrap();
+    h.send("Fix the login page");
+    h.collect_until(is_status(ChatStatus::Idle));
+
+    h.core.chat_action(h.target.clone(), bhippi_protocol::ChatAction::Erase);
+    h.collect_until(|e| matches!(e, AgentEvent::ConversationCleared { erased: true }));
+    h.send("A new topic");
+    h.collect_until(is_status(ChatStatus::Idle));
+    // No word of before: not for the agent, not in the store.
+    assert_eq!(lock(&received).last().map(String::as_str), Some("A new topic"));
+    let stored = serde_json::to_string(&h.stored_events()).unwrap();
+    assert!(!stored.contains("secret") && !stored.contains("login"), "{stored}");
+    assert!(stored.contains("A new topic"));
+    let start = lock(&h.store).conversation_start(&h.target.chat_id).unwrap();
+    assert_eq!(lock(&h.store).earlier_start(&h.target.chat_id, start, 9).unwrap(), None);
+    // The pasted copy went too, the user's own file did not.
+    assert!(!pasted.exists() && theirs.exists());
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_file(&theirs);
+}
+
+#[test]
+fn a_message_written_after_the_users_clear_stays() {
+    let adapter = ScriptedAdapter::new(Script::Hold);
+    let (holds, received) = (adapter.holds.clone(), adapter.received.clone());
+    let h = harness(adapter);
+    let dir = std::env::temp_dir().join(format!("bhippi-erase-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let pasted = dir.join("new.png");
+    std::fs::write(&pasted, "picture").unwrap();
+    let at = dir.clone();
+    h.core.set_file_places(Box::new(move || crate::delete_chat::ChatFilePlaces {
+        pasted: Some(at.clone()),
+        ..Default::default()
+    }));
+    h.send("the secret word");
+    holds.wait_held("the secret word");
+    h.core.chat_action(h.target.clone(), bhippi_protocol::ChatAction::Erase);
+    h.core.send_message_with_files(h.target.clone(), "A new topic".into(), vec![pasted.clone()]);
+    std::thread::sleep(Duration::from_millis(50));
+    holds.finish("the secret word");
+    h.collect_until(|e| matches!(e, AgentEvent::ConversationCleared { erased: true }));
+    holds.wait_held("A new topic");
+    holds.finish("A new topic");
+    h.collect_until(is_status(ChatStatus::Idle));
+    assert!(lock(&received).last().is_some_and(|m| m.ends_with("A new topic")));
+    let stored = serde_json::to_string(&h.stored_events()).unwrap();
+    assert!(!stored.contains("secret") && stored.contains("A new topic"), "{stored}");
+    assert!(pasted.exists(), "the new message's picture stays");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -4441,6 +4517,27 @@ fn changed_cli_login_stops_a_pinned_message_before_start() {
     h.wait_status(0, ChatStatus::Error);
     assert!(lock(&h.starts).is_empty());
     assert!(lock(&h.received).is_empty());
+}
+
+/// The owner's case of 2026-12-29: the first sign-in had ended, two others
+/// worked, and the chat failed instead of going on with the next.
+#[test]
+fn a_known_sign_in_that_ended_hands_the_message_to_the_next_account() {
+    let h = acc_harness(1);
+    let (a, b) = (h.add_profile("A"), h.add_profile("B"));
+    for (account, label) in [(&a, "A"), (&b, "B")] {
+        let who = identity(&format!("{label}@example.test"));
+        lock(&h.logins).insert(profile_dir(label), who);
+        h.core.check_account(&account.id).recv_blocking().unwrap().unwrap();
+    }
+    h.core.set_account_enabled(&h.account(DEFAULT_ACCOUNT_LABEL).id, false).unwrap();
+    lock(&h.logins).remove(&profile_dir("A"));
+    h.send(0, "hi");
+    h.wait_status(0, ChatStatus::Idle);
+    assert_eq!(lock(&h.received).len(), 1, "delivered once");
+    assert_eq!(h.start_env(0), profile_env("B"));
+    assert!(h.account("A").needs_login, "and the account says that it needs a sign-in");
+    assert_eq!(switched(&h.events(0)).len(), 1);
 }
 
 #[test]

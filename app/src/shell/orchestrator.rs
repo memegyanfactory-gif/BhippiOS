@@ -837,7 +837,7 @@ impl Shell {
         let hub = self.workspace.read(cx).hub();
         let instructions = Some(args.trim().to_string()).filter(|a| !a.is_empty());
         let result = match command {
-            BhippiCommand::Clear => hub.chat_action(chat_id, ChatAction::Clear).map(|()| None),
+            BhippiCommand::Clear => hub.chat_action(chat_id, ChatAction::Erase).map(|()| None),
             BhippiCommand::Compact => {
                 hub.chat_action(chat_id, ChatAction::Compact { instructions }).map(|()| None)
             }
@@ -984,12 +984,12 @@ impl Shell {
                     if docked_here {
                         self.orchestrator.docked = false;
                     }
-                    let (shell, main) = (cx.entity(), self.main_window);
+                    // The workspace's event opens the right page there.
+                    let main = self.main_window;
                     cx.defer(move |cx| {
-                        main.update(cx, |_, window, cx| {
+                        main.update(cx, |_, window, _| {
                             super::restore_window(crate::browser::window_hwnd(window));
                             window.activate_window();
-                            shell.update(cx, |shell, cx| shell.open_provider_page(&agent, cx));
                         })
                         .ok();
                     });

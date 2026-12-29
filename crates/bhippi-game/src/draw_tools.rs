@@ -38,7 +38,7 @@ pub(crate) fn definitions() -> Vec<Value> {
         "draw_run",
         "Draws 2D art with a list of commands: pixel sprites, smooth pictures, exact curves and circles, figures with joints, animation frames, tilesets, sprites made from 3D models. Writes the .png sheet (and .svg), returns a picture with rulers and numbers; over a `reference` also how far off the lines are. Read engine_docs `drawing` first.",
         json!({
-            "file": s("assets/sprites/hero.draw.txt"),
+            "file": s("In the project, ends in .draw.txt: assets/sprites/hero.draw.txt; a new one is made"),
             "commands": { "type": "array", "items": { "type": "string" }, "description": "[\"canvas size=[32, 32]\", …]; none just shows it" },
             "keep_steps": { "type": "integer", "description": "Keep only this many steps of the list, then run the commands" },
             "map": { "type": "array", "items": { "type": "string" }, "description": "With a 16-tile ground: rows of # (ground) and . ; returns the tilemap component and a picture of it" },
@@ -104,13 +104,18 @@ fn wanted(args: &Value, doc: &DrawDoc) -> Result<Option<drawing::Look>, EngineEr
     Ok((asked || more || one).then_some(look))
 }
 
-/// The picture at another size: one file, or one for each frame.
-fn export(
+/// One file of an export: its name, the frame it shows, and where it goes.
+type Export = (String, Option<usize>, PathBuf);
+
+/// The picture at another size: one file, or one for each frame. Everything
+/// is checked here, before anything of the picture is written. `image`: the
+/// picture's own .png, written anyway.
+fn exports(
     doc: &DrawDoc,
     root: &Path,
     args: &Value,
-    name: &str,
-) -> Result<Vec<String>, EngineError> {
+    image: &str,
+) -> Result<Vec<Export>, EngineError> {
     let Some(to) = args.get("export").and_then(Value::as_str).map(str::trim) else {
         return Ok(Vec::new());
     };
@@ -125,10 +130,20 @@ fn export(
         )
         .fix(format!("Give a scale from 0.1 to {most}.")));
     }
+    let asked = args.get("frame").and_then(Value::as_u64).map(|n| n as usize);
+    let there = to.replace('\\', "/");
+    if there.trim_start_matches("./").eq_ignore_ascii_case(image) {
+        if scale == 1.0 && asked.is_none_or(|_| doc.frames() == 1) {
+            return Ok(Vec::new());
+        }
+        let is = format!("{image} is the picture itself, and is written anyway.");
+        return Err(EngineError::new("file_exists", "export", is)
+            .fix("Give the export another name for another size or one frame."));
+    }
+    let name = image.rsplit('/').next().unwrap_or(image).trim_end_matches(".png");
     let place = Place::new(root);
     let replace = args.get("replace").and_then(Value::as_bool).unwrap_or(false);
     let one = to.to_lowercase().ends_with(".png");
-    let asked = args.get("frame").and_then(Value::as_u64).map(|n| n as usize);
     let digits = doc.frames().to_string().len().max(2);
     let pics = match (one, asked) {
         (true, Some(f)) => vec![(to.to_string(), Some(f))],
@@ -139,17 +154,23 @@ fn export(
             })
             .collect(),
     };
-    // Every name is checked before the first file is written.
-    let paths = pics.iter().map(|(n, _)| place.write(n, &[".png"], replace));
-    let paths = paths.collect::<Result<Vec<_>, _>>().map_err(refused)?;
-    for ((_, f), path) in pics.iter().zip(&paths) {
+    let file = |(n, f): (String, Option<usize>)| {
+        let path = place.write(&n, &[".png"], replace).map_err(refused)?;
+        Ok((n, f, path))
+    };
+    pics.into_iter().map(file).collect()
+}
+
+fn export(doc: &DrawDoc, args: &Value, all: Vec<Export>) -> Result<Vec<String>, EngineError> {
+    let scale = args.get("scale").and_then(Value::as_f64).unwrap_or(1.0);
+    for (_, f, path) in &all {
         let pic = match f {
             Some(f) => doc.frame(*f, scale as f32),
             None => sheet::sheet(doc, scale as f32),
         };
         files::store(path, &files::png(&pic).map_err(refused)?).map_err(refused)?;
     }
-    Ok(pics.into_iter().map(|(n, _)| n).collect())
+    Ok(all.into_iter().map(|(n, ..)| n).collect())
 }
 
 /// Reads the project's files for draw lists, keeping the last few.
@@ -378,9 +399,11 @@ impl DrawTools {
         let dry = args.get("dry_run").and_then(Value::as_bool).unwrap_or(false);
         let image = format!("{}.png", shown.strip_suffix(SUFFIX).unwrap_or(&shown));
         let name = image.rsplit('/').next().unwrap_or(&image).to_string();
-        let mut files = if dry { Vec::new() } else { save(&doc, &path, &shown)? };
+        let mut files = Vec::new();
         if !dry {
-            files.extend(export(&doc, root, args, name.trim_end_matches(".png"))?);
+            let more = exports(&doc, root, args, &image)?;
+            files = save(&doc, &path, &shown)?;
+            files.extend(export(&doc, args, more)?);
         }
         let (facts, problems) = sheet::facts(&doc);
         let mut report = json!({
@@ -698,6 +721,15 @@ mod tests {
             "scale"
         );
         assert!(!d.0.join("x.png").exists());
+        // Its own .png as the export is no mistake; and one that is refused
+        // leaves nothing behind that the next try falls over.
+        let start = json!(["canvas size=[8, 8]", "rect at=[0, 0] size=[8, 8] color=#2255cc"]);
+        let ask = |to: &str, scale: u32| json!({ "file": "new.draw.txt", "commands": start, "export": to, "scale": scale });
+        assert_eq!(wrong(ask("mine.png", 1)).code, "file_exists");
+        assert_eq!(wrong(ask("new.png", 2)).code, "file_exists");
+        assert!(!d.0.join("new.draw.txt").exists() && !d.0.join("new.png").exists());
+        run(ask("./new.png", 1)).unwrap();
+        assert!(d.0.join("new.png").is_file());
         // Each frame as a picture of its own, for a picture maker.
         let more = json!(["frame_add count=2 copy=0"]);
         let r = said(

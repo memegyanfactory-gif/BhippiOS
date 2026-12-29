@@ -160,6 +160,8 @@ pub(crate) struct Setup {
     model_switch: ModelSwitch,
     effort_config: Option<String>,
     modes: Vec<(String, String)>,
+    /// Its modes, when it offers them as a setting: see [`map::mode_option`].
+    mode_option: Option<map::ModeOption>,
     /// The models the agent offered for this session.
     pub models: Vec<ModelInfo>,
     /// Problems worth telling the user about once the session is up.
@@ -176,6 +178,7 @@ impl Setup {
             model_switch: map::model_switch(result),
             effort_config: map::effort_config_id(result),
             modes: map::session_modes(result),
+            mode_option: map::mode_option(result).filter(|_| map::session_modes(result).is_empty()),
             models: map::models(result),
             warnings,
             // Set by the caller from the `initialize` answer.
@@ -477,6 +480,29 @@ fn raw_command(input: Option<&Value>) -> Option<String> {
     (!command.trim().is_empty()).then_some(command)
 }
 
+/// Whether a call is only announced: it does not run yet, and what it will
+/// do is not in it.
+fn says_too_little(call: &Value) -> bool {
+    let input = call.get("rawInput").and_then(Value::as_object);
+    call["status"] == "pending"
+        && call.get("content").and_then(Value::as_array).is_none_or(Vec::is_empty)
+        && input.is_some_and(|input| {
+            input.keys().all(|key| key == "cwd")
+                || (call["kind"] == "execute" && !input.contains_key("command"))
+        })
+}
+
+/// Adds what an update says to an announced call.
+fn merge_call(call: &mut Value, update: &Value) {
+    let (Some(call), Some(update)) = (call.as_object_mut(), update.as_object()) else { return };
+    for (key, value) in update {
+        let empty = value.is_null() || value.as_object().is_some_and(serde_json::Map::is_empty);
+        if !empty {
+            call.insert(key.clone(), value.clone());
+        }
+    }
+}
+
 struct PendingApproval {
     approval_id: String,
     rpc_id: Value,
@@ -492,6 +518,10 @@ pub(crate) struct Session {
     model_switch: ModelSwitch,
     effort_config: Option<String>,
     modes: Vec<(String, String)>,
+    /// Its modes, when it offers them as a setting: see [`map::mode_option`].
+    mode_option: Option<map::ModeOption>,
+    /// The mode that setting is on now.
+    option_mode: String,
     mode: PermissionMode,
     turn: Option<Turn>,
     queued: VecDeque<UserInput>,
@@ -502,6 +532,9 @@ pub(crate) struct Session {
     approvals: Vec<PendingApproval>,
     calls: HashMap<u64, Call>,
     tools: HashMap<String, ToolInfo>,
+    /// Calls announced before the agent had written what they do (OpenCode):
+    /// shown once that is known, or once they run.
+    announced: HashMap<String, Value>,
     /// Tool calls started and not yet ended, in start order.
     open_tools: Vec<String>,
     /// Running shell commands shown as background tasks (tool call id →
@@ -536,6 +569,11 @@ impl Session {
             model_switch: setup.model_switch,
             effort_config: setup.effort_config,
             modes: setup.modes,
+            option_mode: setup.mode_option.as_ref().map(|o| o.1.clone()).unwrap_or_default(),
+            mode_option: setup.mode_option.map(|(id, now, modes)| {
+                let start = map::working_mode(&now, &modes);
+                (id, start, modes)
+            }),
             mode: PermissionMode::Ask,
             turn: None,
             queued: VecDeque::new(),
@@ -543,6 +581,7 @@ impl Session {
             approvals: Vec::new(),
             calls: HashMap::new(),
             tools: HashMap::new(),
+            announced: HashMap::new(),
             open_tools: Vec::new(),
             command_tasks: HashMap::new(),
             images: setup.images,
@@ -572,7 +611,9 @@ impl Session {
             );
             self.calls.insert(id, Call::Setting("set the reasoning effort"));
         }
-        if opts.mode != PermissionMode::Ask {
+        let left_planning =
+            self.mode_option.as_ref().is_some_and(|(_, start, _)| *start != self.option_mode);
+        if opts.mode != PermissionMode::Ask || left_planning {
             self.set_mode(opts.mode);
         }
         // An unsupported or failed resume falls back to session/new. Only
@@ -750,6 +791,19 @@ impl Session {
 
     fn on_tool(&mut self, update: &Value, is_new: bool) {
         let Some(id) = update.get("toolCallId").and_then(Value::as_str) else { return };
+        // A call that says too little so far waits for its next update.
+        let mut whole = None;
+        if let Some(mut call) = self.announced.remove(id) {
+            merge_call(&mut call, update);
+            whole = Some(call);
+        } else if !self.tools.contains_key(id) && says_too_little(update) {
+            whole = Some(update.clone());
+        }
+        if let Some(call) = whole.as_ref().filter(|call| says_too_little(call)) {
+            self.announced.insert(id.to_owned(), call.clone());
+            return;
+        }
+        let update = whole.as_ref().unwrap_or(update);
         let kind = update.get("kind").and_then(Value::as_str);
         let title = update.get("title").and_then(Value::as_str);
         // The agent's own task-list tool: its list goes to the Tasks card,
@@ -874,6 +928,13 @@ impl Session {
     }
 
     fn on_permission(&mut self, rpc_id: Value, params: &Value) {
+        // The call that is asked about is shown with the question.
+        let asked = params.pointer("/toolCall/toolCallId").and_then(Value::as_str);
+        if let Some(mut call) = asked.and_then(|id| self.announced.remove(id)) {
+            merge_call(&mut call, &params["toolCall"]);
+            call["status"] = "in_progress".into();
+            self.on_tool(&call, true);
+        }
         // Stopped, or no turn at all: nothing is allowed any more, whatever
         // the mode says.
         if self.turn.as_ref().is_none_or(|t| t.cancel_deadline.is_some()) {
@@ -1101,6 +1162,7 @@ impl Session {
             self.t.reply(&approval.rpc_id, map::cancelled_outcome());
         }
         self.finish_messages(turn);
+        self.announced.clear();
         for tool_call_id in std::mem::take(&mut self.open_tools) {
             self.end_command_task(&tool_call_id, TaskStatus::Stopped);
             self.emit(AgentEvent::ToolEnd { tool_call_id, ok: false, output: None });
@@ -1197,6 +1259,22 @@ impl Session {
     /// the agent has no matching mode of its own.
     fn set_mode(&mut self, mode: PermissionMode) {
         self.mode = mode;
+        if let Some((config_id, start, modes)) = &self.mode_option {
+            // Plan or not is all such an agent knows: back to where it began.
+            let to = map::find_mode(modes, mode).unwrap_or_else(|| start.clone());
+            if to != self.option_mode {
+                let id = self.t.request(
+                    "session/set_config_option",
+                    json!({ "sessionId": self.session_id, "configId": config_id, "value": to }),
+                );
+                self.option_mode = to;
+                self.calls.insert(id, Call::Setting("change the mode"));
+            }
+            let plans = map::find_mode(modes, PermissionMode::Plan).is_some();
+            if mode != PermissionMode::Plan || plans {
+                return;
+            }
+        }
         if let Some(mode_id) = map::find_mode(&self.modes, mode) {
             let id = self.t.request(
                 "session/set_mode",
@@ -1233,5 +1311,28 @@ mod limit_tests {
         );
         assert_eq!(limit_reason("Daily usage limit reached"), Some(ExhaustedReason::UsageLimit));
         assert_eq!(limit_reason("file not found"), None);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_call_is_shown_once_it_says_what_it_does() {
+        let mut call = json!({ "toolCallId": "c", "title": "shell", "kind": "execute",
+            "status": "pending", "rawInput": { "cwd": "C:/x" } });
+        assert!(says_too_little(&call));
+        merge_call(
+            &mut call,
+            &json!({ "status": "in_progress", "title": null, "rawInput": { "command": "ls" } }),
+        );
+        assert!(!says_too_little(&call));
+        assert_eq!((&call["title"], &call["rawInput"]["command"]), (&json!("shell"), &json!("ls")));
+        let read = |input: Value| json!({ "kind": "read", "status": "pending", "rawInput": input });
+        assert!(says_too_little(&read(json!({}))));
+        assert!(!says_too_little(&read(json!({ "path": "a.rs" }))));
+        // An agent that never sends the input: shown at once, as before.
+        assert!(!says_too_little(&json!({ "kind": "read", "status": "pending" })));
     }
 }

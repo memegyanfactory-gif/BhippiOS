@@ -16,7 +16,10 @@ use super::picker::{LIMITS_CONTEXT, Popup};
 use super::{ChatRequest, ChatView, ChatViewEvent};
 use crate::icons::{Icon, icon, ring_path, ring_track_path};
 use crate::kit::tooltip;
-use crate::limits::{level_color, meter_row, ring_hint, tokens_short, updated_text, window_row};
+use crate::limits::{
+    LocalModelState, LocalPhase, level_color, meter_row, ring_hint, speed_text, tokens_short,
+    updated_text, window_row,
+};
 use crate::theme::{
     FONT_UI, ICON_XS, RADIUS, RADIUS_SM, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS, TEXT_META,
     TEXT_UI, Theme,
@@ -47,6 +50,16 @@ impl ChatView {
     /// the CLI gives tokens but no window size (several ACP agents,
     /// Antigravity among them), the model's known size is used.
     fn context_reading(&self) -> Option<(u64, u64, f64)> {
+        // A model on this PC: its size is known before the first answer.
+        if let Some(local) = self.local_model() {
+            let usage = self.transcript.usage();
+            let (used, limit) = local.context_reading(
+                usage.and_then(|u| u.context_used),
+                usage.and_then(|u| u.context_limit),
+                self.busy(),
+            )?;
+            return Some((used, limit, (used as f64 / limit as f64).clamp(0., 1.)));
+        }
         let usage = self.transcript.usage()?;
         let used = usage.context_used.or(usage.input_tokens)?;
         let limit = usage.context_limit.filter(|l| *l > 0).or_else(|| {
@@ -54,6 +67,13 @@ impl ChatView {
             bhippi_protocol::known_context_window(&choice.agent_id, choice.model.as_deref())
         })?;
         Some((used, limit, (used as f64 / limit as f64).clamp(0.0, 1.0)))
+    }
+
+    /// Tokens in the context and its size, for a chat with a model on this
+    /// PC (also during its first answer); `None` while there are none.
+    pub fn local_context(&self) -> Option<(u64, u64)> {
+        self.local_model()?;
+        self.context_reading().map(|(used, limit, _)| (used, limit)).filter(|(used, _)| *used > 0)
     }
 
     /// The small round meter left of the mic: the fullest limit window's
@@ -67,6 +87,27 @@ impl ChatView {
         let now = now_ms() / 1000;
         let value = self.ring_value(now);
         let hover = theme.bg_hover;
+        // The meter has a box of its own, so that a number can stand beside it.
+        let mut meter = div().relative().flex_none().size(px(RING)).child(
+            svg()
+                .path(ring_track_path())
+                .absolute()
+                .top_0()
+                .left_0()
+                .size(px(RING))
+                .text_color(theme.bg_active),
+        );
+        if let Some(pct) = value.pct() {
+            meter = meter.child(
+                svg()
+                    .path(ring_path(bhippi_protocol::percent_floor(pct)))
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size(px(RING))
+                    .text_color(level_color(pct, theme)),
+            );
+        }
         let mut ring = div()
             .id("context-ring")
             .relative()
@@ -80,25 +121,13 @@ impl ChatView {
             .cursor_pointer()
             .when(self.limits_open, |d| d.bg(hover))
             .when(!self.limits_open, |d| d.hover(move |s| s.bg(hover)))
-            .child(
-                svg().path(ring_track_path()).absolute().size(px(RING)).text_color(theme.bg_active),
-            )
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event, window, cx| {
                     this.chip_pressed(Popup::Limits, event, window, cx)
                 }),
             );
-        if let Some(pct) = value.pct() {
-            let percent = bhippi_protocol::percent_floor(pct);
-            ring = ring.child(
-                svg()
-                    .path(ring_path(percent))
-                    .absolute()
-                    .size(px(RING))
-                    .text_color(level_color(pct, theme)),
-            );
-        }
+        ring = ring.child(meter);
         let hint = match &value {
             RingValue::Limit { .. } => {
                 let window = self.limits.snapshot.as_ref().and_then(|s| s.most_used(now));
@@ -111,6 +140,17 @@ impl ChatView {
         };
         if !self.limits_open {
             ring = ring.tooltip(tooltip(format!("{hint} · click for usage limits")));
+        }
+        if self.local_model().is_some()
+            && let Some(pct) = value.pct()
+        {
+            ring = ring.w_auto().gap(px(SPACE_SM)).px(px(SPACE_XS)).child(
+                div()
+                    .flex_none()
+                    .text_size(px(TEXT_META))
+                    .text_color(theme.text_muted)
+                    .child(format!("{}%", bhippi_protocol::percent_floor(pct))),
+            );
         }
         Some(ring.children(self.limits_open.then(|| self.render_limits_anchor(theme, cx))))
     }
@@ -201,7 +241,9 @@ impl ChatView {
             .unwrap_or_default();
         let note =
             |text: String| div().text_size(px(TEXT_META)).text_color(theme.text_muted).child(text);
-        let body = if !self.limits.supported {
+        let body = if let Some(local) = self.local_model() {
+            local_facts(local, theme)
+        } else if !self.limits.supported {
             let agent = self.picker.chip().map(|chip| chip.provider_name.to_string());
             vec![note(match agent {
                 Some(agent) => format!("Limits not reported by {agent}"),
@@ -258,7 +300,17 @@ impl ChatView {
                 let pct = fraction * 100.;
                 let detail: SharedString =
                     format!("{} / {} tokens", tokens_short(used), tokens_short(limit)).into();
-                meter_row("Context", detail, pct, bhippi_protocol::percent_floor(pct), theme)
+                let row =
+                    meter_row("Context", detail, pct, bhippi_protocol::percent_floor(pct), theme);
+                if self.local_model().is_none() {
+                    return row;
+                }
+                div().flex().flex_col().gap(px(SPACE_SM)).child(row).child(
+                    div()
+                        .text_size(px(TEXT_META))
+                        .text_color(theme.text_faint)
+                        .child(format!("Makes room by itself at {}", tokens_short(limit / 5 * 4))),
+                )
             }
             None => div()
                 .flex()
@@ -274,4 +326,44 @@ impl ChatView {
                 )),
         }
     }
+}
+
+/// What is known about a model on this PC, as label and value.
+fn local_facts(local: &LocalModelState, theme: &Theme) -> Vec<Div> {
+    let phase = match &local.phase {
+        LocalPhase::Off => "Loads when you write",
+        LocalPhase::Missing => "Not on this PC",
+        LocalPhase::Downloading(_) => "Downloading",
+        LocalPhase::Loading => "Loading",
+        LocalPhase::Ready => "Ready",
+        LocalPhase::Failed(_) => "Did not load",
+    };
+    let memory = |mib: u32| format!("{:.1} GB", f64::from(mib) / 1024.);
+    let speed = |s: Option<f64>| s.map(speed_text);
+    [
+        ("Model", Some(local.name.to_string())),
+        ("State", Some(phase.to_string())),
+        (
+            "Runs on",
+            local.mode.map(|m| {
+                if m == "CPU" { "Processor" } else { "Graphics card + processor" }.to_string()
+            }),
+        ),
+        ("Graphics memory", local.gpu_mib.map(memory)),
+        ("Writing", speed(local.writing)),
+        ("Reading", speed(local.reading)),
+        ("Limits", Some("None \u{b7} runs on this PC".to_string())),
+    ]
+    .into_iter()
+    .filter_map(|(label, value)| {
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .text_size(px(TEXT_META))
+                .child(div().flex_1().text_color(theme.text_muted).child(label))
+                .child(div().text_color(theme.text).child(value?)),
+        )
+    })
+    .collect()
 }

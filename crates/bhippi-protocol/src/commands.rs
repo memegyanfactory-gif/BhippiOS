@@ -201,7 +201,11 @@ impl BhippiCommand {
 pub enum ChatAction {
     /// The agent starts a fresh session with no memory of the conversation
     /// and the chat shows only what comes after (the store keeps the rest).
+    /// What an agent may do to a chat.
     Clear,
+    /// The user's own `/clear`: as [`Self::Clear`], and everything said
+    /// before is deleted for good, as if the chat were new.
+    Erase,
     /// The conversation is summarized: by the agent itself when it has a
     /// `compact` command (Claude Code), otherwise the next message starts a
     /// fresh session that gets a summary of it.
@@ -262,8 +266,7 @@ pub fn mention_token(path: &str) -> String {
 }
 
 /// The events since the conversation was last cleared: what a fresh session
-/// may be told about and what the chat shows (the store and `/export` keep
-/// everything).
+/// may be told about and what the chat shows.
 pub fn since_last_clear(events: Vec<AgentEvent>) -> Vec<AgentEvent> {
     since_last_clear_by(events, |event| event)
 }
@@ -271,7 +274,7 @@ pub fn since_last_clear(events: Vec<AgentEvent>) -> Vec<AgentEvent> {
 /// [`since_last_clear`] for items that carry an event (e.g. with its time).
 pub fn since_last_clear_by<T>(mut items: Vec<T>, event: impl Fn(&T) -> &AgentEvent) -> Vec<T> {
     if let Some(at) =
-        items.iter().rposition(|item| matches!(event(item), AgentEvent::ConversationCleared))
+        items.iter().rposition(|item| matches!(event(item), AgentEvent::ConversationCleared { .. }))
     {
         items.drain(..=at);
     }
@@ -373,16 +376,16 @@ mod tests {
             text: id.into(),
             files: Vec::new(),
         };
-        let events = vec![user("a"), AgentEvent::ConversationCleared, user("b")];
+        let events = vec![user("a"), AgentEvent::ConversationCleared { erased: false }, user("b")];
         assert_eq!(since_last_clear(events), vec![user("b")]);
         assert_eq!(since_last_clear(vec![user("a")]), vec![user("a")]);
         // With their times, as the chat view loads them: it shows only
         // what came after the last clear.
         let timed = vec![
             (user("a"), 1),
-            (AgentEvent::ConversationCleared, 2),
+            (AgentEvent::ConversationCleared { erased: false }, 2),
             (user("b"), 3),
-            (AgentEvent::ConversationCleared, 4),
+            (AgentEvent::ConversationCleared { erased: false }, 4),
             (user("c"), 5),
         ];
         assert_eq!(since_last_clear_by(timed, |(event, _)| event), vec![(user("c"), 5)]);

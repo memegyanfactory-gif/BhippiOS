@@ -32,6 +32,7 @@ use serde_json::{Value, json};
 use crate::agent::{inside, need_str, ok};
 use crate::asset_gate::{Expect, check_asset};
 use crate::base_mesh::BASE;
+use crate::character_tools::pose_of;
 
 pub(crate) const MODEL: &str = ".model.txt";
 pub(crate) const PAINT: &str = ".paint.txt";
@@ -54,10 +55,14 @@ const VIEWS: [(&str, f32, f32); 7] = [
     ("top", 0.0, 89.0),
     ("bottom", 0.0, -89.0),
 ];
+/// The name of a view given in degrees.
+const ANGLE: &str = "angle";
 /// Straight views are drawn flat, as reference sheets are.
 fn flat(view: &str) -> bool {
-    view != VIEWS[0].0
+    view != VIEWS[0].0 && view != ANGLE
 }
+/// Most pictures on one sheet of poses.
+const PANELS: usize = 12;
 const TURNAROUND: [&str; 4] = ["front", "right", "back", "left"];
 
 pub(crate) fn definitions() -> Vec<Value> {
@@ -100,6 +105,8 @@ pub(crate) fn definitions() -> Vec<Value> {
                 "file": s("The 3D file or .model.txt"),
                 "view": s("Default three_quarter"),
                 "turnaround": { "type": "boolean" },
+                "angle": { "type": "array", "items": { "type": "number" }, "description": "Instead of view: [turn, lift] in degrees, [35, 22]" },
+                "pose": s("A clip at a time in seconds: \"walk 0.3\"; several, with commas, make a sheet"),
                 "wireframe": { "type": "boolean" },
                 "size": { "type": "integer", "description": "Pixels per view, 128 to 1024" },
                 "save": s("Also write the picture here (.png)"),
@@ -578,7 +585,23 @@ fn draw_model(
     wireframe: bool,
     shades: [f32; 2],
 ) -> Result<RgbaImage, String> {
-    draw_with(&mut studio_viewer()?, model, views, size, wireframe, shades)
+    draw_with(&mut studio_viewer()?, model, views, size, wireframe, shades, None)
+}
+
+/// The views of every pose side by side.
+fn draw_poses(
+    model: &Model,
+    poses: &[(usize, f32)],
+    views: &[Shot],
+    size: u32,
+    wireframe: bool,
+) -> Result<RgbaImage, String> {
+    let mut viewer = studio_viewer()?;
+    let sheets = poses
+        .iter()
+        .map(|p| draw_with(&mut viewer, model, views, size, wireframe, SHADES, Some(*p)))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(row(sheets.into_iter()))
 }
 
 pub(crate) fn studio_viewer() -> Result<Viewer, String> {
@@ -595,6 +618,7 @@ fn draw_with(
     size: u32,
     wireframe: bool,
     shades: [f32; 2],
+    pose: Option<(usize, f32)>,
 ) -> Result<RgbaImage, String> {
     let bounds = model.bounds().ok_or("the file has nothing to draw")?;
     viewer.set_model(model);
@@ -609,6 +633,7 @@ fn draw_with(
         view.true_material = model.is_textured();
         view.overlays.gizmo = false;
         view.overlays.wireframe = wireframe;
+        view.pose = pose;
         let f = viewer.render(&view)?;
         let rgba: Vec<u8> =
             f.bgra.as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0], 255]).collect();
@@ -1186,20 +1211,30 @@ impl AssetTools {
         } else {
             vec![args.get("view").and_then(Value::as_str).unwrap_or("three_quarter")]
         };
-        let views = names
-            .iter()
-            .map(|n| {
-                let known = VIEWS.map(|v| v.0);
-                VIEWS.into_iter().find(|v| v.0 == *n).ok_or_else(|| {
-                    EngineError::new("unknown_view", "view", format!("No view `{n}`."))
-                        .suggest(bhippi_engine::world::did_you_mean(n, known))
-                        .fix(format!("Use one of: {}.", known.join(", ")))
+        let views = match args.get("angle").filter(|a| !a.is_null()) {
+            Some(angle) => vec![angle_of(angle)?],
+            None => names
+                .iter()
+                .map(|n| {
+                    let known = VIEWS.map(|v| v.0);
+                    VIEWS.into_iter().find(|v| v.0 == *n).ok_or_else(|| {
+                        EngineError::new("unknown_view", "view", format!("No view `{n}`."))
+                            .suggest(bhippi_engine::world::did_you_mean(n, known))
+                            .fix(format!("Use one of: {}.", known.join(", ")))
+                    })
                 })
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+                .collect::<Result<Vec<_>, _>>()?,
+        };
+        let poses = args.get("pose").and_then(Value::as_str).unwrap_or_default();
+        let poses: Vec<&str> = poses.split(',').map(str::trim).filter(|p| !p.is_empty()).collect();
+        let panels = views.len() * poses.len().max(1);
+        if panels > PANELS {
+            let why = format!("{panels} pictures are too many for one sheet.");
+            return Err(EngineError::new("bad_argument", "pose", why)
+                .fix(format!("Ask for {PANELS} at most: poses times views.")));
+        }
         let size = args.get("size").and_then(Value::as_u64);
-        let size =
-            size.map_or(if views.len() > 1 { 360 } else { 640 }, |s| s.clamp(128, 1024) as u32);
+        let size = size.map_or(if panels > 1 { 360 } else { 640 }, |s| s.clamp(128, 1024) as u32);
         let save = match args.get("save").and_then(Value::as_str) {
             Some(s) if !s.to_ascii_lowercase().ends_with(".png") => {
                 return Err(EngineError::new("bad_name", s, "Pictures are saved as .png."));
@@ -1209,7 +1244,7 @@ impl AssetTools {
         };
         let wireframe = flag(args, "wireframe");
         let own = match &place {
-            Some(p) if !wireframe => self.load(p)?.map(|a| (p, a)),
+            Some(p) if !wireframe && poses.is_empty() => self.load(p)?.map(|a| (p, a)),
             _ => None,
         }
         // Asked for the file itself: the list may have changed since, or the
@@ -1217,9 +1252,15 @@ impl AssetTools {
         .filter(|(p, a)| {
             !flag(args, FILE_ITSELF) || a.glb(p.name()).ok() == std::fs::read(p.path(".glb")).ok()
         });
-        let names: Vec<&str> = views.iter().map(|v| v.0).collect();
+        let names: Vec<String> = match poses.is_empty() {
+            true => views.iter().map(|v| v.0.to_string()).collect(),
+            false => poses
+                .iter()
+                .flat_map(|p| views.iter().map(move |v| format!("{p} {}", v.0)))
+                .collect(),
+        };
         let report = json!({
-            "file": file, "views": names, "panels": views.len(), "pixels_per_view": size,
+            "file": file, "views": names, "panels": panels, "pixels_per_view": size,
             "saved": save.as_ref().map(|s| s.0),
             "next": "Compare it with the reference in picture_compare (same views, same order, `panels` as here).",
         });
@@ -1236,7 +1277,15 @@ impl AssetTools {
         // The mesh list itself is not a model file: its .glb is.
         let shown = place.map_or_else(|| file.to_string(), |p| p.shown(".glb"));
         let model = read(&inside(root, &shown)?, &shown)?;
-        self.add_drawn(&mut out, &shown, &model, &views, size, wireframe, save)?;
+        if poses.is_empty() {
+            self.add_drawn(&mut out, &shown, &model, &views, size, wireframe, save)?;
+            return Ok(out);
+        }
+        let poses = poses.iter().map(|p| pose_of(p, &model)).collect::<Result<Vec<_>, _>>()?;
+        let img = draw_poses(&model, &poses, &views, size, wireframe)
+            .map_err(|e| EngineError::new("render_failed", shown.as_str(), e))?;
+        write_picture(&img, save)?;
+        show(&mut out, &img, format!("{shown}, from left to right: {}.", names.join(", ")))?;
         Ok(out)
     }
 
@@ -1278,6 +1327,17 @@ fn write_picture(img: &RgbaImage, save: Option<(&str, PathBuf)>) -> Result<(), E
         std::fs::create_dir_all(dir).map_err(|e| failed(shown, e))?;
     }
     std::fs::write(&path, png(img)?).map_err(|e| failed(shown, e))
+}
+
+/// `[turn, lift]` in degrees.
+fn angle_of(value: &Value) -> Result<Shot, EngineError> {
+    let list = value.as_array().into_iter().flatten().filter_map(Value::as_f64);
+    let list: Vec<f32> = list.map(|n| n as f32).collect();
+    match list[..] {
+        [turn, lift] => Ok((ANGLE, turn, lift.clamp(-89.0, 89.0))),
+        _ => Err(EngineError::new("bad_argument", "angle", "`angle` is two numbers.")
+            .fix("Write [turn, lift] in degrees: [35, 22]; [0, 0] is the front.")),
+    }
 }
 
 fn caption(name: &str, views: &[(&'static str, f32, f32)], textured: bool) -> String {
@@ -1711,6 +1771,65 @@ bind_weights";
             assert_eq!(e.err().unwrap().code, code, "{line}");
         }
         assert!(!d.0.join("a.paint.txt").exists());
+    }
+
+    /// A clip is judged from one sheet of its poses, a part from any side.
+    #[test]
+    fn poses_and_angles_are_drawn() {
+        use bhippi_formats::glb::{Motion, Part, write_rigged};
+        let d = Dir::new("poses");
+        let part = Part {
+            asset: GlbAsset {
+                name: "flag".into(),
+                positions: vec![[-0.5, 0., 0.], [0.5, 0., 0.], [0.5, 1., 0.], [-0.5, 1., 0.]],
+                normals: vec![[0., 0., 1.]; 4],
+                indices: vec![0, 1, 2, 0, 2, 3],
+                ..GlbAsset::default()
+            },
+            joints: vec![[0; 4]; 4],
+            weights: vec![[1., 0., 0., 0.]; 4],
+            ..Part::default()
+        };
+        let turn = std::f32::consts::FRAC_1_SQRT_2;
+        let clip = Motion {
+            name: "big wave".into(),
+            times: vec![0., 1.],
+            turns: vec![(0, vec![[0., 0., 0., 1.], [0., 0., turn, turn]])],
+            root: vec![[0.; 3]; 2],
+            ..Motion::default()
+        };
+        let bones = [("pole".to_string(), None, [0.; 3])];
+        std::fs::write(
+            d.0.join("flag.glb"),
+            write_rigged("flag", &[part], &bones, &[clip]).unwrap(),
+        )
+        .unwrap();
+        let t = AssetTools::default();
+        let draw = |more: Value| {
+            let mut args = json!({ "file": "flag.glb", "size": 200 });
+            args.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            t.call(&d.0, "asset_render", &args)
+        };
+        for (args, code) in [
+            (json!({ "pose": "big wav 0.5" }), "unknown_clip"),
+            (json!({ "pose": "big wave soon" }), "bad_argument"),
+            (json!({ "pose": (["big wave"; 13].join(",")) }), "bad_argument"),
+            (json!({ "angle": [10] }), "bad_argument"),
+        ] {
+            assert_eq!(draw(args.clone()).err().unwrap().code, code, "{args}");
+        }
+        if let Err(e) = Viewer::new() {
+            eprintln!("no graphics here: {e}");
+            return;
+        }
+        let out = draw(json!({ "pose": "big wave, big wave 1", "view": "front" })).unwrap();
+        assert_eq!(said(&out)["panels"], 2);
+        let sheet = picture(&out);
+        assert_eq!(sheet.dimensions(), (400, 200));
+        let half = |x| imageops::crop_imm(&sheet, x, 0, 200, 200).to_image();
+        assert_ne!(half(0), half(200), "two times of the clip differ");
+        let angle = |turn: f32| picture(&draw(json!({ "angle": [turn, 10.0] })).unwrap());
+        assert_ne!(angle(0.0), angle(60.0));
     }
 
     /// Any other 3D file is drawn by the viewer, with a wireframe if asked.

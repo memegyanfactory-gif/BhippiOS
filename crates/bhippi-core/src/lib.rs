@@ -337,6 +337,8 @@ struct Inner {
     deliveries: (Sender<String>, Receiver<String>),
     /// Code checkpoints before each turn (see [`checkpoints`]); `None`: off.
     checkpoints: Mutex<Option<checkpoints::Checkpoints>>,
+    /// Where the chats' files live (see [`Core::set_file_places`]).
+    file_places: std::sync::OnceLock<commands::FilePlaces>,
     /// What each chat is doing now (folder, files this turn, activity), for
     /// `peers` and the "also editing" notice.
     live: Mutex<peers::LiveChats>,
@@ -452,6 +454,7 @@ impl Core {
             status_seq: (Mutex::new(0), Condvar::new()),
             deliveries: async_channel::unbounded(),
             checkpoints: Mutex::new(None),
+            file_places: std::sync::OnceLock::new(),
             live: Mutex::new(peers::LiveChats::default()),
             missing_cli_wait: Mutex::new(MISSING_CLI_WAIT),
             retry_base: Mutex::new(robust::DEFAULT_RETRY_BASE),
@@ -844,7 +847,7 @@ impl Core {
                     if let Some(expected) = a.identity.as_ref().filter(|i| i.email.is_some())
                         && matches!(a.agent_id.as_str(), "claude" | "codex")
                         && a.kind != AccountKind::ApiKey
-                        && !inner.matches_login(&a, expected).await {
+                        && inner.login_now(&a, expected).await != LoginNow::Same {
                         Err("Check the selected sign-in in Settings › Providers before opening the terminal.".into())
                     } else { Ok(Some(*a)) }
                 }
@@ -2226,17 +2229,27 @@ impl Inner {
         self.accounts_changed(&account.agent_id);
     }
 
-    async fn matches_login(
+    /// Who the account's CLI is signed in as now, against who it was.
+    async fn login_now(
         &self,
         account: &Account,
         expected: &bhippi_protocol::AccountIdentity,
-    ) -> bool {
-        let Some(adapter) = self.adapters.get(&account.agent_id) else { return false };
-        let Ok(env) = accounts::account_env_with(account, &*self.secrets) else { return false };
-        adapter.account_status(&env).await.is_ok_and(|report| {
-            report.logged_in != Some(false)
-                && report.identity.is_some_and(|now| expected.same_as(&now))
-        })
+    ) -> LoginNow {
+        let Some(adapter) = self.adapters.get(&account.agent_id) else { return LoginNow::Unknown };
+        let Ok(env) = accounts::account_env_with(account, &*self.secrets) else {
+            return LoginNow::Unknown;
+        };
+        // Asked twice: on a busy PC the CLI may not answer in time.
+        for _ in 0..2 {
+            let Ok(report) = adapter.account_status(&env).await else { continue };
+            if report.logged_in == Some(false) {
+                return LoginNow::SignedOut;
+            }
+            if let Some(now) = &report.identity {
+                return if expected.same_as(now) { LoginNow::Same } else { LoginNow::Other };
+            }
+        }
+        LoginNow::Unknown
     }
 
     /// Asks the account's CLI who it is signed in as now and records it. The
@@ -2533,6 +2546,17 @@ struct Turn {
     unread_steer: bool,
 }
 
+/// Who an account's CLI is signed in as, against who it was.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LoginNow {
+    Same,
+    SignedOut,
+    /// Someone else signed in outside Bhippi.
+    Other,
+    /// The CLI did not say.
+    Unknown,
+}
+
 /// Why a turn moved off an account.
 struct Switch {
     from: Account,
@@ -2695,6 +2719,26 @@ impl ChatActor {
             }
             self.undelivered.push((unread.text, unread.files));
         }
+    }
+
+    /// The turn's account is signed out: the same signal a mid-session
+    /// sign-out gives. The switch when the turn may go on on another account.
+    fn sign_in_ended(&mut self, account: Option<Account>) -> Option<Switch> {
+        let reason = ExhaustedReason::AuthExpired;
+        self.inner.record_from(
+            self.chat_id(),
+            AgentEvent::AccountExhausted { reason, resets_at: None },
+            Some((&self.target, account.as_ref())),
+        );
+        let account = account?;
+        self.inner.mark_exhausted(&account, reason, None);
+        if !self.inner.auto_switch(self.chat_id()) {
+            return None;
+        }
+        if let Some(turn) = &mut self.turn {
+            turn.tried.push(account.id.clone());
+        }
+        Some(Switch { from: account, reason, resets_at: None })
     }
 
     /// The user pressed Stop before the turn reached the agent.
@@ -2986,11 +3030,40 @@ impl ChatActor {
                     && matches!(a.agent_id.as_str(), "claude" | "codex")
                     && a.kind != AccountKind::ApiKey
                 {
-                    let verified = stop.unless_stopped(self.inner.matches_login(a, expected)).await;
-                    let Some(verified) = verified else { return self.turn_stopped() };
-                    if !verified {
+                    let login = stop.unless_stopped(self.inner.login_now(a, expected)).await;
+                    let Some(login) = login else { return self.turn_stopped() };
+                    if login != LoginNow::Same {
                         self.end_session().await;
-                        return self.turn_failed("Could not verify the selected sign-in. Check the account in Settings › Providers before retrying.".into());
+                    }
+                    let label = &a.label;
+                    match login {
+                        LoginNow::Same => {}
+                        // The next account takes over, as when one is used up.
+                        LoginNow::SignedOut => {
+                            let message = format!(
+                                "The account \"{label}\" is signed out. Sign in again in \
+                                 Settings › Providers, or pick another account."
+                            );
+                            match self.sign_in_ended(Some(a.clone())) {
+                                Some(switch) => {
+                                    switched = Some(switch);
+                                    continue;
+                                }
+                                None => return self.turn_failed(message),
+                            }
+                        }
+                        LoginNow::Other => {
+                            return self.turn_failed(format!(
+                                "\"{label}\" is signed in as someone else now, so nothing was \
+                                 sent. Check the account in Settings › Providers."
+                            ));
+                        }
+                        LoginNow::Unknown => {
+                            return self.turn_failed(format!(
+                                "\"{label}\" did not say in time whether it is signed in (the PC \
+                                 may be busy). Try again, or check it in Settings › Providers."
+                            ));
+                        }
                     }
                 }
                 lock(&self.inner.running_accounts).insert(self.chat_id().to_owned(), a.clone());
@@ -3128,25 +3201,9 @@ impl ChatActor {
                                 lock(&self.inner.store).set_native_session_id(self.chat_id(), None);
                             continue;
                         }
-                        if auth {
-                            // The same signal a mid-session sign-out gives.
-                            let reason = ExhaustedReason::AuthExpired;
-                            self.inner.record_from(
-                                self.chat_id(),
-                                AgentEvent::AccountExhausted { reason, resets_at: None },
-                                Some((&self.target, account.as_ref())),
-                            );
-                            if let Some(account) = account {
-                                self.inner.mark_exhausted(&account, reason, None);
-                                if self.inner.auto_switch(self.chat_id()) {
-                                    if let Some(turn) = &mut self.turn {
-                                        turn.tried.push(account.id.clone());
-                                    }
-                                    switched =
-                                        Some(Switch { from: account, reason, resets_at: None });
-                                    continue;
-                                }
-                            }
+                        if auth && let Some(switch) = self.sign_in_ended(account) {
+                            switched = Some(switch);
+                            continue;
                         }
                         return self.turn_failed(message);
                     }

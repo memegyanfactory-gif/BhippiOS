@@ -97,6 +97,11 @@ pub fn frames(
     let filter = format!(
         "trim=start_frame={start},select=not(mod(n\\,{step})),scale={size}:{size}:force_original_aspect_ratio=decrease:force_divisible_by=2"
     );
+    if path.to_string_lossy().to_lowercase().ends_with(".video.json") {
+        return Err(
+            "This is a project of the video editor, not a film: video_look shows it.".into()
+        );
+    }
     let mut cmd = ffmpeg();
     cmd.current_dir(dir.path()).args([
         "-protocol_whitelist",

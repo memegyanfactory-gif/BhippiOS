@@ -114,7 +114,9 @@ pub fn parse_nav_target(target: &str) -> Result<NavTarget, String> {
 const NAV_HELP: &str = "Targets: \"home\", \"mission control\", \"settings\", \"settings \
 <page>\", \"project <name>\", \"chat <name>\".";
 
-/// Read-only terminal metadata. Never include shell output or command lines.
+/// Read-only terminal metadata, seen by every chat of every project. Never
+/// include shell output or command lines: those are read with the `terminal`
+/// tool (`bhippi_mcp::panel_tools`), by chats of the tab's own project only.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerminalInfo {
     pub id: u64,

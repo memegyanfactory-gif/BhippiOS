@@ -14,6 +14,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, mpsc};
+use std::time::{Duration, Instant};
 
 use raw_window_handle::{
     HandleError, HasWindowHandle, RawWindowHandle, Win32WindowHandle, WindowHandle,
@@ -42,7 +43,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SetTimer, TranslateMessage, WM_APP, WM_TIMER,
 };
 use windows_core::{HSTRING, Interface, PWSTR};
-use wry::dpi::{PhysicalPosition, PhysicalSize};
+use wry::dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize};
 use wry::{
     NewWindowResponse, PageLoadEvent, Rect, WebContext, WebView, WebViewBuilder,
     WebViewBuilderExtWindows, WebViewExtWindows,
@@ -52,6 +53,13 @@ use crate::downloads::{DownloadId, DownloadInfo, DownloadState, name_from_url};
 use crate::network::NETWORK_EVENTS;
 use crate::region::{Piece, bottom_corners_clip};
 use crate::{Command, ConsoleEntry, PhysRect, Shared, TabEvent, TabId, check_url, lock};
+
+/// The size of a tab that was never on screen: an ordinary laptop page, so
+/// sites do not fold their menus away.
+const AWAY_SIZE: (f64, f64) = (1280., 800.);
+/// How long a hidden tab goes on painting after an agent's last action, so
+/// an open menu stays open and a list goes on loading until the next one.
+const LINGER: Duration = Duration::from_secs(20);
 
 /// Starts the thread; returns its id once its message queue exists.
 pub(crate) fn spawn(
@@ -89,6 +97,7 @@ pub(crate) fn spawn(
                 shown: None,
                 last_size: None,
                 parked: HashMap::new(),
+                awake: HashMap::new(),
                 regions: HashMap::new(),
                 downloads: Rc::new(RefCell::new(HashMap::new())),
                 marker: None,
@@ -147,6 +156,10 @@ struct Engine {
     last_size: Option<(i32, i32)>,
     /// Hidden tabs kept painting out of sight, and at what size.
     parked: HashMap<TabId, (i32, i32)>,
+    /// Tabs an agent acts on: they paint even when hidden (a page that does
+    /// not paint leaves mouse and wheel events unanswered). `None` while an
+    /// action runs, then the moment they may rest again.
+    awake: HashMap<TabId, Option<Instant>>,
     /// The clip each tab's window has: (width, height, left and right radius).
     regions: HashMap<TabId, (i32, i32, i32, i32)>,
     /// Downloads waiting for the user's answer or saving, by id.
@@ -174,6 +187,7 @@ impl Engine {
                 }
                 self.handle(command);
             }
+            self.rest_idle();
             let mut msg = MSG::default();
             // SAFETY: the standard message loop.
             unsafe {
@@ -202,6 +216,7 @@ impl Engine {
                     marker.set(self.parent, self.shown, id, None);
                 }
                 self.parked.remove(&id);
+                self.awake.remove(&id);
                 self.regions.remove(&id);
                 self.separate.remove(&id);
                 if self.shown.is_some_and(|(t, _)| t == id) {
@@ -237,6 +252,7 @@ impl Engine {
                 }
             }
             Command::Park(id, size) => self.park(id, size),
+            Command::Act(id, busy) => self.act(id, busy),
             Command::Focus(id) => self.with(id, |v| v.focus()),
             Command::Eval { id, script, reply } => match self.views.get(&id) {
                 Some(view) => {
@@ -287,6 +303,7 @@ impl Engine {
         if !lock(&self.shared.table).tabs.iter().any(|t| t.id == id) {
             return;
         }
+        let away = self.away();
         let context = match profile {
             Some(dir) => {
                 let _ = std::fs::create_dir_all(&dir);
@@ -308,10 +325,7 @@ impl Engine {
         let builder = WebViewBuilder::new_with_web_context(context)
             .with_url(url)
             .with_visible(false)
-            .with_bounds(Rect {
-                position: PhysicalPosition::new(0, 0).into(),
-                size: PhysicalSize::new(1, 1).into(),
-            })
+            .with_bounds(away)
             .with_devtools(cfg!(debug_assertions))
             .with_hotkeys_zoom(true)
             .with_navigation_handler(move |url| {
@@ -374,11 +388,7 @@ impl Engine {
         };
         let on_screen = self.shown.map(|(t, _)| t) == Some(id);
         if !on_screen {
-            let (width, height) = self.last_size.unwrap_or((1280, 800));
-            let _ = view.set_bounds(Rect {
-                position: PhysicalPosition::new(-width - 64, -height - 64).into(),
-                size: PhysicalSize::new(width, height).into(),
-            });
+            let _ = view.set_bounds(self.away());
             let _ = view.set_visible(true);
         }
         let (done_tx, done_rx) = mpsc::channel::<Result<String, String>>();
@@ -389,12 +399,67 @@ impl Engine {
         let thread_id = unsafe { GetCurrentThreadId() };
         std::thread::spawn(move || {
             let result = done_rx
-                .recv_timeout(std::time::Duration::from_secs(20))
+                .recv_timeout(Duration::from_secs(20))
                 .unwrap_or_else(|_| Err("The page did not paint in time.".into()));
             let _ = reply.send(result);
             let _ = tx.send(Command::Event(id, TabEvent::Captured));
             wake(thread_id);
         });
+    }
+
+    /// Where a hidden tab goes: beyond the window's top-left corner, at the
+    /// size tabs were last shown at.
+    fn away(&self) -> Rect {
+        match self.last_size {
+            Some((width, height)) => Rect {
+                position: PhysicalPosition::new(-width - 64, -height - 64).into(),
+                size: PhysicalSize::new(width, height).into(),
+            },
+            None => Rect {
+                position: LogicalPosition::new(-AWAY_SIZE.0 - 64., -AWAY_SIZE.1 - 64.).into(),
+                size: LogicalSize::new(AWAY_SIZE.0, AWAY_SIZE.1).into(),
+            },
+        }
+    }
+
+    /// An agent's action on a tab begins or ends.
+    fn act(&mut self, id: TabId, busy: bool) {
+        if !self.views.contains_key(&id) {
+            return;
+        }
+        let until = (!busy).then(|| Instant::now() + LINGER);
+        if self.awake.insert(id, until).is_none() {
+            self.rest(id);
+        }
+    }
+
+    /// Lets tabs whose agent has gone quiet stop painting.
+    fn rest_idle(&mut self) {
+        let now = Instant::now();
+        let quiet: Vec<TabId> = self
+            .awake
+            .iter()
+            .filter(|(_, until)| until.is_some_and(|t| t <= now))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in quiet {
+            self.awake.remove(&id);
+            self.rest(id);
+        }
+    }
+
+    /// A tab that is not on screen: painting out of sight while an agent
+    /// uses it, else hidden. Tabs shown or parked stay as they are.
+    fn rest(&self, id: TabId) {
+        if self.shown.is_some_and(|(t, _)| t == id) || self.parked.contains_key(&id) {
+            return;
+        }
+        let Some(view) = self.views.get(&id) else { return };
+        let awake = self.awake.contains_key(&id);
+        if awake {
+            let _ = view.set_bounds(self.away());
+        }
+        let _ = view.set_visible(awake);
     }
 
     /// Puts a hidden tab beyond the window's top-left corner, visible to
@@ -426,13 +491,12 @@ impl Engine {
     fn place(&mut self, placement: Option<(TabId, PhysRect)>) {
         let previous = self.shown.map(|(id, _)| id);
         let next = placement.map(|(id, _)| id);
+        self.shown = placement;
         if let Some(prev) = previous
             && Some(prev) != next
-            && let Some(view) = self.views.get(&prev)
         {
-            let _ = view.set_visible(false);
+            self.rest(prev);
         }
-        self.shown = placement;
         if let Some((_, rect)) = placement {
             self.last_size = Some((rect.width.max(1), rect.height.max(1)));
         }
@@ -539,14 +603,7 @@ impl Engine {
                     let _ = unsafe { view.webview().NavigateToString(&HSTRING::from(page)) };
                 }
             }
-            TabEvent::Captured => {
-                if self.shown.map(|(t, _)| t) != Some(id)
-                    && !self.parked.contains_key(&id)
-                    && let Some(view) = self.views.get(&id)
-                {
-                    let _ = view.set_visible(false);
-                }
-            }
+            TabEvent::Captured => self.rest(id),
         }
     }
 }
@@ -915,5 +972,67 @@ mod tests {
             })
         );
         assert_eq!(console_entry("not json", false), None);
+    }
+
+    /// A window beyond the screen to hold the tabs, with its own message loop.
+    fn window() -> isize {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, WINDOW_EX_STYLE, WS_POPUP, WS_VISIBLE,
+        };
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            // SAFETY: a plain window of a system class, pumped on this thread.
+            unsafe {
+                let hwnd = CreateWindowExW(
+                    WINDOW_EX_STYLE::default(),
+                    windows::core::w!("STATIC"),
+                    windows::core::w!("Bhippi browser test"),
+                    WS_POPUP | WS_VISIBLE,
+                    -4000,
+                    -4000,
+                    900,
+                    700,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .unwrap();
+                let _ = tx.send(hwnd.0 as isize);
+                let mut msg = MSG::default();
+                while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
+                    DispatchMessageW(&msg);
+                }
+            }
+        });
+        rx.recv().unwrap()
+    }
+
+    /// A tab that was never shown has an ordinary page's size, paints while
+    /// an agent acts on it, and answers the mouse and the wheel.
+    #[test]
+    #[ignore = "needs a real WebView2"]
+    fn a_tab_never_shown_works_like_one_on_screen() {
+        let profile = std::env::temp_dir().join(format!("bhippi-tab-{}", std::process::id()));
+        let host = crate::BrowserHost::start(profile, window()).unwrap();
+        let page = "<title>t</title><body style='margin:0;height:5000px'>\
+            <div onmouseover='window.over=1' style='height:300px'>menu</div>";
+        let tab = host.open_tab(Some(&crate::data_url(page)), crate::TabOwner::User).unwrap();
+        assert!(host.wait_loaded(tab, 0, Duration::from_secs(30)));
+        let eval = |script: &str| host.eval(tab, script, Duration::from_secs(10)).unwrap();
+        assert_eq!(eval("innerWidth"), "1280");
+        assert_eq!(eval("innerHeight"), "800");
+        let _activity = host.begin_activity(tab, crate::BrowserAction::Click).unwrap();
+        let mouse = |params: serde_json::Value| {
+            host.cdp(tab, "Input.dispatchMouseEvent", &params, Duration::from_secs(5)).unwrap();
+        };
+        mouse(serde_json::json!({ "type": "mouseMoved", "x": 50, "y": 50 }));
+        assert_eq!(eval("window.over"), "1");
+        mouse(serde_json::json!({
+            "type": "mouseWheel", "x": 50, "y": 50, "deltaX": 0, "deltaY": 600
+        }));
+        std::thread::sleep(Duration::from_millis(600));
+        assert_ne!(eval("scrollY"), "0");
+        host.shutdown();
     }
 }

@@ -588,6 +588,13 @@ pub struct SettingsState {
     pub github: super::settings_extra::GitHubUi,
     /// Settings › Providers: the agent whose detail view is open.
     pub provider: Option<String>,
+    /// Settings › Providers' "Add address" field.
+    pub address_form: Option<AddressForm>,
+    /// Settings › Providers: the open model whose deletion is being asked
+    /// about, by id.
+    pub removing_model: Option<&'static str>,
+    /// Settings › Providers › Get models, while it is open.
+    pub shop: Option<(Entity<super::model_shop::ModelShop>, gpui::Subscription)>,
     /// The detail view's terminal (install, sign in, the CLI itself), and
     /// the agent it was opened for.
     pub provider_terminal: Option<(String, Entity<bhippi_terminal::TerminalTabs>)>,
@@ -595,6 +602,15 @@ pub struct SettingsState {
     pub provider_terminal_events: Option<gpui::Subscription>,
     /// An account being signed in, in that terminal.
     pub sign_in: Option<super::accounts::SignInFlow>,
+}
+
+/// The address of another program's models, being typed.
+pub struct AddressForm {
+    pub input: Entity<TextInput>,
+    /// What was wrong with it.
+    pub wrong: Option<String>,
+    /// Hears Enter.
+    pub _enter: gpui::Subscription,
 }
 
 /// Questions settings pages ask before acting.
@@ -630,6 +646,9 @@ impl Default for SettingsState {
             rule_error: None,
             github: super::settings_extra::GitHubUi::default(),
             provider: None,
+            address_form: None,
+            removing_model: None,
+            shop: None,
             provider_terminal: None,
             provider_terminal_events: None,
             sign_in: None,
@@ -661,6 +680,9 @@ impl Shell {
         self.settings.notice = None;
         self.settings.scope_open = false;
         self.settings.provider = None;
+        self.settings.address_form = None;
+        self.settings.removing_model = None;
+        self.settings.shop = None;
         self.reset_memory_ui();
         if section == Section::About {
             self.saw_update_settings();
@@ -679,6 +701,9 @@ impl Shell {
         self.settings.recording = None;
         self.settings.rule_input = None;
         self.settings.scope_open = false;
+        self.settings.address_form = None;
+        self.settings.removing_model = None;
+        self.settings.shop = None;
         self.settings.github.pat_input = None;
         self.settings.github.client_input = None;
         self.voice.key_input = None;
@@ -700,6 +725,8 @@ impl Shell {
             || s.github.pat_input.is_some()
             || s.github.client_input.is_some()
             || s.new_account.is_some()
+            || s.address_form.is_some()
+            || s.removing_model.is_some()
             || self.voice.key_input.is_some()
             || self.updates.token_input.is_some();
         if open {
@@ -712,8 +739,12 @@ impl Shell {
             s.github.pat_input = None;
             s.github.client_input = None;
             s.new_account = None;
+            s.address_form = None;
+            s.removing_model = None;
             self.voice.key_input = None;
             self.close_update_inputs();
+        } else if s.shop.is_some() {
+            s.shop = None;
         } else if s.provider.is_some() {
             s.provider = None;
         } else if !self.memory_escape() {
@@ -759,20 +790,36 @@ impl Shell {
             window,
             cx,
         );
-        let content = div()
-            .id("settings-body")
-            .size_full()
-            .overflow_y_scroll()
-            .track_scroll(&self.settings.scroll)
-            .child(
-                div()
-                    .flex()
-                    .justify_center()
-                    .px(px(SPACE_3XL * 2.))
-                    .pt(px(SPACE_3XL * 2.))
-                    .pb(px(SPACE_3XL * 2.))
-                    .child(div().w_full().max_w(px(CONTENT_MAX_W)).child(body)),
-            );
+        // Get models has two columns that scroll by themselves.
+        let shop = self.settings.shop.as_ref().filter(|_| current == Section::Providers);
+        let shop = shop.map(|(shop, _)| {
+            div()
+                .size_full()
+                .px(px(SPACE_3XL))
+                .pt(px(SPACE_LG))
+                .pb(px(SPACE_3XL))
+                .child(shop.clone())
+                .into_any_element()
+        });
+        let page_bar = page_bar.filter(|_| shop.is_none());
+        let page = || {
+            div()
+                .id("settings-body")
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(&self.settings.scroll)
+                .child(
+                    div()
+                        .flex()
+                        .justify_center()
+                        .px(px(SPACE_3XL * 2.))
+                        .pt(px(SPACE_3XL * 2.))
+                        .pb(px(SPACE_3XL * 2.))
+                        .child(div().w_full().max_w(px(CONTENT_MAX_W)).child(body)),
+                )
+                .into_any_element()
+        };
+        let content = shop.unwrap_or_else(page);
         let close = kit::icon_button_sm("settings-close", Icon::Close, &theme)
             .tooltip(kit::tooltip("Close (Esc)"))
             .on_click(cx.listener(|this, _, _, cx| this.close_settings(cx)));

@@ -39,6 +39,8 @@ pub enum HubNotice {
     Navigate(NavTarget),
     /// Do this in the app window (the Orchestrator's `app_action`).
     AppAction(crate::app_actions::AppAction),
+    /// Do this in the app window and answer ([`ChatHub::ask_window`]).
+    Ask(crate::app_actions::WindowCall),
     /// A session could not start because this agent's CLI was not found:
     /// detect agents again.
     AgentMissing(String),
@@ -259,6 +261,24 @@ impl ChatHub {
         let _ = self.inner.notices.0.try_send(notice);
     }
 
+    /// Has the app window do something for `chat` and waits until it has
+    /// happened. Not for the UI thread.
+    pub fn ask_window(
+        &self,
+        chat: &str,
+        ask: crate::app_actions::WindowAsk,
+    ) -> Result<crate::app_actions::WindowAnswer, String> {
+        let (call, answer) = crate::app_actions::WindowCall::new(chat, ask);
+        // A little longer than the window has: its answer may be on its way.
+        let left = call.left() + Duration::from_millis(500);
+        self.notify(HubNotice::Ask(call));
+        answer.recv_timeout(left).unwrap_or_else(|_| {
+            Err("Bhippi's window did not answer (it is not open, or busy), so assume it was not \
+                 done."
+                .into())
+        })
+    }
+
     /// Creates a chat (planet-named, like the sidebar's New), gives it its
     /// settings, origin and folder, and tells the UI.
     pub fn create_chat(&self, new: NewChat) -> Result<Chat, HubError> {
@@ -269,10 +289,11 @@ impl ChatHub {
         let chat = {
             let mut store = lock(&self.inner.store);
             let chat = store.create_chat(&project.id, &new.agent_id)?;
+            let model = crate::providers::model_for_new_chat(&store, &new.agent_id, new.model);
             store.set_chat_settings(
                 &chat.id,
                 &new.agent_id,
-                new.model.as_deref(),
+                model.as_deref(),
                 new.effort.as_deref(),
                 new.mode,
             )?;

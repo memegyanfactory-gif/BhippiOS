@@ -1,0 +1,5 @@
+[
+ "Which chats are open right now, in which projects, and which are working?",
+ "Start two sub-chats at the same time, same model as you: one says what calc.py does, the other says what test_calc.py checks. Wait for both, then give me both answers in one short table.",
+ "Ask the first of those two sub-chats one more question: which function in calc.py has a bug? Tell me its answer."
+]

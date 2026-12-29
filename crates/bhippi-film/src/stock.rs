@@ -58,6 +58,11 @@ const TAKES: [usize; 3] = [90, 36, 4];
 /// When all together take more, those that rest are closed before one more is
 /// opened.
 const HEAVY: usize = 500_000_000;
+/// In a [`Stock::whole`] film they may take one of so many parts of the PC's
+/// memory, if that is more. All that is seen at the same time has to stay
+/// open: to open eight films in 4K again for each picture took ten times as
+/// long as everything else.
+const HEAVY_PART: u64 = 12;
 /// One rests when others were needed so many times since. One that was opened
 /// early may wait longer for its turn.
 const RESTS: [u64; 2] = [64, 2_000];
@@ -259,8 +264,10 @@ impl Stock {
         self.all.many.store(ALL, Ordering::Relaxed);
         self.all.large.store(if chip { LARGE } else { u64::MAX }, Ordering::Relaxed);
         self.all.sizes.store(SIZES[0], Ordering::Relaxed);
-        let most = bhippi_governor::physical_memory().unwrap_or(0) / WIDE.1;
-        let room = usize::try_from(most).unwrap_or(WIDE.0).clamp(ROOM, WIDE.0);
+        let memory = bhippi_governor::physical_memory().unwrap_or(0);
+        let heavy = usize::try_from(memory / HEAVY_PART).unwrap_or(HEAVY).max(HEAVY);
+        self.all.heavy.store(heavy, Ordering::Relaxed);
+        let room = usize::try_from(memory / WIDE.1).unwrap_or(WIDE.0).clamp(ROOM, WIDE.0);
         locked(&self.all.planes).most(room);
         self.all.room.store(room, Ordering::Relaxed);
         self

@@ -338,6 +338,8 @@ pub enum WorkspaceEvent {
     /// Show Settings › Providers › this agent (sign-in, or why it is not
     /// working), asked from a composer's provider panel.
     OpenProviderPage(String),
+    /// Settings › Providers › Get models.
+    GetOpenModels,
     /// Add an account to this agent (the picker's form): its name if one
     /// was typed, and its API key for an agent that takes one.
     AddAccount { agent_id: String, label: Option<String>, key: Option<String> },
@@ -461,6 +463,8 @@ pub struct Workspace {
     terminals: Option<Entity<bhippi_terminal::TerminalTabs>>,
     /// Terminals made from a project's **+**, with their project (U15.1).
     project_terminals: Vec<(bhippi_terminal::TabId, String)>,
+    /// Terminals agents started; all others are the user's.
+    agent_terminals: Vec<bhippi_terminal::TabId>,
     /// The project whose **+** menu is open, when it last closed, and the
     /// focus it takes (for Esc).
     new_menu: Option<String>,
@@ -599,6 +603,26 @@ pub struct Workspace {
 
 impl EventEmitter<WorkspaceEvent> for Workspace {}
 
+/// Where a chat's files live besides its worktree.
+pub(crate) fn chat_file_places(
+    store: &bhippi_core::SharedStore,
+    checkpoints: Option<bhippi_core::checkpoints::Checkpoints>,
+) -> ChatFilePlaces {
+    let accounts = store
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .list_accounts(None)
+        .unwrap_or_default();
+    let mut agent_homes = bhippi_adapters::locate::default_homes();
+    agent_homes.extend(accounts.into_iter().filter_map(|a| a.profile_dir));
+    ChatFilePlaces {
+        checkpoints,
+        agent_homes,
+        forget: Some(bhippi_adapters::delete_opencode_sessions),
+        pasted: Some(bhippi_ui::chat_view::paste_dir()),
+    }
+}
+
 impl Workspace {
     pub fn new(
         store: SharedStore,
@@ -666,6 +690,13 @@ impl Workspace {
         .detach();
 
         cx.on_focus_lost(window, |this, window, cx| this.focus_lost(window, cx)).detach();
+        if let Some(saved) = crate::prefs::get(&store, crate::local_models::SETTING) {
+            crate::local_models::restore(&saved);
+        }
+        if let Some(saved) = crate::prefs::get(&store, crate::local_models::others::SETTING) {
+            crate::local_models::others::restore(&saved);
+        }
+        Self::watch_local_models(cx);
         Self::watch_agents(cx);
         Self::watch_exports(cx);
         let mut this = Self {
@@ -717,6 +748,7 @@ impl Workspace {
             diff_focus: cx.focus_handle(),
             terminals: None,
             project_terminals: Vec::new(),
+            agent_terminals: Vec::new(),
             new_menu: None,
             new_menu_closed_at: None,
             new_menu_focus: cx.focus_handle(),
@@ -860,7 +892,8 @@ impl Workspace {
     }
 
     fn on_hub_notice(&mut self, notice: HubNotice, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.phone_taps.is_empty() {
+        // An agent's question changes nothing the phones show.
+        if !matches!(notice, HubNotice::Ask(_)) && !self.phone_taps.is_empty() {
             self.tap_phones(|| bhippi_phone::Tap::Changed);
         }
         match notice {
@@ -876,6 +909,7 @@ impl Workspace {
                 cx.emit(WorkspaceEvent::ShowProject(project_id));
             }
             HubNotice::QpChanged(chat_id) => self.show_qp(&chat_id, cx),
+            HubNotice::Ask(call) => self.on_window_ask(call, window, cx),
             HubNotice::AppAction(action) => self.run_app_action(action, window, cx),
             HubNotice::Navigate(target) => {
                 use bhippi_core::app_nav::NavTarget;
@@ -1563,7 +1597,122 @@ impl Workspace {
             .then_some(account)
             .flatten()
             .map(|account| account.shown_name().into());
-        bhippi_ui::ChatLimits { supported, snapshot, account }
+        let local = self.local_facts_of(chat_id);
+        bhippi_ui::ChatLimits { supported, snapshot, account, local }
+    }
+
+    /// What is known about a chat's open model.
+    pub(crate) fn local_facts_of(
+        &self,
+        chat_id: &str,
+    ) -> Option<bhippi_ui::limits::LocalModelState> {
+        self.local_model_of(chat_id)
+            .map(crate::local_models::server::facts)
+            .or_else(|| crate::local_models::others::facts(&self.other_model_of(chat_id)?))
+    }
+
+    /// The model on this PC a chat uses, when it uses one.
+    fn local_model_of(&self, chat_id: &str) -> Option<&'static crate::local_models::LocalModel> {
+        let chat = self.chats.iter().find(|c| c.id == chat_id)?;
+        (chat.agent_id == crate::local_models::AGENT)
+            .then(|| match &chat.model {
+                Some(choice) => crate::local_models::chosen(choice),
+                None => crate::local_models::chosen(&crate::local_models::default_choice()),
+            })
+            .flatten()
+    }
+
+    /// The choice of a chat whose model another program runs.
+    fn other_model_of(&self, chat_id: &str) -> Option<String> {
+        let chat = self.chats.iter().find(|c| c.id == chat_id)?;
+        (chat.agent_id == crate::local_models::AGENT)
+            .then(|| chat.model.clone().unwrap_or_else(crate::local_models::default_choice))
+    }
+
+    /// The models on this PC that open or working chats use.
+    pub(crate) fn local_models_used(&self) -> Vec<&'static str> {
+        use bhippi_protocol::ChatStatus::{Queued, Running, Waiting};
+        self.chats
+            .iter()
+            .filter(|c| {
+                matches!(c.status, Running | Queued | Waiting)
+                    || self.panes.iter().any(|p| p.chat_id == c.id)
+            })
+            .filter_map(|c| self.local_model_of(&c.id))
+            .map(|m| m.id)
+            .collect()
+    }
+
+    /// A chat went from one model to another: the picked one is loaded at
+    /// once, and the one it left is ejected unless another chat uses it.
+    fn local_model_picked(
+        &mut self,
+        chat_id: &str,
+        before: Option<&'static crate::local_models::LocalModel>,
+    ) {
+        use crate::local_models::server;
+        let now = self.local_model_of(chat_id);
+        let used = self.local_models_used();
+        let left = before.filter(|m| !used.contains(&m.id));
+        if left.is_none() && now.is_none() {
+            return;
+        }
+        std::thread::spawn(move || {
+            if let Some(model) = left {
+                server::eject(model);
+            }
+            if let Some(model) = now {
+                // A failure is shown in the chat (`LocalPhase::Failed`).
+                let _ = server::load(model);
+            }
+        });
+    }
+
+    /// Shows what the models on this PC do, as it happens.
+    fn watch_local_models(cx: &mut Context<Self>) {
+        let changes = crate::local_models::server::changes();
+        std::thread::spawn(|| {
+            crate::local_models::models().into_iter().for_each(crate::local_models::server::look);
+            crate::local_models::others::look_at_all();
+        });
+        cx.spawn(async move |this, cx| {
+            let mut listed = 0;
+            let mut here = Vec::new();
+            while changes.recv().await.is_ok() {
+                let version = crate::local_models::others::version();
+                let relist = std::mem::replace(&mut listed, version) != version;
+                let now_here = crate::local_models::offered();
+                let moved = here != now_here;
+                here = now_here;
+                let shown = this.update(cx, |this, cx| {
+                    this.push_limits(cx);
+                    // Downloaded or deleted: the pickers follow.
+                    if moved {
+                        this.open_models_changed();
+                        this.push_composer_state(cx);
+                    }
+                    // Another program offers other models now.
+                    if relist {
+                        this.refresh_agent_models(crate::local_models::AGENT, cx);
+                    }
+                    // Settings › Providers lists them too.
+                    cx.notify();
+                });
+                if shown.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Tells the open models' server whether a chat works with one, so the
+    /// model is not loaded anew while the chat's tools run.
+    fn note_local_work(&self) {
+        let works = self.chats.iter().any(|c| {
+            c.status == bhippi_protocol::ChatStatus::Running && self.local_model_of(&c.id).is_some()
+        });
+        crate::local_models::server::AT_WORK.store(works, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Gives every open chat view its account's latest plan limits.
@@ -1576,6 +1725,10 @@ impl Workspace {
                 Some((pane.view.clone(), chat.id.clone(), chat.agent_id.clone()))
             })
             .collect();
+        crate::local_models::server::used(&self.local_models_used());
+        self.note_local_work();
+        let others = open.iter().filter_map(|(_, id, _)| self.other_model_of(id)).collect();
+        crate::local_models::others::wait_for(others);
         for (view, chat_id, agent_id) in open {
             let limits = self.chat_limits(&chat_id, &agent_id);
             view.update(cx, |view, cx| view.set_limits(limits, cx));
@@ -1646,6 +1799,10 @@ impl Workspace {
                     }
                 });
                 let models = match extras.and_then(|e| e.models.as_ref()) {
+                    // Known without asking OpenCode, also while it is asked.
+                    None | Some(Ok(_)) if agent.id == crate::local_models::AGENT => {
+                        crate::local_models::offered()
+                    }
                     Some(Ok(models)) => models.clone(),
                     _ => Vec::new(),
                 };
@@ -1726,8 +1883,13 @@ impl Workspace {
         let Some(chat) = self.chats.iter().find(|c| c.id == chat_id).cloned() else { return };
         let agent = agent_id.unwrap_or(&chat.agent_id).to_string();
         let mut model = model.unwrap_or(chat.model.clone());
+        // An open model is always named: which one comes first changes with
+        // every download.
+        if agent == crate::local_models::AGENT {
+            model = crate::local_models::keep_or_first(model);
+        }
         // Picking the CLI's own default means "no explicit model".
-        if let Some(Ok(models)) = self.extras.get(&agent).and_then(|e| e.models.as_ref())
+        else if let Some(Ok(models)) = self.extras.get(&agent).and_then(|e| e.models.as_ref())
             && models.iter().any(|m| m.is_default && Some(&m.id) == model.as_ref())
         {
             model = None;
@@ -1737,6 +1899,8 @@ impl Workspace {
         // Another agent cannot resume this one's session (or account): the
         // next message starts fresh there, with a summary of the conversation.
         let agent_changed = agent != chat.agent_id;
+        let local_before = self.local_model_of(chat_id);
+        let picked_model = agent_changed || model != chat.model;
         let saved = self.with_store(|store| {
             store.set_chat_settings(chat_id, &agent, model.as_deref(), effort.as_deref(), mode)?;
             if agent_changed {
@@ -1752,6 +1916,9 @@ impl Workspace {
             chat.model = model;
             chat.effort = effort;
             chat.mode = mode;
+        }
+        if saved.is_some() && (picked_model || agent_id.is_some()) {
+            self.local_model_picked(chat_id, local_before);
         }
         // The picked account first: the move below looks for one to run on.
         if saved.is_some() {
@@ -1820,7 +1987,10 @@ impl Workspace {
         };
         let permission = self.default_mode();
         // Settings › Models & Keys: the agent's default model and effort.
-        let (model, effort) = crate::prefs::agent_defaults(&self.store, &agent);
+        let (mut model, effort) = crate::prefs::agent_defaults(&self.store, &agent);
+        if agent == crate::local_models::AGENT {
+            model = crate::local_models::keep_or_first(model);
+        }
         let chat = self.with_store(|store| {
             let mut chat = store.create_chat(project_id, &agent)?;
             store.set_chat_settings(
@@ -1953,7 +2123,6 @@ impl Workspace {
             A::RemoveProject(id) => self.remove_project(&id, window, cx),
             A::DeleteProject(id) => self.delete_project_forever(&id, window, cx),
             A::SettingChanged(key) => cx.emit(WorkspaceEvent::SettingChanged(key)),
-            A::OpenFile(path) => self.open_file(&path, window, cx),
             A::TogglePane(name) => {
                 if let Some(tab) = PaneTab::from_action_name(name) {
                     self.toggle_panel(tab, window, cx);
@@ -2035,18 +2204,7 @@ impl Workspace {
         let work = cx.background_spawn(async move {
             let project = chat_project(&store, &id)
                 .ok_or_else(|| DeleteChatError::Folder("its project is not known".into()))?;
-            let accounts = store
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .list_accounts(None)
-                .unwrap_or_default();
-            let mut agent_homes = bhippi_adapters::locate::default_homes();
-            agent_homes.extend(accounts.into_iter().filter_map(|a| a.profile_dir));
-            let places = ChatFilePlaces {
-                checkpoints,
-                agent_homes,
-                pasted: Some(bhippi_ui::chat_view::paste_dir()),
-            };
+            let places = chat_file_places(&store, checkpoints);
             delete_chat_and_files(&store, &places, &id, &project, discard)
         });
         let id = chat_id.to_string();
@@ -2175,6 +2333,10 @@ impl Workspace {
         }
         let Some(target) = self.chat_target(chat_id) else { return false };
         self.note_wish(chat_id, &text);
+        // An open model that was ejected may be loaded again for this.
+        if let Some(model) = self.local_model_of(chat_id) {
+            crate::local_models::server::wanted(model);
+        }
         // Also a normal send: the chat may look idle while its turn is only
         // starting, and what the user says then belongs in that turn.
         self.core.steer_message_with_files(target, text, files, steer.unwrap_or(false));
@@ -2194,13 +2356,30 @@ impl Workspace {
                 }
             };
         }
-        let (chat, project) = self.chat_and_project(chat_id)?;
+        let (chat, _) = self.chat_and_project(chat_id)?;
         let agent_id = chat.agent_id.clone();
-        let settings = ChatSettings {
-            model: chat.model.clone(),
-            effort: chat.effort.clone(),
-            mode: chat.mode,
-        };
+        let mut model = chat.model.clone();
+        if agent_id == crate::local_models::AGENT {
+            // Chats from before 0.1.46 may have none, or an online one.
+            model = crate::local_models::keep_or_first(model);
+            if model != chat.model {
+                let (effort, mode) = (chat.effort.clone(), chat.mode);
+                self.with_store(|store| {
+                    store.set_chat_settings(
+                        chat_id,
+                        &agent_id,
+                        model.as_deref(),
+                        effort.as_deref(),
+                        mode,
+                    )
+                });
+                if let Some(chat) = self.chats.iter_mut().find(|c| c.id == chat_id) {
+                    chat.model = model.clone();
+                }
+            }
+        }
+        let (chat, project) = self.chat_and_project(chat_id)?;
+        let settings = ChatSettings { model, effort: chat.effort.clone(), mode: chat.mode };
         let cwd = match self.cwds.get(chat_id) {
             Some(cwd) => Ok(cwd.clone()),
             None if chat.workspace == WorkspaceMode::Worktree => {
@@ -2405,6 +2584,22 @@ impl Workspace {
                 ChatRequest::OpenUsage { agent_id } => {
                     self.open_usage(agent_id.clone(), window, cx);
                 }
+                // "Try again" after an open model could not be loaded.
+                ChatRequest::LoadModel => {
+                    if let Some(model) = self.local_model_of(chat_id) {
+                        use crate::local_models::{files, server};
+                        std::thread::spawn(move || {
+                            // A failure is shown in the chat (`LocalPhase::Failed`).
+                            if files(model).is_some() {
+                                let _ = server::load(model);
+                            } else {
+                                server::download(model, move || {
+                                    let _ = server::load(model);
+                                });
+                            }
+                        });
+                    }
+                }
                 // "Stopped: …" › Allow again: computer use belongs to the shell.
                 ChatRequest::AllowComputer => {
                     cx.emit(WorkspaceEvent::AllowComputer(chat_id.to_string()));
@@ -2460,6 +2655,7 @@ impl Workspace {
             {
                 self.load_usage(cx);
             }
+            self.note_local_work();
             self.note_turn_end(&update.chat_id, before, *status);
             self.follow_previews(&update.chat_id, before, *status, cx);
             self.notify_status(&update.chat_id, before, *status, cx);

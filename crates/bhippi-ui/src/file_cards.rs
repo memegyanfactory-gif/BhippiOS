@@ -178,7 +178,13 @@ pub fn tool_files(tool: &ToolCall, reported: &[(String, FileChange)]) -> Vec<Fil
     let mut cards = edit_cards(tool, reported);
     // Files the agent reported that the input did not name (ACP).
     for (path, change) in reported {
-        if cards.iter().any(|c| c.key() == path_key(path)) {
+        let key = path_key(path);
+        if cards.iter().any(|c| c.key() == key) {
+            continue;
+        }
+        // The input named the same file from the project's folder on.
+        if let Some(card) = cards.iter_mut().find(|c| key.ends_with(&format!("/{}", c.key()))) {
+            card.path.clone_from(path);
             continue;
         }
         let section = diff_section(&tool.output, path);

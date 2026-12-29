@@ -31,7 +31,8 @@ blocked, record it with game_blocker and move to the next independent task.
 6. Look for props and materials with library_search first. Make other 3D assets with model_run and paint_run (engine_docs modelling, texturing), and 2D art with draw_run (drawing), not with your \
 own scripts; pass the gate in asset_inspect before a scene uses them.
 7. Check behaviour with game_run (and game_screenshot to look); a test that also passes with no \
-input proves nothing.";
+input proves nothing.
+Tools named here but not listed run through more_tools.";
 
 #[cfg(test)]
 mod tests {

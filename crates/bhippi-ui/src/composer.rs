@@ -48,6 +48,23 @@ pub struct ProviderOption {
     pub usage: Option<TileUsage>,
 }
 
+/// The provider whose models run on this PC, and what it runs through.
+pub const OPEN_MODELS: &str = "open-models";
+pub const OPEN_MODELS_NEED: &str =
+    "Open models work in chats through OpenCode, which is not on this PC.";
+
+impl ProviderOption {
+    pub fn is_open_models(&self) -> bool {
+        self.id == OPEN_MODELS
+    }
+
+    /// It works, but there is no model to pick yet. Other CLIs without a
+    /// list still take their default, or a name that is typed in.
+    pub fn lacks_open_models(&self) -> bool {
+        self.is_open_models() && self.status.is_ready() && self.models.is_empty()
+    }
+}
+
 /// A tile's plan-limits reading.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TileUsage(pub bhippi_protocol::LimitsSnapshot);
@@ -107,6 +124,11 @@ pub fn mode_index(mode: PermissionMode) -> usize {
 /// stands for. Falls back to the display name.
 pub fn model_label(model: &ModelInfo) -> String {
     let name = model.display_name.trim();
+    // "Open Models / Qwen4 35B": the logo beside it says the first half.
+    let name = match name.rsplit_once('/') {
+        Some((_, own)) if on_this_pc(model) => own.trim(),
+        _ => name,
+    };
     if name.chars().any(|c| c.is_ascii_digit()) {
         return name.to_string();
     }
@@ -121,6 +143,21 @@ pub fn model_label(model: &ModelInfo) -> String {
             lead
         }
         _ => name.to_string(),
+    }
+}
+
+/// A model that runs on this PC (Bhippi names them `bhippi-<port>/<id>`).
+pub fn on_this_pc(model: &ModelInfo) -> bool {
+    model.id.starts_with("bhippi-")
+}
+
+/// Where such a model comes from, for the picker's second line.
+pub fn local_source(model: &ModelInfo) -> &'static str {
+    match model.id.strip_prefix("bhippi-").and_then(|id| id.split('/').next()) {
+        Some("lmstudio") => "LM Studio",
+        Some("ollama") => "Ollama",
+        Some(own) if own.starts_with("own") => "Your address",
+        _ => "On this PC",
     }
 }
 
@@ -204,6 +241,8 @@ pub struct ChipSummary {
 pub struct PickerState {
     providers: Vec<ProviderOption>,
     choice: Option<ComposerChoice>,
+    /// The name of the chat's open model, known before its list is.
+    pub local_name: Option<String>,
     /// The chat has messages: switching provider hands it over with a summary.
     started: bool,
     /// Favourite models (`agent::model`, see [`favorite_key`]): starred, listed first.
@@ -434,13 +473,14 @@ impl PickerState {
             if let Some(provider) = self.providers.get(self.tab)
                 && provider.status.is_ready()
                 && provider.models.is_empty()
+                && !provider.is_open_models()
             {
                 rows.push(PickerRow { provider: self.tab, kind: RowKind::Custom, enabled: true });
             }
             return rows;
         }
         let Some(provider) = self.providers.get(self.tab) else { return rows };
-        if !provider.status.is_ready() {
+        if !provider.status.is_ready() || provider.lacks_open_models() {
             return rows;
         }
         let enabled = self.tab_enabled(self.tab);
@@ -679,7 +719,7 @@ impl PickerState {
     /// The message-panel action for a provider tab that is not ready.
     fn setup_action(&self) -> PickerAction {
         match self.providers.get(self.tab) {
-            Some(provider) if !provider.status.is_ready() => {
+            Some(provider) if !provider.status.is_ready() || provider.lacks_open_models() => {
                 PickerAction::Setup { agent_id: provider.id.clone() }
             }
             _ => PickerAction::None,
@@ -751,7 +791,8 @@ impl PickerState {
             // "<Agent> · Unavailable": the agent is what needs fixing.
             _ if unavailable => provider_name.to_string(),
             (Some(info), _) => model_label(info),
-            (None, Some(id)) => id.clone(),
+            // Not in the list yet: a model on this PC has a name all the same.
+            (None, Some(id)) => self.local_name.clone().unwrap_or_else(|| id.clone()),
             (None, None) => "Default".to_string(),
         };
         let has_efforts = info.is_some_and(|info| !info.reasoning_efforts.is_empty());
@@ -1226,6 +1267,10 @@ mod tests {
         // No version anywhere: the name as is.
         assert_eq!(model_label(&info("Opus", Some("Most capable, for complex work"))), "Opus");
         assert_eq!(model_label(&info("Opus", None)), "Opus");
+        let local =
+            ModelInfo { id: "bhippi-8080/qwen4".into(), ..info("Open Models / Qwen4 35B", None) };
+        assert_eq!(model_label(&local), "Qwen4 35B");
+        assert_eq!(model_label(&info("vendor/model-2", None)), "vendor/model-2");
         // A long sentence with a number is not a name.
         assert_eq!(
             model_label(&info("Big", Some("Handles 1M tokens of context for big repos"))),

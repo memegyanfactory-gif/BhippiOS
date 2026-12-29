@@ -139,10 +139,11 @@ fn meters(usage: &LimitsSnapshot, now: i64) -> Vec<Meter> {
 }
 
 /// The logos the desktop has, by the start of the provider's name.
-const LOGOS: [&str; 6] = ["claude", "codex", "gemini", "kimi", "opencode", "antigravity"];
+const LOGOS: [&str; 7] =
+    ["claude", "codex", "gemini", "kimi", "opencode", "open-models", "antigravity"];
 
 fn logo_key(name: &str) -> Option<&'static str> {
-    let name = name.to_lowercase();
+    let name = name.to_lowercase().replacen("open models", "open-models", 1);
     LOGOS.into_iter().find(|key| name.starts_with(key))
 }
 
@@ -192,7 +193,17 @@ pub fn view(input: &PickerInput, now: i64, with_logos: bool) -> Picker {
             let p = &input.providers[*ix];
             let name = &p.name;
             let (status, title, why) = match &p.status {
+                ProviderStatus::Ready if p.lacks_open_models() => (
+                    "missing",
+                    Some("No open models yet".into()),
+                    Some("Get one on the PC, in Settings › Get models.".into()),
+                ),
                 ProviderStatus::Ready => ("ready", None, None),
+                ProviderStatus::NotInstalled { .. } if p.is_open_models() => (
+                    "missing",
+                    Some("OpenCode is missing".into()),
+                    Some(bhippi_ui::composer::OPEN_MODELS_NEED.into()),
+                ),
                 ProviderStatus::NotInstalled { install_page } => (
                     "missing",
                     Some(format!("{name} isn't installed")),
@@ -268,7 +279,7 @@ pub fn check(input: &PickerInput, pick: &Pick) -> Result<(), String> {
     let tile = tiles
         .find(|p| p.account.as_ref().map(|a| a.id.as_ref()) == pick.account.as_deref())
         .ok_or("That provider is not set up on the PC.")?;
-    if !tile.status.is_ready() {
+    if !tile.status.is_ready() || tile.lacks_open_models() {
         return Err(format!("{} can't be used right now.", tile.name));
     }
     if pick.model.as_ref().is_some_and(|m| m.trim().is_empty() || m.len() > 200) {

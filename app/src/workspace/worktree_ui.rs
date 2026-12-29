@@ -644,7 +644,10 @@ impl Workspace {
         self.show_alone_with_tab(&front, "", window, cx);
         // The demo agent knows no `/clear`: what one leaves in the store.
         self.with_store(|store| {
-            store.append_event(&front, &bhippi_protocol::AgentEvent::ConversationCleared)
+            store.append_event(
+                &front,
+                &bhippi_protocol::AgentEvent::ConversationCleared { erased: false },
+            )
         });
         self.reload_chat_view(&front, cx);
         if earlier && let Some(view) = self.chat_view(&front).cloned() {

@@ -167,8 +167,9 @@ pub fn needs_redetect(
                 *path != install.path
                     || stamps.get(id).is_some_and(|stamp| *stamp != modified(path))
             }
-            (None, Some(_)) => true,
-            _ => false,
+            // Gone, or put on this PC since: both are news.
+            (None, Some(_)) | (Some(_), None) => true,
+            (None, None) => false,
         }
     })
 }
@@ -229,6 +230,13 @@ impl AgentExtras {
 
 fn offline() -> bool {
     std::env::var_os("BHIPPI_OFFLINE").is_some()
+}
+
+/// A trial of the app (`--smoke`) uses the CLIs of this PC but never
+/// replaces them. Started from a packaged app it would even remove the
+/// user's copy and put the new one where only that app sees it.
+fn may_replace_programs() -> bool {
+    !crate::smoke::is_trial()
 }
 
 /// Whether a models error means the CLI needs the user to sign in
@@ -342,23 +350,39 @@ impl Workspace {
     fn models_arrived(
         &mut self,
         id: String,
-        result: Result<Vec<ModelInfo>, String>,
+        mut result: Result<Vec<ModelInfo>, String>,
         cx: &mut Context<Self>,
     ) {
-        // Kept for sub-chats' agent_options, which cannot ask the CLI.
-        if let Ok(models) = &result {
-            let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
-            if let Ok(json) = serde_json::to_string(&ids) {
-                let key = format!("{}{id}", bhippi_mcp::chats::KNOWN_MODELS_PREFIX);
-                let _ = self.with_store(|s| s.set_setting(&key, &json));
-            }
+        if id == crate::local_models::AGENT {
+            // OpenCode was asked to see that it works; the list is Bhippi's.
+            result = result.map(|_| crate::local_models::offered());
         }
-        self.extras.entry(id).or_default().models = Some(result);
+        self.extras.entry(id.clone()).or_default().models = Some(result);
+        self.keep_known_models(&id);
         // A list that failed because the program was missing (mid-update):
         // looked for again until it is back.
         self.watch_unavailable(cx);
         self.push_composer_state(cx);
         cx.notify();
+    }
+
+    /// A model came or went: every list of them follows.
+    pub(super) fn open_models_changed(&mut self) {
+        let id = crate::local_models::AGENT;
+        if let Some(Ok(models)) = self.extras.get_mut(id).and_then(|e| e.models.as_mut()) {
+            *models = crate::local_models::offered();
+        }
+        self.keep_known_models(id);
+    }
+
+    /// Kept for sub-chats' agent_options, which cannot ask the CLI.
+    pub(super) fn keep_known_models(&mut self, id: &str) {
+        let Some(Ok(models)) = self.extras.get(id).and_then(|e| e.models.clone()) else { return };
+        let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
+        if let Ok(json) = serde_json::to_string(&ids) {
+            let key = format!("{}{id}", bhippi_mcp::chats::KNOWN_MODELS_PREFIX);
+            let _ = self.with_store(|s| s.set_setting(&key, &json));
+        }
     }
 
     /// The agents to keep looking for now (see [`agents_to_watch`]).
@@ -423,6 +447,7 @@ impl Workspace {
     /// or were updated while it was in the background (at most every
     /// [`FOCUS_RECHECK_GAP`]).
     pub(super) fn recheck_on_focus(&mut self, cx: &mut Context<Self>) {
+        crate::local_models::others::look_soon();
         if self.last_detect.elapsed() >= REDETECT_AFTER {
             self.redetect_agents(cx);
         } else if self.agents_detected && self.last_recheck.elapsed() >= FOCUS_RECHECK_GAP {
@@ -473,7 +498,9 @@ impl Workspace {
                     let one_program = cli_source(&id).is_some_and(|s| s.runs_as_one_program);
                     let working = this.working_chats(&id);
                     let extras = this.extras.get(&id).cloned().unwrap_or_default();
-                    if auto_update_allowed(&extras, &latest, one_program, working) {
+                    if may_replace_programs()
+                        && auto_update_allowed(&extras, &latest, one_program, working)
+                    {
                         crate::diagnostics::log(&format!("installing {id} {latest} by itself"));
                         this.start_cli_update(&id, true, cx);
                     }
@@ -515,11 +542,22 @@ impl Workspace {
         let installed =
             self.agents.iter().find(|a| a.id == agent_id).is_some_and(|a| a.install.is_some());
         let extras = self.extras.get(agent_id).cloned().unwrap_or_default();
+        if !installed && agent_id == crate::local_models::AGENT {
+            // Its program is OpenCode, whose page has the Install button.
+            cx.emit(super::WorkspaceEvent::OpenProviderPage("opencode".to_string()));
+            cx.notify();
+            return true;
+        }
         if !installed {
             if let Some(source) = cli_source(agent_id) {
                 bhippi_ui::outside::open_url(cx, source.install_page);
             }
             return false;
+        }
+        // Nothing is wrong with it: there is no model on this PC yet.
+        if agent_id == crate::local_models::AGENT && !matches!(extras.models, Some(Err(_))) {
+            cx.emit(super::WorkspaceEvent::GetOpenModels);
+            return true;
         }
         if extras.update_available().is_some() && !extras.updating {
             self.update_agent_cli(agent_id, cx);
@@ -570,7 +608,7 @@ impl Workspace {
     /// a loop) and shown quietly.
     fn start_cli_update(&mut self, agent_id: &str, auto: bool, cx: &mut Context<Self>) {
         let id = agent_id.to_string();
-        if self.extras.get(&id).is_some_and(|e| e.updating) {
+        if !may_replace_programs() || self.extras.get(&id).is_some_and(|e| e.updating) {
             return;
         }
         let one_program = cli_source(&id).is_some_and(|s| s.runs_as_one_program);
@@ -786,6 +824,11 @@ mod tests {
         let moved = [("claude".to_string(), Some(PathBuf::from(r"C:\z\claude.exe")))];
         assert!(needs_redetect(&agents, &stamps, &[], &moved, &at(t0)));
         assert!(needs_redetect(&agents, &stamps, &[], &[("claude".to_string(), None)], &at(t0)));
+        // Not there at the last look, installed since: found without waiting.
+        let mut before = agents.clone();
+        before[0].install = None;
+        let back = [(before[0].id.clone(), Some(PathBuf::from(r"C:\z\claude.exe")))];
+        assert!(needs_redetect(&before, &stamps, &[], &back, &at(t0)));
     }
 
     #[test]

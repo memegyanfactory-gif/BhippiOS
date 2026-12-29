@@ -15,6 +15,7 @@ Read `docs/HANDOFF.md` first. It has the project summary, the owner's rules and 
 | `docs/ui-mix-plan.md` | The owner's mix: floating project bar, calm chat tiles, provider picker (design in `docs/ui-feel/`) |
 | `docs/media-tools-plan.md` | Picture, video and sound tools for every agent (contact sheets, key poses, clips) |
 | `docs/video-plan.md` | The Video section: timeline, preview, agents that edit, export. Its working mockup is `docs/video/index.html`. Not built yet: the owner looks at the mockup first |
+| `docs/local-models-plan.md` | Open models on this PC (Qwen4 and others): loading, context, speed, tools, the glow, other apps' addresses |
 | `docs/qp-plan.md` | QP, the quality pass (the chat's QP button): stages, benchmark, fresh reviewer |
 | `PLAN.md` | The app overall |
 

@@ -1,0 +1,5 @@
+[
+ "In this folder make a small Python package `shop` with three modules (cart.py, prices.py, report.py) and tests that run with plain python. Cart adds items, prices has a 10 percent discount from 100 up, report prints a text receipt. Run the tests.",
+ "Rename the function that gives the discount to `discounted` everywhere it is used, then run the tests again.",
+ "Which files in this folder contain the word discounted? Give file and line."
+]

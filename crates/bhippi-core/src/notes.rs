@@ -20,6 +20,9 @@ use bhippi_store::Store;
 
 /// A turn at least this long (that edited files) makes the task long.
 pub const LONG_TURN_SECS: i64 = 120;
+/// The same for a model on this PC, which takes minutes for what others do in
+/// one: notes for a small task would only cost it more of them.
+pub const LONG_LOCAL_TURN_SECS: i64 = 600;
 /// Settings key prefix: `notes.task:<chat id>` = the task the chat continues.
 const TASK_PREFIX: &str = "notes.task:";
 /// The folder under the project, kept out of git.
@@ -27,6 +30,11 @@ const DIR: &str = ".bhippi/notes";
 
 /// Chats whose current session has been told where the notes are.
 static TOLD: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+
+/// How long a turn of this provider's chats is a long one.
+pub(crate) fn long_turn_secs(agent_id: &str) -> i64 {
+    if agent_id == "open-models" { LONG_LOCAL_TURN_SECS } else { LONG_TURN_SECS }
+}
 
 /// The task a chat works on: its own id, or the task a hand-off gave it.
 pub fn task_of(store: &Store, chat_id: &str) -> String {
@@ -42,6 +50,26 @@ pub fn inherit(store: &Store, to: &str, from: &str) {
     let task = task_of(store, from);
     if let Err(err) = store.set_setting(&format!("{TASK_PREFIX}{to}"), &task) {
         log_line!("could not keep the notes of {to}: {err}");
+    }
+}
+
+/// The user cleared the chat for good: it starts a task of its own. The old
+/// notes go too, unless another chat still works from them.
+pub(crate) fn start_over(store: &Store, chat_id: &str) {
+    let task = task_of(store, chat_id);
+    let key = format!("{TASK_PREFIX}{chat_id}");
+    let saved = if read_by_others(store, &task, chat_id) {
+        store.set_setting(&key, &uuid::Uuid::new_v4().to_string())
+    } else {
+        if let Some(file) = existing(store, chat_id)
+            && let Err(err) = std::fs::remove_file(&file)
+        {
+            log_line!("could not delete {}: {err}", file.display());
+        }
+        store.delete_setting(&key)
+    };
+    if let Err(err) = saved {
+        log_line!("could not start new notes for {chat_id}: {err}");
     }
 }
 
@@ -153,7 +181,7 @@ pub fn line_once(store: &Store, chat_id: &str, fresh_session: bool) -> Option<St
 
 /// The conversation lost its context (compacted or cleared): tell again.
 pub fn observe(chat_id: &str, event: &AgentEvent) {
-    if matches!(event, AgentEvent::Compacted { .. } | AgentEvent::ConversationCleared)
+    if matches!(event, AgentEvent::Compacted { .. } | AgentEvent::ConversationCleared { .. })
         && let Some(told) = crate::lock(&TOLD).as_mut()
     {
         told.remove(chat_id);

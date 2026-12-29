@@ -26,7 +26,7 @@ impl Workspace {
         match command {
             BhippiCommand::Clear => {
                 if let Some(target) = self.chat_target(chat_id) {
-                    self.core.chat_action(target, ChatAction::Clear);
+                    self.core.chat_action(target, ChatAction::Erase);
                 }
             }
             BhippiCommand::Compact => {
@@ -392,7 +392,7 @@ mod tests {
         let mut store = bhippi_store::Store::open_in_memory().unwrap();
         let project = store.add_project(r"C:\demo").unwrap();
         let id = store.create_chat(&project.id, "codex").unwrap().id;
-        store.append_event(&id, &AgentEvent::ConversationCleared).unwrap();
+        store.append_event(&id, &AgentEvent::ConversationCleared { erased: false }).unwrap();
         let (history, through) = conversation_snapshot(&store, &id).unwrap();
         assert_eq!(history.len(), 1);
         store.append_event(&id, &AgentEvent::MessageRead { message_id: "next".into() }).unwrap();
@@ -412,7 +412,7 @@ mod tests {
         for n in 1..=15 {
             store.append_event(&chat, &said(n)).unwrap();
         }
-        store.append_event(&chat, &AgentEvent::ConversationCleared).unwrap();
+        store.append_event(&chat, &AgentEvent::ConversationCleared { erased: false }).unwrap();
         store.append_event(&chat, &said(16)).unwrap();
 
         let first = earlier_page(&store, &chat, None).unwrap();

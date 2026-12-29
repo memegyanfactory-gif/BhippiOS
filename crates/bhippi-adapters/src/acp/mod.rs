@@ -51,8 +51,11 @@ use session::{Session, Setup, Transport};
 pub const DEFAULT_STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
 const VERSION_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// Works out more environment for an agent.
+pub type EnvNow = fn() -> Vec<(String, String)>;
+
 /// How to launch one ACP agent.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct AcpAgentConfig {
     /// Stable adapter id stored with each chat, e.g. `"opencode"`.
     pub id: String,
@@ -62,6 +65,9 @@ pub struct AcpAgentConfig {
     pub args: Vec<String>,
     /// Applied before [`StartOptions::env`], which wins on conflicts.
     pub env: Vec<(String, String)>,
+    /// More environment, worked out at every start (it may block: it runs off
+    /// the async threads). Wins over `env`; [`StartOptions::env`] wins over it.
+    pub env_now: Option<EnvNow>,
     /// Arguments that print the version, e.g. `["--version"]`; empty to skip.
     pub version_args: Vec<String>,
 }
@@ -80,6 +86,7 @@ impl AcpAgentConfig {
             command: command.into(),
             args: args.into_iter().map(Into::into).collect(),
             env: Vec::new(),
+            env_now: None,
             version_args: vec!["--version".to_owned()],
         }
     }
@@ -96,6 +103,59 @@ pub fn builtin_acp_agents() -> Vec<AcpAgentConfig> {
         AcpAgentConfig::new("kimi", "Kimi Code", "kimi", ["acp"]),
         AcpAgentConfig::new("gemini", "Gemini CLI", "gemini", ["--acp"]),
     ]
+}
+
+/// Deletes conversations OpenCode keeps in its own database, where they can
+/// only be reached through OpenCode. Only ids of its own form count, so
+/// another agent's are left alone. Blocks for some seconds.
+pub fn delete_opencode_sessions(ids: &[String]) -> Result<(), String> {
+    /// A private server starts and ends for each one.
+    const LONGEST: Duration = Duration::from_secs(30);
+    let own = |id: &&String| {
+        let rest = id.strip_prefix("ses_");
+        rest.is_some_and(|r| r.len() >= 12 && r.bytes().all(|b| b.is_ascii_alphanumeric()))
+    };
+    let ids: Vec<&String> = ids.iter().filter(own).collect();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let found = locate::resolve("opencode", "opencode", &locate::acp_install_dirs("opencode"))
+        .ok_or("OpenCode is not installed")?;
+    let launch = locate::launch_for(found);
+    // One that is gone already must not keep the others.
+    let mut stays = Ok(());
+    for id in ids {
+        let mut command = std::process::Command::new(&launch.program);
+        command
+            .args(&launch.prefix)
+            .args(["session", "delete", "--standalone", id])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt as _;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            command.creation_flags(CREATE_NO_WINDOW);
+        }
+        let mut child = command.spawn().map_err(|e| e.to_string())?;
+        let since = std::time::Instant::now();
+        let status = loop {
+            if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+                break status;
+            }
+            if since.elapsed() > LONGEST {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("OpenCode did not answer".into());
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        if !status.success() {
+            stays = Err(format!("OpenCode could not delete a session ({status})"));
+        }
+    }
+    stays
 }
 
 /// [`AgentAdapter`] for any ACP agent. Cheap to keep: nothing runs until `start`.
@@ -145,9 +205,16 @@ impl AcpAdapter {
             )));
         }
 
+        let env_now = match self.config.env_now {
+            Some(work_out) => tokio::task::spawn_blocking(work_out)
+                .await
+                .map_err(|e| AdapterError::Spawn(format!("{name}: {e}")))?,
+            None => Vec::new(),
+        };
         let mut cmd = program.command();
         cmd.args(&self.config.args)
             .envs(self.config.env.iter().map(|(k, v)| (k, v)))
+            .envs(env_now.iter().map(|(k, v)| (k, v)))
             .envs(opts.env.iter().map(|(k, v)| (k, v)))
             .current_dir(cwd)
             .stdin(Stdio::piped())
@@ -224,7 +291,7 @@ impl AgentAdapter for AcpAdapter {
         // Detecting is how the app notices an updated CLI: read the version afresh.
         cache::forget_version(&path);
         let version = self.version(&launch).await;
-        let logged_in = cache::signed_out(&path).then_some(false);
+        let logged_in = cache::signed_out(&self.config.id, &path).then_some(false);
         Some(Install { path, version, logged_in })
     }
 
@@ -293,6 +360,7 @@ impl AcpAdapter {
             cache::forget_version(&path);
         }
         let key = cache::ModelsKey {
+            agent: self.config.id.clone(),
             path: path.clone(),
             version: self.version(&launch).await,
             args: self.config.args.clone(),
@@ -308,8 +376,10 @@ impl AcpAdapter {
         *cached = result.as_ref().ok().cloned();
         if env.is_empty() {
             match &result {
-                Ok(_) => cache::set_signed_out(&path, false),
-                Err(AdapterError::AuthRequired(_)) => cache::set_signed_out(&path, true),
+                Ok(_) => cache::set_signed_out(&self.config.id, &path, false),
+                Err(AdapterError::AuthRequired(_)) => {
+                    cache::set_signed_out(&self.config.id, &path, true)
+                }
                 Err(_) => {}
             }
         }

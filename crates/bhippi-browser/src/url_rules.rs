@@ -117,7 +117,10 @@ pub enum Blocked {
 impl std::fmt::Display for Blocked {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::LocalFile => f.write_str("Local files cannot be opened in the browser."),
+            Self::LocalFile => f.write_str(
+                "Local files cannot be opened in the browser. Serve the folder in the background \
+                 (python -m http.server 8341 --bind 127.0.0.1) and open http://127.0.0.1:8341/.",
+            ),
             Self::Internal => f.write_str("Internal pages of the browser and the app are blocked."),
             Self::Script => f.write_str("javascript: addresses are blocked."),
             Self::Unsupported(scheme) => write!(f, "{scheme}: links are not opened here."),

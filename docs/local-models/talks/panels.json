@@ -1,0 +1,5 @@
+[
+ "Show me calc.py at line 5 in Bhippi, and then the changes of this project.",
+ "Run `python test_calc.py` in a terminal I can see in Bhippi, and tell me what the terminal says.",
+ "Open the settings page about providers for me, then close it again. Which panels are open now?"
+]

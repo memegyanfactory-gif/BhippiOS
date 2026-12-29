@@ -5,6 +5,7 @@
 //!
 //! - `BHIPPI_SMOKE_AGENT`: agent to talk to (default: the demo agent). A real
 //!   agent spends the signed-in account's usage, so only one chat talks then.
+//! - `BHIPPI_SMOKE_SAY`: a real talk with a model on this PC (`smoke_models.rs`).
 //! - `BHIPPI_SMOKE_HOLD_MS`: keep the window up this long at the end, for a screenshot.
 //! - `BHIPPI_SMOKE_KEYS`: keys to press once it shows, e.g. `ctrl-space`, with the
 //!   pointer over the panel `BHIPPI_SMOKE_OVER`, e.g. `Tool(Game)` or `Chat(1)`.
@@ -82,6 +83,7 @@
 //!   sidebar's Add project menu; `app-menu`: the menu above the sidebar's
 //!   Bhippi OS row. Empty and error states: `bypass-confirm`,
 //!   `chat-signed-out` (Codex), `chat-not-installed` (Gemini),
+//!   `chat-open-model-missing` (an open model that is not on this PC),
 //!   `pane-terminal-missing` (a shell that does not exist),
 //!   `pane-browser-offline` (a page nothing answers on, 127.0.0.1:9),
 //!   `sidebar-empty` (the first-start look, in memory only).
@@ -312,6 +314,9 @@
 //!   `reply-actions` (the reply's Copy, Retry and time under an
 //!   "Interrupted" turn). In memory only; nothing is rewound.
 //!   Nexa restyle step 7, Settings rebuilt (2026-11-27, added, not run):
+//!   `local-home`, `local-loading`, `local-arriving`,
+//!   `local-working`, `local-missing`: a chat
+//!   with a model on this PC (made up);
 //!   `settings-providers` (the Providers list; `settings-harness`: scrolled
 //!   to its "Keeping turns going" section), `settings-provider-detail`
 //!   (Claude's detail view), `settings-secrets`, `settings-projects`,
@@ -729,6 +734,7 @@ pub fn run(
                     | "chat-streaming-table" | "chat-wide-table" | "chat-wide-table-split"
                     | "chat-apps-headless" | "computer-stopped" | "computer-allowed" | "chat-permissions"
                     | "harness-notices"
+                    | "local-home" | "local-loading" | "local-arriving" | "local-working" | "local-missing"
                     | "chat-widgets" | "chat-widget-timer"
                     | "chat-image-generating" | "chat-images-generating"
                     | "composer-long" | "composer-long-split" | "question-long"
@@ -744,6 +750,11 @@ pub fn run(
                             "chat-permissions" => bhippi_ui::ChatDemo::Permissions,
                             "computer-stopped" => bhippi_ui::ChatDemo::ComputerStopped,
                             "harness-notices" => bhippi_ui::ChatDemo::HarnessNotices,
+                            "local-home" => bhippi_ui::ChatDemo::LocalHome,
+                            "local-loading" => bhippi_ui::ChatDemo::LocalLoading,
+                            "local-arriving" => bhippi_ui::ChatDemo::LocalArriving,
+                            "local-working" => bhippi_ui::ChatDemo::LocalWorking,
+                            "local-missing" => bhippi_ui::ChatDemo::LocalMissing,
                             "chat-widgets" => bhippi_ui::ChatDemo::Widgets,
                             "chat-widget-timer" => bhippi_ui::ChatDemo::WidgetTimer,
                             "computer-allowed" => bhippi_ui::ChatDemo::ComputerAllowed,
@@ -810,6 +821,11 @@ pub fn run(
                                 | "chat-apps-headless"
                                 | "chat-permissions"
                                 | "computer-stopped"
+                                | "local-home"
+                                | "local-loading"
+                                | "local-arriving"
+                                | "local-working"
+                                | "local-missing"
                                 | "harness-notices"
                                 | "chat-widgets"
                                 | "chat-widget-timer"
@@ -978,6 +994,15 @@ pub fn run(
                     "filter-menu" => workspace.demo_bottom_menu(true, cx),
                     // The newest chat (unstarted) on an agent that cannot run:
                     // Codex signed out, Gemini not installed (on this PC).
+                    // An open model that is not on this PC; run it without
+                    // OpenCode in reach to see what a fresh PC shows.
+                    "chat-open-model-missing" => {
+                        let model = crate::local_models::models().last().map(|m| m.choice());
+                        if let Some(id) = workspace.open_chats().1 {
+                            let agent = Some(crate::local_models::AGENT);
+                            workspace.choose(&id, agent, Some(model), None, None, None, cx);
+                        }
+                    }
                     "chat-signed-out" | "chat-not-installed" => {
                         let agent = if show == "chat-signed-out" { "codex" } else { "gemini" };
                         if let Some(id) = workspace.open_chats().1 {
@@ -1617,6 +1642,8 @@ pub fn run(
                     shell.demo_provider_detail("claude", cx);
                 }
                 "settings-providers" => shell.open_settings(Section::Providers, cx),
+                // Get models, with made-up answers.
+                "settings-get-models" => shell.demo_model_shop(cx),
                 // Its last section: Keeping turns going (harness plan H1).
                 "settings-harness" => {
                     shell.open_settings(Section::Providers, cx);
@@ -1690,6 +1717,7 @@ pub fn run(
             press(window, cx, &keys).await;
         }
         let ok = crate::smoke_drive::run(window, cx).await && ok;
+        let ok = crate::smoke_models::run(window, &store, cx).await && ok;
         #[cfg(feature = "press")]
         crate::smoke_press::run(cx).await;
         cx.background_executor().timer(Duration::from_millis(hold)).await;
@@ -3277,10 +3305,14 @@ fn long_command() -> String {
     (1..=24).map(line).collect::<Vec<_>>().join("\n")
 }
 
+/// Whether this is a trial of the app (`--smoke`), not the user's own Bhippi.
+pub(crate) fn is_trial() -> bool {
+    std::env::args().any(|a| a == "--smoke")
+}
+
 /// Whether this is a `--smoke` run showing `key` (BHIPPI_SMOKE_SHOW).
 pub(crate) fn showing(key: &str) -> bool {
-    std::env::args().any(|a| a == "--smoke")
-        && std::env::var("BHIPPI_SMOKE_SHOW").is_ok_and(|s| s == key)
+    is_trial() && std::env::var("BHIPPI_SMOKE_SHOW").is_ok_and(|s| s == key)
 }
 
 /// Runs `f` on the workspace inside the shell's window.

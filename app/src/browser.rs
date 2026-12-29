@@ -150,7 +150,7 @@ fn start_mcp(
     )
     .prefer_blender(Arc::new(move || crate::shell::computer::blender_preferred(&blender_store)));
     let apps = bhippi_mcp::AppTools::new(Arc::new(apps), Some(approvals.clone()));
-    // The Mobile pane's phone, for chats, once the user has opened that pane.
+    // The Mobile pane's phone, for chats, whether the pane is open or not.
     let mobile = {
         let (bypass_hub, sees_hub) = (core.hub(), core.hub());
         bhippi_mcp::MobileTools::new(
@@ -163,14 +163,21 @@ fn start_mcp(
         .with_vision(Arc::new(move |chat: &str| sees_hub.chat_has_vision(chat)))
     };
     let media = bhippi_mcp::MediaTools::for_chats(core.hub(), ops.clone());
+    let panels = bhippi_mcp::PanelTools::new(Arc::new(core.hub()), Some(approvals.clone()));
     let videos = crate::videos::tools(core.hub(), ops.clone(), projects_root, videos);
     let tools = Arc::new(AllTools {
         chats: ChatTools::new(ops).with_approvals(approvals.clone()),
         browser: host.map(|host| {
             let hub = core.hub();
-            BrowserTools::new(Arc::new(host)).with_bypass(Arc::new(move |chat| {
-                hub.chat(chat).is_ok_and(|c| c.mode == bhippi_protocol::PermissionMode::FullAuto)
-            }))
+            BrowserTools::new(Arc::new(host))
+                .with_bypass(Arc::new(move |chat| {
+                    hub.chat(chat)
+                        .is_ok_and(|c| c.mode == bhippi_protocol::PermissionMode::FullAuto)
+                }))
+                .with_vision({
+                    let hub = core.hub();
+                    Arc::new(move |chat: &str| hub.chat_has_vision(chat))
+                })
         }),
         browser_enabled: Arc::new(move || agent_tools_enabled(&browser_store)),
         computer: computer.map(|controller| {
@@ -188,9 +195,10 @@ fn start_mcp(
         }),
         apps: Some(apps.clone()),
         mobile: Some(mobile),
-        // The picture and film tools, the timeline's, then the game engine's
-        // (G2.18), all on the folder of the chat calling.
-        extra: vec![Arc::new(media), Arc::new(videos), {
+        // The picture and film tools, the timeline's, the panels' and
+        // terminals', then the game engine's (G2.18), all on the folder of
+        // the chat calling.
+        extra: vec![Arc::new(media), Arc::new(videos), Arc::new(panels), {
             let game_store = store.clone();
             Arc::new(
                 bhippi_game::agent::GameTools::new(
@@ -206,6 +214,10 @@ fn start_mcp(
                         options
                     }),
                 )
+                .with_vision({
+                    let hub = core.hub();
+                    Arc::new(move |chat: &str| hub.chat_has_vision(chat))
+                })
                 .with_blender(apps)
                 .with_library(crate::workspace::game_library::own_library())
                 .with_qa_level(Arc::new(crate::prefs::game_qa_level))

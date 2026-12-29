@@ -67,7 +67,7 @@ pub const DEFAULT_FONT_SIZE: f32 = 16.0;
 pub const BUTTON_PADDING: [f32; 2] = [16.0, 8.0];
 
 /// One widget placed on the screen, in draw order (parents first).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Placed {
     pub id: String,
     pub kind: UiKind,
@@ -417,6 +417,24 @@ mod tests {
             (t[0] + t[2] / 2.0 - 400.0).abs() < 1e-3 && (t[1] + t[3] / 2.0 - 300.0).abs() < 1e-3,
             "centred"
         );
+    }
+
+    /// The player sends what it would draw to whoever draws it.
+    #[test]
+    fn a_laid_out_hud_travels_as_a_line() {
+        use crate::control::{Command, Event, Query, to_line};
+        let sent = Event::Picture {
+            hud: hud().layout([800.0, 600.0], &RoughMeasure),
+            particles: vec![crate::particles::Sprite {
+                position: [0.1, 2.0, -3.5],
+                size: 0.25,
+                color: [1.0, 0.5, 0.0, 0.8],
+                additive: true,
+            }],
+        };
+        assert_eq!(serde_json::from_str::<Event>(&to_line(&sent)).unwrap(), sent);
+        let asked = Command::Query { what: Query::Picture { width: 800, height: 600 } };
+        assert_eq!(serde_json::from_str::<Command>(&to_line(&asked)).unwrap(), asked);
     }
 
     #[test]

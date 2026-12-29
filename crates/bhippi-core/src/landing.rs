@@ -248,6 +248,12 @@ const FILE_CLAIMS: [&str; 10] = [
     "saved",
 ];
 
+/// Words of a line about what could be done, not about what was.
+const PLANS: [&str; 5] = [" would ", "first step", "next step", "if you want", "once you"];
+
+/// Words of a line that tells of an earlier turn's test run.
+const EARLIER: [&str; 5] = ["that ran", "which ran", "earlier", "previous", "last time"];
+
 /// Paths the reply says were created or changed (in backticks on a line
 /// that says so, or under a "Files" heading), as written.
 pub fn claimed_files(reply: &str) -> Vec<String> {
@@ -262,7 +268,9 @@ pub fn claimed_files(reply: &str) -> Vec<String> {
             in_files = false;
         }
         let claims = in_files || FILE_CLAIMS.iter().any(|w| lower.contains(w));
-        if !claims || lower.contains("deleted") || lower.contains("removed") {
+        // What a later step would write is not there yet.
+        let later = PLANS.iter().any(|w| lower.contains(w));
+        if !claims || later || lower.contains("deleted") || lower.contains("removed") {
             continue;
         }
         for span in code_spans(line) {
@@ -549,6 +557,18 @@ fn test_counts(reply: &str) -> Vec<u64> {
 fn landing_facts(events: &[AgentEvent]) -> TurnFacts {
     let mut current = facts(last_turn(events));
     if !status_recap(&current) {
+        // "The tab that ran the test" tells of a run an earlier turn made.
+        let mut said = current.reply.lines().filter(|l| claims(l).1).peekable();
+        let told = said.peek().is_some()
+            && said.all(|l| EARLIER.iter().any(|w| l.to_lowercase().contains(w)));
+        if told
+            && let Some(end) =
+                events.iter().rposition(|e| matches!(e, AgentEvent::UserMessage { .. }))
+        {
+            let before = facts(&events[..end]);
+            current.earlier_tests =
+                before.tools.iter().any(|t| TEST_TOOLS.iter().any(|w| t.contains(w)));
+        }
         return current;
     }
     let Some(end) = events.iter().rposition(|e| matches!(e, AgentEvent::UserMessage { .. })) else {
@@ -572,7 +592,7 @@ fn landing_facts(events: &[AgentEvent]) -> TurnFacts {
         if turn.iter().any(|e| {
             matches!(
                 e,
-                AgentEvent::ConversationCleared
+                AgentEvent::ConversationCleared { .. }
                     | AgentEvent::ConversationRewound { error: None, .. }
                     | AgentEvent::TurnInterrupted
                     | AgentEvent::Status { status: ChatStatus::Error }
@@ -802,7 +822,7 @@ pub(crate) fn after_turn(
     cwd: PathBuf,
 ) -> Option<tokio::task::JoinHandle<()>> {
     let runtime = tokio::runtime::Handle::try_current().ok()?;
-    let (cargo_mode, follow_ups) = {
+    let (cargo_mode, follow_ups, long_turn) = {
         let store = crate::lock(&inner.store);
         let on = |key: &str| store.get_setting(key).ok().flatten().as_deref() != Some("off");
         if !on(ENABLED_KEY) {
@@ -813,7 +833,7 @@ pub(crate) fn after_turn(
             return None;
         }
         let mode = CargoCheck::parse(store.get_setting(CARGO_CHECK_KEY).ok().flatten().as_deref());
-        (mode, on(FOLLOW_UP_KEY))
+        (mode, on(FOLLOW_UP_KEY), crate::notes::long_turn_secs(&chat.agent_id))
     };
     let timed = crate::read_long(&inner.store, |s| s.list_events_timed_from(&chat_id, 0)).ok()?;
     let (events, times): (Vec<AgentEvent>, Vec<i64>) = timed.into_iter().unzip();
@@ -823,7 +843,7 @@ pub(crate) fn after_turn(
     // working notes (harness H3.1).
     let start = events.len() - turn.len();
     let took_ms = times.last().zip(times.get(start)).map_or(0, |(end, begin)| end - begin);
-    if !facts.edited.is_empty() && took_ms >= crate::notes::LONG_TURN_SECS * 1000 {
+    if !facts.edited.is_empty() && took_ms >= long_turn * 1000 {
         crate::notes::ensure(&crate::lock(&inner.store), &chat_id);
     }
     if facts.reply.is_empty() && facts.edited.is_empty() {
@@ -1023,7 +1043,7 @@ mod tests {
         no_run.remove(1);
         assert!(!check(&no_run, "status", reply).ok);
         for boundary in [
-            AgentEvent::ConversationCleared,
+            AgentEvent::ConversationCleared { erased: false },
             AgentEvent::TurnInterrupted,
             AgentEvent::ConversationRewound { message_id: "u".into(), error: None },
         ] {
@@ -1063,6 +1083,35 @@ mod tests {
             },
         );
         assert!(check_claims(&facts(&turn)).unwrap().ok);
+    }
+
+    #[test]
+    fn telling_of_an_earlier_run_or_a_later_step_is_no_claim() {
+        let list = "Open panels:\n- Terminal (the tab that ran `python test_calc.py`)";
+        let turns = |first: &str, reply: &str| {
+            vec![
+                user("run it"),
+                tool("t", ToolKind::Bash, first, "{}"),
+                done("It failed."),
+                status(ChatStatus::Idle),
+                user("Which panels are open?"),
+                tool("p", ToolKind::Mcp, "panel", "{}"),
+                done(reply),
+                status(ChatStatus::Idle),
+            ]
+        };
+        let ok = |events: &[AgentEvent]| check_claims(&landing_facts(events)).unwrap().ok;
+        assert!(ok(&turns("python test_calc.py", list)));
+        // Nobody ran one, or the reply claims one of its own.
+        assert!(!ok(&turns("git status", list)));
+        assert!(!ok(&turns("python test_calc.py", "I ran the tests and all pass.")));
+        let mixed = "The earlier tests passed.\nI ran the tests again.";
+        assert!(!ok(&turns("python test_calc.py", mixed)));
+
+        assert!(
+            claimed_files("The first step would be the plan, written to `plan.json`.").is_empty()
+        );
+        assert_eq!(claimed_files("Created `plan.json`."), ["plan.json"]);
     }
 
     #[test]

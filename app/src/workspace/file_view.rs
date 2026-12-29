@@ -379,6 +379,27 @@ impl FileViews {
     }
 }
 
+/// The file `at` names in the first of the folders that has it.
+fn find_file<'a>(at: &str, dirs: impl Iterator<Item = &'a Path>) -> Result<PathBuf, String> {
+    let shared = |path: &Path| path.to_string_lossy().replace('\\', "/").starts_with("//");
+    let mut first = None;
+    for dir in dirs {
+        let file = resolve_path(at, Some(dir));
+        // Only looking for a file on another computer would sign in there.
+        if shared(&file) && !shared(dir) {
+            return Err("Only files on this PC can be shown.".into());
+        }
+        if file.is_file() {
+            return Ok(file);
+        }
+        first.get_or_insert(dir);
+    }
+    Err(match first {
+        Some(dir) => format!("There is no file {at} in {}.", dir.display()),
+        None => format!("There is no folder to find {at} in: no chat is open."),
+    })
+}
+
 /// The diff git gives for a file (its uncommitted changes), when the folder
 /// is a repository and the file has any.
 fn git_diff(dir: &Path, abs: &Path) -> Option<Result<FileDiff, String>> {
@@ -445,6 +466,78 @@ impl Workspace {
             dir = lead.filter(|dir| dir.join(&card.path).is_file()).or(dir);
         }
         self.open_file_view(card, dir, cx);
+    }
+
+    /// Shows a file for an agent (`panel`): `at` is its path in the chat's
+    /// folder, with `:line` when wanted; `changes` its diff. An empty `chat`
+    /// means the folder of the chat in front.
+    pub(super) fn show_file_for_agent(
+        &mut self,
+        chat: &str,
+        at: &str,
+        changes: bool,
+        cx: &mut Context<Self>,
+    ) -> Result<String, String> {
+        let (own, lead) = if chat.is_empty() {
+            (self.focused_dir(), None)
+        } else {
+            let own = self.chat_folder(chat).unwrap_or_else(|| self.orchestrator_dir.clone());
+            (Some(own), self.chat_folder(&self.leads(chat)))
+        };
+        let file = find_file(at, [&own, &lead].into_iter().flatten().map(PathBuf::as_path))?;
+        let shown = display_path(&file, own.as_deref());
+        let mut path = file.to_string_lossy().into_owned();
+        if bhippi_video::is_video_file(&file) {
+            if self.panels.popped.contains_key(&super::PaneTab::Video) {
+                return Err("The Video panel is in a window of its own; the user picks the video \
+                            there."
+                    .into());
+            }
+            self.go_to_video(super::video_pane::Go::Open(file), cx);
+            return match self.is_panel_open(super::PaneTab::Video) {
+                true => Ok(format!("Showing {shown} in the Video panel.")),
+                false => Err("The Video panel could not open.".into()),
+            };
+        }
+        let line = bhippi_ui::file_cards::path_line(at).filter(|_| !changes);
+        if let Some(line) = line {
+            path.push_str(&format!(":{line}"));
+        }
+        let action = if changes { FileAction::Edited } else { FileAction::Created };
+        let card = FileCard { path, action, counts: None, lines: Vec::new(), proposed: false };
+        self.open_file_view(card, own, cx);
+        // It may have been open already, showing something else.
+        if changes
+            && let Some(view) = self.file_views.active_mut()
+            && modes_for(&view.card).contains(&Mode::Changes)
+        {
+            view.mode = Mode::Changes;
+        }
+        Ok(match line {
+            Some(line) => format!("Showing {shown} at line {line} beside the chat."),
+            None if changes => format!("Showing the changes of {shown} beside the chat."),
+            None => format!("Showing {shown} beside the chat."),
+        })
+    }
+
+    /// Closes the side view for an agent; unsaved edits keep it open.
+    pub(super) fn close_files_for_agent(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Result<String, String> {
+        if !self.file_views.is_open() {
+            return Ok("No file is open beside the chat.".into());
+        }
+        if let Some(view) = self.file_views.views.iter().find(|v| v.is_dirty(cx)) {
+            return Err(format!("{} has unsaved edits, so it stays open.", view.name()));
+        }
+        self.close_file_view(cx);
+        Ok("Closed the file beside the chat.".into())
+    }
+
+    /// The file the side view shows.
+    pub(super) fn file_in_view(&self) -> Option<String> {
+        self.file_views.active().map(|view| view.shown.to_string())
     }
 
     /// Shows `card`'s file in the side view (the view it already has, when
@@ -1756,6 +1849,23 @@ mod tests {
         assert_eq!(diff.lines.len(), 4);
         assert!(diff.lines.iter().all(|l| l.old.is_none() && l.new.is_none()));
         assert_eq!(diff.lines[2].text, "\u{22ef}");
+    }
+
+    #[test]
+    fn a_file_an_agent_names_must_be_there() {
+        let dir = std::env::temp_dir().join(format!("bhippi-find-file-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("own")).unwrap();
+        std::fs::write(dir.join("a.rs"), "x").unwrap();
+        let own = dir.join("own");
+        let find = |at: &str| find_file(at, [own.as_path(), dir.as_path()].into_iter());
+        assert_eq!(find("a.rs:40"), Ok(dir.join("a.rs")));
+        assert!(find("nope.rs").unwrap_err().contains("no file nope.rs"));
+        assert!(find("own").is_err(), "a folder is not a file");
+        assert!(find("file://pc/share/a.rs").unwrap_err().contains("this PC"));
+        assert!(find("//pc/share/a.rs").unwrap_err().contains("this PC"));
+        assert!(find("\"\\\\pc\\share\"").unwrap_err().contains("this PC"));
+        assert!(find_file("a.rs", std::iter::empty()).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

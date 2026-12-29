@@ -20,6 +20,7 @@ use crate::activity::{self, Span, ToolGroup};
 use crate::code_text::code_text;
 use crate::icons::{Icon, icon};
 use crate::kit::Ellipsis as _;
+use crate::markdown::{MarkdownStyle, render_markdown};
 use crate::steps::{self, DetailLine, StepLabel};
 use crate::theme::{FONT_UI, ICON_SM, RADIUS, RADIUS_SM, TEXT_CAPS, TEXT_META, Theme, mono_font};
 use crate::transcript::{ThinkingBlock, ToolCall, ToolState, TranscriptItem};
@@ -479,6 +480,18 @@ impl ChatView {
         if open {
             let lines: Vec<&str> = block.text.trim().lines().collect();
             let (shown, rest) = steps::clip(&lines, DETAIL_MAX_LINES);
+            // Set as the answers are, but quieter.
+            let style = MarkdownStyle {
+                theme: Theme { text: theme.text_muted, ..*theme },
+                font: font(FONT_UI),
+                mono: mono_font(cx),
+                font_size: px(13.),
+                code_font_size: px(TEXT_META),
+                line_height: 1.55,
+                text_system: cx.text_system().clone(),
+                streaming: running,
+                on_local_link: Some(Self::local_link_opener(cx)),
+            };
             column = column.child(
                 div()
                     .ml(px(28.))
@@ -486,7 +499,11 @@ impl ChatView {
                     .text_size(px(13.))
                     .line_height(relative(1.55))
                     .text_color(theme.text_muted)
-                    .child(shown.join("\n"))
+                    .child(render_markdown(
+                        &format!("think-{}", block.message_id),
+                        &crate::markdown::parse(&shown.join("\n")),
+                        &style,
+                    ))
                     .when(rest > 0, |d| {
                         d.child(
                             div()

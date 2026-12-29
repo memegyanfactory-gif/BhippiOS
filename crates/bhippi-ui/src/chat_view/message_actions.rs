@@ -216,7 +216,7 @@ impl MessageActions {
             }
             AgentEvent::TurnInterrupted => self.notice(TurnNotice::Interrupted),
             AgentEvent::Compacted { .. } => self.notice(TurnNotice::Compacted),
-            AgentEvent::ConversationCleared => self.notice(TurnNotice::Cleared),
+            AgentEvent::ConversationCleared { .. } => self.notice(TurnNotice::Cleared),
             _ => {}
         }
     }

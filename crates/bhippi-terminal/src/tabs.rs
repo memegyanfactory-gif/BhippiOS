@@ -174,7 +174,7 @@ impl TerminalTabs {
             ),
             None => (TerminalOptions::shell(cwd, env), "PowerShell"),
         };
-        self.open(options, None, title.into(), window, cx)
+        self.open(options, None, title.into(), true, window, cx)
     }
 
     /// Opens `program args…` (e.g. an agent's own CLI) in a tab titled `title`.
@@ -191,7 +191,25 @@ impl TerminalTabs {
     ) -> anyhow::Result<TabId> {
         let title = title.into();
         let options = TerminalOptions::program(program, args, cwd, env);
-        self.open(options, Some(title.clone()), title, window, cx)
+        self.open(options, Some(title.clone()), title, true, window, cx)
+    }
+
+    /// As [`Self::new_program`], but the keyboard stays where it is and so
+    /// does the selected tab, unless there is none.
+    #[allow(clippy::too_many_arguments)] // The same fields as `new_program`.
+    pub fn new_program_behind(
+        &mut self,
+        title: impl Into<SharedString>,
+        program: impl Into<String>,
+        args: Vec<String>,
+        cwd: Option<PathBuf>,
+        env: Vec<(String, String)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<TabId> {
+        let title = title.into();
+        let options = TerminalOptions::program(program, args, cwd, env);
+        self.open(options, Some(title.clone()), title, false, window, cx)
     }
 
     fn open(
@@ -199,6 +217,7 @@ impl TerminalTabs {
         options: TerminalOptions,
         fixed_title: Option<SharedString>,
         fallback_title: SharedString,
+        focus: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> anyhow::Result<TabId> {
@@ -247,7 +266,15 @@ impl TerminalTabs {
             tried,
             _subscription: Some(subscription),
         });
-        self.activate(id, window, cx);
+        if focus {
+            self.activate(id, window, cx);
+        } else {
+            if self.active.is_none() {
+                self.active = Some(id);
+                cx.emit(TerminalTabsEvent::Activated(id));
+            }
+            cx.notify();
+        }
         Ok(id)
     }
 
@@ -353,6 +380,11 @@ impl TerminalTabs {
                 state,
             )
         })
+    }
+
+    /// A shell for typing into, not one program that ends.
+    pub fn is_shell(&self, id: TabId) -> bool {
+        self.tabs.iter().any(|tab| tab.id == id && tab.fixed_title.is_none())
     }
 
     pub fn tab_ids(&self) -> Vec<TabId> {

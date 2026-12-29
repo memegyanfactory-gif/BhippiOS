@@ -357,8 +357,10 @@ loop (H6). Each item gets evidence (test name, numbers or a screenshot) when tic
   with every set on lists **23** tools (was 95), 73 more through `more_tools`
   (`tool_budget::every_tool_a_chat_gets_fits_the_budget`); computer/apps listed once used
   (`chats::tests::unused_groups_are_unlisted_until_more_tools_runs_one`); phone tools when used or
-  in a phone-app project (`MobileOps::relevant`); game tools all in a game's folder, else
-  `game_status` (`agent::listing_tests::outside_a_game_lists_game_status_only_inside_all_and_the_rest_stay_callable`).
+  in a phone-app project (`MobileOps::relevant`); in a game's folder a core of 12 game tools, else
+  `game_status` (`agent::listing_tests::outside_a_game_lists_game_status_only_inside_the_core_and_the_rest_stay_callable`).
+  Until 2026-12-28 a game's folder listed all of them, and this test said so; the owner's wish for fewer tokens
+  replaced that (`docs/local-models-plan.md` §9), and the others are reached through `more_tools`.
   A group a chat turned on is saved per chat (setting `tools.used:<chat id>` in the store, no
   migration) and still listed after an app restart
   (`chats::tests::unused_groups_are_unlisted_until_more_tools_runs_one`,

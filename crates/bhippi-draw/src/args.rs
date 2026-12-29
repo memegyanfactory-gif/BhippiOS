@@ -579,6 +579,11 @@ impl Args {
                 "See engine_docs `drawing` for every command.",
             );
             e.did_you_mean = did_you_mean(&name, COMMANDS.iter().map(|c| c.name));
+            if name == "export" {
+                e.fix = "It is no command but a parameter of draw_run: export=name.png beside \
+                         commands."
+                    .into();
+            }
             return Err(e);
         };
         let known: Vec<&Param> =

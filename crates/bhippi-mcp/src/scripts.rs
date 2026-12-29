@@ -85,7 +85,8 @@ pub const SNAPSHOT: &str = r#"(() => {
           const ix = refs.push(el) - 1;
           let line = role + ' ' + quote(nameOf(el)) + ' [ref=e' + ix + ']';
           if (role === 'textbox' || role === 'searchbox' || role === 'combobox' || role === 'spinbutton') {
-            const value = el.isContentEditable ? el.innerText : (el.value || '');
+            const chosen = el.tagName === 'SELECT' && el.selectedOptions[0];
+            const value = chosen ? chosen.text : el.isContentEditable ? el.innerText : (el.value || '');
             if (value && el.type !== 'password') line += ' value=' + quote(cut(clean(value), 60));
           }
           if ((role === 'checkbox' || role === 'radio' || role === 'switch') &&
@@ -134,19 +135,96 @@ pub const SNAPSHOT: &str = r#"(() => {
   }
 })()"#;
 
-/// Scrolls ref `__REF__` into view; `{ x, y, hit, name }` of its centre, in CSS pixels.
+/// The place on the page a tool acts on, in CSS pixels: the centre of ref
+/// `__REF__` (scrolled into view when `__SCROLL__`), or with a null ref the
+/// screenshot's pixel `__X__`, `__Y__` (null: the middle of the page).
+/// `hit` says whether the mouse reaches it. A drop-down also gives its `ref`
+/// and `options`: its own list is a window of the system no tool can read.
 pub const LOCATE: &str = r#"(() => {
   try {
-    const el = (window.__bhippi_refs || [])[__REF__];
-    if (!el || !el.isConnected) return { error: 'Unknown or stale ref. Take a new browser_snapshot first.' };
-    el.scrollIntoView({ block: 'center', inline: 'center' });
-    const r = el.getBoundingClientRect();
-    const x = r.left + r.width / 2, y = r.top + r.height / 2;
-    const top = document.elementFromPoint(x, y);
-    const hit = !!top && (top === el || el.contains(top) || top.contains(el));
-    const name = (el.getAttribute('aria-label') || el.innerText || el.value || el.tagName).replace(/\s+/g, ' ').trim().slice(0, 60);
+    const refs = window.__bhippi_refs = window.__bhippi_refs || [];
     const dpr = window.devicePixelRatio || 1;
-    return { x, y, hit, name, left: r.left, top: r.top, width: r.width, height: r.height, dpr };
+    const W = window.innerWidth, H = window.innerHeight;
+    let ref = __REF__, x = __X__, y = __Y__, el = null, r = null;
+    const point = ref === null;
+    if (point) {
+      x = x === null ? W / 2 : x / dpr;
+      y = y === null ? H / 2 : y / dpr;
+      if (x < 0 || y < 0 || x >= W || y >= H) {
+        return { error: 'That point is outside the page, which is ' + Math.round(W * dpr) + 'x' + Math.round(H * dpr) + ' screenshot pixels.' };
+      }
+      r = { left: x - 12, top: y - 12, width: 24, height: 24 };
+    } else {
+      el = refs[ref];
+      if (!el || !el.isConnected) return { error: 'Unknown or stale ref. Take a new browser_snapshot first.' };
+      if (__SCROLL__) el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+      r = el.getBoundingClientRect();
+      x = r.left + r.width / 2;
+      y = r.top + r.height / 2;
+    }
+    // What lies at the point, from the page down into shadow roots.
+    const path = [];
+    for (let at = document.elementFromPoint(x, y); at && !path.includes(at);
+         at = at.shadowRoot && at.shadowRoot.elementFromPoint(x, y)) path.push(at);
+    if (point) el = path[path.length - 1] || document.documentElement;
+    const hit = point || path.some(top => top === el || el.contains(top) || top.contains(el));
+    const name = (el.getAttribute('aria-label') || el.innerText || el.value || el.tagName).replace(/\s+/g, ' ').trim().slice(0, 60);
+    const place = { x, y, hit, name, left: r.left, top: r.top, width: r.width, height: r.height, dpr, view: H };
+    const menu = el.closest('select');
+    if (menu) {
+      const known = refs.indexOf(menu);
+      place.ref = known < 0 ? refs.push(menu) - 1 : known;
+      place.options = [...menu.options].slice(0, 100).map(o => (o.label || o.text).replace(/\s+/g, ' ').trim());
+    }
+    return place;
+  } catch (e) {
+    return { error: String(e) };
+  }
+})()"#;
+
+/// Keeps the browser's own context menu shut for the next right click; the
+/// page's own menu still opens.
+pub const NO_MENU: &str = r#"(() => {
+  const stop = e => e.preventDefault();
+  window.addEventListener('contextmenu', stop, { once: true });
+  setTimeout(() => window.removeEventListener('contextmenu', stop), 3000);
+  return { ok: true };
+})()"#;
+
+/// Drags the `draggable` element at `__X__`, `__Y__` to `__TX__`, `__TY__`
+/// with the page's drag events: a real one would take the user's own mouse.
+/// `ok` is false when the page does not drag that way.
+pub const DRAG: &str = r#"(() => {
+  try {
+    const from = document.elementFromPoint(__X__, __Y__);
+    const item = from && from.closest('[draggable="true"]');
+    if (!item) return { ok: false };
+    const data = new DataTransfer();
+    const send = (el, type, x, y) => el.dispatchEvent(new DragEvent(type, {
+      bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, dataTransfer: data }));
+    // A page that refuses the drag follows the mouse itself.
+    if (!send(item, 'dragstart', __X__, __Y__)) return { ok: false };
+    send(item, 'drag', __TX__, __TY__);
+    const to = document.elementFromPoint(__TX__, __TY__) || document.body;
+    send(to, 'dragenter', __TX__, __TY__);
+    const taken = !send(to, 'dragover', __TX__, __TY__);
+    send(to, taken ? 'drop' : 'dragleave', __TX__, __TY__);
+    send(item, 'dragend', __TX__, __TY__);
+    return { ok: true, taken };
+  } catch (e) {
+    return { error: String(e) };
+  }
+})()"#;
+
+/// `{ top, max }`: how far what lies at `__X__`, `__Y__` is scrolled down.
+pub const SCROLLED: &str = r#"(() => {
+  try {
+    const page = document.scrollingElement || document.documentElement;
+    let el = document.elementFromPoint(__X__, __Y__);
+    while (el && el !== page && !(el.scrollHeight > el.clientHeight + 1 &&
+        /auto|scroll/.test(getComputedStyle(el).overflowY))) el = el.parentElement;
+    el = el || page;
+    return { top: Math.round(el.scrollTop), max: Math.round(el.scrollHeight - el.clientHeight) };
   } catch (e) {
     return { error: String(e) };
   }
@@ -166,6 +244,7 @@ pub const CLICK: &str = r#"(() => {
 })()"#;
 
 /// Focuses ref `__REF__` and, when `__CLEAR__`, selects its content so typing replaces it.
+/// `menu` says it is a drop-down, for [`CHOOSE`].
 pub const FOCUS: &str = r#"(() => {
   try {
     const el = (window.__bhippi_refs || [])[__REF__];
@@ -179,7 +258,7 @@ pub const FOCUS: &str = r#"(() => {
     const active = document.activeElement;
     const r = el.getBoundingClientRect();
     const dpr = window.devicePixelRatio || 1;
-    return { ok: active === el || el.contains(active), left: r.left, top: r.top, width: r.width, height: r.height, dpr };
+    return { ok: active === el || el.contains(active), menu: el.tagName === 'SELECT', left: r.left, top: r.top, width: r.width, height: r.height, dpr };
   } catch (e) {
     return { error: String(e) };
   }
@@ -202,6 +281,35 @@ pub const SET_VALUE: &str = r#"(() => {
       el.dispatchEvent(new Event('change', { bubbles: true }));
     }
     return { ok: true };
+  } catch (e) {
+    return { error: String(e) };
+  }
+})()"#;
+
+/// Chooses the option of drop-down `__REF__` whose text or value is
+/// `__TEXT__` (a JSON string), or the only one containing it. `{ chosen }`,
+/// or `{ options }` when none fits.
+pub const CHOOSE: &str = r#"(() => {
+  try {
+    const el = (window.__bhippi_refs || [])[__REF__];
+    if (!el || !el.isConnected) return { error: 'Unknown or stale ref. Take a new browser_snapshot first.' };
+    if (el.disabled) return { error: 'That drop-down is disabled.' };
+    const clean = s => (s || '').replace(/\s+/g, ' ').trim();
+    const name = o => clean(o.label || o.text);
+    const want = clean(__TEXT__), low = want.toLowerCase();
+    const all = [...el.options].filter(o => !o.disabled && !o.parentElement.disabled);
+    let pick = all.find(o => name(o) === want || o.value === want)
+      || all.find(o => name(o).toLowerCase() === low || o.value.toLowerCase() === low);
+    if (!pick && low) {
+      const near = all.filter(o => name(o).toLowerCase().includes(low));
+      if (near.length === 1) pick = near[0];
+    }
+    if (!pick) return { options: all.slice(0, 100).map(name) };
+    if (el.multiple && __CLEAR__) for (const o of el.options) o.selected = false;
+    pick.selected = true;
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+    return { chosen: name(pick).slice(0, 80) };
   } catch (e) {
     return { error: String(e) };
   }

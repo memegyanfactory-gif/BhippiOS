@@ -421,7 +421,7 @@ impl ToolSet for MobileTools {
         }
         if !self.attached() {
             return Some(ToolOutput::error(
-                "The phone tools are off. The user turns them on by opening the Mobile pane.",
+                "The phone tools are switched off. The user can switch them on in Settings › Mobile › Phone tools for agents.",
             ));
         }
         if name == "mobile_screenshot" && !(self.sees)(chat) {

@@ -25,6 +25,9 @@ Checkboxes show progress: `- [ ]` not done, `- [x]` done with evidence written a
 ## 1. What works where (keep current)
 
 2026-12-29 launch splash (U50, new look; windows as in U32): on Windows the splash is a window and thread of its own, up before the
+2026-12-29, 0.1.45: open models on this PC (llama.cpp, Windows Vulkan build) and the video editor's drawing on the
+graphics card are in `main`, tried on Windows only. None of it was run on macOS [unverified].
+2026-12-23 launch splash (U32): on Windows the splash is a window and thread of its own, up before the
 start-up's work. On macOS there is none yet: the app opens without a splash [unverified on a Mac].
 
 2026-12-21 merge and audit: the screener in tool-output spill with `screen_file`, the harder
@@ -44,7 +47,7 @@ Mac needs FFmpeg on the app's PATH and a client that accepts MCP images [unverif
 Orchestrator submission and disconnected-worker recovery passed Windows core tests with
 a scripted provider. The macOS bar and provider steering are [unverified].
 
-Open Models uses OpenCode ACP with the shared MCP bridge. CPU and optional hybrid llama.cpp require an installed runtime. Mac launch and Metal acceleration [unverified].
+Open Models uses OpenCode ACP with the shared MCP bridge. CPU and optional hybrid llama.cpp require an installed runtime. Mac launch and Metal acceleration [unverified]. Models load when picked and are ejected when left; the context follows the free graphics memory, read with `nvidia-smi`, so on a Mac it uses the normal size [unverified]. LM Studio, Ollama and added addresses go through the same relay (`docs/local-models-plan.md`).
 
 Editor navigation and surface relief use portable Rust. The Windows-only CUDA driver probe is isolated under spikes/render/examples and adds no app dependency. Mac verification is pending.
 
@@ -394,6 +397,7 @@ Files with Windows-specific code as of 2026-12-10 (from `cfg(windows)` and Windo
 
 | Date | Change |
 |---|---|
+| 2026-12-29 | 0.1.46: the next account when one is signed out, code snapshots without masses of big new files, Open Models' own list; no new Windows-only code |
 | 2026-12-27 | The QP button is a pill with moving squares and answers at once; long chats are read on a second, read-only SQLite connection (`Store::reader`); new pictures for empty cards and panes, drawn in code; the New chat menu is a strip of logos. In `vendor/gpui`, all portable: colours of logos right (`platform.rs`), tooltips stand beside small elements and stay away after a press (`div.rs`, `window.rs`). Demo runs on Windows no longer follow the real mouse (`smoke_drive.rs`, Windows-only like the whole of it) |
 | 2026-12-27 | 0.1.44: the chat says at once that it works, a monitor's approval shows its command, QP finds; no new Windows-only code |
 | 2026-12-26 | QP, the quality pass, replaces the chat's QA button; no new Windows-only code |

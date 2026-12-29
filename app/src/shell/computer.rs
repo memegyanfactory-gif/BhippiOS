@@ -363,6 +363,8 @@ impl Shell {
         let id = prompt.id;
         let (what, glyph) = match prompt.kind.as_str() {
             "headless" => ("It runs in the background and Bhippi waits for it.", Icon::Terminal),
+            "terminal" => ("It happens in Bhippi's Terminal panel.", Icon::Terminal),
+            "terminal_close" => ("You opened this tab.", Icon::Terminal),
             "download" => ("Computer use would download a file.", Icon::AlertTriangle),
             "delete" => ("Computer use would delete something.", Icon::AlertTriangle),
             bhippi_mcp::approvals::DELETE_CHAT => ("This cannot be undone.", Icon::Trash),

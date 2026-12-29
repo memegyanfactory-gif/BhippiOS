@@ -12,6 +12,7 @@ pub mod double_tap;
 pub mod global_ctrl;
 pub mod keys;
 pub mod load_card;
+mod model_shop;
 mod motion;
 mod new_project;
 mod notch;
@@ -269,6 +270,7 @@ impl Shell {
                     WorkspaceEvent::ChatRequest(request) => {
                         this.on_chat_request(request, window, cx);
                     }
+                    WorkspaceEvent::GetOpenModels => this.get_open_models(cx),
                     WorkspaceEvent::OpenProviderPage(agent_id) => {
                         this.open_provider_page(agent_id, cx);
                     }

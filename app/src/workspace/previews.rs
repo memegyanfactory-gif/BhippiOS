@@ -500,7 +500,7 @@ impl Workspace {
     }
 
     /// The user types, draws, drags or talks: nothing moves now.
-    fn has_hands_full(&self, cx: &mut Context<Self>) -> bool {
+    pub(super) fn has_hands_full(&self, cx: &mut Context<Self>) -> bool {
         self.previews.typed.is_some_and(|at| at.elapsed() < STILL)
             || cx.has_active_drag()
             || self.focused_view().is_some_and(|chat| chat.read(cx).is_dictating())

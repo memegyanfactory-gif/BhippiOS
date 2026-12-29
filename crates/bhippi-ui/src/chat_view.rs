@@ -17,6 +17,7 @@ mod image_demo;
 mod image_thumbs;
 mod landing;
 mod limits_popover;
+mod local_glow;
 mod media;
 pub mod message_actions;
 mod picker;
@@ -34,6 +35,7 @@ pub mod turns;
 mod widget_card;
 
 use crate::kit::Ellipsis as _;
+use crate::limits::{LocalModelState, LocalPhase};
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -58,7 +60,7 @@ pub use self::composer_height::{COMPOSER_MAX_LINES, COMPOSER_MAX_SHARE, composer
 pub use self::demo::{QpShot, RICH_REPLY, rich_turns};
 pub use self::dictation::LISTENING;
 pub use self::message_actions::{ActionsDemo, CodeChange, CodeEffect, RewindChoice, RewindReport};
-pub use self::picker::provider_mark;
+pub use self::picker::{chat_mark, provider_mark};
 use self::queue::{ComposerAction, SendQueue};
 use self::status_line::StatusLine;
 use self::turns::{TurnClock, TurnSpan};
@@ -196,6 +198,8 @@ pub enum ChatRequest {
     VideoDraw,
     /// The window that exports that video.
     VideoExport,
+    /// Load the chat's model on this PC again: it did not load.
+    LoadModel,
 }
 
 /// Made-up states for the smoke run's screenshots (in memory only).
@@ -287,6 +291,16 @@ pub enum ChatDemo {
     SlashMenu,
     /// The composer's `@` file picker open (smoke `composer-mention`).
     MentionPicker,
+    /// A model on this PC (smoke `local-…`): loading on an empty chat.
+    LocalHome,
+    /// Loading in a chat with messages.
+    LocalLoading,
+    /// Loading, then ready after 1.5 s.
+    LocalArriving,
+    /// Working, with the context ring's panel open.
+    LocalWorking,
+    /// Not on this PC yet.
+    LocalMissing,
 }
 
 /// What the header's menu asks the host to do with the chat.
@@ -615,6 +629,11 @@ pub struct ChatView {
     /// The transcript's width at the last layout (0 before the first).
     transcript_w: f32,
     measured_width: Rc<Cell<f32>>,
+    /// Where the message box and the loading sign were drawn last, and when
+    /// a model on this PC got ready (`local_glow`).
+    composer_at: local_glow::Place,
+    sign_at: local_glow::Place,
+    local_arrived: Option<Instant>,
     image_jobs: HashMap<String, media::Job>,
     /// Keep the newest content in view; cleared when the user scrolls up.
     following: bool,
@@ -845,6 +864,9 @@ impl ChatView {
             transcript_hovered: false,
             transcript_w: 0.,
             measured_width: Rc::new(Cell::new(0.)),
+            composer_at: Default::default(),
+            sign_at: Default::default(),
+            local_arrived: None,
             image_jobs: HashMap::new(),
             following: true,
             user_scrolled,
@@ -1243,10 +1265,17 @@ impl ChatView {
         self.image_jobs.clear();
         // What a rewind took back is not shown.
         let events = bhippi_protocol::visible_by(events, |(event, _)| event);
-        // Nor what came before the last `/clear`, until the user asks for it.
+        // Nor what an agent cleared, until the user asks for it. The user's
+        // own `/clear` left nothing to show.
+        let erased = events.iter().rev().find_map(|(event, _)| match event {
+            AgentEvent::ConversationCleared { erased } => Some(*erased),
+            _ => None,
+        });
+        let erased = erased.unwrap_or(false);
         let said = events.len();
         let events = bhippi_protocol::since_last_clear_by(events, |(event, _)| event);
-        self.earlier = earlier::Earlier { more: events.len() < said, ..Default::default() };
+        self.earlier =
+            earlier::Earlier { more: events.len() < said && !erased, ..Default::default() };
         self.queue.clear();
         self.qp.loaded();
         self.live = false;
@@ -1296,10 +1325,10 @@ impl ChatView {
 
     /// Applies one event seen at `at_ms` (Unix ms).
     fn apply_at(&mut self, event: &AgentEvent, at_ms: Option<i64>, cx: &mut Context<Self>) {
-        // `/clear`: the chat empties (the store and `/export` keep it all,
-        // and "Show earlier messages" brings it back into view).
-        if matches!(event, AgentEvent::ConversationCleared) {
-            let more = !self.transcript.is_empty() || self.earlier.more;
+        // `/clear`: the chat empties. What an agent cleared can still be
+        // shown again; the user's own `/clear` deleted it.
+        if let AgentEvent::ConversationCleared { erased } = event {
+            let more = !erased && (!self.transcript.is_empty() || self.earlier.more);
             self.load_timed(Vec::new(), cx);
             self.earlier.more = more;
             return;
@@ -1554,7 +1583,7 @@ impl ChatView {
         ];
         let mut events = Vec::new();
         match demo {
-            ChatDemo::Home | ChatDemo::HomeDraft => {}
+            ChatDemo::Home | ChatDemo::HomeDraft | ChatDemo::LocalHome => {}
             ChatDemo::QuestionLong => {
                 events.extend(earlier);
                 events.extend(demo::long_question(now));
@@ -1606,9 +1635,12 @@ impl ChatView {
                     (status(ChatStatus::Waiting), now - 20_000),
                 ]);
             }
-            ChatDemo::Attachments | ChatDemo::SlashMenu | ChatDemo::MentionPicker => {
-                events.extend(earlier)
-            }
+            ChatDemo::Attachments
+            | ChatDemo::SlashMenu
+            | ChatDemo::MentionPicker
+            | ChatDemo::LocalLoading
+            | ChatDemo::LocalArriving
+            | ChatDemo::LocalMissing => events.extend(earlier),
             ChatDemo::Activity => {
                 events.extend(earlier);
                 events.extend(demo::running_turn(now));
@@ -1671,7 +1703,11 @@ impl ChatView {
                 events.extend(earlier);
                 events.extend(demo::actions_turn(now, demo == ChatDemo::ReplyActions));
             }
-            ChatDemo::Working | ChatDemo::Queue | ChatDemo::Limits | ChatDemo::LongDraft => {
+            ChatDemo::Working
+            | ChatDemo::Queue
+            | ChatDemo::Limits
+            | ChatDemo::LocalWorking
+            | ChatDemo::LongDraft => {
                 events.extend(earlier);
                 events.extend([
                     (user("d-u2", "Now run the tests and fix anything that fails."), now - 46_000),
@@ -1725,6 +1761,7 @@ impl ChatView {
             ChatDemo::Working
                 | ChatDemo::Queue
                 | ChatDemo::Limits
+                | ChatDemo::LocalWorking
                 | ChatDemo::Question
                 | ChatDemo::QuestionLong
                 | ChatDemo::LongDraft
@@ -1814,6 +1851,49 @@ impl ChatView {
                 input.set_text("Here is the screenshot and the log from the failed run.", cx)
             });
         }
+        let local = match demo {
+            ChatDemo::LocalHome | ChatDemo::LocalLoading | ChatDemo::LocalArriving => {
+                Some(LocalPhase::Loading)
+            }
+            ChatDemo::LocalWorking => Some(LocalPhase::Ready),
+            ChatDemo::LocalMissing => Some(LocalPhase::Missing),
+            _ => None,
+        };
+        if let Some(phase) = local {
+            let works = phase == LocalPhase::Ready;
+            self.limits_demo = true;
+            self.limits = crate::limits::ChatLimits {
+                local: Some(LocalModelState {
+                    name: "Qwen4 35B".into(),
+                    phase,
+                    mode: works.then_some("Hybrid"),
+                    context: Some(65_536),
+                    used: works.then_some(12_400),
+                    reading: works.then_some(312.),
+                    writing: works.then_some(18.4),
+                    gpu_mib: works.then_some(4_300),
+                    size_mib: Some(34_400),
+                    makes_room: false,
+                    ours: true,
+                }),
+                ..Default::default()
+            };
+            if works {
+                self.open_limits(window, cx);
+            }
+            if demo == ChatDemo::LocalArriving {
+                self.demo_stream = Some(cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(Duration::from_millis(1_500)).await;
+                    let _ = this.update(cx, |this, cx| {
+                        if let Some(local) = &mut this.limits.local {
+                            local.phase = LocalPhase::Ready;
+                        }
+                        this.note_arrival(cx);
+                        cx.notify();
+                    });
+                }));
+            }
+        }
         if demo == ChatDemo::Limits {
             let secs = now / 1000;
             let reading =
@@ -1835,6 +1915,7 @@ impl ChatView {
                     ],
                     updated_at_ms: now - 2 * min,
                 }),
+                local: None,
                 account: Some("Work \u{b7} w\u{2022}\u{2022}\u{2022}@example.com".into()),
             };
             self.sync_live(cx);
@@ -2096,6 +2177,10 @@ impl ChatView {
     /// Sends (or queues) `text` with the attachments and the files and
     /// folders its `@` mentions name.
     fn send_composed(&mut self, text: &str, _: &mut Window, cx: &mut Context<Self>) {
+        // The picked model is still loading: what was typed stays.
+        if self.waits_for_model() && !self.busy() {
+            return;
+        }
         // Enter while dictating: what is shown is sent, and listening stops.
         let dictated;
         let text = if self.is_dictating() {
@@ -2149,6 +2234,9 @@ impl ChatView {
     /// Alt+Enter: keeps the message for after the running turn (a chip
     /// above the composer); sends it when no turn runs.
     fn queue_message(&mut self, _: &QueueMessage, _: &mut Window, cx: &mut Context<Self>) {
+        if self.waits_for_model() && !self.busy() {
+            return;
+        }
         let text = self.input.read(cx).text().to_string();
         let files = self.outgoing_files(&text);
         match self.queue.submit(&text, files, self.busy()) {
@@ -2166,7 +2254,7 @@ impl ChatView {
     fn send_now_message(&mut self, _: &SendNowMessage, _: &mut Window, cx: &mut Context<Self>) {
         let text = self.input.read(cx).text().trim().to_string();
         let files = self.outgoing_files(&text);
-        if text.is_empty() && files.is_empty() {
+        if (text.is_empty() && files.is_empty()) || (self.waits_for_model() && !self.busy()) {
             return;
         }
         if self.busy() && self.steers() {
@@ -2397,6 +2485,13 @@ impl ChatView {
     pub fn set_limits(&mut self, limits: crate::limits::ChatLimits, cx: &mut Context<Self>) {
         // The smoke run's made-up reading stays put.
         if !self.limits_demo && self.limits != limits {
+            let phase = |l: &crate::limits::ChatLimits| l.local.as_ref().map(|m| m.phase.clone());
+            if phase(&self.limits) == Some(LocalPhase::Loading)
+                && phase(&limits) == Some(LocalPhase::Ready)
+            {
+                self.note_arrival(cx);
+            }
+            self.picker.local_name = limits.local.as_ref().map(|m| m.name.to_string());
             self.limits = limits;
             cx.notify();
         }
@@ -3037,14 +3132,17 @@ impl Render for ChatView {
             .font_family(FONT_UI)
             .text_size(px(14.))
             .child(self.measure_pane(cx))
+            .children(self.render_local_glow(&theme))
             .when(self.show_header, |view| view.child(self.render_header(&theme, window, cx)))
             .child(self.render_middle(home, status_shown, body, &theme, window, cx))
+            .when(!quiet, |view| view.children(self.render_local_notice(home, &theme, cx)))
             .when(!self.read_only && !home && !quiet, |view| {
                 view.child(self.render_composer(&theme, window, cx))
             })
             .when(quiet, |view| {
                 view.child(self.render_quiet_line(status_shown, &theme, window, cx))
             })
+            .children(self.render_local_arrival(&theme))
             .children(self.render_rewind_confirm(&theme, cx))
             .children(self.file_link_menu(&theme, cx))
             .children(self.cinema_view(window, cx))
@@ -3981,6 +4079,9 @@ pub fn provider_notice(provider: &ProviderOption) -> Option<(String, &'static st
     let name = &provider.name;
     match &provider.status {
         ProviderStatus::Ready => None,
+        ProviderStatus::NotInstalled { .. } if provider.is_open_models() => {
+            Some((crate::composer::OPEN_MODELS_NEED.to_string(), "Get OpenCode"))
+        }
         ProviderStatus::NotInstalled { .. } => {
             Some((format!("{name} is not installed on this PC."), "Install"))
         }
@@ -4773,6 +4874,11 @@ mod tests {
         assert_eq!(action, "Sign in");
         let missing = ProviderStatus::NotInstalled { install_page: "https://x".into() };
         assert_eq!(provider_notice(&provider(missing)).map(|n| n.1), Some("Install"));
+        let missing = ProviderStatus::NotInstalled { install_page: "".into() };
+        let local = ProviderOption { id: crate::composer::OPEN_MODELS.into(), ..provider(missing) };
+        let (text, action) = provider_notice(&local).unwrap();
+        assert!(text.contains("OpenCode"), "says what is really missing: {text}");
+        assert_eq!(action, "Get OpenCode");
         let broken = ProviderStatus::Error("session/new timed out".into());
         let (text, action) = provider_notice(&provider(broken)).unwrap();
         assert_eq!(text, "Codex isn't working: session/new timed out");

@@ -261,7 +261,8 @@ impl Workspace {
         // Environment.
         let folder = self.focused_dir().unwrap_or_else(|| project.path.clone().into());
         let branch = self.changes.branch.clone().or_else(|| chat.branch.clone());
-        let model = chat.model.clone().unwrap_or_else(|| "Default model".into());
+        let local = self.local_facts_of(&chat.id).map(|m| m.name.to_string());
+        let model = local.or_else(|| chat.model.clone()).unwrap_or_else(|| "Default model".into());
         let account = self
             .core
             .running_account(&chat.id)
@@ -291,7 +292,12 @@ impl Workspace {
             env = env.child(row(Icon::Branch, branch, None, theme));
         }
         env = env
-            .child(row(Icon::Agent, model, Some(self.agent_name(&chat.agent_id)), theme))
+            .child(row_with(
+                bhippi_ui::chat_view::chat_mark(&chat.agent_id, Some(&model), ICON_SM, theme),
+                model,
+                Some(self.agent_name(&chat.agent_id)),
+                theme,
+            ))
             .child(row(Icon::Plug, account, None, theme))
             .children(self.render_user_worktree_rows(&chat.id, &project.id, theme, cx));
 
@@ -303,6 +309,7 @@ impl Workspace {
         let awaiting = usage.is_some_and(|u| u.context_used.is_none() && u.context_limit.is_some());
         let reading = usage
             .and_then(|u| Some((u.context_used?, u.context_limit?)))
+            .or_else(|| self.chat_view(&chat_id)?.read(cx).local_context())
             .and_then(|(used, limit)| context_share(used, limit).map(|s| (used, limit, s)));
         // Background tasks, only while some run.
         let running = transcript
@@ -525,6 +532,17 @@ impl Workspace {
 
 /// `icon  value · secondary`, one line.
 fn row(glyph: Icon, value: String, secondary: Option<String>, theme: &Theme) -> impl IntoElement {
+    let mark = icon(glyph).size(px(ICON_SM)).flex_none().text_color(theme.text_muted);
+    row_with(mark.into_any_element(), value, secondary, theme)
+}
+
+/// The same with a mark of its own.
+fn row_with(
+    mark: AnyElement,
+    value: String,
+    secondary: Option<String>,
+    theme: &Theme,
+) -> impl IntoElement {
     // Cut values (a long branch or folder) show whole on hover.
     let full = match secondary.as_deref() {
         Some(s) if !s.is_empty() => format!("{value} · {s}"),
@@ -540,7 +558,7 @@ fn row(glyph: Icon, value: String, secondary: Option<String>, theme: &Theme) -> 
         .w_full()
         .overflow_hidden()
         .text_size(px(TEXT_UI))
-        .child(icon(glyph).size(px(ICON_SM)).flex_none().text_color(theme.text_muted))
+        .child(mark)
         .child(div().flex_none().max_w(px(150.)).ellipsis().child(value))
         .children(secondary.filter(|s| !s.is_empty()).map(|s| {
             div()

@@ -46,7 +46,8 @@ fn run(ask: &Ask<'_>, args: &Args) -> Result<Answer, Problem> {
     let which = match args.text("new") {
         Some(name) => {
             if dry {
-                let fix = "Begin it with new= first, then try commands out on it.";
+                let fix = "Send the same without dry_run: one wrong line and none is done, and undo=1 \
+                           takes them back.";
                 return Err(Problem::new("not_yet", "There is nothing to try them on yet.", fix));
             }
             ask.may_change("No video is begun")?;

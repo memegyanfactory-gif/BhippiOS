@@ -1207,12 +1207,12 @@ fn key_named(name: &str) -> Option<Key> {
 }
 
 impl MobileOps for Mobile {
-    /// On once the user has opened the Mobile pane (so chats of people who
-    /// never build for phones do not carry the tools), unless switched off.
+    /// On from the start, unless switched off in Settings › Mobile. Chats
+    /// that have nothing to do with phones reach the tools through
+    /// more_tools and do not carry them.
     fn enabled(&self) -> bool {
         let store = &self.lock().store;
-        prefs::get(store, prefs::MOBILE_USED_KEY).is_some()
-            && prefs::get(store, prefs::MOBILE_AGENT_TOOLS_KEY).as_deref() != Some("off")
+        prefs::get(store, prefs::MOBILE_AGENT_TOOLS_KEY).as_deref() != Some("off")
     }
 
     /// A project chat lists the phone tools when its folder holds a phone
@@ -1669,11 +1669,9 @@ mod tests {
     #[test]
     fn an_agent_can_read_and_use_the_test_phone() {
         let phone = phone();
-        // Off until the user has opened the pane once; then on, unless switched off.
-        assert!(!phone.enabled());
-        let store = phone.lock().store.clone();
-        prefs::set(&store, prefs::MOBILE_USED_KEY, "1").unwrap();
+        // On from the start, unless switched off.
         assert!(phone.enabled());
+        let store = phone.lock().store.clone();
         prefs::set(&store, prefs::MOBILE_AGENT_TOOLS_KEY, "off").unwrap();
         assert!(!phone.enabled());
 
@@ -1849,8 +1847,6 @@ mod tests {
         use bhippi_mcp::{Caller, MobileTools, ToolSet as _};
         use serde_json::json;
         let phone = phone();
-        let store = phone.lock().store.clone();
-        prefs::set(&store, prefs::MOBILE_USED_KEY, "1").unwrap();
         let tools = MobileTools::new(Arc::new(phone.clone()), None);
         let chat = Caller { chat_id: Some("chat-1".into()), name: "Venus".into() };
         let call = |name: &str, args: serde_json::Value| {

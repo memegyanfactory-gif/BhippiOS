@@ -106,7 +106,7 @@ const TOOLS: [&Tool; 11] = [
 const CORE: usize = 7;
 
 /// For every chat: where videos are made.
-const ONE_LINE: &str = "Bhippi has a video editor whose timeline the user sees and can edit too: video_status, through more_tools. An offer, not a rule: scripts, FFmpeg, Blender are as welcome.";
+pub const ONE_LINE: &str = "Bhippi has a video editor whose timeline the user sees and can edit too: video_status, through more_tools. An offer, not a rule: scripts, FFmpeg, Blender are as welcome.";
 
 /// For a chat whose project has a video.
 const GUIDANCE: &str = "This project has videos in Bhippi's editor; the user sees the timeline and may edit it too. The video_* tools are an offer: use those that help and do the rest your own way. For videos your own scripts, code, FFmpeg or Blender are as welcome, whatever you make can go on the timeline, and videos/*.video.json can be edited as text. video_status: where things stand. video_run: many changes as one step. video_look, video_hear: how it came out. video_check: what is easily missed. video_docs: every command, short pages on the craft. Through more_tools if not listed: video_build (a first cut from a list of shots), video_try (versions side by side), video_export. Leave the user's own edits as they are unless they ask.";

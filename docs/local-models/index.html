@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Open models in the chat: every state</title>
+<style>
+:root{--bg:#1f1f1f;--side:#1a1a1a;--raised:#2a2a2a;--hover:#2c2c2c;--active:#333;--border:#2e2e2e;--text:#e8e8e8;--muted:#a8a8a8;--faint:#959595;--accent:#3b82f6;--ok:#57d68d;--warn:#d7a35b;--amber:#f5b400;--danger:#f16464;--pop:#262626;--page:#141414}
+.light{--bg:#fafafa;--side:#f2f2f2;--raised:#fff;--hover:#eee;--active:#e2e2e2;--border:#dedede;--text:#1c1c1c;--muted:#5c5c5c;--faint:#6c6c6c;--ok:#087f3d;--warn:#8a5a10;--amber:#c98f00;--danger:#c93030;--pop:#fff;--page:#e9e9e9}
+*{box-sizing:border-box;margin:0}
+body{background:var(--page);color:var(--text);font:13px/1.5 "Segoe UI",system-ui,sans-serif;min-height:100vh}
+main{max-width:1080px;height:100vh;min-height:640px;margin:0 auto;padding:16px;display:flex;flex-direction:column;gap:12px}
+h1{font-size:16px;font-weight:600}
+.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.seg{display:flex;flex-wrap:wrap;gap:2px;background:var(--side);border:1px solid var(--border);border-radius:10px;padding:3px}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.seg button{padding:5px 11px;border-radius:7px;color:var(--muted)}
+.seg button:hover{background:var(--hover)}
+.seg button[aria-pressed=true]{background:var(--active);color:var(--text)}
+.ctl{display:flex;gap:8px;align-items:center;color:var(--muted);font-size:12px}
+.ctl b{color:var(--text);font-weight:500;min-width:34px;font-variant-numeric:tabular-nums}
+input[type=range]{accent-color:var(--accent);width:130px}
+.note{color:var(--muted);min-height:20px}
+.chat{position:relative;flex:1;min-height:0;background:var(--bg);border:1px solid var(--border);border-radius:14px;overflow:hidden;display:flex;flex-direction:column}
+#fx{position:absolute;left:0;bottom:0;width:100%;height:62%;pointer-events:none}
+.head{position:relative;display:flex;align-items:center;gap:8px;padding:10px 16px;font-weight:500}
+.head span{color:var(--faint);font-weight:400}
+.body{position:relative;flex:1;min-height:0;overflow:hidden;width:100%;max-width:760px;margin:0 auto;padding:12px 20px;display:flex;flex-direction:column;gap:14px;font-size:14px}
+.me{align-self:flex-end;background:var(--raised);border-radius:12px;padding:8px 13px;max-width:80%}
+.step{color:var(--muted);font-size:13px;display:flex;gap:7px;align-items:center}
+.hello{margin:auto;font-size:24px;font-weight:600;text-align:center}
+.foot{position:relative;width:100%;max-width:760px;margin:0 auto;padding:0 20px 16px}
+.notice{display:flex;flex-direction:column;align-items:center;gap:6px;padding-bottom:8px;color:var(--muted);font-size:12px;text-align:center}
+.notice .row{display:flex;gap:7px;align-items:center}
+#sign{width:80px;height:44px}
+#over{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1}
+.box{background:var(--raised);border:1px solid var(--border);border-radius:14px;padding:12px 12px 8px}
+.ph{color:var(--faint);font-size:14px;padding:0 2px 22px}
+.chips{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:12px}
+.chip{display:flex;align-items:center;gap:6px;padding:4px 8px;border-radius:7px;white-space:nowrap}
+.chip:hover{background:var(--hover)}
+.chip.name{color:var(--text)}
+.gap{flex:1}
+.send{width:28px;height:28px;border-radius:8px;display:grid;place-items:center;background:var(--text);color:var(--bg)}
+.send.off{background:var(--active);color:var(--faint);cursor:default}
+svg{display:block}
+.pop{position:absolute;right:20px;bottom:62px;width:290px;background:var(--pop);border:1px solid var(--border);border-radius:12px;padding:12px;display:none;flex-direction:column;gap:7px;font-size:12px;box-shadow:0 10px 30px #0005;z-index:2}
+.pop.on{display:flex}
+.pop div{display:flex;justify-content:space-between;gap:12px;color:var(--muted)}
+.pop div b{color:var(--text);font-weight:400;text-align:right}
+.pop .track{height:4px;border-radius:2px;background:var(--active);overflow:hidden;display:block}
+.pop .track i{display:block;height:100%}
+.pop small{color:var(--faint);font-size:12px}
+@media(max-width:620px){.hide{display:none}}
+</style></head>
+<body><main>
+<h1>Open models in the chat: every state</h1>
+<div class="bar"><div class="seg" id="states"></div></div>
+<div class="bar">
+<label class="ctl">Glow <input type="range" id="glow" min="0" max="200" value="100"><b id="glowV"></b></label>
+<label class="ctl">Speed <input type="range" id="speed" min="25" max="250" value="100"><b id="speedV"></b></label>
+<label class="ctl">Context full <input type="range" id="full" min="0" max="100" value="12"><b id="fullV"></b></label>
+<div class="seg"><button data-c="white" aria-pressed="true">White</button><button data-c="green" aria-pressed="false">Green</button></div>
+<div class="seg"><button id="theme" aria-pressed="false">Light</button></div>
+</div>
+<p class="note" id="note"></p>
+<section class="chat" aria-label="Chat preview">
+<canvas id="fx"></canvas>
+<div class="head">Mercury <span>Demo Project</span></div>
+<div class="body" id="body"></div>
+<canvas id="over"></canvas>
+<div class="foot"><div class="notice" id="notice"></div>
+<div class="pop" id="pop"></div>
+<div class="box" id="box"><div class="ph" id="ph"></div>
+<div class="chips"><span class="chip hide">Full access</span><span class="gap"></span>
+<button class="chip" id="ring" aria-label="Context and speed"></button>
+<span class="chip name"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path fill-rule="evenodd" d="M12 .9l9.6 5.55v11.1L12 23.1l-9.6-5.55V6.45zM12 3.8L4.9 7.9v8.2l7.1 4.1 7.1-4.1V7.9z"/><path d="M12 7.2l4.2 2.4v4.8L12 16.8l-4.2-2.4V9.6z"/></svg>Qwen4 35B</span>
+<button class="send" id="send"></button></div></div></div>
+</section>
+</main><script>
+const $=i=>document.getElementById(i),TAU=Math.PI*2;
+const S={
+ home:{t:"Loading, new chat",n:"You just picked the model in an empty chat. Send is off until it is ready.",load:1,home:1,p:"Loading",off:1},
+ load:{t:"Loading, in a chat",n:"You switched an existing chat to the model. You can type already; send waits.",load:1,p:"Loading",off:1},
+ ready:{t:"Loaded → ready",n:"The infinity sinks into the chat bar and melts away, and the bar glows softly once. Click again to replay.",p:"Ready",arrive:1},
+ work:{t:"Working",n:"A faint glow and tiny pixels behind the chat, breathing slowly together. The speeds in the panel are made up.",work:1,p:"Ready"},
+ off:{t:"Not in memory",n:"The model was ejected. Sending a message loads it again.",p:"Loads when you write"},
+ down:{t:"Downloading",n:"Still coming from Hugging Face. It loads here by itself when complete.",p:"Downloading",off:1,warn:"Qwen4 35B is being downloaded (14.2 GB so far). It loads here as soon as it is complete."},
+ miss:{t:"Not downloaded",n:"The model is not on this PC yet.",p:"Not on this PC",off:1,warn:"Qwen4 35B is not on this PC yet. Get it in Settings › Providers › Open Models."},
+ fail:{t:"Failed",n:"It could not load, with the reason.",p:"Did not load",off:1,warn:"Qwen4 35B stopped while it was loading. The reason is in logs\\local-model.log."},
+ other:{t:"LM Studio closed",n:"A model from another app, and that app is not open.",p:"Did not load",off:1,warn:"LM Studio does not answer. Open it and start its server (Developer › Start server); this chat goes on by itself."}};
+let now="load",open=false,clock=0,last=0,since=0,from=null;
+for(const k in S){const b=document.createElement("button");b.textContent=S[k].t;b.onclick=()=>{now=k;since=clock;draw()};b.dataset.k=k;$("states").append(b)}
+const tri='<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--warn)" stroke-width="2" stroke-linejoin="round"><path d="M12 3l10 18H2zM12 10v5M12 18v.5"/></svg>';
+const steps=w=>'<div class="me">Tidy up the settings page and run the tests.</div><div class="step">Read 3 files, edited 1 file, ran 1 command</div><div>The rows are now grouped into cards and all tests pass.</div>'+(w?'<div class="me">Now check the Terminal page matches too.</div><div class="step"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 5h16v14H4zM8 10l3 2-3 2"/></svg>Reading terminal.rs…</div>':"");
+function draw(){const s=S[now],f=+$("full").value,c=f>=95?"var(--danger)":f>=75?"var(--amber)":"var(--accent)";
+ document.querySelectorAll("#states button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.k==now));
+ $("note").textContent=s.n;$("body").innerHTML=s.home?'<div class="hello">What should we build?</div>':steps(s.work);
+ $("notice").innerHTML=s.load||s.arrive?'<canvas id="sign"></canvas><span id="what">Loading Qwen4 35B</span>':s.warn?`<span class="row">${tri}<span>${s.warn}</span></span>`:"";
+ $("notice").style.cssText=s.load||s.warn||s.arrive?"":"display:none";
+ $("ph").textContent=s.work?"Queue a message…":"Ask for anything, @ for files, / for commands";
+ const off=!s.work;$("send").className="send"+(off?" off":"");
+ $("send").title=s.off?"Ready as soon as the model is loaded":s.work?"Stop":"Write something first";
+ $("send").innerHTML=s.work?'<svg width="10" height="10"><rect width="10" height="10" rx="2" fill="currentColor"/></svg>':'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>';
+ $("ring").innerHTML=`<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke-width="2.4"><circle cx="8" cy="8" r="6.4" stroke="var(--active)"/><circle cx="8" cy="8" r="6.4" stroke="${c}" stroke-dasharray="${f*.40212} 99" stroke-linecap="${f?"round":"butt"}" transform="rotate(-90 8 8)"/></svg>${f}%`;
+ const k=n=>n>=1e4?Math.round(n/1e3)+"K":(n/1e3).toFixed(1)+"K",r=(a,b)=>`<div>${a}<b>${b}</b></div>`,up=s.p=="Ready";
+ $("pop").className="pop"+(open?" on":"");
+ $("pop").innerHTML=r("Context",`${k(65536*f/100)} / 65.5K tokens`)+`<span class="track"><i style="width:${f}%;background:${c}"></i></span><small>Makes room by itself at 52K</small>`+r("Model","Qwen4 35B")+r("State",s.p)+(up?r("Runs on","Graphics card + processor")+r("Graphics memory","4.2 GB")+r("Writing","18 tok/s")+r("Reading","310 tok/s"):"")+r("Limits","None · runs on this PC");
+ for(const i of["glow","speed","full"])$(i+"V").textContent=$(i).value+"%"}
+document.querySelectorAll("[data-c]").forEach(b=>b.onclick=()=>{green=b.dataset.c=="green";document.querySelectorAll("[data-c]").forEach(x=>x.setAttribute("aria-pressed",x==b))});
+$("ring").onclick=()=>{open=!open;draw()};
+$("theme").onclick=()=>{const l=document.body.classList.toggle("light");$("theme").setAttribute("aria-pressed",l)};
+for(const i of["glow","speed","full"])$(i).oninput=draw;
+function noise(i,s){let h=(Math.imul(i,0x9E3779B9)^Math.imul(s,0x85EBCA6B))>>>0;h=Math.imul(h^h>>>15,0x2C1B3C6D)>>>0;h=Math.imul(h^h>>>12,0x297A2D39)>>>0;return((h^h>>>15)&65535)/65535}
+const cl=x=>Math.max(0,Math.min(1,x)),ease=x=>{x=cl(x);return x*x*(3-2*x)},out=x=>1-(1-cl(x))**3,fr=x=>x-Math.floor(x),breathe=(p,l)=>l+(1-l)*(.5-.5*Math.cos(p*TAU));
+function fit(c){const d=devicePixelRatio||1,w=c.clientWidth,h=c.clientHeight;if(c.width!=Math.round(w*d)||c.height!=Math.round(h*d)){c.width=Math.round(w*d);c.height=Math.round(h*d)}const g=c.getContext("2d");g.setTransform(d,0,0,d,0,0);g.clearRect(0,0,w,h);return[g,w,h]}
+let dark=true;
+// hot: 0 the logo's green, 1 nearly white
+let green=false;
+const ink=(hot,a)=>!green?(dark?`hsl(0 0% ${84+hot*14}% / ${a*.62})`:`hsl(0 0% ${30-hot*12}% / ${a*.62})`):dark?`hsl(142 ${76-hot*6}% ${56+hot*30}% / ${a})`:`hsl(150 88% ${30+hot*8}% / ${a})`;
+const dot=(g,x,y,r,hot,a)=>{if(a<.01)return;g.fillStyle=ink(hot,Math.min(1,a));g.beginPath();g.arc(x,y,r,0,TAU);g.fill()};
+const blob=(g,x,y,rx,ry,a)=>{if(a<.005)return;g.save();g.translate(x,y);g.scale(rx/ry,1);const l=g.createRadialGradient(0,0,0,0,0,ry);for(let i=0;i<=8;i++)l.addColorStop(i/8,ink(0,a*(.5+.5*Math.cos(i/8*Math.PI))));g.fillStyle=l;g.fillRect(-ry,-ry,2*ry,2*ry);g.restore()};
+const inf=t=>{const a=t*TAU,s=Math.sin(a),c=Math.cos(a),u=1+s*s;return[c/u,s*c/u]};
+// One line of light, in every state.
+const LAP=3.2,R=27,DONE=3.4;
+// n points of a line, each with its strength: a thin core over a soft bloom.
+function line(g,n,at,force,k=1){for(let i=0;i<n;i++){const a=force(i/(n-1))*k;if(a<.01)continue;const[x,y]=at(i/(n-1));if(i%4==0)dot(g,x,y,5,0,.055*a);dot(g,x,y,.85,.25+.55*a,a)}}
+function sign(g,cx,cy,T){const pt=t=>{const[x,y]=inf(t);return[cx+x*R,cy+y*R*1.15]};line(g,150,pt,()=>.13);line(g,90,u=>pt(T/LAP+u*.55),u=>u**1.8);const[x,y]=pt(T/LAP+.55);blob(g,x,y,16,16,.3)}
+// A point on the bar's edge, s 0..1 clockwise from the middle of its top.
+function rim(b,s){const r=14,w=b.w-2*r,h=b.h-2*r,q=Math.PI*r/2,len=2*(w+h)+4*q;let d=fr(s)*len;
+ const seg=[[w/2,d=>[b.x+b.w/2+d,b.y]],[q,d=>c(1,-1,d,0)],[h,d=>[b.x+b.w,b.y+r+d]],[q,d=>c(1,1,d,1)],[w,d=>[b.x+b.w-r-d,b.y+b.h]],[q,d=>c(-1,1,d,2)],[h,d=>[b.x,b.y+b.h-r-d]],[q,d=>c(-1,-1,d,3)],[w/2,d=>[b.x+r+d,b.y]]];
+ function c(sx,sy,d,k){const a=(k-1)*Math.PI/2+d/r;return[(sx>0?b.x+b.w-r:b.x+r)+Math.cos(a)*r,(sy>0?b.y+b.h-r:b.y+r)+Math.sin(a)*r]}
+ for(const[l,f]of seg){if(d<=l)return f(d);d-=l}return[b.x+b.w/2,b.y]}
+// Behind the chat: a soft light from below, and small particles in it. All
+// of it breathes as one: the pulse starts at the bar and spreads outward.
+const BREATH=6.5,pulse=(T,lag)=>{const x=.5-.5*Math.cos(fr(T/BREATH-lag)*TAU);return x*x*(3-2*x)};
+function under(g,w,h,T,q){const m=pulse(T,0);blob(g,w/2,h,(Math.min(w*.32,380)+160)*(.92+.08*m),Math.min(h*.6,320)*(.88+.12*m),(.13+.13*m)*q);
+ const px=1/(devicePixelRatio||1),snap=v=>Math.round(v/px)*px;
+ for(let i=0;i<150;i++){const an=Math.PI*(.03+.94*noise(i,1)),far=.12+.88*noise(i,2)**.75,p=pulse(T,far*.22),a=q*(1-far**2*.8)*(.10+.62*p)*(.5+.5*noise(i,6)),z=noise(i,8)>.82?2:1;
+  g.fillStyle=ink(.7,a);g.fillRect(snap(w/2+Math.cos(an)*far*Math.min(w*.52,560)),snap(h-Math.sin(an)*far*Math.min(h*.86,400)-10),Math.max(1,z*Math.round(1/px)*px),Math.max(1,z*Math.round(1/px)*px))}}
+// Ready: the sign sinks into the bar and melts away; the bar takes its
+// light in with one slow breath.
+const lit=t=>ease((t-.75)/1.05)*(1-ease((t-1.85)/1.55));
+function arrive(g,t,T,cx,cy,b){const up=cy<b.y,ey=up?b.y:b.y+b.h,L=lit(t),sink=ease(t/1.45),left=1-ease((t-.45)/.9);
+ if(L>0){g.save();g.beginPath();g.rect(0,0,g.canvas.width,g.canvas.height);g.roundRect(b.x,b.y,b.w,b.h,14);g.clip("evenodd");g.shadowColor=ink(0,.5*L);g.shadowBlur=64*devicePixelRatio;g.fillStyle=ink(0,1);g.beginPath();g.roundRect(b.x+2,b.y+2,b.w-4,b.h-4,12);g.fill();g.restore();
+  const l=g.createLinearGradient(0,up?b.y:b.y+b.h,0,up?b.y+b.h:b.y);l.addColorStop(0,ink(0,.11*L));l.addColorStop(1,ink(0,.02*L));g.fillStyle=l;g.beginPath();g.roundRect(b.x,b.y,b.w,b.h,14);g.fill();
+  g.strokeStyle=ink(.2,.42*L);g.lineWidth=1;g.beginPath();g.roundRect(b.x+.5,b.y+.5,b.w-1,b.h-1,13.5);g.stroke()}
+ const y=cy+(ey-cy)*sink,k=1-.25*sink,pt=u=>{const[x,q]=inf(u);return[cx+x*R*k,y+q*R*1.15*k]};
+ if(left>.01){line(g,150,pt,()=>.13,left);line(g,90,u=>pt(T/LAP+u*.55),u=>u**1.8,left)}
+ blob(g,cx,y,60+70*sink,34+10*sink,.26*ease(t/.7)*(1-ease((t-1.05)/.9)))}
+const still=matchMedia("(prefers-reduced-motion: reduce)").matches;
+const at=(e,o)=>{const a=e.getBoundingClientRect(),b=o.getBoundingClientRect();return{x:a.left-b.left,y:a.top-b.top,w:a.width,h:a.height}};
+let calm=0;
+function frame(t){const dt=Math.min(.1,(t-last)/1e3);last=t;if(!still)clock+=dt*$("speed").value/100;
+ const s=S[now],T=clock+40,k=$("glow").value/100,t0=s.arrive?clock-since:-1,[g,w,h]=fit($("fx")),[o]=fit($("over")),b=at($("box"),$("over"));dark=!document.body.classList.contains("light");
+ calm+=((s.work?1:0)-calm)*Math.min(1,dt*3);const q=s.load?1:s.arrive?1-ease(t0/1.9):0;
+ if(q>.01||calm>.01)under(g,w,h,T,Math.max(q*.75,calm)*k);
+ const c=$("sign");if(s.load&&c){const a=at(c,$("over"));sign(o,a.x+a.w/2,a.y+a.h/2,T)}
+ if(s.arrive){if(t0>DONE)$("notice").style.cssText="display:none";else{const a=at(c,$("over")),shut=ease((t0-1.5)/.9);$("what").style.opacity=1-ease(t0/.7);$("notice").style.cssText=`height:${74*(1-shut)}px;padding-bottom:${8*(1-shut)}px;overflow:hidden`;
+  const y=shut>0?frame.cy:a.y+22;frame.cy=y;o.globalAlpha=Math.min(1,k);arrive(o,t0,T,a.x+a.w/2,y,b);o.globalAlpha=1}}
+ requestAnimationFrame(frame)}
+draw();requestAnimationFrame(frame);
+</script></body></html>

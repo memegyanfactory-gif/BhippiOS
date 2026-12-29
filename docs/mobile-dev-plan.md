@@ -568,7 +568,7 @@ Built:
 - `crates/bhippi-mobile`: `adb.rs` (apps, logs, typing, the screen dump), `ui.rs` (the dump cut down to one line per element with a ref and a point), screenshots on every engine.
 - **One coordinate space**: screenshots are scaled so the long side is at most 1200 pixels, and `mobile_ui` points and all tool inputs use those same pixels.
 - **Asking**: looking (`status`, `ui`, `screenshot`, `logs`, listing apps) never asks. The first action in a chat shows an approval card (kind `mobile`); "once" lasts while the chat keeps acting (10 minutes idle ends it); Bypass chats are not asked.
-- **When chats get the tools**: after the Mobile pane has been opened once (`mobile.used`), unless `mobile.agent_tools` is "off". A chat started before that gets them in its next session. `mobile_screenshot` is only listed for models that can see images.
+- **When chats get the tools**: from the start, for every provider (owner, 2026-12-28), unless `mobile.agent_tools` is "off". Projects that are phone apps list them; every other chat reaches them through `more_tools`. `mobile_screenshot` is only listed for models that can see images.
 - The pane's status line says "<chat> is using the phone" for a few seconds after each agent action, and follows a model change made by an agent.
 - Passwords typed into password boxes are never included in `mobile_ui`. Screen text and pictures are marked as untrusted content. App ids and typed text are checked and quoted so they cannot run commands on the device.
 

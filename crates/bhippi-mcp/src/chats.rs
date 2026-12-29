@@ -294,7 +294,7 @@ pub trait ChatOps: Send + Sync {
 
 /// The setting holding the model ids an agent's CLI listed last (a JSON
 /// list), written by the app when it reads the models: `models.known.<agent>`.
-pub const KNOWN_MODELS_PREFIX: &str = "models.known.";
+pub use bhippi_core::providers::KNOWN_MODELS_PREFIX;
 
 /// One agent in `agent_options`.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -1677,7 +1677,18 @@ impl AllTools {
                 .filter(|c| c.attached(chat_id))
                 .map(|_| crate::computer::GUIDANCE),
             self.apps.as_ref().filter(|a| a.attached()).map(|_| crate::apps::GUIDANCE),
-            self.mobile.as_ref().filter(|m| m.attached()).map(|_| crate::mobile::GUIDANCE),
+            // Only where the tools are listed: every other chat would read
+            // it for nothing.
+            self.mobile
+                .as_ref()
+                .filter(|m| m.attached())
+                .filter(|m| {
+                    m.relevant(chat_id)
+                        || self
+                            .used
+                            .has(chat_id, "mobile", || self.chats.saved_tool_groups(chat_id))
+                })
+                .map(|_| crate::mobile::GUIDANCE),
         ]
         .into_iter()
         .flatten()
@@ -1767,7 +1778,18 @@ impl AllTools {
                     Some(d) => {
                         match crate::lenient::prepare(name, &d["inputSchema"], inner.clone()) {
                             Ok(repaired) => repaired,
-                            Err(problems) => return ToolOutput::error(problems),
+                            // "With only the name", some models still send
+                            // an empty object.
+                            Err(_) if inner.as_object().is_some_and(|o| o.is_empty()) => {
+                                return more::describe(d);
+                            }
+                            // They may never have seen the parameters.
+                            Err(problems) => {
+                                let schema = &d["inputSchema"];
+                                return ToolOutput::error(format!(
+                                    "{problems}\nIts parameters: {schema}"
+                                ));
+                            }
                         }
                     }
                     None => inner.clone(),
@@ -1782,7 +1804,10 @@ impl AllTools {
                 }
                 self.call(caller, name, &inner).unwrap_or_else(|| more::unknown(name, &hidden))
             }
-            None => def.map_or_else(|| more::unknown(name, &hidden), more::describe),
+            None => def.map(more::describe).unwrap_or_else(|| {
+                more::find(name, hidden.iter().chain(&listed))
+                    .unwrap_or_else(|| more::unknown(name, &hidden))
+            }),
         }
     }
 }
@@ -1969,6 +1994,27 @@ impl CoreChatOps {
         }
     }
 
+    /// The model ids an agent's CLI listed last.
+    fn known_models(&self, agent: &str) -> Vec<String> {
+        self.hub
+            .with_store(|s| s.get_setting(&format!("{KNOWN_MODELS_PREFIX}{agent}")).ok().flatten())
+            .and_then(|json| serde_json::from_str(&json).ok())
+            .unwrap_or_default()
+    }
+
+    /// Refuses a model that is another agent's: such a chat can only fail.
+    /// A name nobody lists is let through, CLIs know more than they list.
+    fn check_model(&self, agent: &str, model: Option<&str>) -> Result<(), String> {
+        let Some(model) = model else { return Ok(()) };
+        let listed: Vec<(String, Vec<String>)> = self
+            .hub
+            .agent_ids()
+            .into_iter()
+            .map(|id| (id.clone(), self.known_models(&id)))
+            .collect();
+        anothers_model(agent, model, &listed).map_or(Ok(()), Err)
+    }
+
     fn check_agent(&self, agent: &str) -> Result<(), String> {
         if self.hub.has_agent(agent) {
             Ok(())
@@ -1979,6 +2025,20 @@ impl CoreChatOps {
             ))
         }
     }
+}
+
+/// Why `agent` cannot take `model`, when `listed` says that it is another's.
+fn anothers_model(agent: &str, model: &str, listed: &[(String, Vec<String>)]) -> Option<String> {
+    let own = &listed.iter().find(|(id, _)| id == agent)?.1;
+    if own.is_empty() || own.iter().any(|m| m == model) {
+        return None;
+    }
+    let (other, _) = listed.iter().find(|(_, models)| models.iter().any(|m| m == model))?;
+    Some(format!(
+        "The model \"{model}\" is one of {other}, not of {agent}. Pass agent \"{other}\", omit \
+         model for {agent}'s default, or use one of: {}.",
+        own.join(", ")
+    ))
 }
 
 impl ChatOps for CoreChatOps {
@@ -2037,13 +2097,7 @@ impl ChatOps for CoreChatOps {
             .into_iter()
             .filter(|id| !off.contains(id))
             .map(|id| {
-                let models = self
-                    .hub
-                    .with_store(|s| {
-                        s.get_setting(&format!("{KNOWN_MODELS_PREFIX}{id}")).ok().flatten()
-                    })
-                    .and_then(|json| serde_json::from_str::<Vec<String>>(&json).ok())
-                    .unwrap_or_default();
+                let models = self.known_models(&id);
                 let accounts = self
                     .hub
                     .with_store(|s| s.list_accounts(Some(&id)))
@@ -2195,6 +2249,7 @@ impl ChatOps for CoreChatOps {
             ),
         };
         self.check_agent(&agent)?;
+        self.check_model(&agent, args.model.as_deref())?;
         // Full auto is never chosen by the Orchestrator on its own.
         let mode = if mode == PermissionMode::FullAuto { PermissionMode::Auto } else { mode };
         let chat = self
@@ -2225,7 +2280,7 @@ impl ChatOps for CoreChatOps {
     }
 
     fn app_action(&self, call: &AppActionArgs) -> Result<String, String> {
-        use bhippi_core::app_actions::{AppAction, PANES, pane};
+        use bhippi_core::app_actions::{AppAction, PANES, WindowAsk, pane};
         let act = call.action.as_str();
         let show = |action| self.hub.notify(HubNotice::AppAction(action));
         let value = || call.value.as_deref().ok_or_else(|| format!("{act} needs `value`."));
@@ -2298,6 +2353,8 @@ impl ChatOps for CoreChatOps {
                 if let Some(agent) = &call.agent {
                     self.check_agent(agent)?;
                 }
+                let agent = call.agent.as_deref().unwrap_or(&chat.agent_id);
+                self.check_model(agent, call.model.as_deref())?;
                 let mode = call.mode.as_deref().map(PermissionMode::parse);
                 show(AppAction::ChatSettings {
                     chat: chat.id,
@@ -2397,8 +2454,32 @@ impl ChatOps for CoreChatOps {
             }),
             "open_file" => {
                 let path = value()?;
-                show(AppAction::OpenFile(path.to_string()));
-                Ok(format!("Showing {path} in the file view."))
+                // In the named chat's or project's folder; else in the one
+                // of the chat in front, which the window knows.
+                let folder = if call.chat.is_some() {
+                    self.chat_folder(&chat()?.id)
+                } else if let Some(name) = &call.project {
+                    Some(PathBuf::from(self.find_project(name)?.path))
+                } else {
+                    None
+                };
+                let at = match folder {
+                    Some(folder) => folder.join(path).to_string_lossy().into_owned(),
+                    None => path.to_string(),
+                };
+                let ask = WindowAsk::Show { panel: "file", at: Some(at) };
+                self.hub.ask_window("", ask).map(|a| a.said)
+            }
+            "show_pane" | "close_pane" => {
+                let name = value()?;
+                let panel = pane(name).ok_or_else(|| {
+                    format!("There is no pane \"{name}\". Panes: {}.", PANES.join(", "))
+                })?;
+                let ask = match act {
+                    "show_pane" => WindowAsk::Show { panel, at: None },
+                    _ => WindowAsk::Close { panel },
+                };
+                self.hub.ask_window("", ask).map(|a| a.said)
             }
             "toggle_pane" => {
                 let name = value()?;
@@ -2501,6 +2582,7 @@ impl ChatOps for CoreChatOps {
             },
             None => draft.brief,
         };
+        self.check_model(&agent, args.model.as_deref())?;
         let model = if agent == source.agent_id && args.model.is_none() {
             source.model.clone()
         } else {
@@ -2623,6 +2705,13 @@ impl ChatOps for CoreChatOps {
     fn spawn_subchat(&self, parent_chat_id: &str, args: SubChatArgs) -> Result<ChatInfo, String> {
         if let Some(agent) = &args.agent {
             self.check_agent(agent)?;
+        }
+        if args.model.is_some() {
+            let agent = match &args.agent {
+                Some(agent) => agent.clone(),
+                None => self.find_chat(parent_chat_id)?.agent_id,
+            };
+            self.check_model(&agent, args.model.as_deref())?;
         }
         let account_id = match args.account.as_deref() {
             Some(asked) => {
@@ -3073,7 +3162,7 @@ mod tests {
                 .list_events(chat_id)
                 .unwrap()
                 .iter()
-                .any(|e| matches!(e, AgentEvent::ConversationCleared))
+                .any(|e| matches!(e, AgentEvent::ConversationCleared { .. }))
         };
         let deadline = Instant::now() + Duration::from_secs(5);
         while !cleared(&mercury.id) {
@@ -3424,11 +3513,6 @@ mod tests {
                 "A new chat is open in Shop.",
                 AppAction::NewChat(project.id.clone()),
             ),
-            (
-                json!({"action": "open_file", "value": "src/main.rs"}),
-                "Showing src/main.rs in the file view.",
-                AppAction::OpenFile("src/main.rs".into()),
-            ),
         ] {
             let (error, text) = act(&s.tools, args.clone());
             assert!(!error && text == said, "{args}: {text}");
@@ -3477,6 +3561,44 @@ mod tests {
                 assert!(text.contains("said no"), "{text}");
             }
         }
+    }
+
+    /// Opening a file and showing or closing a panel say what the window
+    /// answered, not what was asked of it.
+    #[test]
+    fn app_action_waits_for_the_window() {
+        use bhippi_core::app_actions::WindowAsk;
+        let s = setup();
+        let notices = s._core.notices();
+        let window = std::thread::spawn(move || {
+            let mut asked = Vec::new();
+            while asked.len() < 4 {
+                if let Ok(HubNotice::Ask(call)) = notices.recv_blocking() {
+                    call.answer(match asked.len() {
+                        1 => Err("There is no such file.".into()),
+                        n => Ok(format!("answer {n}").into()),
+                    });
+                    asked.push(call.ask.clone());
+                }
+            }
+            asked
+        });
+        let act = |args: Value| call(&s.tools, &s.lead, "app_action", args);
+        assert_eq!(
+            act(json!({"action": "open_file", "value": "src/main.rs", "project": "Shop"})),
+            (false, "answer 0".into())
+        );
+        let (error, text) = act(json!({"action": "open_file", "value": "nope.rs"}));
+        assert!(error && text.contains("no such file"), "{text}");
+        assert!(!act(json!({"action": "show_pane", "value": "changes"})).0);
+        assert!(!act(json!({"action": "close_pane", "value": "diff"})).0);
+        let asked = window.join().unwrap();
+        let shop = s.hub.with_store(|st| st.list_projects()).unwrap()[0].path.clone();
+        let in_shop = PathBuf::from(shop).join("src/main.rs").to_string_lossy().into_owned();
+        assert_eq!(asked[0], WindowAsk::Show { panel: "file", at: Some(in_shop) });
+        assert_eq!(asked[1], WindowAsk::Show { panel: "file", at: Some("nope.rs".into()) });
+        assert_eq!(asked[2], WindowAsk::Show { panel: "diff", at: None });
+        assert_eq!(asked[3], WindowAsk::Close { panel: "diff" });
     }
 
     #[test]
@@ -3788,6 +3910,25 @@ mod tests {
         let project = s.hub.with_store(|st| st.list_projects()).unwrap()[0].id.clone();
         let chat = s.store.lock().unwrap().create_chat(&project, "echo").unwrap();
         Caller { chat_id: Some(chat.id), name: chat.planet_name }
+    }
+
+    /// 2026-12-21: the Orchestrator gave Codex a Claude model; every message
+    /// of that chat failed.
+    #[test]
+    fn a_model_of_another_agent_is_refused_and_unknown_names_are_not() {
+        let list = |id: &str, models: &[&str]| {
+            (id.to_string(), models.iter().map(|m| m.to_string()).collect())
+        };
+        let listed = [
+            list("claude", &["opus", "claude-fable-5-2"]),
+            list("codex", &["gpt-6-sol"]),
+            list("new", &[]),
+        ];
+        let why = anothers_model("codex", "claude-fable-5-2", &listed).unwrap();
+        assert!(why.contains("Pass agent \"claude\"") && why.contains("gpt-6-sol"), "{why}");
+        for (agent, model) in [("codex", "gpt-6-sol"), ("codex", "gpt-7"), ("new", "opus")] {
+            assert_eq!(anothers_model(agent, model, &listed), None);
+        }
     }
 
     #[test]
@@ -4439,6 +4580,13 @@ mod tests {
         assert!(!listed.contains(&"screen_file".to_string()));
         let about = all.call(&user, "more_tools", &json!({ "name": "screen_file" })).unwrap();
         assert!(!about.is_error, "{:?}", about.content);
+        // Empty arguments for a tool that needs some: its parameters again.
+        let empty = json!({ "name": "screen_file", "arguments": {} });
+        assert_eq!(all.call(&user, "more_tools", &empty).unwrap().content, about.content);
+        let wrong = json!({ "name": "screen_file", "arguments": { "nonsense": 1 } });
+        let wrong = all.call(&user, "more_tools", &wrong).unwrap();
+        let text = wrong.content[0]["text"].as_str().unwrap();
+        assert!(wrong.is_error && text.contains("Its parameters:"), "{text}");
         let ran = all
             .call(&user, "more_tools", &json!({ "name": "apps_list", "arguments": {} }))
             .unwrap();
