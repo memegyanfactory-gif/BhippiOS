@@ -753,6 +753,67 @@ OpenCode, which runs them, did compact, but Bhippi showed nothing of it. When a 
 - [x] **U51.9** A summary is asked for with long results, thoughts and written files cut, so it is read faster and there is room for it. The owner's run ended because of this: at 65,572 tokens the summary was read for 13 minutes, written for 6 and cut off for want of room. On that chat's own record: 295,395 characters become 130,952. (Test `a_summary_is_asked_for_without_whole_files_and_leaves_room`; not yet tried with a real model.)
 - [ ] **U51.6** With a real model on the graphics card (not tried: the owner's own chat was using it).
 
+## U52 What held an AI back in the game engine (owner, 2026-12-29: "make sure any AI can do what ever they want", seen in an Opus 5.6 racing game)
+
+- [x] **U52.1** Scripts import each other, `.js` libraries and `.json` data; an imported file is one for all, and a change in it reaches those who use it. (Tests `scripts_import_each_other_and_share_what_they_import`, `an_import_that_fails_says_what_is_missing_and_stays_inside`.)
+- [x] **U52.2** A script gets 8 seconds to load and to start, 2 in a step, and 512 MB (was 100 ms and 64 MB). (Tests `a_start_has_time_to_build_a_world`, `an_endless_loop_is_stopped_with_its_place`.)
+- [x] **U52.3** Errors name the line that was written, not the one in the JavaScript made of it. (Test `errors_name_the_written_line`.)
+- [x] **U52.4** Own folders, spare files and untidy names do not stop an export or a phase; `game_validate` lists them apart, as `tidy`. An export takes along what the game names in such folders. (Test `folders_of_the_makers_own_do_not_stop_an_export`.)
+- [x] **U52.5** `engine.clock()` gives real milliseconds to measure with. (Test `a_start_has_time_to_build_a_world`.)
+- [x] **U52.6** "It seems slow": measured in that chat, 817 s: the model thought and wrote for 762 (about 100,000 tokens), tools ran for 54, and Bhippi passed each step on within 0.02 s.
+- [x] **U52.7** Any folder under `assets/` is fine, and `tidy` is one line for each kind with a count and five examples (Opus had deleted two of its folders and read 1,848 remarks). (Tests in `files/validate_tests.rs`.)
+- [x] **U52.8** The light of a headlight in the air showed as a glass ball over the car when seen from behind; now it is a soft glow. (Test `a_beam_seen_from_behind_has_no_edge`, which fails on the old shader with an edge of 255; the owner's game pictured before and after.)
+- [x] **U52.9** A HUD says the `screen` it was laid out for and fits every window; clicks and the editor follow. (Test `a_hud_made_for_a_screen_fits_every_window`; the owner's game pictured at 960 x 540 with and without it.)
+
+## U53 What the engine still lacks for an AI (owner, 2026-12-29: "look at it if we need to improve anything … HUD system … physics engine … just tell me")
+
+Seen in the same chat and read from the code. Proposed; the owner chooses what is built and in which order.
+
+- [ ] **U53.1** Physics for scripts: today a script cannot cast a ray, learn what touched what, or push a body, though the engine has bodies and rays. Then track and terrain meshes as colliders, and joints (`docs/game-engine-plan.md` PX1.1, PX1.2, PX1.5, PX1.6).
+- [ ] **U53.2** HUD: rounded corners, borders, gradients, turned widgets, bars and dials that fill, more fonts, rows and columns; scripts may change size, colour, place and picture (today only text and visibility), with short animations.
+- [ ] **U53.3** Vehicles: wheels, springs, grip, engine and gears as a ready part (PX3.3). Opus wrote its own.
+- [ ] **U53.4** The picture: bloom, motion blur, ambient occlusion, colour grading.
+- [ ] **U53.5** Sound: pitch and volume that a script changes while it plays (engines, tyres), and buses.
+- [ ] **U53.6** A tool that measures the game's frames a second and what costs time. `game_perf` only says how busy the PC is: Opus called it, then had to talk to the player program itself.
+
+### The questions behind U53 (owner, 2026-12-29: "worlds best engine … test against blender … ask yourself some important questions … any AI provider")
+
+Each is answered by a measurement, written here with its date. Nothing is called the best without one.
+
+- [ ] **U53.7** What can an AI not finish here that it can in Blender, Godot or Three.js? The same task in both, side by side, the pictures kept.
+- [ ] **U53.8** Does it look as good? The same scene rendered here and in Blender (Eevee for games, Cycles for renders): picture, time, memory. CPU only, or the graphics card within the owner's power limit.
+- [ ] **U53.9** Is the physics right? Falling, sliding, stacking and bouncing against the formulas and against Blender's rigid bodies.
+- [ ] **U53.10** Does every provider manage? The same small task by Claude, Codex, OpenCode and a model on this PC: which tools they found, where they got stuck. (Uses the owner's accounts: ask first. No test games until the owner asks.)
+- [ ] **U53.11** How many tries does an AI need? Failed calls for each task from the chats; the most common failure is mended first.
+- [ ] **U53.12** Does the finished game run well on a weak PC? Frames a second at 1080p, and what costs the time.
+
+## U54 The app lags while chats work (owner, 2026-12-29: "this app lags make sure it doesn't lag")
+
+Measured in 0.1.46 on the owner's PC with a chat working: the drawing thread takes 35 % of a core without a pause, the rest of the PC is idle. `--perf` with four chats streaming: a frame takes 10.9 ms (median), 37 ms at worst, and 97 screen refreshes were missed. Every step of a spinner in a chat draws the workspace again, and with it the sidebar and all its rows.
+
+- [ ] **U54.1** The sidebar is a cached view of its own: it draws when something in it changed.
+- [ ] **U54.2** The same for other parts that draw without a change (found with `BHIPPI_RENDER_STATS=1`).
+- [ ] **U54.3** `--perf` before and after, same PC, same settings.
+
+## U55 A big font library for every AI (owner, 2026-12-29: "make sure we have all the good fonts … any AI in any project either in video or in game … big library … compress it")
+
+A game's text has one font, Inter Regular. Films use what Windows has.
+
+- [ ] **U55.1** Google's open collection (SIL OFL, Apache, UFL) as a catalogue in the app: name, category, mood, weights, scripts, licence. Each file checked by its hash.
+- [ ] **U55.2** The good ones inside the app, compressed; the rest comes when it is asked for and stays. Sizes measured before choosing.
+- [ ] **U55.3** One way for every provider to find a font by words ("bold racing", "horror") with a picture of it, and to put it into a project with its licence.
+- [ ] **U55.4** The HUD names a font and weight for each text; exports carry it.
+- [ ] **U55.5** Films, drawings and 3D text take the same names.
+
+## U56 Bhippi's own fonts (owner, 2026-12-29: "it will be our own fonts … a big set … every category in detail")
+
+Drawn by our own program from strokes and shapes, no outline copied from another font.
+
+- [ ] **U56.1** The font maker: one skeleton for each letter, and pens, ends, widths and weights that turn it into families; writes real `.ttf` files with spacing and kerning.
+- [ ] **U56.2** First samples shown to the owner: a racing/HUD, a clean and a pixel family.
+- [ ] **U56.3** Every category, with weights and slants: sans, serif, slab, mono, display, racing and science fiction, pixel, handwriting, brush, blackletter, horror, fantasy, comic, stencil, western, art deco.
+- [ ] **U56.4** Checked: every letter present, no crossed outlines, readable at small sizes, a picture of each looked at.
+
 ## U40 The git panel is slow and crooked (owner, 2026-12-27: "it took like 3 to 4 seconds to open … when I close the panel the full app runs smooth")
 
 Read from the code: every frame laid out every line of every changed file again and coloured it again, and opening ran one git process for each file. A spinner anywhere (a working chat, Background tasks) draws the whole window 30 times a second, so the panel's cost was paid 30 times a second.

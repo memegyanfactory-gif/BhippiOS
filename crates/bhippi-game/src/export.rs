@@ -11,7 +11,7 @@
 
 use std::path::{Path, PathBuf};
 
-use bhippi_engine::files::{Migrations, validate_project};
+use bhippi_engine::files::{Migrations, named_elsewhere, validate_project};
 use bhippi_engine::world::EngineError;
 
 /// Folders of a project that ship with the game.
@@ -64,19 +64,19 @@ pub struct Exported {
 }
 
 /// Exports the project at `root` with `program` (Bhippi's exe) into `out`.
-/// Refuses a project the validator does not pass.
+/// Refuses a game that would not run; untidy names and spare files are fine.
 pub fn windows(root: &Path, program: &Path, out: &Path) -> Result<Exported, EngineError> {
     let report = validate_project(root, &bhippi_engine::registry(), &Migrations::new());
-    if !report.is_clean() {
-        let first = report
-            .errors
+    let broken = report.broken();
+    if !broken.is_empty() {
+        let first = broken
             .first()
             .map(|e| format!("{} at {}: {}", e.code, e.location, e.message))
             .unwrap_or_default();
         return Err(EngineError::new(
             "not_valid",
             "game",
-            format!("The project has {} problem(s); the first: {first}", report.errors.len()),
+            format!("The project has {} problem(s); the first: {first}", broken.len()),
         )
         .fix("Fix them (game_validate), then export again."));
     }
@@ -102,6 +102,12 @@ pub fn windows(root: &Path, program: &Path, out: &Path) -> Result<Exported, Engi
         if src.is_dir() {
             copy_tree(&src, &data.join(dir), &mut files).map_err(fail)?;
         }
+    }
+    for file in named_elsewhere(root) {
+        let to = data.join(&file);
+        std::fs::create_dir_all(to.parent().unwrap_or(&data)).map_err(fail)?;
+        std::fs::copy(root.join(&file), &to).map_err(fail)?;
+        files += 1;
     }
     let exe = folder.join(format!("{name}.exe"));
     std::fs::copy(program, &exe).map_err(|e| {
@@ -141,6 +147,34 @@ mod tests {
         assert_eq!(slug("Coin Hunt!"), "coin-hunt");
         assert_eq!(slug("  "), "game");
         assert_eq!(slug("Topple 2"), "topple-2");
+    }
+
+    /// Folders of the maker's own do not stop an export; what the game names
+    /// in them goes along, the rest stays.
+    #[test]
+    fn folders_of_the_makers_own_do_not_stop_an_export() {
+        let root = std::env::temp_dir().join(format!("bhippi-export-own-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let put = |file: &str, text: &str| {
+            let path = root.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        put(
+            "game.json",
+            r#"{"version":1,"name":"Own","dimension":"3d","start_scene":"scenes/main.scene.json","targets":["windows"],"engine":"0.1.47"}"#,
+        );
+        put("scenes/main.scene.json", r#"{"version":1,"entities":[]}"#);
+        put("scripts/a.ts", "export const beep = 'sounds/beep.wav';");
+        put("sounds/beep.wav", "x");
+        put("tools/make.mjs", "x");
+        put("assets/models/Spare Car.glb", "x");
+        put("program.exe", "x");
+        let made = windows(&root, &root.join("program.exe"), &root.join("build")).unwrap();
+        let game = made.folder.join("game");
+        assert!(game.join("sounds/beep.wav").is_file() && !game.join("tools").exists());
+        windows(&root, &root.join("program.exe"), &root.join("build")).expect("and once more");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

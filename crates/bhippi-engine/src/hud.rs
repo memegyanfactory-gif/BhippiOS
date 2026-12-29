@@ -269,8 +269,23 @@ impl Hud {
     /// Lays out every visible widget on a screen of `size` points.
     pub fn layout(&self, size: [f32; 2], measure: &dyn TextMeasure) -> Vec<Placed> {
         let mut out = Vec::new();
-        self.walk(&self.file.root, [0.0, 0.0, size[0], size[1]], measure, &mut out);
+        let scale = self.scale(size);
+        self.walk(&self.file.root, [0.0, 0.0, size[0] / scale, size[1] / scale], measure, &mut out);
+        if scale != 1.0 {
+            for p in &mut out {
+                p.rect = p.rect.map(|v| v * scale);
+                p.font_size *= scale;
+            }
+        }
         out
+    }
+
+    /// Pixels to a point of the file on a screen of `size`.
+    pub fn scale(&self, size: [f32; 2]) -> f32 {
+        let Some([w, h]) = self.file.screen.filter(|s| s[0] >= 1.0 && s[1] >= 1.0) else {
+            return 1.0;
+        };
+        (size[0] / w).min(size[1] / h).max(0.01)
     }
 
     fn walk(
@@ -442,6 +457,21 @@ mod tests {
         let h = hud();
         let p = h.layout([1920.0, 1080.0], &RoughMeasure);
         assert_eq!(rect(&p, "health"), [1710.0, 1050.0, 200.0, 20.0]);
+    }
+
+    /// A HUD made for a large screen keeps its look in a small window, and
+    /// buttons answer where they are seen.
+    #[test]
+    fn a_hud_made_for_a_screen_fits_every_window() {
+        let mut file = hud().file().clone();
+        file.screen = Some([1600.0, 1200.0]);
+        let mut h = Hud::new(file);
+        let size = [800.0, 600.0];
+        let p = h.layout(size, &RoughMeasure);
+        assert_eq!(rect(&p, "health"), [695.0, 585.0, 100.0, 10.0]);
+        assert_eq!(p.iter().find(|w| w.id == "score").unwrap().font_size, 10.0);
+        assert!(h.pointer_down([770.0, 14.0], size, &RoughMeasure), "landed on Pause");
+        assert_eq!(rect(&h.layout([3200.0, 1200.0], &RoughMeasure), "health")[0], 2990.0);
     }
 
     #[test]

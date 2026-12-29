@@ -60,10 +60,6 @@ fn beside_the_game(name: &str, app: bool) -> bool {
     name == "node_modules" || (app && !TOP_LEVEL.contains(&name))
 }
 
-/// The folders under `assets/`.
-const ASSET_FOLDERS: [&str; 7] =
-    ["models", "textures", "audio", "sprites", "tiles", "fonts", "light"];
-
 /// Faults that leave the game whole: an asset nothing uses, a file in an
 /// unknown folder or with an untidy name. `game_validate` reports them, and
 /// the game opens and plays all the same.
@@ -80,6 +76,16 @@ pub struct Report {
 impl Report {
     pub fn is_clean(&self) -> bool {
         self.errors.is_empty()
+    }
+
+    /// What keeps the game from running, without what is only untidy.
+    pub fn broken(&self) -> Vec<&EngineError> {
+        self.errors.iter().filter(|e| !UNTIDY.contains(&&*e.code)).collect()
+    }
+
+    /// Names, folders and spare files: worth a look, in nobody's way.
+    pub fn untidy(&self) -> Vec<&EngineError> {
+        self.errors.iter().filter(|e| UNTIDY.contains(&&*e.code)).collect()
     }
 
     /// The first error that keeps the game from opening, and the names and
@@ -147,6 +153,21 @@ pub fn stamps(root: &Path) -> Stamps {
         .filter(|f| f == "game.json" || folders.iter().any(|d| f.starts_with(d)))
         .filter_map(|f| stamp(root, &f).map(|s| (f, s)))
         .collect()
+}
+
+/// Files in folders of the maker's own that the game names, so an export has
+/// to take them along.
+pub fn named_elsewhere(root: &Path) -> Vec<String> {
+    let files = walk(root);
+    let own = |f: &str| TOP_LEVEL.contains(&f.split('/').next().unwrap_or(f));
+    let game = ["scenes/", "prefabs/", "scripts/", "ui/", "materials/"];
+    let text: String = files
+        .iter()
+        .filter(|f| *f == "game.json" || game.iter().any(|d| f.starts_with(d)))
+        .filter_map(|f| std::fs::read_to_string(root.join(f)).ok())
+        .collect::<Vec<_>>()
+        .join("\n");
+    files.into_iter().filter(|f| f.contains('/') && !own(f) && text.contains(f.as_str())).collect()
 }
 
 /// The name part to check (without the folder and the kind's suffix).
@@ -254,23 +275,18 @@ pub fn validate_project(root: &Path, registry: &Registry, migrations: &Migration
                         format!("'{top}' is not part of the project layout."),
                     )
                     .suggest(did_you_mean(top, TOP_LEVEL))
-                    .fix("Move it into one of the project folders, or delete it."),
+                    .fix("It may stay: the game does not need it moved."),
                 );
             }
             continue;
         }
         let document = is_document(path);
         if top == "assets" && !document {
-            let sub = path.split('/').nth(1).unwrap_or("");
-            if path.matches('/').count() < 2 || !ASSET_FOLDERS.contains(&sub) {
+            // Any folder will do; loose files are hard to find again.
+            if path.matches('/').count() < 2 {
                 errors.push(
-                    EngineError::new(
-                        "wrong_folder",
-                        path.as_str(),
-                        format!("Assets go in assets/{{{}}}/.", ASSET_FOLDERS.join(",")),
-                    )
-                    .suggest(did_you_mean(sub, ASSET_FOLDERS))
-                    .fix("Move the file into the assets folder for its type."),
+                    EngineError::new("wrong_folder", path.as_str(), "This lies loose in assets/.")
+                        .fix("A folder such as assets/models/ or assets/audio/ keeps it tidy."),
                 );
             }
         }
@@ -314,7 +330,7 @@ pub fn validate_project(root: &Path, registry: &Registry, migrations: &Migration
                 .fix("Move the file, or name a graph graphs/<name>.graph.json."),
             );
         }
-        if path.ends_with(".ts") && !(top == "scripts" || top == "tests") {
+        if path.ends_with(".ts") && !["scripts", "tests", "docs"].contains(&top) {
             errors.push(
                 EngineError::new(
                     "wrong_folder",
@@ -348,10 +364,15 @@ pub fn validate_project(root: &Path, registry: &Registry, migrations: &Migration
     let mut mentioned = String::new();
     let mut rigs = crate::anim::Rigs::new(root);
     for path in &files {
+        if ![".json", ".ts", ".js", ".md"].iter().any(|x| path.ends_with(x)) {
+            continue;
+        }
         let Ok(text) = std::fs::read_to_string(root.join(path)) else { continue };
-        if path.ends_with(".json") || path.ends_with(".ts") || path.ends_with(".md") {
-            mentioned.push_str(&text);
-            mentioned.push('\n');
+        mentioned.push_str(&text);
+        mentioned.push('\n');
+        // What lies in a folder of the maker's own is not the game's.
+        if !TOP_LEVEL.contains(&path.split('/').next().unwrap_or(path)) {
+            continue;
         }
         // Node graphs have their own reader (types, loops, unknown names).
         if bhippi_graph::file::is_graph_file(Path::new(path)) {

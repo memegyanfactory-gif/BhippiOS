@@ -15,8 +15,8 @@ use bhippi_engine::particles::Particles;
 use bhippi_engine::physics::Physics3d;
 use bhippi_engine::physics2d::Physics2d;
 use bhippi_engine::render::GameRenderer;
-use bhippi_engine::script::transpile::transpile;
-use bhippi_engine::script::{ScriptHost, UiCommand};
+use bhippi_engine::script::transpile::transpile_mapped;
+use bhippi_engine::script::{ScriptHost, UiCommand, project_reader};
 use bhippi_engine::sim::Sim;
 use bhippi_engine::text::TextEngine;
 use bhippi_engine::world::{EngineError, Registry, World};
@@ -82,8 +82,7 @@ fn script_files(project: &Path) -> Vec<String> {
 fn load_one(scripts: &mut ScriptHost, project: &Path, file: &str) -> Result<(), EngineError> {
     let source = std::fs::read_to_string(project.join(file))
         .map_err(|e| EngineError::new("read_failed", file, e.to_string()))?;
-    let js = transpile(file, &source)?;
-    scripts.load(file, &js)
+    scripts.load_js(file, transpile_mapped(file, &source)?)
 }
 
 /// The speakers when asked for and present, else silence. A trial run is
@@ -113,6 +112,7 @@ impl Runtime {
             bhippi_engine::twod::build_tile_colliders(&mut world);
         }
         let mut scripts = ScriptHost::new(seed)?;
+        scripts.read_with(project_reader(project));
         for file in script_files(project) {
             load_one(&mut scripts, project, &file)?;
         }

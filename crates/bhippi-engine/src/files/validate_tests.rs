@@ -159,6 +159,7 @@ fn layout_rules() {
     std::fs::remove_file(root.join("game.json")).unwrap();
     write(&root, "stuff/notes.txt", "x");
     write(&root, "assets/pictures/a.png", "x");
+    write(&root, "assets/loose.png", "x");
     write(
         &root,
         "ui/menu.ui.json",
@@ -242,7 +243,7 @@ fn documents_keep_their_names_and_untidy_ones_do_not_stop_a_game() {
     assert_eq!(bad.len(), 2, "{:#?}", r.errors);
     let (broken, untidy) = r.opening();
     assert!(broken.is_none(), "{broken:?}");
-    assert_eq!(untidy.len(), 3, "two names and a folder: {untidy:#?}");
+    assert_eq!(untidy.len(), 2, "two names; any folder will do: {untidy:#?}");
     // A scene that is not there still does.
     std::fs::remove_file(root.join("scenes/level-1.scene.json")).unwrap();
     assert_eq!(check(&root).opening().0.unwrap().code, "missing_file");

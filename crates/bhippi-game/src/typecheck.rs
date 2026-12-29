@@ -41,6 +41,9 @@ pub fn write_setup(project: &Path, registry: &Registry) -> Result<PathBuf, Engin
             "lib": ["es2022"],
             "module": "es2022",
             "moduleResolution": "bundler",
+            "allowImportingTsExtensions": true,
+            "resolveJsonModule": true,
+            "allowJs": true,
             "skipLibCheck": true,
             "types": []
         },
@@ -92,8 +95,8 @@ pub fn check(
 /// The checker's lines (`path(line,col): error TS1234: message`) as errors,
 /// with paths relative to the project.
 /// The engine API scripts call (`engine.<name>`).
-const ENGINE_API: [&str; 9] =
-    ["get", "set", "spawn", "despawn", "find", "input", "log", "time", "frame"];
+const ENGINE_API: [&str; 10] =
+    ["get", "set", "spawn", "despawn", "find", "input", "log", "time", "clock", "frame"];
 
 /// When the checker suggests nothing for "Property 'x' does not exist",
 /// the closest engine API name.

@@ -108,6 +108,11 @@ pub struct UiFile {
     #[serde(rename = "$schema", default, skip_serializing_if = "Option::is_none")]
     pub schema: Option<String>,
     pub version: u64,
+    /// The screen the HUD was laid out for, such as [1920, 1080]: on another
+    /// one everything grows or shrinks to fit. Without it a point is a pixel,
+    /// and a HUD for a large screen overlaps in a small window.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen: Option<[f32; 2]>,
     pub root: UiNode,
 }
 

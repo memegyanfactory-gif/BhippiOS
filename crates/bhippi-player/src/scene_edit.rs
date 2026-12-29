@@ -1057,6 +1057,7 @@ impl Game {
             offset: node.offset,
             size: node.size,
             text: node.text.clone(),
+            scale: hud.scale([size.0 as f32, size.1 as f32]),
         })
     }
 
@@ -1087,8 +1088,9 @@ impl Game {
             value(&changes, "/anchor").and_then(|v| serde_json::from_value(v).ok());
         // A new anchor leaves the widget where it is.
         if let (Some(anchor), None, Some(w)) = (anchor, value(&changes, "/offset"), &now) {
-            let keep = if w.anchor == Anchor::Stretch { [w.rect[2], w.rect[3]] } else { w.size };
-            let (offset, size) = reanchor(anchor, w.rect, keep, w.parent);
+            let [rect, parent] = [w.rect, w.parent].map(|r| r.map(|v| v / w.scale));
+            let keep = if w.anchor == Anchor::Stretch { [rect[2], rect[3]] } else { w.size };
+            let (offset, size) = reanchor(anchor, rect, keep, parent);
             for (path, v) in [("/offset", offset), ("/size", size)] {
                 let v = v.map(|n| (f64::from(n) * 100.0).round() / 100.0);
                 changes.push(Change { path: path.into(), value: Some(json!(v)) });

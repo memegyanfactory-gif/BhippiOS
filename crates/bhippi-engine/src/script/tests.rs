@@ -80,7 +80,7 @@ fn an_endless_loop_is_stopped_with_its_place() {
     .unwrap();
     let started = std::time::Instant::now();
     let e = host.update(&mut w, &reg, &HashMap::new(), 1.0 / 60.0).unwrap_err();
-    assert!(started.elapsed() < CALL_BUDGET * 5, "stopped in time: {:?}", started.elapsed());
+    assert!(started.elapsed() < CALL_BUDGET * 3, "stopped in time: {:?}", started.elapsed());
     assert_eq!(e.code, "script_error");
     assert!(e.message.contains("endless loop"), "{}", e.message);
     assert!(
@@ -247,4 +247,112 @@ export function onUpdate(state) { if (engine.ui.clicked("pause")) engine.log("cl
     let err = host.update(&mut w, &reg, &HashMap::new(), 1.0 / 60.0).unwrap_err();
     assert_eq!(err.code, "ui_handler");
     assert!(err.fix.contains("export function resume"), "{err:?}");
+}
+
+/// A project folder of its own, with these files.
+fn project(name: &str, files: &[(&str, &str)]) -> std::path::PathBuf {
+    let root = std::env::temp_dir().join(format!("bhippi-script-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    for (file, text) in files {
+        let path = root.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    root
+}
+
+fn load_from(host: &mut ScriptHost, root: &std::path::Path, file: &str) -> Result<(), EngineError> {
+    let text = std::fs::read_to_string(root.join(file)).unwrap();
+    host.load_js(file, transpile::transpile_mapped(file, &text)?)
+}
+
+fn step(host: &mut ScriptHost) -> Result<Vec<String>, EngineError> {
+    host.update(&mut World::new(), &Registry::new(), &HashMap::new(), 0.016)
+}
+
+/// Scripts import scripts, libraries and data; one file is one module for
+/// all, and a change in it reaches those who use it, with their state kept.
+#[test]
+fn scripts_import_each_other_and_share_what_they_import() {
+    let root = project(
+        "imports",
+        &[
+            (
+                "scripts/a-car.ts",
+                "import { count, NAME } from './lib/track';\nimport { twice } from './lib/maths.js';\nimport laps from './laps.json';\nexport function onUpdate(s: any) { s.n = (s.n ?? 0) + 1; engine.log(`${NAME} ${twice(laps.laps)} ${count()} ${s.n}`); }",
+            ),
+            (
+                "scripts/b-rival.ts",
+                "import { count } from 'scripts/lib/track.ts';\nexport function onUpdate() { engine.log(`rival ${count()}`); }",
+            ),
+            (
+                "scripts/lib/track.ts",
+                "let n: number = 0;\nexport const NAME: string = 'coast';\nexport function count(): number { return ++n; }",
+            ),
+            ("scripts/lib/maths.js", "export const twice = (x) => x * 2;"),
+            ("scripts/laps.json", "{ \"laps\": 3 }"),
+        ],
+    );
+    let mut host = ScriptHost::new(1).unwrap();
+    host.read_with(project_reader(&root));
+    for f in ["scripts/a-car.ts", "scripts/b-rival.ts", "scripts/lib/track.ts"] {
+        load_from(&mut host, &root, f).unwrap();
+    }
+    assert_eq!(step(&mut host).unwrap(), ["coast 6 1 1", "rival 2"], "one counter for both");
+    std::fs::write(
+        root.join("scripts/lib/track.ts"),
+        "let n = 10;\nexport const NAME = 'hill';\nexport const count = () => ++n;",
+    )
+    .unwrap();
+    load_from(&mut host, &root, "scripts/lib/track.ts").unwrap();
+    assert_eq!(step(&mut host).unwrap(), ["hill 6 11 2", "rival 12"], "new code, state kept");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn an_import_that_fails_says_what_is_missing_and_stays_inside() {
+    let root = project(
+        "missing",
+        &[
+            ("scripts/a.ts", "import { x } from './helper';\nengine.log(String(x));"),
+            ("scripts/b.ts", "import * as three from 'three';\nengine.log(String(three));"),
+            ("scripts/c.ts", "import x from '../../secret.json';\nengine.log(String(x));"),
+            ("scripts/d.ts", "import { y } from './bad';\nengine.log(String(y));"),
+            ("scripts/bad.ts", "export const y = 1;\nexport const z = ;"),
+        ],
+    );
+    let mut host = ScriptHost::new(1).unwrap();
+    host.read_with(project_reader(&root));
+    let mut e = |f: &str| load_from(&mut host, &root, f).unwrap_err();
+    let a = e("scripts/a.ts");
+    assert_eq!((a.code.as_ref(), a.location.as_str()), ("import_failed", "scripts/a.ts"));
+    assert!(a.message.contains("scripts/helper.ts"), "{}", a.message);
+    assert!(e("scripts/b.ts").fix.contains("library"));
+    assert!(e("scripts/c.ts").message.contains("outside"));
+    let d = e("scripts/d.ts");
+    assert!(d.location.starts_with("scripts/bad.ts:2:"), "the file at fault: {}", d.location);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// The place told is the one in the file as it was written, not in the
+/// JavaScript made of it.
+#[test]
+fn errors_name_the_written_line() {
+    let ts = "interface A { x: number }\n\ninterface B { y: number }\n\nexport function onUpdate(s: any) { if (s) { const a = 1; const b: any = null; b.c(); } }\n";
+    let mut host = ScriptHost::new(1).unwrap();
+    host.load_js("scripts/t.ts", transpile::transpile_mapped("scripts/t.ts", ts).unwrap()).unwrap();
+    let e = step(&mut host).unwrap_err();
+    assert!(e.location.starts_with("scripts/t.ts:5:"), "{}", e.location);
+}
+
+/// Building a world at the start may take its time; the real clock runs on.
+#[test]
+fn a_start_has_time_to_build_a_world() {
+    let mut host = ScriptHost::new(1).unwrap();
+    host.load(
+        "scripts/world.ts",
+        "export function onStart() { const t = engine.clock(); while (engine.clock() - t < 250) {} engine.log('built'); }",
+    )
+    .unwrap();
+    assert_eq!(step(&mut host).unwrap(), ["built"]);
 }
