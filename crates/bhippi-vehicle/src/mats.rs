@@ -388,7 +388,7 @@ pub(crate) fn base(m: Mat) -> SceneMaterial {
         Mat::Copper => flat(m, [0.926, 0.721, 0.504], 1.0, 0.28, "metal"),
         // Insulation of a spacecraft: gold behind clear film, all creases.
         Mat::Foil => flat(m, [0.96, 0.62, 0.20], 1.0, 0.16, "metal"),
-        Mat::Solar => coat(flat(m, [1.0, 1.0, 1.0], 0.2, 0.30, "glass"), 1.0, 0.03),
+        Mat::Solar => coat(flat(m, [0.50, 0.52, 0.58], 0.2, 0.30, "plastic"), 1.0, 0.03),
         // Teak, scrubbed grey.
         Mat::Deck => flat(m, [0.36, 0.27, 0.18], 0.0, 0.72, "plastic"),
         Mat::Plate => flat(m, [0.75, 0.76, 0.74], 0.0, 0.45, "plastic"),

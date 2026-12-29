@@ -1323,7 +1323,10 @@ impl Net<'_> {
                     // A lip under the next panel, so that no light comes
                     // through between two that run into each other. It dives
                     // steeply: in a bend the two follow the shape at other
-                    // places, and it must not come out between them.
+                    // places, and it must not come out between them. In the
+                    // pictures it lies under the skin itself: dark places and
+                    // worn edges of its own would draw a line where the metal
+                    // goes on (and so would a steeper lip, taken for an edge).
                     let mut lip = |g: &mut Geo, i: u32| -> u32 {
                         *skirts.entry(i).or_insert_with(|| {
                             let (out, out2) =
@@ -1332,8 +1335,8 @@ impl Net<'_> {
                             let (q, m) = (g.p[at], g.n[at]);
                             let uv = metres[i as usize];
                             let id = g.vert(
-                                q + out * 0.003 - m * 0.0024,
-                                [uv[0] + out2[0] * 0.004, uv[1] + out2[1] * 0.004],
+                                q + out * 0.003 - m * 0.0021,
+                                [uv[0] - out2[0] * 0.0015, uv[1] - out2[1] * 0.0015],
                                 0,
                             );
                             g.n.push(m);
