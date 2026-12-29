@@ -17,6 +17,13 @@ float fbm(vec3 p,int n){float s=0.,a=.5,w=0.;for(int i=0;i<n;i++){s+=a*vn(p);w+=
 vec2 vogel(int i,float n,float a){float r=sqrt((float(i)+.5)/n),t=float(i)*2.39996323+a;return r*vec2(cos(t),sin(t));}
 `;
 
+  // How a headlamp throws its light: wide and flat, cut off just under the
+  // horizon. `w` a direction, `f` where the lamp looks.
+  S.THROWN = `
+float thrown(vec3 w,vec3 f){float z=dot(w,f);if(z<=.04)return 0.;vec3 x=normalize(cross(vec3(0,1,0),f)),y=cross(f,x);float a=dot(w,x)/z,b=dot(w,y)/z;
+ return smoothstep(.006,-.020,b)*(exp(-a*a*8.-b*b*55.)+.38*exp(-a*a*2.2-b*b*18.));}
+`;
+
   // The surroundings, made from sums. A studio is a room: its lamps stand on
   // the walls and the ceiling, in metres, so reflections move past them.
   const PLACE = `
@@ -226,13 +233,14 @@ float dent(vec3 q,int i,out vec3 g,out vec3 way){
   // ---- the car
   S.carV = NOISE + DENT + `
 layout(location=0)in vec3 aP;layout(location=1)in vec4 aN;layout(location=2)in vec4 aU;
-uniform mat4 uVP,uAnim;uniform sampler2D tBake,tLean,tRoom;uniform float uMirror,uSoft;
+uniform mat4 uVP,uAnim;uniform sampler2D tBake,tLean,tRoom,tShine;uniform float uMirror,uSoft,uShineK;uniform vec3 uShine[3];
 out vec3 vP,vNo,vW,vM,vR;out vec4 vU;out vec4 vE;
 void main(){
  vec3 q=aP;
  if(uSoft>.5)for(int i=0;i<int(uDentN);i++){vec3 g,w;float h=dent(aP,i,g,w);q+=w*h;}
  vec4 w=uAnim*vec4(q,1.);vP=aP;vNo=aN.xyz;vW=w.xyz;vU=aU;
  ivec2 i=ivec2(gl_VertexID&1023,gl_VertexID>>10);vE=texelFetch(tBake,i,0);vM=texelFetch(tLean,i,0).xyz;vR=texelFetch(tRoom,i,0).rgb;
+ vec3 s=texelFetch(tShine,i,0).rgb;vE.rgb+=(uShine[0]*s.r+uShine[1]*s.g+uShine[2]*s.b)*uShineK;
  w.y*=uMirror;gl_Position=uVP*w;}`;
   S.depthV = NOISE + DENT + `
 layout(location=0)in vec3 aP;uniform mat4 uVP,uAnim;uniform float uSoft;
@@ -277,7 +285,14 @@ float smith(float nv,float nl,float a){return .5/max(nl*sqrt((nv-nv*a)*nv+a)+nv*
 float openTo(float nv,float ao,float r){return clamp(pow(nv+ao,exp2(-16.*r-1.))-1.+ao,0.,1.);}
 `;
 
-  S.carF = NOISE + DENT + LIGHT + `
+  const NEAR = `
+// In and round the lamps a pass of its own follows the rays (\`S.sparkF\`).
+uniform vec4 uNear[4],uBeam[4],uBeamD[4];uniform float uTraced;
+float lampNear(vec3 p){float k=0.;if(uTraced>.5)for(int i=0;i<4;i++)k=max(k,1.-smoothstep(.80,1.,distance(p,uNear[i].xyz)/max(uNear[i].w,1e-3)));return k;}
+int domeAt(vec3 p,out vec3 c,out vec4 f){for(int i=0;i<4;i++)if(uBeam[i].w>0.){f=vec4(uBeamD[i].xyz,uBeam[i].w);c=p-uBeam[i].xyz;float x=dot(c,f.xyz);if(abs(x)<f.w*.42&&length(c-f.xyz*x)<f.w*1.01)return i;}return -1;}
+`;
+
+  S.carF = NOISE + DENT + LIGHT + NEAR + `
 in vec3 vP,vNo,vW,vM,vR;in vec4 vU;in vec4 vE;out vec4 o;
 uniform vec4 uM[8];uniform mat4 uAnim;
 uniform sampler2D tBase,tMR,tNor,tGuide,tEmi,tWear,tDetail,tSlope,tPeel;
@@ -302,6 +317,7 @@ vec4 flakeAt(vec2 p,int sheet,float lone){ivec2 c=ivec2(floor(p));vec3 r=rnd(ive
  float s=.27+.21*r.z,e=max(fwidth(p.x)+fwidth(p.y),.02);vec3 q=rnd(ivec3(c,sheet+57));
  float a=q.x*2.*PI,t=.27*sqrt(-log(1.-q.y*.97)*.32)*mix(.55,1.,lone);
  return vec4(cos(a)*t,sin(a)*t,smoothstep(s+e*.5,s-e*.5,max(abs(f.x*cos(a)+f.y*sin(a)),abs(f.y*cos(a)-f.x*sin(a)))),mix(1.,.55+2.0*q.z*q.z*q.z,lone));}
+
 
 void main(){
 #ifdef ROOM
@@ -346,7 +362,7 @@ void main(){
   // glass only takes light away.
   if(uM[6].y>.5){float m=max(base.r,max(base.g,base.b)),a=base.a,body=smoothstep(.06,.30,m);vec3 hue=max(base.rgb/max(m,1e-3),vec3(.004));
    T=pow(hue,vec3(a*mix(.13,2.2,body)))*(1.-a*(1.-pow(m,.4545)*body));
-   diff=base.rgb*a*mix(1.,.05,body*(1.-min(hue.r,min(hue.g,hue.b))));}
+   diff=base.rgb*a*mix(1.,.05,body*(1.-min(hue.r,min(hue.g,hue.b))))*mix(.05,1.,smoothstep(.45,.95,a));}
   else{T=base.rgb*uM[4].y;diff=vec3(0);}}
  // Which way the pictures of wear are laid on.
  vec3 tw=pow(abs(n0),vec3(6.));tw/=tw.x+tw.y+tw.z;
@@ -465,6 +481,7 @@ void main(){
   }
   w=min(w,.92)*flakes;if(w>.0)lobe=mix(lobe,sum/max(w/flakes,1e-3),w);
  }
+ float byLamp=lampNear(vP)*(1.-smoothstep(.36,.52,coat>.3?coatR:rough))*(1.-cover);if(kind>0.||in_)byLamp=0.;if(coat<=.3)lobe*=1.-byLamp;
  // Pearl: the colour moves with the angle.
  if(uPearl.w>.0&&paint){float k=pow(1.-nv,1.6);spec=mix(spec,spec*.35+uPearl.rgb*dot(spec,vec3(.4)),k*uPearl.w*(1.-cover));}
  col+=lobe*spec*so*(1.+F0*(1./max(ab.x+ab.y,.2)-1.)*.6);
@@ -474,12 +491,14 @@ void main(){
  if(coat>.001){
   float through=(1.-cf)*(1.-.09*coat);col*=through;
   vec3 Rc=reflect(-V,Nc);vec2 cb=dfg(ncv,coatR);
-  col+=(in_?within(Rc,E,M,coatR,open_):around(vW,Rc,coatR)*sc)*(.04*cb.x+cb.y)*coat;
+  col+=(in_?within(Rc,E,M,coatR,open_):around(vW,Rc,coatR)*sc)*(.04*cb.x+cb.y)*coat*(coat>.3?1.-byLamp:1.);
   float cl=dot(Nc,L);if(seen>0.&&cl>0.){float a=max(coatR*coatR,.0022);a*=a;float nh=max(dot(Nc,H),0.),vh=max(dot(V,H),0.);
    col+=min(uSunC*seen*cl*(.04+.96*pow(1.-vh,5.))*ggx(nh,max(a,1e-5))*smith(ncv,cl,a)*coat,vec3(60.));}
  }
  if(glass&&uMode!=1){
   float F=f0+(1.-f0)*pow(1.-nv,5.);F=2.*F/(1.+F);
+  // What the lens of a projector shows, the pass for the lamps draws.
+  if(uPass<1.5&&cover<.5){vec4 f;vec3 c;if(domeAt(vP,c,f)>=0){o=vec4(0,0,0,1);return;}}
   if(uPass<1.5){o=vec4(T*(1.-F)*(1.-cover),1.);return;}
   // Light it gives back; what lies on it is lit like anything else.
   // From the inside a window shows the cabin, faintly.
@@ -488,6 +507,84 @@ void main(){
   o=vec4(r+diff*(E+uSunC*max(nl,0.)*seen)/PI,0.);return;}
  // Alpha: the light a place gives by itself. Only that spreads a glow.
  o=vec4(max(col,0.),max(emit.r,max(emit.g,emit.b)));}`;
+
+
+  // The lamps once more, with rays: every facet shows what it really mirrors,
+  // and a projector's lens what lies behind it. Added to the picture.
+  S.FOLLOW = `
+uniform sampler2D tPts;uniform vec3 uShine[3];uniform float uRowsP;uniform int uDeep;
+vec4 pt(int v,int k){return texelFetch(tPts,ivec2(v&1023,(v>>10)+int(uRowsP)*k),0);}
+// One of the small mirrors a rough surface is made of, as seen from V.
+vec3 scatter(vec3 N,vec3 V,float r,vec2 u){float a=r*r;if(a<.0012)return N;
+ vec3 T=normalize(cross(abs(N.y)<.99?vec3(0,1,0):vec3(1,0,0),N)),B=cross(N,T),v=normalize(vec3(a*dot(V,T),a*dot(V,B),max(dot(V,N),.02)));
+ float p=2.*PI*u.x,z=(1.-u.y)*(1.+v.z)-v.z,s=sqrt(clamp(1.-z*z,0.,1.));vec3 h=vec3(s*cos(p),s*sin(p),z)+v;return normalize(T*h.x*a+B*h.y*a+N*max(h.z,1e-4));}
+// What comes back along a ray: what it meets of the vehicle, handed on by
+// mirrors, in the end the surroundings. \`own\`: light that lamps give. The way
+// down the tree and the steps from mirror to mirror share one loop: two of
+// them, one in the other, take a graphics card many seconds to get ready.
+vec3 follow(vec3 p,vec3 d,float r,int deep,out vec3 own){
+ vec3 k=vec3(1),c=vec3(0),tint=vec3(1),K=1./mix(d,vec3(1e-7),vec3(lessThan(abs(d),vec3(1e-7)))),O=p*K;own=vec3(0);
+ int stack[32];int top=0,at=0,hm=0;float ht=1e9;vec2 hb=vec2(0);ivec3 hv=ivec3(0);bool got=false,back=false;
+ for(int i=0;i<1800;i++){
+  if(at>=0){
+   vec4 a=leaf(at*4),b=leaf(at*4+1),e=leaf(at*4+2),f=leaf(at*4+3);
+   vec3 l0=a.xyz*K-O,h0=vec3(a.w,b.xy)*K-O,l1=vec3(b.zw,e.x)*K-O,h1=e.yzw*K-O,m0=min(l0,h0),M0=max(l0,h0),m1=min(l1,h1),M1=max(l1,h1);
+   float n0=max(max(m0.x,m0.y),max(m0.z,0.)),n1=max(max(m1.x,m1.y),max(m1.z,0.));
+   bool in0=n0<=min(min(M0.x,M0.y),min(M0.z,ht)),in1=n1<=min(min(M1.x,M1.y),min(M1.z,ht));
+   int c0=int(f.x),c1=int(f.y);
+   if(in0&&in1){bool swap=n1<n0;at=swap?c1:c0;stack[top]=swap?c0:c1;top++;continue;}
+   if(in0||in1){at=in0?c0:c1;continue;}
+  }else{
+   int q=-at,first=q>>3,n=q&7;
+   for(int j=0;j<n;j++){
+    int t=uTree.x+(first+j)*3;vec4 v=leaf(t),e1=leaf(t+1),e2=leaf(t+2);vec3 x=cross(d,e2.xyz);float det=dot(e1.xyz,x);
+    float inv=1./det;vec3 s=p-v.xyz;float u=dot(s,x)*inv;vec3 y=cross(s,e1.xyz);float w=dot(d,y)*inv,z=dot(e2.xyz,y)*inv;
+    if(abs(det)>1e-14&&u>=0.&&w>=0.&&u+w<=1.&&z>0.&&z<ht){
+     int w0=int(v.w),w1=int(e1.w),w2=int(e2.w),m=(w0>>20)+(w1>>20)*16;
+     if(((w2>>20)&1)==1)tint*=leaf(uTree.y+m*4+2).rgb;
+     else{got=true;ht=z;hb=vec2(u,w);hv=ivec3(w0,w1,w2)&1048575;hm=m;back=det<0.;}}
+   }
+  }
+  if(top>0){top--;at=stack[top];continue;}
+  // The end of this ray: outside, or at a place on the vehicle.
+  k*=tint;if(!got)break;
+  p+=d*ht;int m=uTree.y+hm*4;vec4 a=leaf(m),b=leaf(m+1),q=leaf(m+3);
+  vec3 w=vec3(1.-hb.x-hb.y,hb),n=vec3(0),alb=vec3(0),e=vec3(0);
+  for(int j=0;j<3;j++){int v=hv[j];n+=pt(v,0).xyz*w[j];alb+=pt(v,1).rgb*w[j];vec4 s=pt(v,3);e+=(pt(v,2).rgb+uShine[0]*s.r+uShine[1]*s.g+uShine[2]*s.b)*w[j];}
+  n=normalize(n);if(dot(n,d)>0.)n=-n;float nv=max(-dot(n,d),.001),f=pow(1.-nv,5.);
+  if(b.w>0.)own+=k*b.rgb*(b.w==2.?uMore.z:b.w==3.?uShow:uMore.y)*mix(.62,1.15,nv*nv);
+  c+=k*alb*e*((1.-a.w)/PI*(back?.35:1.));
+  vec3 F=mix(vec3(q.y),alb,a.w);F+=(max(vec3(1.-q.x),F)-F)*f;F=mix(F,vec3(1),(.04+.96*f)*q.z);
+  k*=F;r=max(r,q.z>.5?q.w:q.x);d=reflect(d,n);p+=n*.0003;deep--;
+  float most=max(k.r,max(k.g,k.b));if(deep<=0||most<.05){k*=deep<=0?.45:.7;break;}
+  K=1./mix(d,vec3(1e-7),vec3(lessThan(abs(d),vec3(1e-7))));O=p*K;top=0;at=0;ht=1e9;got=false;tint=vec3(1);
+ }
+ return c+k*around(p,d,r);}
+`;
+  S.sparkF = NOISE + LIGHT + NEAR + BV.TREE + `uniform vec4 uMore;uniform float uShow;` + S.FOLLOW + `
+in vec3 vP,vNo,vW,vM,vR;in vec4 vU;in vec4 vE;out vec4 o;
+uniform vec4 uM[8];uniform mat4 uAnim;uniform sampler2D tBase,tMR,tWear;uniform vec4 uLevel;uniform float uGlass;
+vec2 setOf(float k){return k>1.5?vU.zw:vU.xy;}
+void main(){
+ vec3 V=normalize(uEye-vW),n0=normalize(vNo);if(!gl_FrontFacing)n0=-n0;vec3 N=normalize(mat3(uAnim)*n0),p,d,k,own=vec3(0),c;float r;vec3 u=rnd(ivec3(ivec2(gl_FragCoord.xy),int(uSeed)*7+3));
+ vec4 map=uM[3].x>.5?texture(tWear,vU.xy*uM[3].w):vec4(0);float clean=uM[3].x>.5?1.-clamp(map.r*1.6+map.g+uLevel.x*.9+uLevel.y*.55,0.,1.):1.,into=0.;
+ if(uGlass>.5){
+  // Thick glass bends what is behind it: in at the dome, out at its flat back.
+  vec4 f;vec3 a;if(domeAt(vP,a,f)<0)discard;float x=dot(a,f.xyz);vec3 e=refract(-V,N,1./1.586);float down=-dot(e,f.xyz);if(down<.05)discard;
+  p=vW+e*max((x+f.w*.23)/down,0.);vec3 q=p-vW+a;q-=f.xyz*dot(q,f.xyz);d=refract(e,f.xyz,1.586);if(dot(q,q)>f.w*f.w||dot(d,d)<.5)discard;
+  p-=f.xyz*.0003;r=.02;float F=.0515+.9485*pow(1.-clamp(dot(N,V),0.,1.),5.);k=vec3(.93*(1.-F))*clean;
+  into=pow(max(dot(V,normalize(vec3(f.x*.12,-.01,1.))),0.),40.)*uMore.y;
+ }else{
+  float near=lampNear(vP);if(near<=0.||uM[2].w>0.)discard;
+  vec4 b=uM[0];if(uM[5].x>.5)b*=texture(tBase,setOf(uM[5].x));float metal=uM[1].x,rough=uM[1].y,coat=uM[1].z;if(uM[5].y>.5){vec4 t=texture(tMR,setOf(uM[5].y));rough*=t.g;metal*=t.b;}
+  float nv=clamp(abs(dot(N,V)),1e-3,1.);
+  if(coat>.3){r=clamp(uM[1].w,.015,1.);vec2 cb=dfg(nv,r);k=vec3((.04*cb.x+cb.y)*coat);}
+  else{r=clamp(rough,.03,1.);vec3 F0=mix(vec3(uM[4].x),b.rgb,metal);vec2 ab=dfg(nv,r);k=(F0*ab.x+ab.y)*(1.+F0*(1./max(ab.x+ab.y,.2)-1.)*.6);}
+  k*=near*(1.-smoothstep(.36,.52,r))*clean;if(max(k.r,max(k.g,k.b))<.003)discard;
+  vec3 h=uSeed>.5?scatter(N,V,r,u.xy):N;d=reflect(-V,h);if(dot(d,N)<=0.)d=reflect(d,N);p=vW+N*.0003;if(uSeed>.5)r*=.4;
+ }
+ c=follow(p,d,r,uDeep,own);if(into>0.)own=own*.55+vec3(1.,.985,.95)*into*26.;
+ o=vec4((c+own)*k,max(own.r,max(own.g,own.b))*max(k.r,max(k.g,k.b)));}`;
 
   // ---- the floor and what stands behind the car
   S.floorV = `uniform mat4 uVP;out vec3 vW;void main(){vec2 p=vec2(gl_VertexID==1||gl_VertexID==2||gl_VertexID==4?1.:-1.,gl_VertexID==2||gl_VertexID==4||gl_VertexID==5?1.:-1.);vW=vec3(p.x*400.,0.,p.y*400.);gl_Position=uVP*vec4(vW,1.);}`;
@@ -512,8 +609,8 @@ void main(){vec3 d=normalize(vD);vec3 c=behind(d);
 #endif
  float m=max(c.r,max(c.g,c.b));
  o=vec4(c,m*smoothstep(1.5,5.,m));}`;
-  S.floorF = NOISE + LIGHT + PLACE.replace('uniform vec4 uRoomLo,uRoomHi;', '') + BACK + `
-in vec3 vW;out vec4 o;uniform sampler2D tMirror,tDetail,tWear;uniform vec4 uGloss;uniform vec2 uView;uniform vec4 uHead[4];uniform vec4 uLevel;uniform float uFlat,uMirrorOn;uniform vec2 uRide;
+  S.floorF = NOISE + LIGHT + S.THROWN + PLACE.replace('uniform vec4 uRoomLo,uRoomHi;', '') + BACK + `
+in vec3 vW;out vec4 o;uniform sampler2D tMirror,tDetail,tShineF;uniform vec4 uGloss;uniform vec2 uView;uniform vec4 uHead[4],uHeadD[4];uniform vec3 uShine[3];uniform float uFlat,uMirrorOn,uPool;uniform vec2 uRide;
 // The ground runs past while driving, blurred along the way.
 vec4 ground(vec2 p,float k){vec2 a=dFdx(p)*k,b=dFdy(p)*k,r=vec2(0,uRide.y*k);return textureGrad(tDetail,(p+vec2(0,uRide.x))*k,a+r*.5,b+r*.5);}
 void main(){
@@ -528,9 +625,8 @@ void main(){
 #endif
  vec3 c=alb/PI*(e.rgb+uSunC*max(uSun.y,0.)*seen);
  // Lamps of the car on the ground.
- for(int i=0;i<4;i++)if(uHead[i].w>0.){vec2 a=vW.xz-uHead[i].xz;float back=uHead[i].y;float z=a.y*(back>1.?-1.:1.),x=a.x;
-  if(back>1.){float k=exp(-dot(a,a)*.9);c+=alb*vec3(1.,.035,.02)*k*uHead[i].w*.55;}
-  else if(z>0.){float w=.35+z*.30,k=exp(-x*x/(w*w)*1.6)*smoothstep(.2,2.2,z)*exp(-z*.17)/(1.+z*z*.018);c+=alb*vec3(1.,.95,.86)*k*uHead[i].w*2.1;}}
+ {vec2 t=(vW.xz-uFloorR.xy)/uFloorR.zw*.5+.5,e=abs(t-.5)*2.;vec3 s=textureLod(tShineF,t,0.).rgb*smoothstep(1.,.7,max(e.x,e.y));c+=alb/PI*(uShine[0]*s.r+uShine[1]*s.g+uShine[2]*s.b)*uPool;}
+ for(int i=0;i<4;i++)if(uHead[i].w>0.){vec3 a=vW-uHead[i].xyz;float l=length(a);c+=alb/PI*vec3(1.,.985,.95)*uHead[i].w*thrown(a/l,uHeadD[i].xyz)*uHead[i].y/(l*l*l);}
 #if ENV<2
  // Near lamps: the light fades to the sides of the room.
  c*=mix(uGloss.w,1.,exp(-far*far*uGloss.z));
@@ -605,8 +701,8 @@ void main(){ivec2 i=ivec2(gl_FragCoord.xy);vec3 n=texelFetch(tDir,i,0).xyz;float
   S.skinF = `layout(location=0)out vec4 o0;layout(location=1)out vec4 o1;uniform sampler2D tAlb,tE0,tE1,tX0,tR0,tR1,tTree;uniform ivec2 uTree;uniform vec3 uSunC;
 void main(){ivec2 i=ivec2(gl_FragCoord.xy);vec4 a=texelFetch(tAlb,i,0);int m=uTree.y+int(a.a*255.+.5)*4;a.rgb*=texelFetch(tTree,ivec2(m&2047,m>>11),0).rgb/3.14159265;
  o0=vec4(a.rgb*(texelFetch(tE0,i,0).rgb+texelFetch(tE1,i,0).rgb+uSunC*texelFetch(tX0,i,0).rgb),0.);o1=vec4(a.rgb*(texelFetch(tR0,i,0).rgb+texelFetch(tR1,i,0).rgb),0.);}`;
-  S.sumF = `layout(location=0)out vec4 o0;layout(location=1)out vec4 o1;layout(location=2)out vec4 o2;uniform sampler2D tE0,tE1,tM0,tM1,tR0,tR1;
-void main(){ivec2 i=ivec2(gl_FragCoord.xy);vec4 a=texelFetch(tE0,i,0);o0=vec4(a.rgb+texelFetch(tE1,i,0).rgb,a.a);o1=vec4(texelFetch(tM0,i,0).rgb+texelFetch(tM1,i,0).rgb,0.);o2=vec4(texelFetch(tR0,i,0).rgb+texelFetch(tR1,i,0).rgb,0.);}`;
+  S.sumF = `layout(location=0)out vec4 o0;layout(location=1)out vec4 o1;layout(location=2)out vec4 o2;uniform sampler2D tE0,tE1,tM0,tM1,tR0,tR1,tX0;
+void main(){ivec2 i=ivec2(gl_FragCoord.xy);vec4 a=texelFetch(tE0,i,0);o0=vec4(a.rgb+texelFetch(tE1,i,0).rgb,a.a);o1=vec4(texelFetch(tM0,i,0).rgb+texelFetch(tM1,i,0).rgb,0.);o2=vec4(texelFetch(tR0,i,0).rgb+texelFetch(tR1,i,0).rgb,texelFetch(tX0,i,0).r);}`;
   S.bakeFloorF = BV.TREE + `in vec2 vT;out vec4 o;uniform vec4 uFloorR;uniform vec3 uC,uD;uniform float uOnlySun;
 void main(){vec2 p=(vT*2.-1.)*uFloorR.zw+uFloorR.xy;Hit h;vec3 tint;if(meet(vec3(p.x,.0015,p.y),uD,1e9,true,h,tint))discard;
  o=uOnlySun>.5?vec4(0,0,0,uC.x*dot(tint,vec3(.3333))):vec4(uC*uD.y*tint,0.);}`;

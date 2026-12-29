@@ -31,7 +31,7 @@
     // The card prepares its programs while the file is still on its way.
     early() {
       const S = BV.S, E = { ENV: BV.PLACES[(this.first = new URLSearchParams(location.search).get('env')) in BV.PLACES ? this.first : 'studio'].n };
-      for (const [v, f, d] of [[S.carV, S.carF], [S.carV, S.mirrorF], ...[S.detail, S.peel, S.slope, S.blurCube, S.bakeFloorF, S.bakeF, S.bakePaneF, S.bakeRoomF, S.skinF, S.bounceF, S.sumF, S.spreadF, S.accF, S.downF, S.upF, S.postF].map((f) => [S.fill, f]), [S.fill, S.cube, E], [S.skyV, S.skyF, E], [S.floorV, S.floorF, E], [S.coverV, S.coverF]]) this.g.warm(v, f, d);
+      for (const [v, f, d] of [[S.carV, S.carF], [S.carV, S.sparkF], [S.carV, S.mirrorF], [S.airV, S.airF], [S.fill, S.shineF], [S.fill, S.shineFloorF], [S.fill, S.ptsF], ...[S.detail, S.peel, S.slope, S.blurCube, S.bakeFloorF, S.bakeF, S.bakePaneF, S.bakeRoomF, S.skinF, S.bounceF, S.sumF, S.spreadF, S.accF, S.downF, S.upF, S.postF].map((f) => [S.fill, f]), [S.fill, S.cube, E], [S.skyV, S.skyF, E], [S.floorV, S.floorF, E], [S.coverV, S.coverF]]) this.g.warm(v, f, d);
     }
     // `car` is what one sees; `next` is on its way and takes over once it is lit.
     slot() { return { view: new BV.View(this.g, this.shared), id: null, car: null, place: null, next: null, bake: null, busy: false, error: null }; }
