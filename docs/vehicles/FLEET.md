@@ -89,7 +89,7 @@ Named in the order they were asked for. Each is a base that later pieces are bui
 | jet-stealth | Twin-engine stealth fighter | jets | [x] Umbra S2: 214,700 quads, 32 mm of 52 m uneven (inside the intakes, not to be seen), looked at from all sides, bays with missiles open, gear up, engines on, cockpit |
 | jet-delta | Single-engine delta fighter with canards | jets | [x] Corvane D: 216,800 quads, 0 mm uneven, looked at from all sides, open, gear up and inside |
 | rocket-orbital | Launch rocket with stages, engines, capsule | space | [x] Talaria 2: 274,184 quads, 202.7 m of shut lines, 0 mm uneven, 0 folds; looked at from all sides, near, in the capsule, at night; engines swivel, boosters, stages, craft, capsule and tower come apart, hatch opens |
-| rocket-booster | Booster that lands again, legs and grid fins | space | [x] Fulmar R1: 93,789 quads, 0 mm uneven, 0 folds; looked at from all sides, near, inside and at night |
+| rocket-booster | Booster that lands again, legs and grid fins | space | [x] Fulmar R1: 93,789 quads, 72.2 m of shut lines, 0 mm uneven, 0 folds; looked at from all sides, engines from below, engine bay and open top inside, sunny, cloudy, at sunset; moves: nine engines, four legs with telescopes, four lattice fins twice each, bay door |
 | starfighter | Spaceship, one pilot | space | [x] Estoc 7: 274,369 quads, 116.1 m of shut lines, 0 mm uneven, 0 folds; looked at from all sides, near, in the cockpit, at night; canopy, folding wings, gear, bays and flaps move |
 | starfreighter | Spaceship with bridge, hold and ramp | space | |
 | ufo-saucer | UFO with dome, inside | space | |
@@ -171,6 +171,10 @@ fittings, never only in colour. Counted with waves 1 and 2. A piece of this list
 
 | Id | What | Category | State |
 |---|---|---|---|
-| rocket-small | Small carbon launcher | space | [x] Wren 1: 69,775 quads, 0 mm uneven, 0 folds; looked at from all sides, near, inside and at night |
-| rocket-heavy | Heavy launcher with three cores | space | [x] Albatross 9: 269,176 quads, 0 mm uneven, 0 folds; looked at from all sides, near, inside and at night |
-| rocket-moon | Three-stage moon rocket | space | [x] Tarn 5: 330,049 quads, 0 mm uneven, 0 folds; looked at from all sides, near, inside and at night |
+| rocket-small | Small carbon launcher | space | [x] Wren 1: 69,775 quads, 23.3 m of shut lines, 0 mm uneven, 0 folds; looked at whole, base, engines from below, fairing open over six satellites, stages apart, tower leaning, at night; moves: nine engines, upper stage, fairing halves, tower |
+| rocket-heavy | Heavy launcher with three cores | space | [x] Albatross 9: 269,176 quads, 226.0 m of shut lines, 0 mm uneven, 0 folds; looked at whole, base, engines, fairing open over the satellite, boosters and stages apart, tower leaning, at night; moves: 27 engines, boosters, fins, hold-down arms, upper stage and engine, fairing halves, tower |
+| rocket-moon | Three-stage moon rocket | space | [x] Tarn 5: 330,049 quads, 74.3 m of shut lines, 0 mm uneven, 0 folds; looked at whole, base, engines, spacecraft, white room, capsule from three seats, stages and petals apart, arms swung away, at night; moves: engines, three separations, petals, seven tower arms, hatch; the largest rocket of the lane with its platform and tower, 660,000 triangles |
+| satellite-comms | Communications satellite | space | [x] Heron 3: 35,382 quads, looked at from all sides, from above and below, in the sun and at night; moves: solar wings turn and fold panel by panel, reflectors |
+| satellite-earth | Weather and earth observer | space | [x] Skua W: 29,890 quads, looked at from all sides, from above and below, in the sun; moves: sounder goes round, dish, telescope cover, solar wing turns and folds |
+| telescope-space | Space telescope | space | [x] Argus: 58,820 quads, 76.7 m of shut lines, 0 mm uneven, 0 folds; looked at from all sides, into the tube with its mirrors, the instrument bay, at night; moves: aperture door, bay door, solar wings turn and fold, dishes |
+| probe-deep | Deep space probe | space | [x] Petrel 2: 28,874 quads, looked at from all sides, from above and below, at night; moves: instrument platform turns, cameras look round |

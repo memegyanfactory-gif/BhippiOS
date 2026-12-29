@@ -1,7 +1,7 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 179 pieces now.
+stands in `FLEET.md`. 183 pieces now.
 
 ## Race and sports cars (`sports`): 7
 
@@ -149,7 +149,7 @@ stands in `FLEET.md`. 179 pieces now.
 | helicopter-attack | Tarrok A4 | Attack helicopter | 243,195 | 14.1 m |
 | helicopter-rescue | Merrow R5 | Rescue helicopter with cabin and winch | 285,808 | 17.4 m |
 
-## Rockets, spaceships and UFOs (`space`): 6
+## Rockets, spaceships and UFOs (`space`): 10
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -159,6 +159,10 @@ stands in `FLEET.md`. 179 pieces now.
 | starfighter | Estoc 7 | Interceptor for space and air | 274,369 | 15.7 m |
 | rocket-heavy | Albatross 9 | Heavy launcher with three cores | 269,176 | 63.3 m |
 | rocket-moon | Tarn 5 | Three-stage moon rocket | 330,049 | 124.9 m |
+| satellite-comms | Heron 3 | Communications satellite | 35,382 | 24.2 m |
+| satellite-earth | Skua W | Weather and earth observer | 29,890 | 11.0 m |
+| telescope-space | Argus | Space telescope | 58,820 | 16.6 m |
+| probe-deep | Petrel 2 | Deep space probe | 28,874 | 11.8 m |
 
 ## Flying cars (`flying`): 0
 
