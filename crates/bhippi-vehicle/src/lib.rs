@@ -455,8 +455,9 @@ pub fn gauge(spec: &Spec) -> Result<Vec<gauge::Seam>, String> {
     for (p, s) in spec.panels.iter().zip(sides) {
         let mut rims = Vec::new();
         panel(&shop, spec, p, s, &mut rims).map_err(|e| format!("panel {}: {e}", p.n))?;
-        // A free edge has no neighbour to keep a gap to.
-        rims.retain(|r| p.e.chars().nth(r.side) != Some('f'));
+        // A free edge has no neighbour to keep a gap to, and at a closed end
+        // (`c`) the neighbour is a part.
+        rims.retain(|r| !matches!(p.e.chars().nth(r.side), Some('f' | 'c')));
         let gap = p.gap.unwrap_or(if spec.gap > 0.0 { spec.gap } else { 0.004 });
         all.push((p.n.clone(), p.s.clone(), gap, rims));
     }
@@ -957,6 +958,9 @@ struct Piece {
     as_piece: Option<usize>,
     /// Islands from this one on take no light from others.
     solid: u32,
+    /// How far it turns until it is shut (radians): where its livery is
+    /// painted.
+    shut: f64,
 }
 
 impl Default for Piece {
@@ -970,6 +974,7 @@ impl Default for Piece {
             inside: false,
             as_piece: None,
             solid: u32::MAX,
+            shut: 0.0,
         }
     }
 }
@@ -979,6 +984,14 @@ impl Piece {
     /// nothing.
     fn spins(&self) -> bool {
         self.motion.as_ref().is_some_and(|m| m.kind == "spin")
+    }
+
+    /// A direction on it as it lies when it is shut.
+    fn shut(&self, p: V) -> V {
+        match &self.motion {
+            Some(m) if self.shut != 0.0 => turn(p, V::of32(m.axis), self.shut),
+            _ => p,
+        }
     }
 }
 
@@ -1085,6 +1098,7 @@ fn moving(
         at,
         geo: work.geo,
         solid: work.solid,
+        shut: n.motion.as_ref().map_or(0.0, |m| m.shut.to_radians()),
         ..Piece::default()
     });
     if let Some(geo) = mirror {
@@ -1866,7 +1880,8 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>, limit: u32) -> Result<Vehicle, St
                     [0, 1, 2].map(|c| (0..3).map(|k| value[k][c] * w[k]).sum::<f64>() as f32)
                 });
                 if painted && matches!(m, Mat::Paint | Mat::Paint2) {
-                    skin.push((uv, ids.map(|i| g.p[i] + p.at), ids.map(|i| g.n[i]), *m));
+                    let at = ids.map(|i| p.shut(g.p[i]) + p.at);
+                    skin.push((uv, at, ids.map(|i| p.shut(g.n[i])), *m));
                 }
             }
         }

@@ -47,6 +47,7 @@ pub enum Air {
     Bay(Bay),
     Wheel(Tyre),
     Leg(Leg),
+    Link(Link),
     Blades(Rotor),
     Turning(Prop),
 }
@@ -116,7 +117,8 @@ pub struct Hull {
     pub roll: P2,
     /// Gaps at the rings, and at the lines: `g`, or `j` for one piece; a
     /// third letter for its outer edges (`f`: they lie on another skin), a
-    /// fourth for the first and the last ring where nothing follows.
+    /// fourth for the first and the last ring (`f`, or `c` where a part
+    /// follows), a fifth if the last one is otherwise.
     pub e: String,
     /// The front and the rear end are closed.
     pub cap: [bool; 2],
@@ -850,6 +852,9 @@ pub struct Gear {
     /// Where its braces go: one end each on the leg (share of the way
     /// down), the other in the bay.
     pub braces: Vec<[f64; 4]>,
+    /// Braces that fold in their middle: how far down the leg they hold it
+    /// (a share), and how far beside it along its axis.
+    pub stays: Vec<P2>,
     /// A door fixed to it: beside the leg, this wide, long, and down from
     /// the hinge.
     pub door: Option<P3>,
@@ -879,6 +884,7 @@ impl Default for Gear {
             axis: [1.0, 0.0, 0.0],
             range: [0.0, 0.0],
             braces: Vec::new(),
+            stays: Vec::new(),
             door: None,
             lamp: false,
             m: "tone1".into(),
@@ -1277,6 +1283,16 @@ pub struct Tyre {
 #[serde(default, deny_unknown_fields)]
 pub struct Leg {
     pub of: Gear,
+}
+
+/// Half of a brace that folds.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Link {
+    pub a: P3,
+    pub b: P3,
+    pub r: f64,
+    pub m: String,
 }
 
 pub(crate) use grow::{Way, expanded, places};

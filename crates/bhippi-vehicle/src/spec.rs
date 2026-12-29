@@ -121,6 +121,9 @@ pub struct Motion {
     pub range: P2,
     /// What the page calls it: "Turret".
     pub name: String,
+    /// How far it has to turn until it is shut, if it is drawn open: its
+    /// livery is painted as it lies then.
+    pub shut: f64,
 }
 
 impl Default for Motion {
@@ -129,6 +132,7 @@ impl Default for Motion {
             kind: "turn".into(),
             axis: [0.0, 1.0, 0.0],
             range: [-30.0, 30.0],
+            shut: 0.0,
             name: String::new(),
         }
     }

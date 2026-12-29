@@ -5,7 +5,7 @@ use std::f64::consts::TAU;
 
 use super::foil::half;
 use super::{bolts, brace, rod, round_box, slab, stick};
-use crate::air::{Gear, Tyre};
+use crate::air::{Gear, Link, Tyre};
 use crate::math::*;
 use crate::mats::Mat;
 use crate::mesh::*;
@@ -171,6 +171,39 @@ fn link(a: V, b: V, across: V, wide: [f64; 2], thick: f64, m: Mat) -> Geo {
     g
 }
 
+/// Where the leg meets the axle.
+pub(crate) fn foot(g: &Gear) -> V {
+    let (to, r) = (V::of(g.to), g.r);
+    let [big, wide, _] = g.tyre;
+    if g.kind == "fork" {
+        to + Y * (big * 1.10 + r)
+    } else if g.wheels <= 1 {
+        to - X * (wide * 0.5 + r * 1.30)
+    } else if g.axles > 1 {
+        to + Y * (r * 1.5)
+    } else {
+        to
+    }
+}
+
+/// Half of a brace that folds: an eye at one end, a fork at the other.
+pub(crate) fn stay(l: &Link) -> Result<Geo, String> {
+    let (a, b, m) = (V::of(l.a), V::of(l.b), mat(&l.m)?);
+    let mut out = brace(a, b, l.r, m);
+    let way = (b - a).unit();
+    let u = if way.y.abs() < 0.9 { Y.cross(way).unit() } else { X.cross(way).unit() };
+    let w = way.cross(u);
+    for s in [1.0, -1.0] {
+        let o = u * (s * l.r * 1.7);
+        out.add(stick(b - way * (l.r * 4.0) + o, b + way * (l.r * 0.4) + o, l.r * 0.55, 8, m));
+    }
+    out.add(stick(b - u * (l.r * 2.6), b + u * (l.r * 2.6), l.r * 0.6, 10, Mat::Steel));
+    // A spring that pulls it straight.
+    let c = a.lerp(b, 0.30) + w * (l.r * 1.9);
+    out.add(stick(c, a.lerp(b, 0.72) + w * (l.r * 1.9), l.r * 0.5, 8, Mat::Steel));
+    Ok(out)
+}
+
 pub(crate) fn leg(g: &Gear) -> Result<Geo, String> {
     let m = mat(&g.m)?;
     let (at, to) = (V::of(g.at), V::of(g.to));
@@ -178,16 +211,7 @@ pub(crate) fn leg(g: &Gear) -> Result<Geo, String> {
     let r = g.r;
     let single = g.wheels <= 1;
     let fork = g.kind == "fork";
-    // Where the leg meets the axle.
-    let foot = if fork {
-        to + Y * (big * 1.10 + r)
-    } else if single {
-        to - X * (wide * 0.5 + r * 1.30)
-    } else if g.axles > 1 {
-        to + Y * (r * 1.5)
-    } else {
-        to
-    };
+    let foot = foot(g);
     let mut out = Geo::default();
     let d = (foot - at).unit();
     let long = (foot - at).len();

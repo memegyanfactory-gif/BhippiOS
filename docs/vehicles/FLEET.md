@@ -5,7 +5,7 @@ STATUS: WORKING
 NEXT (29 December, 21:37, stopped by the usage limit): tool `vehicles-088543b0`. On the page: 16 of ours and Codex's three.
 Open on the first 15: `gt-coupe` and `sedan-lux` still to finish and pack again (old lettering, no wear; the street helper stopped
 at its turn limit in the middle of them), `semi` and `truck-6x6` not on the page yet, Codex's three still carry the old key in their
-files. `jet-delta` and `prop-trainer` were packed by a helper and not looked at by a second pair of eyes. Then the carrier: its generator is
+files. Then the carrier: its generator is
 only begun; walls now take single openings (`rows` with `at` places, `m: "none"` for a hole without a pane).
 
 The owner's order of 29 December 2026: finish the first 15 cars completely, then tanks, planes, fighter jets, rockets,
@@ -86,9 +86,9 @@ Named in the order they were asked for. Each is a base that later pieces are bui
 | tank-main | Modern main battle tank | army | |
 | tank-medium | Tank of the 1940s | army | |
 | airliner | Twin-engine airliner, cabin and cockpit | planes | |
-| prop-trainer | Single propeller plane | planes | |
+| prop-trainer | Single propeller plane | planes | [x] Ostrel T2: 179,600 quads, 0 mm uneven, looked at from all sides, open, gear up and inside |
 | jet-stealth | Twin-engine stealth fighter | jets | |
-| jet-delta | Single-engine delta fighter with canards | jets | |
+| jet-delta | Single-engine delta fighter with canards | jets | [x] Corvane D: 216,800 quads, 0 mm uneven, looked at from all sides, open, gear up and inside |
 | rocket-orbital | Launch rocket with stages, engines, capsule | space | |
 | rocket-booster | Booster that lands again, legs and grid fins | space | |
 | starfighter | Spaceship, one pilot | space | |

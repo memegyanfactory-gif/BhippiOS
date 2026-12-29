@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use super::*;
 use crate::master::Master;
-use crate::parts::air::foil;
+use crate::parts::air::{foil, gear};
 
 /// A place in a piece's settings that a longer or wider body moves along.
 pub(crate) enum Way<'a> {
@@ -76,6 +76,10 @@ pub(crate) fn places(a: &mut Air, f: &mut dyn FnMut(Way<'_>)) {
                 f(Way::At(&mut q));
                 [b[1], b[2], b[3]] = q;
             }
+        }
+        Air::Link(l) => {
+            f(Way::At(&mut l.a));
+            f(Way::At(&mut l.b));
         }
         Air::Pit(p) => {
             p.seats.iter_mut().for_each(|p| f(Way::At(p)));
@@ -296,7 +300,13 @@ fn named(a: &Air) -> String {
 }
 
 fn motion(kind: &str, axis: V, range: P2, name: &str) -> Motion {
-    Motion { kind: kind.into(), axis: [axis.x, axis.y, axis.z], range, name: name.into() }
+    let axis = [axis.x, axis.y, axis.z];
+    Motion { kind: kind.into(), axis, range, name: name.into(), shut: 0.0 }
+}
+
+/// Turns something that is drawn `open`, from where it would be shut.
+fn hung(axis: V, range: P2, open: f64, name: &str) -> Motion {
+    Motion { shut: -open, ..motion("turn", axis, [range[0] - open, range[1] - open], name) }
 }
 
 fn p3(p: V) -> P3 {
@@ -448,6 +458,7 @@ impl Grow {
         // where nothing follows.
         let far = ways.get(2).copied().unwrap_or(l);
         let end = ways.get(3).copied().unwrap_or(r);
+        let ends = [end, ways.get(4).copied().unwrap_or(end)];
         let last_ring = h.rings.len() - 2;
         let rows = across.len() - 1;
         for i in 0..h.rings.len() - 1 {
@@ -468,8 +479,12 @@ impl Grow {
                     ],
                     e: own.e.clone().unwrap_or_else(|| {
                         let (a, b) = (if j == 0 { far } else { l }, if j + 1 == rows { far } else { l });
-                        let front = if i == 0 && !h.cap[0] { end } else { r };
-                        let rear = if i == last_ring && !h.cap[1] { end } else { r };
+                        let at = |here: bool, k: usize| match (here, h.cap[k]) {
+                            (true, true) => 'c',
+                            (true, false) => ends[k],
+                            _ => r,
+                        };
+                        let (front, rear) = (at(i == 0, 0), at(i == last_ring, 1));
                         [a, rear, b, front].iter().collect()
                     }),
                     holes: own.holes.clone(),
@@ -773,7 +788,7 @@ impl Grow {
         }
         let m = match l.slide {
             Some(s) => motion("slide", V::of(s).unit(), l.range, &l.name),
-            None => motion("turn", axis, [l.range[0] - l.open, l.range[1] - l.open], &l.name),
+            None => hung(axis, l.range, l.open, &l.name),
         };
         self.s.nodes.push(Node {
             n: l.n.clone(),
@@ -992,12 +1007,48 @@ impl Grow {
                 n: l.n.clone(),
                 at: p3(at),
                 both: w.both,
-                motion: Some(motion("turn", axis, [l.range[0] - l.open, l.range[1] - l.open], &l.name)),
+                motion: Some(hung(axis, l.range, l.open, &l.name)),
                 parts: vec![Part::Air(Air::Cover(Cover { of: w.clone(), k }))],
                 ..Node::default()
             });
         }
         Ok(())
+    }
+
+    /// A brace of a leg that folds: two links, the elbow between them. Its
+    /// other end is where the leg's own end of it comes to lie, so that both
+    /// links lie along the leg when it is up.
+    fn stay(&mut self, g: &Gear, k: usize, share: f64, beside: f64) {
+        let (at, axis) = (V::of(g.at), V::of(g.axis).unit());
+        let far = if g.range[0].abs() > g.range[1].abs() { g.range[0] } else { g.range[1] };
+        let folds = |p: V| crate::math::turn(p, axis, far.to_radians());
+        let arm = (gear::foot(g) - at) * share;
+        let hold = at + arm + axis * beside;
+        let end = at + folds(arm) + axis * beside;
+        let elbow = hold.lerp(end, 0.5);
+        // Both turn until they point at where the leg hangs.
+        let mut link = |n: String, of: String, a: V, to: V| {
+            let (from, to) = ((elbow - a).unit(), to.unit());
+            let by = from.cross(to);
+            let r = g.r * 0.40;
+            let part = Air::Link(Link { a: p3(a), b: p3(elbow), r, m: g.m.clone() });
+            self.s.nodes.push(Node {
+                n,
+                of,
+                at: p3(a),
+                both: g.both,
+                motion: Some(motion(
+                    "turn",
+                    by.unit(),
+                    [0.0, by.len().atan2(from.dot(to)).to_degrees()],
+                    &g.name,
+                )),
+                parts: vec![Part::Air(part)],
+                ..Node::default()
+            });
+        };
+        link(format!("{}_stay{}", g.n, k + 1), String::new(), end, -folds(arm));
+        link(format!("{}_link{}", g.n, k + 1), g.n.clone(), hold, -arm);
     }
 
     fn gear(&mut self, g: &Gear) {
@@ -1010,6 +1061,9 @@ impl Grow {
             parts: vec![Part::Air(Air::Leg(Leg { of: g.clone() }))],
             ..Node::default()
         });
+        for (k, [share, beside]) in g.stays.iter().enumerate() {
+            self.stay(g, k, *share, *beside);
+        }
         for k in 0..g.axles.max(1) {
             let back = (k as f64 - (g.axles.max(1) as f64 - 1.0) / 2.0) * -g.pace;
             let to = v(g.to[0], g.to[1], g.to[2] + back);

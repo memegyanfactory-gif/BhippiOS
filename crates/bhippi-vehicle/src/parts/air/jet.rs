@@ -730,9 +730,13 @@ pub(crate) fn duct(shop: &Shop, d: &Duct) -> Result<Geo, String> {
     let c = shop.line(&d.c)?;
     let (m, lip) = (mat(&d.m)?, mat(&d.lip_m)?);
     let mut p = c.line.p.clone();
-    if !c.closed {
+    let (a, b) = (p[p.len() - 1], p[0]);
+    if !c.closed && !d.both && a.x.abs() < 1e-3 && b.x.abs() < 1e-3 {
+        // One in the middle: the other side is the same.
+        let back: Vec<V> = p.iter().rev().skip(1).map(|q| q.mirrored()).collect();
+        p.extend(back);
+    } else if !c.closed {
         // Straight back from its end to its start.
-        let (a, b) = (p[p.len() - 1], p[0]);
         for k in 1..12 {
             p.push(a.lerp(b, f64::from(k) / 12.0));
         }

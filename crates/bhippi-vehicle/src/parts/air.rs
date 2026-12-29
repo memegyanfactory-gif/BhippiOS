@@ -1,7 +1,7 @@
 //! Aircraft (their settings are in `crate::air`): what the pieces look like.
 
 pub(crate) mod foil;
-mod gear;
+pub(crate) mod gear;
 mod hold;
 pub(crate) mod jet;
 mod pit;
@@ -43,6 +43,7 @@ pub(crate) fn air(shop: &Shop, a: &Air) -> Result<Geo, String> {
         Air::Nozzle(n) => sides(jet::nozzle(n)?, n.both),
         Air::Duct(d) => sides(jet::duct(shop, d)?, d.both),
         Air::Leg(l) => gear::leg(&l.of)?,
+        Air::Link(l) => gear::stay(l)?,
         Air::Wheel(w) => gear::tyre(w)?,
         Air::Pit(p) => pit::pit(p)?,
         Air::Seat(s) => pit::seat(s)?,

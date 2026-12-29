@@ -464,11 +464,36 @@ pub(crate) fn foil(shop: &Shop, f: &Foil) -> Result<Geo, String> {
         // Faces where it is cut otherwise from here on.
         let other = |t: f64| !same(has(t, true), lead) || !same(has(t, false), trail);
         let (first, end) = (k == 0, k + 2 == keys.len());
-        if first || other(a - 1e-3) {
+        // Closed only where the next piece is cut back further: a wall right
+        // through would stand in the rooms for the wheels.
+        let closed = |ring: &[V], way: V, t: f64, there: f64| -> Geo {
+            let mut c = piece.cap(ring, way, m);
+            let rib = shape.rib(t);
+            let back = rib.axes().0;
+            let from = |s: Option<&Surf>, t: f64, or: f64| s.map_or(or, |s| cut(s, t));
+            let (l, l2) = (from(lead, t, 0.0), from(has(there, true), there, 0.0));
+            let (e, e2) = (from(trail, t, 1.0), from(has(there, false), there, 1.0));
+            let share: Vec<f64> = (c.q.iter())
+                .map(|q| {
+                    let at = q.iter().fold(V::default(), |a, i| a + c.p[*i as usize]) * 0.25;
+                    (at - rib.at).dot(back) / rib.chord
+                })
+                .collect();
+            c.keep(|k| {
+                let x = share[k];
+                (e2 < e - 1e-4 && x > e2 - 0.03) || (l2 > l + 1e-4 && x < l2 + 0.03)
+            });
+            c
+        };
+        if first {
             g.add(piece.cap(&rings[0], -along, m));
+        } else if other(a - 1e-3) {
+            g.add(closed(&rings[0], -along, a, a - 1e-3));
         }
-        if (end && f.tip == "square") || (!end && other(b + 1e-3)) {
+        if end && f.tip == "square" {
             g.add(piece.cap(&rings[rings.len() - 1], along, m));
+        } else if !end && other(b + 1e-3) {
+            g.add(closed(&rings[rings.len() - 1], along, b, b + 1e-3));
         }
     }
     if let Some(on) = f.root.as_deref().filter(|_| f.fillet > 0.0) {
