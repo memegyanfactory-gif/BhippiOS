@@ -206,8 +206,13 @@ pub(crate) fn seat(at: V, style: &str, m: Mat, m2: Mat) -> Geo {
     let across = one(mid, m, back, shell);
     let base = pad(&scaled(&CUSHION, side * 0.72, 1.0), 44, &across, &channel(10, 38), false);
     let way = if sport { scaled(&HIGH, side, 1.0) } else { scaled(&BACK, side, 1.0) };
-    let rest =
-        pad(&way, if sport { 64 } else { 50 }, &across, &channel(6, if sport { 42 } else { 38 }), true);
+    let rest = pad(
+        &way,
+        if sport { 64 } else { 50 },
+        &across,
+        &channel(6, if sport { 42 } else { 38 }),
+        true,
+    );
     if !race {
         for (p, span) in [(&base, [0.14, 0.97]), (&rest, [0.04, if sport { 0.70 } else { 0.90 }])] {
             for (i, k) in [(5, 6), (25, 24)] {
@@ -323,9 +328,8 @@ fn headrest(at: V, wide: f64, m: Mat) -> Geo {
         let back = -0.056 + 0.010 * a * a + 0.012 * (b + 0.25).powi(2);
         v(a * half, b * high, face * (1.0 - k) + back * k)
     };
-    let cell = |i: usize, j: usize| {
-        (i as f64 / nu as f64 * 2.0 - 1.0, j as f64 / nv as f64 * 2.0 - 1.0)
-    };
+    let cell =
+        |i: usize, j: usize| (i as f64 / nu as f64 * 2.0 - 1.0, j as f64 / nv as f64 * 2.0 - 1.0);
     let flat = |rho: f64, k: f64| {
         grid(nu, nv, m, |i, j| {
             let (s, t) = cell(i, j);

@@ -70,10 +70,10 @@ The page filters by them and the library's shelves use the same ones (`category`
 | sedan-lux | Regent | cars | [~] |
 | sedan-sport | | cars | [~] |
 | hatch-rally | Pepper | sports | [~] |
-| suv-lux | Altara | offroad | [~] |
-| suv-box | Bastion | offroad | [~] |
+| suv-lux | Altara | offroad | [x] 289,216 quads, 0 folds, looked at from all sides and inside, every lamp by night |
+| suv-box | Bastion | offroad | [x] 270,371 quads, 0 folds, looked at from all sides and inside, every lamp by night |
 | offroad-4x4 | Burro 4x4 | offroad | [x] all four wheels, winch, open cabin, wear of a trail car: looked at from all sides and inside |
-| pickup | Boulder HD | trucks | [~] |
+| pickup | Boulder HD | trucks | [x] 294,305 quads, 0 folds, looked at from all sides and inside, every lamp by night |
 | semi | Longhaul 18 | trucks | [x] 380,451 quads, 0 folds, 9 mm uneven, looked at from all sides, cab and sleeper inside, every lamp |
 | truck-6x6 | Goliath 6x6 | trucks | [ ] |
 
