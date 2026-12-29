@@ -487,17 +487,27 @@ pub(crate) fn foil(shop: &Shop, f: &Foil) -> Result<Geo, String> {
     if f.nav {
         g.add(tip_light(shape));
     }
-    if let Some((n, from)) = f.wicks {
-        for k in 0..n {
-            let t = mix(from, 0.985, k as f64 / (n.max(2) - 1) as f64);
-            let r = shape.rib(t);
-            let p = shape.at(t, 0.995, true, 0.0);
-            let (back, _) = r.axes();
-            let end = p + back * (0.05 + 0.03 * r.chord.min(3.0)) + r.along * 0.01;
-            g.add(tube(&[p, end], 0.0016 + 0.0004 * r.chord.min(3.0), 5, Mat::Dark).shaded(60.0));
-        }
-    }
+    g.add(wicks(f, shape, &|t| has(t, false).is_none()));
     Ok(g)
+}
+
+/// The wires on a trailing edge that let static electricity off, where
+/// `here` says so: those on a surface that moves belong to it.
+fn wicks(f: &Foil, shape: &Shape, here: &dyn Fn(f64) -> bool) -> Geo {
+    let mut g = Geo::default();
+    let Some((n, from)) = f.wicks else { return g };
+    for k in 0..n {
+        let t = mix(from, 0.985, k as f64 / (n.max(2) - 1) as f64);
+        if !here(t) {
+            continue;
+        }
+        let r = shape.rib(t);
+        let p = shape.at(t, 0.995, true, 0.0);
+        let (back, _) = r.axes();
+        let end = p + back * (0.05 + 0.03 * r.chord.min(3.0)) + r.along * 0.01;
+        g.add(tube(&[p, end], 0.0016 + 0.0004 * r.chord.min(3.0), 5, Mat::Dark).shaded(60.0));
+    }
+    g
 }
 
 /// One of its moving surfaces, as it stands closed.
@@ -575,7 +585,11 @@ pub(crate) fn flap(f: &Foil, k: usize) -> Result<Geo, String> {
     let end = rings.pop().unwrap_or_default();
     g.add(ladder(&rings[0][..pairs], m).facing(-along));
     g.add(ladder(&end[..pairs], m).facing(along));
-    Ok(g.shaded(38.0))
+    let mut g = g.shaded(38.0);
+    if !s.lead {
+        g.add(wicks(f, shape, &|t| t > s.a[0] - 1e-4 && t < s.a[1] + 1e-4));
+    }
+    Ok(g)
 }
 
 /// A soft edge between a wing and what it stands on.
