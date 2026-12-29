@@ -1153,18 +1153,37 @@ fn inside(shop: &Shop, spec: &Spec, sides: &[Sides], c: &spec::Cabin) -> Result<
         // What cannot be lined this way stays bare; it is in the dark.
         let Ok(skin) = panel(shop, spec, &copy, s.clone(), &mut Vec::new()) else { continue };
         let skin = skin.both();
-        let limits = |n: V| {
-            let mut l = vec![(Y, belt + 0.030), (-Z, -z0 - 0.10), (Z, z1 - 0.04)];
-            if n.y > 0.8 {
-                let [a, b] = c.roof_ends;
-                l.extend([(-Z, -a - 0.10), (Z, b - 0.10)]);
-            }
-            l
-        };
+        let mut limits = vec![(Y, belt + 0.030), (Z, z1 - 0.04)];
+        if p.s.iter().any(|s| s == "@c") {
+            // A lid or the roof itself, no pillar.
+            let [a, b] = c.roof_ends;
+            limits.extend([(-Z, -z0 - 0.10), (-Z, -a - 0.10), (Z, b - 0.10)]);
+        } else {
+            // Pillars go down to the foot of the windscreen.
+            limits.push((-Z, -z0 - 0.45));
+        }
         let l = parts::doors::lining(skin, &limits, LINED - 0.001, m);
         if !l.q.is_empty() {
             g.add(l);
         }
+    }
+    // The windscreen: the foremost glass that runs across the middle.
+    let far = |l: &Line, k: usize| {
+        let p = l.even(8);
+        p.iter().map(|p| [p.y, p.z][k]).sum::<f64>() / p.len() as f64
+    };
+    let screen = spec
+        .panels
+        .iter()
+        .zip(sides)
+        .filter(|(p, _)| p.on.is_none() && matches!(p.m.as_str(), "glass" | "privacy"))
+        .filter(|(p, _)| p.s.iter().any(|s| s == "@c"))
+        .filter_map(|(_, s)| {
+            s.lines.iter().min_by(|a, b| far(a, 0).total_cmp(&far(b, 0)))
+        })
+        .max_by(|a, b| far(a, 1).total_cmp(&far(b, 1)));
+    if let (Some(foot), Some(skin)) = (screen, skin) {
+        g.add(cabin::shelf(c, &foot.even(32).iter().map(|p| skin.snap(*p)).collect::<Vec<_>>()));
     }
     Ok(g)
 }

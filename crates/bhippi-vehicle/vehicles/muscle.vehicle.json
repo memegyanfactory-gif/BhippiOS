@@ -4,6 +4,7 @@
   "about": "Two doors, a flat upright nose, a domed hood over eight cylinders and hips that rise over fat rear tyres.",
   "paint": {"color": "#f5a300", "flakes": 0.08, "flake_mm": 0.25, "roughness": 0.42, "coat": 1.0, "coat_roughness": 0.025},
   "paint2": {"color": "#0b0b0c", "flakes": 0.0, "roughness": 0.45, "coat": 1.0, "coat_roughness": 0.03},
+  "wear": {"level":0.8, "chips":0.04, "seed":60},
   "colors": {"leather":"#141414", "leather2":"#5a4318", "caliper":"#d98a00", "rim_dark":"#5b5e64", "tone1":"#4a4d52/0.36/0.85"},
   "masters": {
     "body": {
@@ -121,7 +122,7 @@
     "fog":      {"v":"f", "closed":true, "p":[[0.635,0.40,0.015],[0.80,0.395,0.02],[0.80,0.315,0.02],[0.655,0.315,0.015]]},
     "sideln":   {"v":"s", "p":[[1.955,0.62],[1.855,0.62]]},
     "tailhole": {"v":"r", "p":[[0,0.950],[0.62,0.948],[0.80,0.942,0.03],[0.835,0.83,0.05],[0.80,0.722,0.03],[0,0.716]]},
-    "recess":   {"v":"r", "p":[[0,0.610],[0.30,0.610,0.02],[0.322,0.470,0.02],[0,0.470]]}
+    "recess":   {"v":"r", "p":[[0,0.610],[0.282,0.610,0.018],[0.300,0.470,0.018],[0,0.470]]}
   },
   "panels": [
     {"n":"hood", "s":["hoodside","cowl","@c","noseline"], "q":0.021, "guides":["dome_b","dome_a","st_i"]},
@@ -154,7 +155,7 @@
     {"n":"pillar_q", "s":["belt","~0.022","dlotop","bp_r"], "m":"gloss", "q":0.016, "holes":[{"c":"louvres","roll":[0.003,0.010]}]},
     {"n":"lampface", "on":"lampface", "s":["lf_b","lf_o","lf_t","lf_i"], "m":"gloss", "q":0.012, "holes":[{"c":"hb1","roll":[0.005,0.020]},{"c":"hb2","roll":[0.005,0.020]}]}
   ],
-  "cabin": {"style":"sport", "floor":0.20, "hip":0.40, "rows":[[-0.48,2]], "seat_x":0.38, "dash":[0.27,0.905,0.71], "ends":[0.65,-1.40], "belt":[0.77,0.93], "roof":1.295, "roof_ends":[-0.05,-0.88], "roof_x":0.52, "m":"leather", "m2":"leather2"},
+  "cabin": {"style":"sport", "floor":0.20, "hip":0.40, "rows":[[-0.48,2]], "seat_x":0.38, "dash":[0.27,0.905,0.71], "ends":[0.65,-1.40], "belt":[0.785,0.950], "roof":1.295, "roof_ends":[-0.05,-0.88], "roof_x":0.52, "m":"leather", "m2":"leather2"},
   "parts": [
     {"t":"floor", "y":0.18, "ends":[2.06,-2.32], "x":0.80, "fins":0},
     {"t":"grille", "c":"grille", "style":"none", "back":0.050, "d":0.004, "frame":0.008, "frame_m":"chrome"},
@@ -198,7 +199,7 @@
     {"t":"text", "text":"IRONSIDE", "at3":[-0.245,0.834,-2.478], "rot":[0,180,0], "h":0.028, "w":0.17, "d":0.004, "m":"chrome"},
     {"t":"lamp", "c":"back_l", "dir":[0,0,-1], "depth":0.05, "items":[
       {"i":"cells","p":[[0.14,0.5],[0.86,0.5]],"n":5,"size":[0.024,0.022],"d":0.020,"m":"led_white","f":"reverse"}]},
-    {"t":"grille", "c":"recess", "dir":[0,0,-1], "style":"none", "back":0.004, "d":0.004},
+    {"t":"grille", "c":"recess", "dir":[0,0,-1], "style":"none", "back":0.004, "d":0.004, "room":0.016, "m":"paint"},
     {"t":"strip", "c":"dlo", "w":0.013, "h":0.008, "m":"gloss"},
     {"t":"mirror", "at":[0.985,1.045,0.36], "size":[0.19,0.125,0.12], "foot":[0.825,0.972,0.42], "m":"gloss"},
     {"t":"handle", "at":[-0.56,0.885], "style":"pull"},

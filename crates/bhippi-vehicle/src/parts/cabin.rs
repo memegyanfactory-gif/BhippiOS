@@ -28,6 +28,43 @@ fn middle(c: &Cabin, m2: Mat) -> Mat {
     }
 }
 
+/// What closes the gap between the dashboard's far wall and the foot of the
+/// windscreen (`foot`: places on the skin and where it looks), with the slot
+/// that keeps the glass clear.
+pub(crate) fn shelf(c: &Cabin, foot: &[(V, V)]) -> Geo {
+    let mut foot: Vec<V> = foot.iter().map(|(p, n)| *p - *n * 0.022).collect();
+    if foot.len() < 2 {
+        return Geo::default();
+    }
+    if foot[0].x.abs() > foot[foot.len() - 1].x.abs() {
+        foot.reverse();
+    }
+    // The far wall's upper edge, from the middle outwards; see the tub.
+    let ([half, belt], z0, r) = (c.belt, c.ends[0], 0.10);
+    let mut wall = vec![v(0.0, belt, z0)];
+    wall.extend([90.0f64, 67.5, 45.0, 22.5, 0.0].map(|a| {
+        let (s, c) = a.to_radians().sin_cos();
+        v(half - r + r * c, belt, z0 - r + r * s)
+    }));
+    let n = foot.len() - 1;
+    let wall = Line::new(wall).even(n);
+    let s = foot[n].x.signum();
+    let race = c.style == "race";
+    let rows = [0.0, 0.35, 0.70, 0.78, 0.86, 1.0];
+    let mut g = grid(n, rows.len() - 1, if race { Mat::RimDark } else { Mat::Trim }, |i, j| {
+        let a = v(wall[i].x * s, wall[i].y, wall[i].z);
+        let p = a.lerp(foot[i], rows[j]);
+        // Hollow, so that it stays clear of a glass that bulges in.
+        v(p.x, p.y - 0.010 * (1.0 - (rows[j] * 2.0 - 1.0).powi(2)), p.z)
+    });
+    if !race {
+        for i in n / 10..n * 3 / 4 {
+            g.m[3 * n + i] = Mat::Dark;
+        }
+    }
+    g.facing(Y).shaded(40.0).both()
+}
+
 /// `over` tells the height of the roof's lining at x and z.
 pub(crate) fn cabin(c: &Cabin, over: &dyn Fn(f64, f64) -> f64) -> Result<Geo, String> {
     let (m, m2) = (mat(&c.m)?, mat(&c.m2)?);

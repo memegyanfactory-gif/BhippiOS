@@ -1308,6 +1308,8 @@ pub(crate) fn grille(shop: &Shop, s: &GrilleShape<'_>) -> Result<Geo, String> {
     // Walls round it, so that nobody looks past it into the body; a frame by
     // itself has none.
     let walls = s.style != "frame";
+    // A recess with nothing in it can be of something else than darkness.
+    let dim = if s.style == "none" && s.m != Mat::Gloss { s.m } else { Mat::Dark };
     let deep = s.back + s.d + s.room;
     let c = place(0.5, 0.5, deep);
     if walls {
@@ -1338,7 +1340,7 @@ pub(crate) fn grille(shop: &Shop, s: &GrilleShape<'_>) -> Result<Geo, String> {
             if side.p.iter().all(|p| p.x.abs() < 1e-6) {
                 continue;
             }
-            let wall = grid(from[k + 1] - from[k], 3, Mat::Dark, |i, j| {
+            let wall = grid(from[k + 1] - from[k], 3, dim, |i, j| {
                 let i = (from[k] + i) % n;
                 let ((p, k), o) = (ring[i], out[i] * 0.003);
                 match j {
@@ -1354,7 +1356,7 @@ pub(crate) fn grille(shop: &Shop, s: &GrilleShape<'_>) -> Result<Geo, String> {
             g.add(if right { wall } else { wall.flipped() });
         }
         // Dark behind it, a little wider than the walls.
-        let b = grid(12, 6, Mat::Dark, |i, j| {
+        let b = grid(12, 6, dim, |i, j| {
             let q = place(i as f64 / 12.0, j as f64 / 6.0, deep);
             let w = c + (q - c) * 1.05;
             if q.x.abs() < 1e-6 { v(0.0, w.y, w.z) } else { w }

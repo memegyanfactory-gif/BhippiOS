@@ -270,7 +270,7 @@ pub(crate) fn door(c: &Cabin, s: f64, z: [f64; 2], first: bool, m: Mat, m2: Mat)
 
 /// What of a mesh lies within limits, cut off in straight lines, in quads. A
 /// limit is a way and how far along it the mesh begins.
-fn trimmed(mut g: Geo, limits: &dyn Fn(V) -> Vec<(V, f64)>) -> Geo {
+fn trimmed(mut g: Geo, limits: &[(V, f64)]) -> Geo {
     let all: Vec<([u32; 4], Mat)> = g.q.drain(..).zip(g.m.drain(..)).collect();
     // Both quads at an edge cut it at the same point.
     let mut made: HashMap<(u32, u32, usize), u32> = HashMap::new();
@@ -287,7 +287,7 @@ fn trimmed(mut g: Geo, limits: &dyn Fn(V) -> Vec<(V, f64)>) -> Geo {
     };
     for (q, m) in all {
         let mut parts = vec![q];
-        for (which, (way, far)) in limits(g.face_normal(q).unit()).into_iter().enumerate() {
+        for (which, (way, far)) in limits.iter().copied().enumerate() {
             let mut left = Vec::new();
             for q in parts {
                 let d = q.map(|i| {
@@ -337,8 +337,8 @@ fn trimmed(mut g: Geo, limits: &dyn Fn(V) -> Vec<(V, f64)>) -> Geo {
 
 /// The inner side of the bodywork: roof and pillars, `deep` below the skin,
 /// closed at its edges with a black seal. `g` is the skin moved in already;
-/// `limits` tells for what looks that way where the lining ends.
-pub(crate) fn lining(g: Geo, limits: &dyn Fn(V) -> Vec<(V, f64)>, deep: f64, m: Mat) -> Geo {
+/// `limits` tell where the lining ends.
+pub(crate) fn lining(g: Geo, limits: &[(V, f64)], deep: f64, m: Mat) -> Geo {
     let out = trimmed(g, limits);
     if out.q.is_empty() {
         return Geo::default();

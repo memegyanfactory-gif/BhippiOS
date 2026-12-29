@@ -955,8 +955,8 @@ pub enum Part {
         c: String,
         #[serde(default = "front")]
         dir: P3,
-        /// hex, slats, louvres, bars, mesh, cells, none, frame (nothing but
-        /// its frame)
+        /// hex, slats, louvres, bars, mesh, cells, none (a recess, of `m`),
+        /// frame (nothing but its frame)
         #[serde(default = "hex")]
         style: String,
         /// Size of a cell, or distance between bars.

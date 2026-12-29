@@ -3,6 +3,7 @@
   "name": "Marlowe GT", "kind": "Grand tourer coupe", "category": "sports", "order": 30,
   "about": "A front-engined two-door for crossing countries: a hood as long as the rest of it, a small cabin over the rear axle and wide hips.",
   "paint": {"color": "#0d3a2a", "flakes": 0.55, "flake_mm": 0.30, "roughness": 0.4, "coat": 1.0, "coat_roughness": 0.02},
+  "wear": {"level":0.5, "chips":0.02, "seed":30},
   "colors": {"leather":"#6b3f1f", "leather2":"#1d1512", "caliper":"#b98a2e"},
   "masters": {
     "body": {
@@ -93,7 +94,7 @@
     "vent":     {"v":"s", "closed":true, "p":[[0.92,0.735,0.010],[0.56,0.715,0.025],[0.535,0.60,0.02],[0.62,0.49,0.03],[0.86,0.60,0.03]]},
     "blade":    {"v":"s", "p":[[0.915,0.700],[0.74,0.672],[0.56,0.657],[0.462,0.655]]},
     "lamp_r":   {"v":"r", "closed":true, "p":[[0.40,0.795,0.012],[0.62,0.782],[0.815,0.785,0.02],[0.868,0.836,0.015],[0.78,0.862],[0.60,0.856],[0.40,0.838,0.012]]},
-    "recess":   {"v":"r", "p":[[0,0.565],[0.30,0.565,0.02],[0.325,0.425,0.02],[0,0.425]]},
+    "recess":   {"v":"r", "p":[[0,0.564],[0.282,0.564,0.018],[0.300,0.426,0.018],[0,0.426]]},
     "scoop":    {"v":"t", "closed":true, "p":[[0.13,1.215,0.012],[0.285,1.165,0.012],[0.325,1.02,0.012],[0.17,1.07,0.012]]},
     "rev":      {"v":"r", "p":[[0,0.330],[0.058,0.330,0.006],[0.046,0.292,0.006],[0,0.292]]},
     "third":    {"v":"r", "p":[[0,0.8965],[0.17,0.8960]]},
@@ -120,7 +121,7 @@
     {"n":"pillar_b", "s":["belt","bp_r","dlotop","bp_f"], "m":"gloss", "q":0.02},
     {"n":"glass_q", "s":["belt","~","dlotop","bp_r"], "m":"glass", "q":0.02, "rim":[0.010,"frit"]}
   ],
-  "cabin": {"style":"sport", "floor":0.17, "hip":0.34, "rows":[[-0.60,2]], "seat_x":0.38, "dash":[0.12,0.835,0.68], "ends":[0.50,-1.50], "belt":[0.75,0.88], "roof":1.165, "roof_ends":[-0.24,-0.98], "roof_x":0.47, "m":"leather", "m2":"leather2"},
+  "cabin": {"style":"sport", "floor":0.17, "hip":0.34, "rows":[[-0.60,2]], "seat_x":0.38, "dash":[0.12,0.835,0.68], "ends":[0.50,-1.50], "belt":[0.765,0.900], "roof":1.165, "roof_ends":[-0.24,-0.98], "roof_x":0.47, "m":"leather", "m2":"leather2"},
   "parts": [
     {"t":"floor", "y":0.14, "ends":[1.98,-2.26], "x":0.80, "fins":0},
     {"t":"lamp", "c":"lamp_f", "dir":[0.45,0.10,1], "depth":0.11, "items":[
@@ -140,7 +141,7 @@
     {"t":"lamp", "c":"rev", "dir":[0,0,-1], "depth":0.035, "items":[
       {"i":"cells","p":[[0.12,0.5],[0.5,0.5]],"n":2,"size":[0.024,0.020],"d":0.018,"m":"led_white","f":"reverse"}]},
     {"t":"strip", "c":"third", "w":0.007, "h":0.004, "m":"lamp_third"},
-    {"t":"grille", "c":"recess", "dir":[0,0,-1], "style":"none", "back":0.004, "d":0.004},
+    {"t":"grille", "c":"recess", "dir":[0,0,-1], "style":"none", "back":0.004, "d":0.004, "room":0.026, "m":"paint"},
     {"t":"strip", "c":"dlo", "w":0.012, "h":0.0075, "m":"chrome"},
     {"t":"mirror", "at":[0.965,0.985,0.20], "size":[0.19,0.115,0.12], "foot":[0.81,0.925,0.25]},
     {"t":"handle", "at":[-0.68,0.80], "style":"flush"},
@@ -151,7 +152,7 @@
     {"t":"box", "at":[0.08,0.270,-2.42], "size":[0.010,0.11,0.18], "r":0.003, "m":"carbon", "both":true},
     {"t":"box", "at":[0.20,0.270,-2.41], "size":[0.010,0.11,0.18], "r":0.003, "m":"carbon", "both":true},
     {"t":"box", "at":[0.32,0.270,-2.40], "size":[0.010,0.11,0.18], "r":0.003, "m":"carbon", "both":true},
-    {"t":"plate", "at":[0,0.495,-2.445], "rot":[0,180,0], "text":"MAR 1E"},
+    {"t":"plate", "at":[0,0.495,-2.458], "rot":[0,180,0], "text":"MAR 1E"},
     {"t":"text", "text":"MARLOWE", "v":"r", "at":[0.0,0.82], "h":0.026, "w":0.13, "d":0.002, "m":"chrome"}
   ]
 }
