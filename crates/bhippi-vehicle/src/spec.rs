@@ -286,6 +286,9 @@ pub struct Axle {
     pub caliper: f64,
     /// No curve or opening is made for it.
     pub open: bool,
+    /// The vehicle brings its own axle and springs: none are put in the
+    /// arch.
+    pub beam: bool,
     pub steer: f64,
 }
 
@@ -305,6 +308,7 @@ impl Default for Axle {
             disc: 0.17,
             caliper: 200.0,
             open: false,
+            beam: false,
             steer: 0.0,
         }
     }

@@ -556,7 +556,8 @@ pub(crate) fn plate(at: V, rot: [f64; 3], text: &str, size: [f64; 2]) -> Geo {
     ));
     for x in [-0.42, 0.42] {
         let bolt = lathe(&[(0.0, 0.006), (0.002, 0.005), (0.0025, 0.0005)], 8, Mat::Steel)
-            .moved(|p| v(p.z + size[0] * x * 0.95, p.y + size[1] * 0.36, p.x + 0.0068));
+            .moved(|p| v(p.z + size[0] * x * 0.95, p.y + size[1] * 0.36, p.x + 0.0068))
+            .flipped();
         g.add(bolt.shaded(40.0));
     }
     g.turned(rot).at(at)
@@ -691,6 +692,14 @@ pub(crate) fn well(shop: &Shop, a: &crate::spec::Axle, floor: f64) -> Result<Geo
     let e = 2.0 / a.square.max(0.5);
     let n = 30;
     let at = |i: usize| -> (f64, f64) {
+        let bend = |x: f64| x.signum() * x.abs().powf(e);
+        if floor > cy {
+            // The floor of a lifted vehicle lies above the hub: only the
+            // upper part of the arch is left.
+            let from = ((floor + 0.002 - cy) / r).min(0.9).powf(1.0 / e).asin();
+            let (s, c) = mix(from, std::f64::consts::PI - from, i as f64 / n as f64).sin_cos();
+            return (a.z + r * bend(c), cy + r * bend(s));
+        }
         if i < 4 {
             return (a.z + r, mix(floor + 0.002, cy, i as f64 / 4.0));
         }
@@ -698,7 +707,6 @@ pub(crate) fn well(shop: &Shop, a: &crate::spec::Axle, floor: f64) -> Result<Geo
             return (a.z - r, mix(floor + 0.002, cy, (n - i) as f64 / 4.0));
         }
         let (s, c) = ((i - 4) as f64 / (n - 8) as f64 * std::f64::consts::PI).sin_cos();
-        let bend = |x: f64| x.signum() * x.abs().powf(e);
         (a.z + r * bend(c), cy + r * bend(s.max(0.0)))
     };
     // Nowhere through a skin that is lower than the arch, nor through the
@@ -751,6 +759,9 @@ pub(crate) fn well(shop: &Shop, a: &crate::spec::Axle, floor: f64) -> Result<Geo
     g.add(wall.clone().flipped().moved(|p| p - X * 0.003));
     g.add(wall);
     let mut g = g.shaded(30.0);
+    if a.beam {
+        return Ok(g);
+    }
     // A lower arm, a rod, and a damper inside its spring.
     let hub = v(a.x - a.w * 0.52, a.r, a.z);
     let foot = v((inner - 0.10).max(0.18), floor + 0.05, a.z);
