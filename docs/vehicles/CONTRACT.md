@@ -62,7 +62,7 @@ Every material that gives light says which lamp it is and what it can do:
 
 ```json
 "extras": { "dynamic": { "surface": "none", "wear_uv": 1.0,
-  "lamp": { "side": "left", "day": [6.0, 5.8, 5.5], "turn": [9.0, 2.9, 0.18] } } }
+  "lamp": { "side": "left", "day": [6.0, 5.8, 5.5], "turn": [9.0, 1.7, 0.05] } } }
 ```
 
 - `side`: `left` (+x), `right` (-x) or `both`.
@@ -104,6 +104,9 @@ Every material that gives light says which lamp it is and what it can do:
 ```
 
   `kind` is `beam`, `spot` or `strip` (a line of points), `group` one of the functions above; the side is the sign of x.
+
+A `beam` light's `dir` is the way its lens looks, often 20 degrees outwards and a little up. The light of a head lamp falls
+straight ahead all the same: a game takes only forwards or backwards from it.
 
 ## Parts that move
 

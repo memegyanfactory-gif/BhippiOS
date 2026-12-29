@@ -92,6 +92,31 @@ light: `"lamp_engine": "#40ff90"`.
 
 A range of a hundred turrets is one kit (below), not a hundred copies.
 
+## Wear: `wear`
+
+Nothing leaves the maker spotless. Grime in corners, streaks below what stands out, chipped edges, rust, faded tops,
+scratches, soot and tyre marks are painted into the model's own pictures, so they show in every program. How much of each
+comes from the category: little on `sports` and `cars` (their silver and black parts stay clean), much on `trucks`, `army`,
+`ships` and `machines`. Live dust, mud, scratches and dents of a game come on top.
+
+```
+"wear": { "level": 1, "dirt": "#8a7a62", "marks": [
+  { "t": "skid", "p": [[0, 20], [0, -10]], "w": 0.35, "track": 4.2, "n": 12, "spread": 1.6, "bend": 0.3, "k": 0.6 },
+  { "t": "oil", "at": [0.4, 0.9, -1.2], "r": 0.3 } ] }
+```
+
+| Key | What it does |
+| --- | --- |
+| `level` | All of it together: 0 fresh from the factory, 1 used and looked after, 1.5 neglected |
+| `film`, `grime`, `streaks`, `rust`, `chips`, `fade`, `scuffs`, `soot` | One kind by itself, 0 to 1. Left out: what is usual for the category |
+| `dirt`, `primer` | Colour of the dust of its road, and of what shows under chipped paint |
+| `seed` | Another number, another pattern: give every relative its own |
+| `smoke` | `[[x,y,z, dx,dy,dz, r, length]]` soot blown along the skin. Exhausts and glowing engines get theirs by themselves |
+| `marks` | Lie on faces that look up, `y: [low, high]` limits them to one deck. `skid`: tyres, `p` the way they rolled, `track` the distance between two wheels. `scorch`, `oil`, `rust`: a place `at` with radius `r`. `walk`: a path feet have worn. `n` of them, `spread` metres apart, `k` how strong |
+
+Look at the first picture and ask: would this one stand in a street, a harbour, a field like that? Too clean looks like
+plastic, too dirty hides the shape. A thing with wheels on its deck needs skid marks where they touch down and turn.
+
 ## Relatives: `from`
 
 `{"from": "sedan-sport", "name": "…", …}` says only what is different. Objects are merged, `null` takes something away, lists

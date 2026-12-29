@@ -109,7 +109,7 @@ mats! {
 type Gives = &'static [(&'static str, [f32; 3])];
 
 const DAY: (&str, [f32; 3]) = ("day", [6.0, 5.82, 5.52]);
-const TURN: (&str, [f32; 3]) = ("turn", [9.0, 2.9, 0.18]);
+const TURN: (&str, [f32; 3]) = ("turn", [9.0, 1.7, 0.05]);
 const TAIL: (&str, [f32; 3]) = ("tail", [4.0, 0.08, 0.048]);
 const BRAKE: (&str, [f32; 3]) = ("brake", [13.0, 0.26, 0.16]);
 
