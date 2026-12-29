@@ -5,7 +5,9 @@ use std::collections::{BTreeMap, HashMap};
 
 use crate::master::{ArchAt, Master};
 use crate::math::*;
-use crate::spec::{Curve, Press, Side, Spec};
+use crate::panel::crossing;
+use crate::seams::arc;
+use crate::spec::{Curve, Part, Press, Side, Spec};
 
 #[derive(Clone)]
 pub(crate) struct Drawn {
@@ -17,8 +19,51 @@ pub(crate) struct Drawn {
 pub(crate) struct Shop {
     pub masters: HashMap<String, Master>,
     pub lines: BTreeMap<String, Drawn>,
+    /// The corners of outlines that several curves enclose, before they were
+    /// rounded: the place, and both curves on from there.
+    pub tips: Vec<Tip>,
     /// Where the lamps made so far give their light.
     pub lights: std::cell::RefCell<Vec<crate::Light>>,
+    /// Lamps that have a light of their own for a signal.
+    pub signals: Signals,
+}
+
+pub(crate) struct Tip {
+    pub at: V,
+    pub ways: [Line; 2],
+    pub on: String,
+}
+
+/// Which ends have indicators of their own (front, rear), and whether the
+/// brake has: else the strips do that as well.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Signals {
+    pub turn: [bool; 2],
+    pub brake: bool,
+}
+
+impl Signals {
+    fn of(spec: &Spec) -> Signals {
+        let mut s = Signals::default();
+        for p in &spec.parts {
+            let Part::Lamp { dir, items, .. } = p else { continue };
+            if dir[2].abs() < dir[0].abs() {
+                continue;
+            }
+            let rear = dir[2] < 0.0;
+            for i in items {
+                let plain = i.f.is_empty();
+                if (plain && i.m == "led_amber") || i.f.contains("turn") {
+                    s.turn[usize::from(rear)] = true;
+                }
+                let stands = matches!(i.i.as_str(), "cells" | "bulb" | "block");
+                if rear && ((plain && stands && i.m == "led_red") || i.f.contains("brake")) {
+                    s.brake = true;
+                }
+            }
+        }
+        s
+    }
 }
 
 /// Where each axle's arch is.
@@ -59,8 +104,8 @@ impl Shop {
                 masters.insert(o.clone(), Master::new(m, &own, &arches)?);
             }
         }
-        let mut shop = Shop { masters, lines: BTreeMap::new(), lights: Default::default() };
-        for (name, c) in &spec.curves {
+        let mut shop = Shop { masters, lines: BTreeMap::new(), tips: Vec::new(), lights: Default::default(), signals: Signals::of(spec) };
+        for (name, c) in spec.curves.iter().filter(|c| c.1.around.is_empty()) {
             let on = c.on.clone().unwrap_or_else(|| "body".into());
             let line = shop.lay(c, &on).map_err(|e| format!("curve {name}: {e}"))?;
             shop.lines.insert(name.clone(), Drawn { line, closed: c.closed, on });
@@ -88,7 +133,7 @@ impl Shop {
                 p.push(vec![a.z - a.arch * 0.97, -0.05]);
                 p.push(vec![a.z + a.arch * 0.97, -0.05]);
                 p.push(vec![a.z + a.arch * 0.995, y - a.arch * 0.5]);
-                let c = Curve { v: Some(Side::S), p, closed: true, lin: true, on: None };
+                let c = Curve { v: Some(Side::S), p, closed: true, lin: true, ..Curve::default() };
                 let line = shop.lay(&c, "body").map_err(|e| format!("{name}: {e}"))?;
                 shop.lines.insert(name, Drawn { line, closed: true, on: "body".into() });
             }
@@ -110,6 +155,122 @@ impl Shop {
             let all: Vec<&str> = self.lines.keys().map(String::as_str).collect();
             format!("there is no curve called {name}; there are: {}", all.join(", "))
         })
+    }
+
+    /// The outlines that several curves enclose. They come last, when the
+    /// curves lie where they belong.
+    pub fn loops(&mut self, spec: &Spec) -> Result<(), String> {
+        for (name, c) in spec.curves.iter().filter(|c| !c.1.around.is_empty()) {
+            let (d, tips) = self.enclosed(c).map_err(|e| format!("curve {name}: {e}"))?;
+            self.lines.insert(name.clone(), d);
+            self.tips.extend(tips);
+        }
+        Ok(())
+    }
+
+    fn enclosed(&self, c: &Curve) -> Result<(Drawn, Vec<Tip>), String> {
+        let list = c.around.iter().map(|n| self.line(n)).collect::<Result<Vec<_>, _>>()?;
+        let n = list.len();
+        if n < 2 {
+            return Err("a loop needs two curves or more".into());
+        }
+        let on = c.on.clone().unwrap_or_else(|| list[0].on.clone());
+        let m = self.master(Some(&on))?;
+        // The part of each curve between its neighbours, all going round.
+        let cut = |lines: &[Line]| -> Vec<Line> {
+            let whole = lines[0].length();
+            // Where each meets the next: the way along both.
+            let meet: Vec<(f64, f64)> = if n == 2 {
+                let half = whole / 2.0;
+                let one = crossing(&lines[0].part(0.0, half), &lines[1]);
+                let two = crossing(&lines[0].part(half, whole), &lines[1]);
+                vec![(two.0 + half, two.1), (one.1, one.0)]
+            } else {
+                (0..n)
+                    .map(|k| crossing(&lines[k], &lines[(k + 1) % n]))
+                    .map(|c| (c.0, c.1))
+                    .collect()
+            };
+            (0..n)
+                .map(|k| {
+                    let (a, b) = (meet[(k + n - 1) % n].1, meet[k].0);
+                    let mut l = lines[k].part(a.min(b), a.max(b));
+                    if a > b {
+                        l.p.reverse();
+                        l = Line::new(l.p);
+                    }
+                    l
+                })
+                .collect()
+        };
+        let mut lines: Vec<Line> = list.iter().map(|d| d.line.clone()).collect();
+        let plain = cut(&lines);
+        let mut tips = Vec::new();
+        for k in 0..n {
+            let (a, b) = (&plain[k], &plain[(k + 1) % n]);
+            if a.length() < 0.02 || b.length() < 0.02 {
+                return Err(format!("{} has next to no length in it", c.around[k]));
+            }
+            let mut back = a.part((a.length() - 0.08).max(0.0), a.length()).p;
+            back.reverse();
+            tips.push(Tip {
+                at: a.p[a.p.len() - 1].lerp(b.p[0], 0.5),
+                ways: [Line::new(back), b.part(0.0, 0.08f64.min(b.length()))],
+                on: on.clone(),
+            });
+        }
+        if c.inset.iter().any(|w| *w != 0.0) {
+            let all: Vec<V> = plain.iter().flat_map(|l| l.even(24)).collect();
+            let mid = all.iter().fold(V::default(), |a, p| a + *p) * (1.0 / all.len() as f64);
+            for k in 0..n {
+                let by = c.inset.get(k).copied().unwrap_or(0.0);
+                if by == 0.0 {
+                    continue;
+                }
+                let across = |l: &Line, s: f64| m.snap(l.along(s)).1.cross(l.tangent(s)).unit();
+                let used = &plain[k];
+                let sum: f64 = (0..=12)
+                    .map(|i| used.length() * f64::from(i) / 12.0)
+                    .map(|s| across(used, s).dot(mid - used.along(s)))
+                    .sum();
+                let ahead = used.tangent(used.length() / 2.0);
+                let l = &lines[k];
+                let same = l.tangent(l.nearest(used.get(0.5)).0).dot(ahead) >= 0.0;
+                let by = by * if (sum >= 0.0) == same { 1.0 } else { -1.0 };
+                let p = l.p.iter().zip(&l.at).map(|(p, s)| m.snap(*p + across(l, *s) * by).0);
+                lines[k] = Line::new(p.collect());
+            }
+        }
+        let parts = cut(&lines);
+        let mut p: Vec<V> = Vec::new();
+        // The corners: cut both ways off and bend across.
+        let mut trim = vec![[0.0f64; 2]; n];
+        let mut bows: Vec<Vec<V>> = Vec::new();
+        for k in 0..n {
+            let (a, b) = (&parts[k], &parts[(k + 1) % n]);
+            let (ta, tb) = (a.tangent(a.length()), b.tangent(0.0));
+            let half = ta.dot(tb).clamp(-1.0, 1.0).acos() / 2.0;
+            let off = (c.r * half.tan()).min(a.length() * 0.45).min(b.length() * 0.45);
+            if off < 1e-4 {
+                bows.push(vec![a.p[a.p.len() - 1].lerp(b.p[0], 0.5)]);
+                continue;
+            }
+            trim[k][1] = off;
+            trim[(k + 1) % n][0] = off;
+            let (s, t) = (a.length() - off, off);
+            bows.push(arc(a.along(s), a.tangent(s), b.along(t), b.tangent(t), off, m).p);
+        }
+        for k in 0..n {
+            let l = parts[k].part(trim[k][0], parts[k].length() - trim[k][1]);
+            p.extend(l.p);
+            p.extend(&bows[k]);
+        }
+        p.dedup_by(|a, b| (*a - *b).len() < 1e-5);
+        while p.len() > 3 && (p[p.len() - 1] - p[0]).len() < 1e-5 {
+            p.pop();
+        }
+        p.push(p[0]);
+        Ok((Drawn { line: Line::new(p), closed: true, on }, tips))
     }
 
     /// A drawn curve, on the surface.

@@ -6,7 +6,7 @@
 use crate::master::Master;
 use crate::math::*;
 use crate::shop::Shop;
-use crate::spec::Panel;
+use crate::spec::{Panel, Spec};
 use crate::{Sides, sides};
 
 /// A corner of a panel, between two drawn curves.
@@ -24,7 +24,7 @@ fn corners<'a>(panels: &'a [Panel], all: &[Sides]) -> Vec<Corner<'a>> {
             let next = (side + 1) % 4;
             let last = p.s[side].split('+').next_back().unwrap_or_default();
             let first = p.s[next].split('+').next().unwrap_or_default();
-            if [last, first].iter().any(|n| matches!(*n, "@c" | "-" | "")) {
+            if [last, first].iter().any(|n| matches!(*n, "@c" | "-" | "") || n.starts_with('~')) {
                 continue;
             }
             out.push(Corner { panel, side, at: s.lines[next].p[0], names: [last, first] });
@@ -213,7 +213,7 @@ fn gather(shop: &mut Shop, panels: &[Panel]) -> Result<Vec<Sides>, String> {
 }
 
 /// A bend from `a` to `b`, which are left and reached along `ta` and `tb`.
-fn arc(a: V, ta: V, b: V, tb: V, reach: f64, m: &Master) -> Line {
+pub(crate) fn arc(a: V, ta: V, b: V, tb: V, reach: f64, m: &Master) -> Line {
     let half = ta.dot(tb).clamp(-1.0, 1.0).acos() / 2.0;
     let h = 4.0 / 3.0 * (half / 2.0).tan() / half.tan().max(1e-6) * reach;
     let h = if half < 1e-3 { reach * 0.667 } else { h };
@@ -369,9 +369,80 @@ fn round(shop: &Shop, panels: &[Panel], all: &mut [Sides]) -> Result<(), String>
     Ok(())
 }
 
+/// Where two panels are one piece of metal, neither has an edge.
+fn weld(shop: &Shop, spec: &Spec, all: &mut [Sides]) -> Result<(), String> {
+    const NEAR: f64 = 0.0015;
+    let find = |name: &String| {
+        (spec.panels.iter().position(|p| p.n == *name))
+            .ok_or_else(|| format!("`join` names the panel {name}, which is not there"))
+    };
+    for pair in &spec.join {
+        let ids = [find(&pair[0])?, find(&pair[1])?];
+        let mut any = false;
+        for (i, o) in [(ids[0], ids[1]), (ids[1], ids[0])] {
+            let other = all[o].lines.clone();
+            let beside = |p: V| other.iter().any(|l| l.nearest(p).1 < NEAR);
+            for k in 0..4 {
+                let l = all[i].lines[k].clone();
+                let n = ((l.length() / 0.004).ceil() as usize).max(8);
+                let at = |j: usize| l.length() * j as f64 / n as f64;
+                let mut from: Option<usize> = None;
+                for j in 0..=n + 1 {
+                    if j <= n && beside(l.along(at(j))) {
+                        from.get_or_insert(j);
+                    } else if let Some(f) = from.take() {
+                        let (mut a, mut b) = (at(f), at(j - 1));
+                        if b - a < 0.03 {
+                            continue;
+                        }
+                        // On round the tip of a window, whose trim covers
+                        // the place where the gap ends.
+                        for t in &shop.tips {
+                            if (l.along(a) - t.at).len() < 0.012 {
+                                a = (a - TIP).max(0.0);
+                            }
+                            if (l.along(b) - t.at).len() < 0.012 {
+                                b = (b + TIP).min(l.length());
+                            }
+                        }
+                        any = true;
+                        all[i].joined[k].push([a / l.length(), b / l.length()]);
+                    }
+                }
+            }
+            // The other line that runs into the same tip.
+            for k in 0..4 {
+                let (j, l) = ((k + 1) % 4, all[i].lines[k].clone());
+                let end = l.p[l.p.len() - 1];
+                if !shop.tips.iter().any(|t| (t.at - end).len() < 0.012) {
+                    continue;
+                }
+                let o = &all[i].lines[j];
+                let (off, on) = (TIP / l.length(), TIP / o.length());
+                let last = all[i].joined[k].iter().any(|r| r[1] > 0.999);
+                let first = all[i].joined[j].iter().any(|r| r[0] < 0.001);
+                if first && !last {
+                    all[i].joined[k].push([1.0 - off, 1.0]);
+                } else if last && !first {
+                    all[i].joined[j].push([0.0, on]);
+                }
+            }
+        }
+        if !any {
+            return Err(format!("the panels {} and {} share no line to be joined at", pair[0], pair[1]));
+        }
+    }
+    Ok(())
+}
+
+/// How far round a window's tip the metal has no edge.
+const TIP: f64 = 0.022;
+
 /// The sides of all panels, fitted to each other.
-pub(crate) fn fit(shop: &mut Shop, panels: &[Panel]) -> Result<Vec<Sides>, String> {
-    let mut all = gather(shop, panels)?;
-    round(shop, panels, &mut all)?;
+pub(crate) fn fit(shop: &mut Shop, spec: &Spec) -> Result<Vec<Sides>, String> {
+    let mut all = gather(shop, &spec.panels)?;
+    shop.loops(spec)?;
+    round(shop, &spec.panels, &mut all)?;
+    weld(shop, spec, &mut all)?;
     Ok(all)
 }

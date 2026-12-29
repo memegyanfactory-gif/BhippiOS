@@ -214,11 +214,12 @@ impl Line {
         Line::new(p)
     }
     /// Shares of the way, closer together where it turns: the chords stay
-    /// within `off` of the line, and none is longer than `most`.
-    pub fn stops(&self, off: f64, most: f64) -> Vec<f64> {
+    /// within `off` of the line, and none is longer than `most`, nor cut
+    /// once more when it is shorter than `least`.
+    pub fn stops(&self, off: f64, most: f64, least: f64) -> Vec<f64> {
         let mut out = vec![0.0];
-        let mut todo = vec![(0.0, 1.0, 0)];
-        while let Some((a, b, halved)) = todo.pop() {
+        let mut todo = vec![(0.0, 1.0)];
+        while let Some((a, b)) = todo.pop() {
             let p = self.get(a);
             let way = (self.get(b) - p).unit();
             let beside = |i: i32| {
@@ -226,10 +227,11 @@ impl Line {
                 (e - way * e.dot(way)).len()
             };
             let far = (1..8).map(beside).fold(0.0, f64::max);
-            if halved < 7 && (far > off || (b - a) * self.length() > most) {
+            let long = (b - a) * self.length();
+            if long > least && (far > off || long > most) {
                 let m = (a + b) / 2.0;
-                todo.push((m, b, halved + 1));
-                todo.push((a, m, halved + 1));
+                todo.push((m, b));
+                todo.push((a, m));
             } else {
                 out.push(b);
             }

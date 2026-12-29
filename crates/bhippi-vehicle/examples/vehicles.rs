@@ -197,7 +197,7 @@ fn pack(dir: &Path, id: &str, spec: &Spec, v: &bhippi_vehicle::Vehicle) -> Res<(
         &dir.join(format!("{id}.png")),
     )?;
     let card = serde_json::json!({
-        "id": id, "name": spec.name, "kind": spec.kind, "maker": "claude", "pair": spec.pair,
+        "id": id, "name": spec.name, "kind": spec.kind, "category": spec.category, "maker": "claude", "pair": spec.pair,
         "about": spec.about, "facts": v.facts, "file": format!("data/{id}.js"), "bytes": bytes,
         "paint": spec.paint, "thumb": format!("data/{id}.png"), "order": spec.order,
     });

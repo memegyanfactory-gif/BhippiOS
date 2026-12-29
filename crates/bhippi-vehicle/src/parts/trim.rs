@@ -8,10 +8,13 @@ use crate::master::Master;
 use crate::math::*;
 use crate::mats::Mat;
 use crate::mesh::*;
-use crate::shop::Shop;
+use crate::shop::{Shop, Tip};
 use crate::spec::Side;
 
+/// A material by its name. A lamp may say when its turn comes in a signal
+/// that runs outwards: `lamp_turn@0.5`.
 pub(crate) fn mat(name: &str) -> Result<Mat, String> {
+    let name = name.split('@').next().unwrap_or(name);
     Mat::of(name).ok_or_else(|| {
         let all: Vec<&str> = Mat::ALL.iter().map(|m| m.name()).collect();
         format!("there is no material called {name}; there are: {}", all.join(", "))
@@ -56,19 +59,70 @@ pub(crate) fn strip(
     } else {
         d.line.part(span[0] * long, span[1] * long)
     };
-    let n = ((part.length() / 0.03).ceil() as usize).clamp(3, 220);
-    let pts = part.even(n);
-    let mut path = Vec::with_capacity(n + 1);
-    let mut ups = Vec::with_capacity(n + 1);
+    let round = d.closed && span[0] <= 0.0 && span[1] >= 1.0;
+    let mut pts: Vec<V> = part.stops(0.00012, 0.03, 0.0018).iter().map(|t| part.get(*t)).collect();
+    if round {
+        pts.pop();
+    }
+    let n = pts.len();
+    let mut path = Vec::with_capacity(n);
+    let mut ups = Vec::with_capacity(n);
     for (i, p) in pts.iter().enumerate() {
         let (q, k) = master.snap(*p);
-        let t = (pts[(i + 1).min(n)] - pts[i.saturating_sub(1)]).unit();
-        let side = k.cross(t).unit();
+        let (a, b) = if round {
+            (pts[(i + n - 1) % n], pts[(i + 1) % n])
+        } else {
+            (pts[i.saturating_sub(1)], pts[(i + 1).min(n - 1)])
+        };
+        let side = k.cross((b - a).unit()).unit();
         path.push(q + side * off + k * lift);
         ups.push(k);
     }
-    Ok(sweep(&path, Some(&ups), &bar_section(size[0], size[1], size[0].min(size[1]) * 0.35), m)
-        .shaded(50.0))
+    let section = bar_section(size[0], size[1], size[0].min(size[1]) * 0.35);
+    let g = if round { hoop(&path, &ups, &section, m) } else { sweep(&path, Some(&ups), &section, m) };
+    Ok(g.shaded(50.0))
+}
+
+/// The metal in the tip of a window, between its rounded corner and the
+/// place where the two lines round it meet.
+pub(crate) fn web(shop: &Shop, t: &Tip, wide: f64, m: Mat) -> Result<Geo, String> {
+    let master = shop.master(Some(&t.on))?;
+    let place = |s: f64| (t.ways[0].along(s), t.ways[1].along(s));
+    let (mut lo, mut hi) = (0.0, t.ways[0].length().min(t.ways[1].length()));
+    for _ in 0..30 {
+        let s = (lo + hi) / 2.0;
+        let (p, q) = place(s);
+        if (p - q).len() < wide { lo = s } else { hi = s }
+    }
+    let rows = 6;
+    let at = |i: usize, j: usize| {
+        // It begins a little beyond the meeting and reaches under both sides.
+        let s = hi * j as f64 / rows as f64;
+        let (p, q) = place(s);
+        let (a, b) = place(hi);
+        let across = (b - a).unit();
+        let ahead = (t.at - (a + b) * 0.5).unit();
+        let x = i as f64 / 4.0;
+        let e = p.lerp(q, x) + across * (0.004 * (2.0 * x - 1.0)) + ahead * (0.004 * (1.0 - s / hi));
+        master.snap(e)
+    };
+    let mut g = grid(4, rows, m, |i, j| {
+        let (p, k) = at(i, j);
+        p - k * 0.0004
+    });
+    for j in 0..=rows {
+        for i in 0..=4 {
+            g.n.push(at(i, j).1);
+        }
+    }
+    let q = g.q[g.q.len() / 2];
+    let out = g.n[q[0] as usize];
+    if g.face_normal(q).dot(out) < 0.0 {
+        for q in &mut g.q {
+            q.reverse();
+        }
+    }
+    Ok(g)
 }
 
 /// Something dark that lies behind a shut line and follows the surface, so
@@ -236,7 +290,12 @@ pub(crate) fn mirror(at: V, size: V, foot: V, slim: bool, m: Mat) -> Geo {
                 )
             })
             .collect();
-        g.add(tube(&p, 0.004, 6, Mat::LensAmber).shaded(60.0));
+        let mut light = tube(&p, 0.004, 6, Mat::LampTurn).shaded(60.0);
+        let far = |q: V| (q.x - p[0].x) / (p[8].x - p[0].x).max(1e-6);
+        for (uv, q) in light.uv.iter_mut().zip(&light.p) {
+            *uv = [far(*q).clamp(0.0, 1.0), 0.0];
+        }
+        g.add(light);
     }
     g
 }

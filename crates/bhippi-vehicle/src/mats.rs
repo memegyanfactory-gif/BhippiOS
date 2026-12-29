@@ -63,15 +63,66 @@ mats! {
     Glow = "glow",
     Mesh = "mesh",
     Belt = "belt",
+    LampDay = "lamp_day",
+    LampDayTurn = "lamp_day_turn",
+    LampBeam = "lamp_beam",
+    LampHigh = "lamp_high",
+    LampBulb = "lamp_bulb",
+    LampFog = "lamp_fog",
+    LampTail = "lamp_tail",
+    LampTailTurn = "lamp_tail_turn",
+    LampTailBrake = "lamp_tail_brake",
+    LampTailBrakeTurn = "lamp_tail_brake_turn",
+    LampBrake = "lamp_brake",
+    LampBrakeTurn = "lamp_brake_turn",
+    LampThird = "lamp_third",
+    LampReverse = "lamp_reverse",
+    LampTurn = "lamp_turn",
+    LampMarker = "lamp_marker",
 }
+
+type Gives = &'static [(&'static str, [f32; 3])];
+
+const DAY: (&str, [f32; 3]) = ("day", [6.0, 5.82, 5.52]);
+const TURN: (&str, [f32; 3]) = ("turn", [9.0, 2.9, 0.18]);
+const TAIL: (&str, [f32; 3]) = ("tail", [4.0, 0.08, 0.048]);
+const BRAKE: (&str, [f32; 3]) = ("brake", [13.0, 0.26, 0.16]);
 
 impl Mat {
     pub fn of(name: &str) -> Option<Mat> {
         Mat::ALL.iter().copied().find(|m| m.name() == name)
     }
+    /// What a lamp of this kind can do, and the light it gives then.
+    pub fn lamp(self) -> Gives {
+        match self {
+            Mat::LampDay => &[DAY],
+            Mat::LampDayTurn => &[DAY, TURN],
+            Mat::LampBeam => &[("beam", [14.0, 13.6, 12.9])],
+            // The bowl behind a projector's lens.
+            Mat::Beam => &[("beam", [4.3, 4.7, 5.0])],
+            Mat::LampHigh => &[("high", [14.0, 13.6, 12.9])],
+            // A halogen bulb with two threads.
+            Mat::LampBulb => &[("beam", [9.0, 7.6, 5.6]), ("high", [16.0, 13.6, 10.2])],
+            Mat::LampFog => &[("fog", [10.0, 9.7, 9.2])],
+            Mat::LampTail => &[TAIL],
+            Mat::LampTailTurn => &[TAIL, TURN],
+            Mat::LampTailBrake => &[TAIL, BRAKE],
+            Mat::LampTailBrakeTurn => &[TAIL, BRAKE, TURN],
+            Mat::LampBrake => &[("tail", [0.9, 0.018, 0.011]), BRAKE],
+            Mat::LampBrakeTurn => &[("tail", [0.9, 0.018, 0.011]), BRAKE, TURN],
+            Mat::LampThird => &[BRAKE],
+            Mat::LampReverse => &[("reverse", [9.0, 8.7, 8.3])],
+            Mat::LampTurn => &[TURN],
+            Mat::LampMarker => &[("day", [2.5, 0.8, 0.05])],
+            _ => &[],
+        }
+    }
+    pub fn blinks(self) -> bool {
+        self.lamp().iter().any(|g| g.0 == "turn")
+    }
     /// Whether it lies in the vehicle's one unwrap, where wear is painted.
     pub fn outside(self) -> bool {
-        !matches!(
+        self.lamp().is_empty() && !matches!(
             self,
             Mat::Leather
                 | Mat::Leather2
@@ -148,6 +199,34 @@ pub(crate) fn base(m: Mat) -> SceneMaterial {
         blend: true,
         surface: "glass",
         ..SceneMaterial::default()
+    };
+    let lamp = || {
+        // The body that lights up, as it looks when it is off; and what it
+        // gives while the vehicle has its lights on.
+        let on = m.lamp().iter().find(|g| matches!(g.0, "day" | "beam" | "tail"));
+        let c = on.map_or([0.0; 3], |g| g.1);
+        let most = c.iter().fold(0.0f32, |a, b| a.max(*b));
+        let body = match m {
+            Mat::LampTurn | Mat::LampMarker => [0.72, 0.30, 0.05, 1.0],
+            Mat::LampTail
+            | Mat::LampTailTurn
+            | Mat::LampTailBrake
+            | Mat::LampTailBrakeTurn
+            | Mat::LampBrake
+            | Mat::LampBrakeTurn
+            | Mat::LampThird => [0.36, 0.006, 0.008, 1.0],
+            _ => [0.9, 0.9, 0.9, 1.0],
+        };
+        SceneMaterial {
+            name: m.name().into(),
+            base_color: body,
+            roughness: 0.35,
+            metallic: 0.0,
+            emissive: if most > 0.0 { c.map(|v| v / most) } else { [0.0; 3] },
+            emissive_strength: if most > 0.0 { most } else { 1.0 },
+            surface: "none",
+            ..SceneMaterial::default()
+        }
     };
     let light = |c: [f32; 3], strength: f32| SceneMaterial {
         name: m.name().into(),
@@ -239,5 +318,21 @@ pub(crate) fn base(m: Mat) -> SceneMaterial {
         Mat::Wood => coat(flat(m, [0.16, 0.065, 0.022], 0.0, 0.5, "none"), 0.8, 0.08),
         // Titanium blued by heat, for exhaust tips.
         Mat::Hot => flat(m, [0.42, 0.36, 0.40], 1.0, 0.28, "metal"),
+        Mat::LampDay
+        | Mat::LampDayTurn
+        | Mat::LampBeam
+        | Mat::LampHigh
+        | Mat::LampBulb
+        | Mat::LampFog
+        | Mat::LampTail
+        | Mat::LampTailTurn
+        | Mat::LampTailBrake
+        | Mat::LampTailBrakeTurn
+        | Mat::LampBrake
+        | Mat::LampBrakeTurn
+        | Mat::LampThird
+        | Mat::LampReverse
+        | Mat::LampTurn
+        | Mat::LampMarker => lamp(),
     }
 }

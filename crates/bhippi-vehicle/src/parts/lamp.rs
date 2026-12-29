@@ -14,8 +14,8 @@ use crate::mats::Mat;
 use crate::mesh::*;
 use crate::panel::{End, Net};
 use crate::parts::trim::{mat, outward};
-use crate::shop::{Cloth, Shop, quarters};
-use crate::spec::Item;
+use crate::shop::{Cloth, Shop, Signals, quarters};
+use crate::spec::{Item, Side};
 
 /// Three ways: right, up and forward as something looking along `dir` sees
 /// them from the front.
@@ -220,6 +220,7 @@ pub(crate) fn lamp(shop: &Shop, l: &LampShape<'_>) -> Result<Geo, String> {
         lift: 0.0,
         guides: Vec::new(),
         turns: Default::default(),
+        joined: Default::default(),
     };
     // The cover of a lamp across the middle is whole already.
     let whole = cover.build()?;
@@ -320,7 +321,7 @@ pub(crate) fn lamp(shop: &Shop, l: &LampShape<'_>) -> Result<Geo, String> {
     let mut tub = room.tubs.iter();
     let mut way = ways.iter();
     for it in l.items {
-        item(it, &room, &mut tub, &mut way, &ways, &mut made, &mut lights)?;
+        item(it, &room, &mut tub, &mut way, &ways, &mut made, &mut lights, shop.signals)?;
     }
     let mut g = made.soft.shaded(42.0);
     g.add(made.cut.shaded(2.0));
@@ -530,11 +531,70 @@ fn along(at: &[(V, V)], dir: V, section: &[[f64; 3]], m: &[Mat]) -> Geo {
     g
 }
 
-fn group(m: Mat) -> &'static str {
-    match m {
-        Mat::LedRed => "tail",
-        Mat::LedAmber => "turn",
-        _ => "front",
+/// What the light of an item does: as the settings say, or as its place,
+/// its kind and its colour tell.
+fn task(it: &Item, m: Mat, aim: &Aim, s: Signals) -> Result<Mat, String> {
+    if !it.f.is_empty() {
+        return mat(&format!("lamp_{}", it.f.replace('+', "_")));
+    }
+    let d = aim.dir;
+    let (aside, rear) = (d.z.abs() < d.x.abs(), d.z < 0.0);
+    let line = matches!(it.i.as_str(), "led" | "bar" | "ring");
+    Ok(match m {
+        Mat::LedAmber if aside => Mat::LampMarker,
+        Mat::LedAmber => Mat::LampTurn,
+        Mat::LedRed if !line => Mat::LampBrake,
+        Mat::LedRed if aside || it.w < 0.0056 => Mat::LampTail,
+        Mat::LedRed => match (s.turn[1], s.brake) {
+            (false, false) => Mat::LampTailBrakeTurn,
+            (false, true) => Mat::LampTailTurn,
+            (true, false) => Mat::LampTailBrake,
+            (true, true) => Mat::LampTail,
+        },
+        Mat::LedWhite | Mat::Bulb if rear => Mat::LampReverse,
+        Mat::LedWhite if line && !s.turn[0] && !aside => Mat::LampDayTurn,
+        Mat::LedWhite if line => Mat::LampDay,
+        Mat::LedWhite => Mat::LampBeam,
+        Mat::Bulb => Mat::LampBulb,
+        m => m,
+    })
+}
+
+/// How much of a rear strip is the indicator, at its outer end.
+const BLINKS: f64 = 0.45;
+
+/// When its turn comes in a signal, at `s` of the way outwards: the strips
+/// in front do it over their whole length, those at the rear at the end.
+fn phase(m: Mat, s: f64) -> f64 {
+    let red = m.lamp().iter().any(|g| matches!(g.0, "tail" | "brake"));
+    let t = if red { (s - (1.0 - BLINKS)) / BLINKS } else { s };
+    if t < -1e-9 { -1.0 } else { t.clamp(0.0, 1.0) }
+}
+
+/// Whether a line of places runs towards the middle of the vehicle.
+fn inwards(p: &[V]) -> bool {
+    p[p.len() - 1].x.abs() < p[0].x.abs() - 1e-6
+}
+
+/// The lights one lamp gives, for each thing it can do.
+pub(crate) fn shine(out: &mut Vec<Light>, kind: &'static str, m: Mat, p: &[V], r: f64, dir: V) {
+    for (does, _) in m.lamp() {
+        let part: Vec<V> = if *does == "turn" && p.len() > 2 {
+            let n = p.len() - 1;
+            let back = inwards(p);
+            (0..=n)
+                .filter(|i| {
+                    let s = *i as f64 / n as f64;
+                    phase(m, if back { 1.0 - s } else { s }) >= 0.0
+                })
+                .map(|i| p[i])
+                .collect()
+        } else {
+            p.to_vec()
+        };
+        if !part.is_empty() {
+            out.push(Light::new(kind, does, &part, r, dir));
+        }
     }
 }
 
@@ -546,9 +606,12 @@ fn item(
     ways: &[Way],
     made: &mut Made,
     lights: &mut Vec<Light>,
+    signals: Signals,
 ) -> Result<(), String> {
-    let m = mat(&it.m)?;
     let aim = &room.aim;
+    // Its colour, and what its light does.
+    let color = mat(&it.m)?;
+    let m = task(it, color, aim, signals)?;
     match it.i.as_str() {
         "projector" => {
             let t = tubs.next().ok_or("a projector has no place")?;
@@ -586,7 +649,8 @@ fn item(
                 (r * 0.010, r * 0.992),
                 (-r * 0.06, r * 0.985),
             ];
-            made.soft.add(put(lathe(&ring, 40, m)));
+            let ring_m = if color.blinks() || matches!(color, Mat::LedWhite) { Mat::Satin } else { color };
+            made.soft.add(put(lathe(&ring, 40, ring_m)));
             // The lens: a thick glass dome, a silver bowl behind it.
             let dome: Vec<(f64, f64)> = (0..=7)
                 .map(|i| {
@@ -613,8 +677,14 @@ fn item(
             });
             made.soft.add(put(shutter.facing(X)));
             let bulb = [(-r * 0.46, 0.0005), (-r * 0.47, r * 0.15), (-r * 0.66, r * 0.19)];
-            made.soft.add(put(lathe(&bulb, 16, Mat::LedWhite).flipped()));
-            lights.push(Light::new("beam", "front", &[at + aim.dir * (r * 0.2)], r * 0.9, aim.dir));
+            let light = if it.f.is_empty() { Mat::LampBeam } else { m };
+            made.soft.add(put(lathe(&bulb, 16, light).flipped()));
+            if light != Mat::LampBeam {
+                for x in made.soft.m.iter_mut().filter(|x| **x == Mat::Beam) {
+                    *x = Mat::Reflector;
+                }
+            }
+            shine(lights, "beam", light, &[at + aim.dir * (r * 0.2)], r * 0.9, aim.dir);
         }
         "bulb" => {
             let t = tubs.next().ok_or("a bulb has no place")?;
@@ -633,11 +703,12 @@ fn item(
                 v(0.004 - r * 0.62 * (1.0 - t * t) + lift, q * a.cos(), q * a.sin())
             });
             made.cut.add(put(bowl.facing(X)));
-            made.soft.add(put(blob([r * 0.42, r * 0.34, r * 0.34], 2.0, 4, m).at(v(-r * 0.40, 0.0, 0.0))));
+            let bulb = blob([r * 0.42, r * 0.34, r * 0.34], 2.0, 4, m).at(v(-r * 0.40, 0.0, 0.0));
+            made.soft.add(put(at_once(bulb)));
             // A cap in front of the bulb.
             let cap = [(-r * 0.06, 0.0005), (-r * 0.07, r * 0.13), (-r * 0.14, r * 0.16)];
             made.soft.add(put(lathe(&cap, 20, Mat::Chrome).flipped()));
-            lights.push(Light::new("spot", group(m), &[at - aim.dir * (r * 0.3)], r * 0.3, aim.dir));
+            shine(lights, "spot", m, &[at - aim.dir * (r * 0.3)], r * 0.3, aim.dir);
         }
         "ring" => {
             let t = tubs.next().ok_or("a ring has no place")?;
@@ -653,8 +724,13 @@ fn item(
                     aim.face(at, v(rr * a.cos(), rr * a.sin(), up + h * k * b.sin()))
                 }))
             };
-            made.soft.add(hoop(it.w * 0.62, it.w * 0.24, 0.0, m, 0.0));
-            made.soft.add(hoop(it.w, it.w * 0.44, 0.0006, clear_of(m, room), 0.09));
+            let mut core = hoop(it.w * 0.62, it.w * 0.24, 0.0, m, 0.0);
+            let side = if at.x < 0.0 { -1.0 } else { 1.0 };
+            for (uv, p) in core.uv.iter_mut().zip(&core.p) {
+                *uv = [phase(m, ((p.x - at.x) * side / r).clamp(-1.0, 1.0) * 0.5 + 0.5), 0.0];
+            }
+            made.soft.add(core);
+            made.soft.add(hoop(it.w, it.w * 0.44, 0.0006, clear_of(color, room), 0.09));
             let trough = grid(n, 3, Mat::Crystal, |i, j| {
                 let odd = (i % n) % 2 == 1;
                 let (q, z) = match j {
@@ -685,7 +761,9 @@ fn item(
                     aim.face(at, v(r * a.cos(), r * a.sin(), 0.001))
                 })
                 .collect();
-            lights.push(Light::new("strip", group(m), &p, it.w / 2.0, aim.dir));
+            for (does, _) in m.lamp() {
+                lights.push(Light::new("strip", does, &p, it.w / 2.0, aim.dir));
+            }
         }
         "led" | "bar" => {
             let w = way.next().ok_or("a light strip has no way")?;
@@ -702,7 +780,7 @@ fn item(
                     [-c * 0.98, high * 0.56, 0.0],
                     [-c, -0.0004, 0.0],
                 ];
-                made.soft.add(along(&at, aim.dir, &core, &[m]).toward(&at));
+                made.soft.add(running(along(&at, aim.dir, &core, &[m]).toward(&at), core.len(), m, &at));
                 let t = if it.i == "bar" { 0.0 } else { h * 0.10 };
                 let clear = [
                     [h, 0.0002, 0.0],
@@ -714,7 +792,7 @@ fn item(
                     [-h, high * 0.50, t],
                     [-h, 0.0002, 0.0],
                 ];
-                made.soft.add(along(&at, aim.dir, &clear, &[clear_of(m, room)]).toward(&at));
+                made.soft.add(along(&at, aim.dir, &clear, &[clear_of(color, room)]).toward(&at));
                 // The trough of mirror facets it lies in, on a black foot; low,
                 // so that the light is seen from the side too.
                 let brim = (high * 0.30).min(0.0022);
@@ -758,17 +836,18 @@ fn item(
                     [-h, high * 0.6, 0.0],
                     [-h, -0.0040, 0.0],
                 ];
-                made.soft.add(along(&at, aim.dir, &bar, &[m]).toward(&at));
+                made.soft.add(running(along(&at, aim.dir, &bar, &[m]).toward(&at), bar.len(), m, &at));
             }
             let far = Line::new(at.iter().map(|a| a.0 + a.1 * (high * 0.3)).collect());
             let n = ((far.length() / 0.045).ceil() as usize).clamp(2, 14);
-            lights.push(Light::new("strip", group(m), &far.even(n), h * 0.6, aim.dir));
+            shine(lights, "strip", m, &far.even(n), h * 0.6, aim.dir);
         }
         "cells" => {
             let (a, b) = match it.p.as_slice() {
                 [a, b, ..] => (*a, *b),
                 _ => return Err("cells stand between two points in `p`".into()),
             };
+            let c_first = room.cover(a).0.x.abs();
             for k in 0..it.n {
                 let t = if it.n > 1 { k as f64 / (it.n - 1) as f64 } else { 0.5 };
                 let a = [mix(a[0], b[0], t), mix(a[1], b[1], t)];
@@ -831,17 +910,28 @@ fn item(
                     aim.face(at, v(mix(a[0], b[0], t) * w * s, mix(a[1], b[1], t) * h * s, z))
                 });
                 made.cut.add(cup.facing(aim.dir));
-                let light = rbox([w * 0.52, h * 0.52, 0.002], 0.0008, m);
+                let mut light = rbox([w * 0.52, h * 0.52, 0.002], 0.0008, m);
+                let outer = room.cover(b).0.x.abs() >= c_first;
+                let s = if outer { t } else { 1.0 - t };
+                let share = if it.n > 1 { phase(m, s) } else { 0.0 };
+                light.uv.fill([share, 0.0]);
                 made.soft.add(light.moved(|p| aim.face(at, p - Z * (deep - 0.0008))));
                 let high = w.min(h) * 0.16;
-                let lid = blob([w * 0.90, h * 0.90, high * 2.0], 3.2, 5, clear_of(m, room));
+                let lid = blob([w * 0.90, h * 0.90, high * 2.0], 3.2, 5, clear_of(color, room));
                 made.soft.add(lid.moved(|p| aim.face(at, v(p.x, p.y, p.z.max(0.0) + 0.0012))));
-                lights.push(Light::new("spot", group(m), &[at - aim.dir * (deep * 0.7)], w.min(h) * 0.27, aim.dir));
+                for (does, _) in m.lamp() {
+                    if *does != "turn" || share >= 0.0 {
+                        let p = [at - aim.dir * (deep * 0.7)];
+                        lights.push(Light::new("spot", does, &p, w.min(h) * 0.27, aim.dir));
+                    }
+                }
             }
         }
         "block" => {
             let at = room.back(it.at, it.d);
-            made.soft.add(rbox([it.size[0], it.size[1], it.w], 0.004, m).moved(|p| aim.face(at, p)));
+            let body = rbox([it.size[0], it.size[1], it.w], 0.004, m).moved(|p| aim.face(at, p));
+            made.soft.add(at_once(body));
+            shine(lights, "spot", m, &[at], it.size[0].min(it.size[1]) * 0.4, aim.dir);
         }
         "fins" => {
             // Thin blades along the lamp, broken where something stands.
@@ -876,6 +966,23 @@ fn item(
         }
     }
     Ok(())
+}
+
+/// All of it blinks at once.
+pub(crate) fn at_once(mut g: Geo) -> Geo {
+    g.uv.fill([0.0, 0.0]);
+    g
+}
+
+/// A strip in which the signal runs outwards; `per` points in each ring.
+fn running(mut g: Geo, per: usize, m: Mat, at: &[(V, V)]) -> Geo {
+    let p: Vec<V> = at.iter().map(|a| a.0).collect();
+    let (n, back) = ((at.len() - 1) as f64, inwards(&p));
+    for (i, uv) in g.uv.iter_mut().enumerate() {
+        let s = (i / per) as f64 / n;
+        *uv = [phase(m, if back { 1.0 - s } else { s }), 0.0];
+    }
+    g
 }
 
 /// The clear plastic a light of this colour shines through.
@@ -929,6 +1036,8 @@ pub(crate) struct GrilleShape<'a> {
     pub room: f64,
     /// How far the opening's own rolled edge goes in.
     pub roll: f64,
+    /// Degrees the blades of louvres are turned.
+    pub turn: f64,
     pub m: Mat,
     pub frame: f64,
     pub frame_m: Mat,
@@ -976,6 +1085,74 @@ pub(crate) fn grille(shop: &Shop, s: &GrilleShape<'_>) -> Result<Geo, String> {
                 let line: Vec<V> =
                     (0..=16).map(|i| place(i as f64 / 16.0, t, s.back + s.d)).collect();
                 g.add(bar(line, s.w));
+            }
+        }
+        // Blades that lie parallel, whatever the outline, and end at it.
+        "louvres" => {
+            let d3 = aim.dir;
+            let side = if d3.x.abs() >= d3.y.abs() && d3.x.abs() >= d3.z.abs() {
+                Side::S
+            } else if d3.y.abs() >= d3.z.abs() {
+                Side::T
+            } else if d3.z >= 0.0 {
+                Side::F
+            } else {
+                Side::R
+            };
+            let flat = |p: V| match side {
+                Side::S => [p.z, p.y],
+                Side::T => [p.x, p.z],
+                _ => [p.x, p.y],
+            };
+            let (sin, cos) = s.turn.to_radians().sin_cos();
+            let turned = |q: [f64; 2]| [q[0] * cos + q[1] * sin, q[1] * cos - q[0] * sin];
+            let back = |q: [f64; 2]| [q[0] * cos - q[1] * sin, q[1] * cos + q[0] * sin];
+            let edge: Vec<[f64; 2]> = d.line.even(400).iter().map(|p| turned(flat(*p))).collect();
+            let (lo, hi) =
+                edge.iter().fold((f64::MAX, f64::MIN), |a, q| (a.0.min(q[1]), a.1.max(q[1])));
+            let n = (((hi - lo) / s.size).round() as usize).max(1);
+            let pitch = (hi - lo) / n as f64;
+            // A blade leans out at its lower edge.
+            let blade = |t: f64| -> Vec<[f64; 2]> {
+                let (w, h) = (s.w, s.d);
+                let k = t.min(h * 0.45);
+                vec![
+                    [-w / 2.0, h - k],
+                    [-w / 2.0 + k * 0.4, h],
+                    [-w / 2.0 + k * 1.6, h],
+                    [w / 2.0 - k * 0.3, k],
+                    [w / 2.0, k * 0.5],
+                    [w / 2.0 - k * 0.3, 0.0],
+                    [w / 2.0 - k * 1.4, 0.0],
+                    [-w / 2.0 + k * 0.3, h - k * 1.7],
+                ]
+            };
+            for k in 0..n {
+                let y = lo + pitch * (k as f64 + 0.5);
+                let mut xs: Vec<f64> = (edge.windows(2))
+                    .filter(|e| (e[0][1] > y) != (e[1][1] > y))
+                    .map(|e| mix(e[0][0], e[1][0], (y - e[0][1]) / (e[1][1] - e[0][1])))
+                    .collect();
+                xs.sort_by(f64::total_cmp);
+                let (Some(a), Some(b)) = (xs.first(), xs.last()) else { continue };
+                if b - a < 0.02 {
+                    continue;
+                }
+                let steps = (((b - a) / 0.03).ceil() as usize).max(3);
+                let (mut line, mut ups) = (Vec::new(), Vec::new());
+                for i in 0..=steps {
+                    let q = back([mix(*a, *b, i as f64 / steps as f64), y]);
+                    let (p, m) = on.seen(side, q[0], q[1]);
+                    line.push(p - m * (s.back + s.d));
+                    ups.push(m);
+                }
+                // The section's first way points up on every side.
+                let across = ups[0].cross((line[steps] - line[0]).unit());
+                if across.y < 0.0 || (side == Side::T && across.z < 0.0) {
+                    line.reverse();
+                    ups.reverse();
+                }
+                g.add(sweep(&line, Some(&ups), &blade(0.004), s.m));
             }
         }
         "bars" => {
@@ -1054,7 +1231,7 @@ pub(crate) fn grille(shop: &Shop, s: &GrilleShape<'_>) -> Result<Geo, String> {
         "none" | "frame" => {}
         other => {
             return Err(format!(
-                "a grille has no style {other}; there are: slats, bars, hex, mesh, cells, none, frame"
+                "a grille has no style {other}; there are: slats, louvres, bars, hex, mesh, cells, none, frame"
             ));
         }
     }
@@ -1068,7 +1245,7 @@ pub(crate) fn grille(shop: &Shop, s: &GrilleShape<'_>) -> Result<Geo, String> {
         let mut ring: Vec<(V, V)> = Vec::new();
         let mut from = vec![0];
         for side in &sides {
-            let stops = side.stops(0.0005, 0.08);
+            let stops = side.stops(0.0005, 0.08, side.length() / 100.0);
             ring.extend(stops[..stops.len() - 1].iter().map(|t| on.snap(side.get(*t))));
             from.push(ring.len());
         }
@@ -1115,7 +1292,10 @@ pub(crate) fn grille(shop: &Shop, s: &GrilleShape<'_>) -> Result<Geo, String> {
         g.add(if b.face_normal(b.q[0]).dot(aim.dir) >= 0.0 { b } else { b.flipped() });
     }
     if s.frame > 0.0 {
-        let pts = bends(&d.line, 0.030, 0.16);
+        let mut pts = bends(&d.line, 0.024, 0.09);
+        if d.closed {
+            pts.pop();
+        }
         // It reaches in past the opening's rolled edge, so that no paint
         // shows inside it.
         let thick = if walls && s.roll > 0.0 { (s.roll + 0.008).max(0.010) } else { 0.010 };
@@ -1126,13 +1306,12 @@ pub(crate) fn grille(shop: &Shop, s: &GrilleShape<'_>) -> Result<Geo, String> {
             path.push(q - k * (thick - 0.008));
             ups.push(k);
         }
-        if d.closed {
-            // Joins up: one step further than round.
-            path.push(path[1]);
-            ups.push(ups[1]);
-        }
-        let ring = sweep(&path, Some(&ups), &bar_section(s.frame, thick, 0.0035), s.frame_m);
-        g.add(ring);
+        let section = bar_section(s.frame, thick, 0.0035);
+        g.add(if d.closed {
+            hoop(&path, &ups, &section, s.frame_m)
+        } else {
+            sweep(&path, Some(&ups), &section, s.frame_m)
+        });
     }
     Ok(g.shaded(38.0))
 }

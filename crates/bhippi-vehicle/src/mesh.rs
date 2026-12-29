@@ -335,6 +335,28 @@ pub(crate) fn sweep(path: &[V], up: Option<&[V]>, section: &[[f64; 2]], m: Mat) 
     loft(&rings, [true, true], m)
 }
 
+/// The same round a closed path, whose first point is not repeated.
+pub(crate) fn hoop(path: &[V], up: &[V], section: &[[f64; 2]], m: Mat) -> Geo {
+    let n = path.len();
+    let ring = |i: usize| -> Vec<V> {
+        let (at, before, after) = (path[i], path[(i + n - 1) % n], path[(i + 1) % n]);
+        let (a, b) = ((at - before).unit(), (after - at).unit());
+        let t = (a + b).unit();
+        let side = up[i].cross(t).unit();
+        let u = t.cross(side).unit();
+        let wide = 1.0 / ((1.0 + a.dot(b)) / 2.0).max(0.25).sqrt();
+        let bend = (a - b).unit();
+        (section.iter())
+            .map(|s| {
+                let o = side * s[0] + u * s[1];
+                at + o + bend * (o.dot(bend) * (wide - 1.0))
+            })
+            .collect()
+    };
+    let rings: Vec<Vec<V>> = (0..=n).map(|i| ring(i % n)).collect();
+    loft(&rings, [false, false], m)
+}
+
 /// A section with rounded corners, `w` across and `h` up from its foot.
 pub(crate) fn bar_section(w: f64, h: f64, r: f64) -> Vec<[f64; 2]> {
     let (a, r) = (w / 2.0, r.min(w / 2.0 * 0.98).min(h / 2.0 * 0.98));

@@ -29,7 +29,7 @@ mod tree;
 use std::collections::{BTreeMap, HashMap};
 
 use bhippi_formats::glb_scene::{
-    Scene, SceneMaterial, SceneMesh, SceneNode, SceneTexture, write_scene,
+    Scene, SceneLamp, SceneLight, SceneMaterial, SceneMesh, SceneNode, SceneTexture, write_scene,
 };
 
 use math::*;
@@ -51,7 +51,7 @@ pub struct Light {
     /// `strip`: a line of points; `spot`: one point; `beam`: one point that
     /// throws its light along `dir`.
     pub kind: &'static str,
-    /// `front`, `tail` or `turn`.
+    /// What it does: one of the functions in "Lamps" of the contract.
     pub group: &'static str,
     pub p: Vec<[f32; 3]>,
     pub r: f32,
@@ -84,6 +84,8 @@ pub struct Facts {
     pub vertices: usize,
     /// Quads as a share of all faces.
     pub quad_share: f64,
+    /// The shelf it stands on.
+    pub category: String,
     /// Across, up, long, in metres.
     pub size_m: [f32; 3],
     pub materials: usize,
@@ -164,6 +166,8 @@ enum Edge<'a> {
     Drawn(Vec<(&'a str, &'a shop::Drawn)>),
     Middle,
     Straight,
+    /// Across the tip between its neighbours, where they are this far apart.
+    Tip(f64),
 }
 
 /// The four sides of a panel, cut where their curves meet.
@@ -176,6 +180,9 @@ struct Sides {
     used: Vec<(usize, String, f64, f64)>,
     /// Rounded corners in its sides that lie beside the drawn curves.
     bows: Vec<Line>,
+    /// Stretches of each side, 0 to 1 along it, where the next panel is the
+    /// same piece of metal.
+    joined: [Vec<[f64; 2]>; 4],
 }
 
 fn meet(a: (&str, &shop::Drawn), b: (&str, &shop::Drawn)) -> Result<(f64, f64, V), String> {
@@ -205,6 +212,11 @@ fn sides(shop: &Shop, p: &Panel) -> Result<Sides, String> {
         e.push(match s.as_str() {
             "@c" => Edge::Middle,
             "-" => Edge::Straight,
+            tip if tip.starts_with('~') => Edge::Tip(if tip.len() > 1 {
+                tip[1..].parse().map_err(|_| format!("{tip} is no width, as in ~0.013"))?
+            } else {
+                0.013
+            }),
             names => Edge::Drawn(
                 names.split('+').map(|n| Ok((n, shop.line(n)?))).collect::<Result<_, String>>()?,
             ),
@@ -237,6 +249,46 @@ fn sides(shop: &Shop, p: &Panel) -> Result<Sides, String> {
             }
             _ => {}
         }
+    }
+    for k in 0..4 {
+        let Edge::Tip(wide) = e[k] else { continue };
+        let (before, after, across) = ((k + 3) % 4, (k + 1) % 4, (k + 2) % 4);
+        let (Edge::Drawn(a), Edge::Drawn(b)) = (&e[before], &e[after]) else {
+            return Err("the sides next to a tip `~` must be curves".into());
+        };
+        let (a, b) = (&a[a.len() - 1].1.line, &b[0].1.line);
+        // They run together away from the side across.
+        let (Some(from), Some(to)) = (start[before].or(end[across]), end[after].or(start[across])) else {
+            return Err("the side across from a tip `~` must be a curve".into());
+        };
+        let mut best: Option<(f64, f64, f64)> = None;
+        for ahead in [true, false] {
+            let (lo, hi) = if ahead { (from, a.length()) } else { (0.0, from) };
+            if hi - lo < 0.02 {
+                continue;
+            }
+            let (s, t, off) = crossing(&a.part(lo, hi), b);
+            // The side across is no tip.
+            let s = s + lo;
+            if (s - from).abs() > 0.02 && best.is_none_or(|b| off < b.2) {
+                best = Some((s, t, off));
+            }
+        }
+        let Some((s, t, off)) = best.filter(|b| b.2 < wide) else {
+            return Err(format!("{} and {} do not run together to a tip", p.s[before], p.s[after]));
+        };
+        let _ = off;
+        let (wa, wb) = ((from - s).signum(), (to - t).signum());
+        let place = |d: f64| (a.along(s + wa * d), b.along(t + wb * d));
+        let (mut lo, mut hi) = (0.0, (from - s).abs().min((to - t).abs()) * 0.8);
+        for _ in 0..40 {
+            let d = (lo + hi) / 2.0;
+            let (p, q) = place(d);
+            if (p - q).len() < wide { lo = d } else { hi = d }
+        }
+        let (p, q) = place(hi);
+        (end[before], corner[before]) = (Some(s + wa * hi), Some(p));
+        (start[after], corner[k]) = (Some(t + wb * hi), Some(q));
     }
     // Straight sides start where their neighbours end, away from the
     // corner that is known.
@@ -332,7 +384,7 @@ fn sides(shop: &Shop, p: &Panel) -> Result<Sides, String> {
         out.push(line);
     }
     let lines: [Line; 4] = out.try_into().map_err(|_| "a panel has four sides")?;
-    Ok(Sides { lines, turns, used, bows: Vec::new() })
+    Ok(Sides { lines, turns, used, bows: Vec::new(), joined: Default::default() })
 }
 
 fn middle_end(l: &Line) -> f64 {
@@ -344,7 +396,7 @@ type Used = Vec<(usize, String, f64, f64)>;
 /// Measures the gaps between a vehicle's panels.
 pub fn gauge(spec: &Spec) -> Result<Vec<gauge::Seam>, String> {
     let mut shop = Shop::new(spec)?;
-    let sides = seams::fit(&mut shop, &spec.panels)?;
+    let sides = seams::fit(&mut shop, spec)?;
     let mut all = Vec::new();
     for (p, s) in spec.panels.iter().zip(sides) {
         let mut rims = Vec::new();
@@ -363,7 +415,7 @@ fn panel(
     rims: &mut Vec<gauge::Rim>,
 ) -> Result<(Geo, Used), String> {
     let on = shop.master(p.on.as_deref())?;
-    let Sides { lines: sides, turns, used, .. } = sides;
+    let Sides { lines: sides, turns, used, joined, .. } = sides;
     let mut ends = [End::Gap; 4];
     for (k, c) in p.e.chars().enumerate().take(4) {
         if c == 'j' {
@@ -415,6 +467,7 @@ fn panel(
         lift: p.lift,
         guides,
         turns,
+        joined,
     };
     let g = net.build_with(rims)?;
     Ok((if middle { g } else { g.both() }, used))
@@ -486,7 +539,8 @@ fn part(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
             // One that runs across the middle has both its halves.
             pair(g, *both && shop.line(c)?.closed)
         }
-        Part::Grille { c, dir, style, size, w, d, back, room, m: k, frame, frame_m, on, both } => {
+        Part::Grille { c, dir, style, size, w, d, back, room,
+            turn, m: k, frame, frame_m, on, both } => {
             let g = lamp::grille(
                 shop,
                 &lamp::GrilleShape {
@@ -498,6 +552,7 @@ fn part(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
                     d: *d,
                     back: *back,
                     room: *room,
+                    turn: *turn,
                     roll: (spec.panels.iter().flat_map(|p| &p.holes))
                         .filter(|h| h.c == *c)
                         .fold(0.0, |a, h| h.roll[1].max(a)),
@@ -722,10 +777,88 @@ fn inside(shop: &Shop, spec: &Spec, sides: &[Sides], c: &spec::Cabin) -> Result<
     Ok(g)
 }
 
+/// A light that stands on the vehicle by itself, not in a lamp with a cover.
+struct Lit {
+    m: Mat,
+    at: V,
+    r: f64,
+    dir: V,
+}
+
+/// Lights that are plain parts: what they do, and where they are.
+fn lit(p: &Part, g: &mut Geo, out: &mut Vec<Lit>) {
+    if matches!(p, Part::Lamp { .. } | Part::Mirror { .. }) {
+        return;
+    }
+    let strip = matches!(p, Part::Strip { .. });
+    let mut boxes: BTreeMap<(Mat, bool), (V, V)> = BTreeMap::new();
+    for k in 0..g.m.len() {
+        let (a, c) = (g.p[g.q[k][0] as usize], g.p[g.q[k][2] as usize]);
+        let m = match g.m[k] {
+            Mat::LedWhite if strip => Mat::LampDay,
+            Mat::LedRed if strip => Mat::LampTail,
+            Mat::LedWhite => Mat::LampFog,
+            Mat::LedAmber => Mat::LampMarker,
+            Mat::LedRed => Mat::LampThird,
+            m => m,
+        };
+        g.m[k] = m;
+        if m.lamp().is_empty() {
+            continue;
+        }
+        let e = boxes.entry((m, a.x + c.x < 0.0)).or_insert((a, a));
+        for q in g.q[k] {
+            let q = g.p[q as usize];
+            e.0 = v(e.0.x.min(q.x), e.0.y.min(q.y), e.0.z.min(q.z));
+            e.1 = v(e.1.x.max(q.x), e.1.y.max(q.y), e.1.z.max(q.z));
+        }
+    }
+    if boxes.is_empty() {
+        return;
+    }
+    // When its turn comes in a signal: `lamp_turn@0.5`.
+    let name = serde_json::to_value(p).ok().and_then(|p| Some(p.get("m")?.as_str()?.to_string()));
+    let turn = name.and_then(|n| n.split_once('@')?.1.parse::<f64>().ok()).unwrap_or(0.0);
+    let seen: Vec<bool> = {
+        let mut s = vec![false; g.p.len()];
+        for (q, _) in g.q.iter().zip(&g.m).filter(|(_, m)| !m.lamp().is_empty()) {
+            q.iter().for_each(|i| s[*i as usize] = true);
+        }
+        s
+    };
+    for (uv, _) in g.uv.iter_mut().zip(&seen).filter(|(_, s)| **s) {
+        *uv = [turn, 0.0];
+    }
+    for ((m, _), (lo, hi)) in boxes {
+        let at = (lo + hi) * 0.5;
+        let r = ((hi.x - lo.x).max(hi.y - lo.y) * 0.5).clamp(0.004, 0.12);
+        let rear = m.lamp().iter().any(|g| matches!(g.0, "tail" | "brake" | "reverse"));
+        let dir = if rear || (at.z < 0.0 && m != Mat::LampFog) { -Z } else { Z };
+        out.push(Lit { m, at, r, dir });
+    }
+}
+
+/// Lights that stand close together count as one.
+fn cluster(all: &[Lit], out: &mut Vec<Light>) {
+    let mut left: Vec<&Lit> = all.iter().collect();
+    while let Some(first) = left.first().copied() {
+        let (near, far): (Vec<&Lit>, Vec<&Lit>) = left.iter().partition(|l| {
+            l.m == first.m && l.at.x * first.at.x >= 0.0 && (l.at - first.at).len() < 0.75
+        });
+        let n = near.len() as f64;
+        let at = near.iter().fold(V::default(), |a, l| a + l.at) * (1.0 / n);
+        let r = near.iter().map(|l| (l.at - at).len() + l.r).fold(0.0, f64::max);
+        let beam = first.m.lamp().iter().any(|g| matches!(g.0, "beam" | "high" | "fog"));
+        let kind = if beam { "beam" } else { "spot" };
+        parts::lamp::shine(out, kind, first.m, &[at], r.min(0.2), first.dir);
+        left = far;
+    }
+}
+
 /// Models a vehicle.
 pub fn make(spec: &Spec) -> Result<Vehicle, String> {
     let mut shop = Shop::new(spec)?;
-    let sides = seams::fit(&mut shop, &spec.panels)?;
+    let sides = seams::fit(&mut shop, spec)?;
     let shop = shop;
     let mut body = Geo::default();
     let mut cuts: BTreeMap<String, (f64, f64)> = BTreeMap::new();
@@ -742,6 +875,20 @@ pub fn make(spec: &Spec) -> Result<Vehicle, String> {
             }
             let c = cuts.entry(name).or_insert((a, b));
             *c = (c.0.min(a), c.1.max(b));
+        }
+    }
+    // Two that are one piece of metal also fill the tip of the window
+    // between them.
+    for pair in &spec.join {
+        let of = |n: &String| spec.panels.iter().position(|p| p.n == *n);
+        let (Some(a), Some(b)) = (of(&pair[0]), of(&pair[1])) else { continue };
+        for t in &shop.tips {
+            let near = |i: usize| sides[i].lines.iter().any(|l| l.nearest(t.at).1 < 0.012);
+            if near(a) && near(b) {
+                let m = &spec.panels[a].m;
+                let m = trim::mat(if m.is_empty() { "paint" } else { m })?;
+                body.add(trim::web(&shop, t, 0.013, m)?.both());
+            }
         }
     }
     // Something dark behind every shut line.
@@ -775,16 +922,20 @@ pub fn make(spec: &Spec) -> Result<Vehicle, String> {
             }
         }
     }
-    // Letters lie so close that they would only smear the shade under them.
+    // Letters and strips lie so close that they would only smear the shade
+    // on the metal under them.
     let mut thin = Geo::default();
     let count_parts = std::env::var_os("COUNT").is_some();
+    let mut lamps: Vec<Lit> = Vec::new();
     for (i, p) in spec.parts.iter().enumerate() {
-        let g = part(&shop, spec, p).map_err(|e| format!("part {i}: {e}"))?;
+        let mut g = part(&shop, spec, p).map_err(|e| format!("part {i}: {e}"))?;
+        lit(p, &mut g, &mut lamps);
         if count_parts {
             println!("part {i}: {} quads, {}", g.q.len(), format!("{p:?}").chars().take(70).collect::<String>());
         }
-        if matches!(p, Part::Text { .. }) { thin.add(g) } else { body.add(g) }
+        if matches!(p, Part::Text { .. } | Part::Strip { .. }) { thin.add(g) } else { body.add(g) }
     }
+    cluster(&lamps, &mut shop.lights.borrow_mut());
     let solid = body.islands();
     body.add(thin);
     let mut pieces = vec![Piece {
@@ -881,6 +1032,9 @@ pub fn make(spec: &Spec) -> Result<Vehicle, String> {
     }
     let mut made = finish(spec, pieces)?;
     made.facts.lights = shop.lights.take();
+    made.scene.lights = (made.facts.lights.iter())
+        .map(|l| SceneLight { kind: l.kind, group: l.group, p: l.p.clone(), r: l.r, dir: l.dir })
+        .collect();
     if let Some(c) = &spec.cabin {
         let (eye, seats) = cabin::places(c);
         made.facts.eye = Some(eye);
@@ -936,7 +1090,7 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>) -> Result<Vehicle, String> {
             hi = v(hi.x.max(q.x), hi.y.max(q.y), hi.z.max(q.z));
         }
     }
-    let size = if metres > 9.0 { 2048 } else { 1024 };
+    let size = if metres > 5.0 { 2048 } else { 1024 };
     let mut guide = bake::Picture::new(size);
     let livery = bake::Livery::new(&spec.livery)?;
     let painted = !spec.livery.is_empty();
@@ -964,7 +1118,8 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>) -> Result<Vehicle, String> {
             bake::sky(g, V::default(), &tree::Tree::new(own), 32, 0.35)
         };
         let edge = bake::edges(g);
-        for (q, m) in g.q.iter().zip(&g.m) {
+        // Backwards: edges that roll in come first, and the skin over them.
+        for (q, m) in g.q.iter().zip(&g.m).rev() {
             let place = &places[k][g.isl[q[0] as usize] as usize];
             if !place.used || !m.outside() {
                 continue;
@@ -1017,17 +1172,25 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>) -> Result<Vehicle, String> {
         });
     }
     // Materials, each once, and the pictures they need.
-    let mut keys: BTreeMap<(Mat, bool), usize> = BTreeMap::new();
+    // What blinks is there once for each side.
+    let side = |p: &Piece, q: &[u32; 4], m: Mat| -> u8 {
+        if !m.blinks() {
+            return 0;
+        }
+        let x: f64 = q.iter().map(|i| p.geo.p[*i as usize].x + p.at.x).sum();
+        if x >= 0.0 { 1 } else { 2 }
+    };
+    let mut keys: BTreeMap<(Mat, bool, u8), usize> = BTreeMap::new();
     for p in &pieces {
-        for m in &p.geo.m {
+        for (q, m) in p.geo.q.iter().zip(&p.geo.m) {
             let n = keys.len();
-            keys.entry((*m, p.inside)).or_insert(n);
+            keys.entry((*m, p.inside, side(p, q, *m))).or_insert(n);
         }
     }
     let mut tiles: HashMap<&'static str, usize> = HashMap::new();
     let mut materials: Vec<SceneMaterial> = vec![SceneMaterial::default(); keys.len()];
     let mut tiling: Vec<f64> = vec![1.0; keys.len()];
-    for ((m, inside), at) in &keys {
+    for ((m, inside, half), at) in &keys {
         let mut s = mats::base(*m);
         tint(spec, *m, &mut s)?;
         // How wide the material's own picture is, in metres.
@@ -1130,10 +1293,18 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>) -> Result<Vehicle, String> {
         }
         s.double_sided =
             matches!(m, Mat::Glass | Mat::Privacy | Mat::Lens | Mat::LensRed | Mat::LensAmber);
+        if !m.lamp().is_empty() {
+            let side = ["both", "left", "right"][usize::from(*half)];
+            if *half > 0 {
+                s.name = format!("{}_{side}", s.name);
+            }
+            s.lamp = Some(SceneLamp { side, gives: m.lamp().to_vec() });
+        }
         materials[*at] = s;
     }
     let mut facts = Facts {
         name: spec.name.clone(),
+        category: spec.category.clone(),
         size_m: (hi - lo).f32(),
         materials: materials.len(),
         textures: textures.len(),
@@ -1147,7 +1318,7 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>) -> Result<Vehicle, String> {
         let from = p.as_piece.unwrap_or(k);
         let mut parts: BTreeMap<usize, (SceneMesh, HashMap<u32, u32>)> = BTreeMap::new();
         for (q, m) in g.q.iter().zip(&g.m) {
-            let at = keys[&(*m, p.inside)];
+            let at = keys[&(*m, p.inside, side(p, q, *m))];
             let (mesh, names) = parts.entry(at).or_insert_with(|| {
                 (
                     SceneMesh {

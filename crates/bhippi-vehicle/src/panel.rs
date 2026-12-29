@@ -51,6 +51,9 @@ pub(crate) struct Net<'a> {
     /// Where a side has a corner, 0 to 1 along it: a point of the net
     /// comes to lie there.
     pub turns: [Vec<f64>; 4],
+    /// Stretches of a side, 0 to 1 along it, where it runs on into the next
+    /// panel.
+    pub joined: [Vec<[f64; 2]>; 4],
 }
 
 /// What an opening has to keep clear of.
@@ -1133,10 +1136,20 @@ impl Net<'_> {
                 let (ha, hb) = (w.hole[a as usize], w.hole[b as usize]);
                 let common = w.on[a as usize] & w.on[b as usize];
                 let hole = if ha == hb { ha } else { 0 };
-                let end = if hole > 0 {
-                    End::Gap
-                } else {
-                    (0..4).find(|s| common & (1 << s) != 0).map_or(End::Joined, |s| self.ends[s])
+                let side = (0..4).find(|s| common & (1 << s) != 0);
+                let runs_on = |s: usize| {
+                    let list = &self.joined[s];
+                    !list.is_empty() && {
+                        let l = &self.sides[s];
+                        let t = l.nearest((p[a as usize] + p[b as usize]) * 0.5).0 / l.length();
+                        list.iter().any(|r| (r[0]..=r[1]).contains(&t))
+                    }
+                };
+                let end = match side {
+                    _ if hole > 0 => End::Gap,
+                    Some(s) if self.ends[s] == End::Gap && runs_on(s) => End::Joined,
+                    Some(s) => self.ends[s],
+                    None => End::Joined,
                 };
                 let t = (p[b as usize] - p[a as usize]).unit();
                 let m = (normal[a as usize] + normal[b as usize]).unit();

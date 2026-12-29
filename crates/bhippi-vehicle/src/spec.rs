@@ -29,6 +29,9 @@ pub struct Spec {
     pub name: String,
     /// What sort of vehicle: "Sports sedan".
     pub kind: String,
+    /// The shelf it stands on: sports, cars, offroad, trucks, bikes, army,
+    /// planes, jets, helicopters, space, flying, boats, ships, machines.
+    pub category: String,
     pub about: String,
     /// Its place in a list, and a word it shares with a car made to the
     /// same wish.
@@ -43,6 +46,8 @@ pub struct Spec {
     pub press: Vec<Press>,
     pub curves: BTreeMap<String, Curve>,
     pub panels: Vec<Panel>,
+    /// Pairs of panels that are one piece of metal: no gap where they meet.
+    pub join: Vec<[String; 2]>,
     pub axles: Vec<Axle>,
     pub wheels: BTreeMap<String, Wheel>,
     pub cabin: Option<Cabin>,
@@ -220,6 +225,13 @@ pub struct Curve {
     /// Straight from point to point.
     pub lin: bool,
     pub on: Option<String>,
+    /// Or the outline these curves enclose, going round; its corners get the
+    /// radius `r`, and each curve is moved inwards by its number in `in`.
+    #[serde(rename = "loop")]
+    pub around: Vec<String>,
+    pub r: f64,
+    #[serde(rename = "in")]
+    pub inset: Vec<f64>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -228,6 +240,8 @@ pub struct Panel {
     pub n: String,
     pub m: String,
     /// Four curves going round. `@c`: the middle. `-`: straight across.
+    /// `~` or `~0.013`: across the tip where its neighbours run together,
+    /// there where they are that far apart.
     pub s: Vec<String>,
     /// How each side ends: `g` gap, `j` joined to the next panel.
     pub e: String,
@@ -445,6 +459,10 @@ impl Default for Cabin {
 pub struct Item {
     /// projector, bulb, ring, led, cells, block, fins
     pub i: String,
+    /// What its light does, when it is not what lamps like it usually do:
+    /// day, beam, high, fog, tail, brake, third, reverse, turn, marker; or
+    /// day+turn, tail+turn, tail+brake, tail+brake+turn, brake+turn.
+    pub f: String,
     pub at: P2,
     pub p: Vec<P2>,
     pub r: f64,
@@ -459,6 +477,7 @@ impl Default for Item {
     fn default() -> Self {
         Self {
             i: "led".into(),
+            f: String::new(),
             at: [0.5, 0.5],
             p: Vec::new(),
             r: 0.03,
@@ -618,7 +637,8 @@ pub enum Part {
         c: String,
         #[serde(default = "front")]
         dir: P3,
-        /// hex, slats, bars, mesh, cells, none, frame (nothing but its frame)
+        /// hex, slats, louvres, bars, mesh, cells, none, frame (nothing but
+        /// its frame)
         #[serde(default = "hex")]
         style: String,
         /// Size of a cell, or distance between bars.
@@ -634,6 +654,9 @@ pub enum Part {
         /// How far the dark behind the bars goes in: less above a wheel.
         #[serde(default = "room")]
         room: f64,
+        /// Degrees that louvres are turned.
+        #[serde(default)]
+        turn: f64,
         #[serde(default = "gloss")]
         m: String,
         /// A frame of this width round it.

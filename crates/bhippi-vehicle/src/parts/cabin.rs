@@ -212,13 +212,16 @@ pub(crate) fn cabin(c: &Cabin, over: &dyn Fn(f64, f64) -> f64) -> Result<Geo, St
                     g.add(boxed(v(s * (0.018 + 0.030 * f64::from(i)), y - 0.0228, z + 0.030), [0.022, 0.005, 0.018], 0.0022, [-3.0, 0.0, 0.0], SAME, Mat::Plastic));
                 }
             }
-            // Visors against the sun.
+            // Visors against the sun; they lean with the roof to its side too.
             for s in [-1.0, 1.0] {
                 let x = s * c.roof_x * 0.56;
-                let (p, q) = (over(x, a - 0.015), over(x, a - 0.150));
-                let lean = ((q - p) / 0.135).atan().to_degrees();
-                g.add(boxed(v(x, (p + q) / 2.0 - 0.013, a - 0.085), [0.360, 0.013, 0.150], 0.006, [-lean, 0.0, 0.0], SAME, Mat::Lining));
-                g.add(tube(&[v(x - s * 0.17, p - 0.010, a - 0.018), v(x + s * 0.17, p - 0.010, a - 0.018)], 0.0042, 8, Mat::Trim).shaded(60.0));
+                let ends = |z: f64| [over(x - 0.17, a + z), over(x + 0.17, a + z)];
+                let (p, q) = (ends(-0.015), ends(-0.150));
+                let lean = ((q[0] + q[1] - p[0] - p[1]) / 0.270).atan().to_degrees();
+                let side = ((p[1] + q[1] - p[0] - q[0]) / 0.68).atan().to_degrees();
+                let y = (p[0] + p[1] + q[0] + q[1]) / 4.0 - 0.013;
+                g.add(boxed(v(x, y, a - 0.085), [0.360, 0.013, 0.150], 0.006, [-lean, 0.0, side], SAME, Mat::Lining));
+                g.add(tube(&[v(x - 0.17, p[0] - 0.010, a - 0.018), v(x + 0.17, p[1] - 0.010, a - 0.018)], 0.0042, 8, Mat::Trim).shaded(60.0));
             }
             // Handles over the doors.
             for (k, r) in c.rows.iter().enumerate().take(2) {
