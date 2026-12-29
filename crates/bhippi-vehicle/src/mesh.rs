@@ -35,6 +35,9 @@ impl Geo {
     }
     /// Takes in another mesh; its islands stay its own.
     pub fn add(&mut self, o: Geo) {
+        if o.p.is_empty() {
+            return;
+        }
         debug_assert!(self.p.is_empty() || self.n.is_empty() == o.n.is_empty());
         let (base, isl) = (self.p.len() as u32, self.islands());
         self.p.extend(o.p);
