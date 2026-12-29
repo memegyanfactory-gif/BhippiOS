@@ -643,6 +643,9 @@ fn add_mesh(
     out.normals =
         normals.map(|values| FbxLayer { values, indices: None, mapping: FbxMapping::ByVertex });
     if mesh.uvs.len() == n && n > 0 {
+        // Only the colour picture is written: they are its own.
+        let often = mesh.material.and_then(|m| model.materials.get(m));
+        let often = often.map_or(1.0, |m| f64::from(m.base_color_uv));
         out.uv_sets.push(FbxUvSet {
             name: "UVMap".into(),
             uvs: FbxLayer {
@@ -650,7 +653,8 @@ fn add_mesh(
                 values: mesh
                     .uvs
                     .iter()
-                    .map(|uv| [f64::from(uv[0]), 1.0 - f64::from(uv[1])])
+                    .map(|uv| uv.map(|v| f64::from(v) * often))
+                    .map(|[u, v]| [u, 1.0 - v])
                     .collect(),
                 indices: None,
                 mapping: FbxMapping::ByVertex,

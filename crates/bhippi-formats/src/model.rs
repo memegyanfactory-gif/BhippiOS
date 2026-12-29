@@ -1,6 +1,7 @@
 //! The internal model every reader produces.
 
 use crate::lamps::{Lamp, LampLight};
+use crate::motion::{Move, Viewpoint};
 
 /// A decoded image, RGBA 8-bit, sRGB for colour maps.
 #[derive(Debug, Clone, PartialEq)]
@@ -35,6 +36,9 @@ pub struct Material {
     /// Linear RGBA.
     pub base_color: [f32; 4],
     pub base_color_texture: Option<usize>,
+    /// The UVs times this give the place in the colour picture; the other
+    /// maps lie on the plain ones (glTF's KHR_texture_transform on it alone).
+    pub base_color_uv: f32,
     pub metallic: f32,
     pub roughness: f32,
     pub emissive: [f32; 3],
@@ -140,6 +144,7 @@ impl Default for Material {
             name: String::new(),
             base_color: [0.8, 0.8, 0.8, 1.0],
             base_color_texture: None,
+            base_color_uv: 1.0,
             metallic: 0.0,
             roughness: 0.6,
             emissive: [0.0; 3],
@@ -323,6 +328,10 @@ pub struct Model {
     pub morph_channels: Vec<MorphChannel>,
     /// Where light leaves its lamps (`extras.bhippi` of a node).
     pub lights: Vec<LampLight>,
+    /// Which of its parts can move, and the places to look from
+    /// (`extras.bhippi` as well).
+    pub moves: Vec<Move>,
+    pub views: Vec<Viewpoint>,
     /// Applied after posing: the reader's axis and unit conversion (bones
     /// and bind vertices stay in the file's own space).
     pub root: M4,
@@ -350,6 +359,8 @@ impl Default for Model {
             clips: Vec::new(),
             morph_channels: Vec::new(),
             lights: Vec::new(),
+            moves: Vec::new(),
+            views: Vec::new(),
             root: IDENTITY,
             joint_count: 0,
             source_faces: 0,

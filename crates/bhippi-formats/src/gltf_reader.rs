@@ -20,6 +20,7 @@ use crate::model::{
     self, Bone, Clip, FLAKE_SIZE, Material, Mesh, Model, Morph, MorphChannel, MorphShape, Skin,
     Surface, TextureSource, Track, WeightTrack,
 };
+use crate::motion::{Move, MoveKind, Viewpoint};
 use crate::pose;
 
 type M4 = [[f32; 4]; 4];
@@ -342,6 +343,12 @@ impl UvTransform {
         let (x, y) = (uv[0] * self.scale[0], uv[1] * self.scale[1]);
         [c * x + s * y + self.offset[0], -s * x + c * y + self.offset[1]]
     }
+
+    /// How often it lays the picture down, when that is all it does.
+    fn only_scales(&self) -> Option<f32> {
+        let [u, v] = self.scale;
+        (self.offset == [0.0; 2] && self.rotation == 0.0 && u == v && u > 0.0).then_some(u)
+    }
 }
 
 /// The base colour of a material and where its texture comes from.
@@ -460,6 +467,34 @@ fn lights(node: &Value, bone: usize, world: &M4) -> Vec<LampLight> {
     arr(&node["extras"]["bhippi"], "lights").iter().filter_map(read).collect()
 }
 
+/// How a node moves by itself. The file has the axis in the parent's ways.
+fn movement(node: &Value, bone: usize, local: &M4) -> Option<Move> {
+    let own = &node["extras"]["bhippi"]["move"];
+    let kind = MoveKind::named(own["kind"].as_str()?)?;
+    let way: [f32; 3] = floats(own, "axis", [0.0; 3]);
+    let axis = [0, 1, 2].map(|k| (0..3).map(|i| local[k][i] * way[i]).sum::<f32>());
+    let long = axis.iter().map(|v| v * v).sum::<f32>().sqrt();
+    let name = own["name"].as_str().filter(|n| !n.is_empty()).or_else(|| node["name"].as_str());
+    (long > 1e-6).then(|| Move {
+        node: bone,
+        kind,
+        axis: axis.map(|v| v / long),
+        range: floats(own, "range", [0.0; 2]),
+        name: name.unwrap_or_default().to_string(),
+    })
+}
+
+/// The places to look from of a node that stands at `world`.
+fn views(node: &Value, bone: usize, world: &M4) -> Vec<Viewpoint> {
+    let read = |v: &Value| {
+        let place = |key: &str| Some(model::transform_point(world, numbers(v.get(key)?)?));
+        let (at, to) = (place("at")?, place("to")?);
+        let name = v["n"].as_str().unwrap_or_default().to_string();
+        (at != to).then_some(Viewpoint { name, at, to, node: bone })
+    };
+    arr(&node["extras"]["bhippi"], "views").iter().filter_map(read).collect()
+}
+
 /// The image a texture shows: its own source, else one from an image
 /// extension we can decode (WebP); GPU formats (Basis, DDS) are skipped.
 fn texture_image(doc: &Doc, texture: usize) -> Option<usize> {
@@ -479,7 +514,7 @@ pub fn read(path: &Path) -> Result<Model, ReadError> {
     let mut image_slot: HashMap<usize, Option<usize>> = HashMap::new();
     let mut colors = Vec::new();
     for m in arr(&doc.json, "materials") {
-        let color = material_color(m);
+        let mut color = material_color(m);
         let mut load = |out: &mut Model, img: usize| {
             // Decoded later (`Model::decode_textures`), several at a time.
             *image_slot.entry(img).or_insert_with(|| match doc.image_bytes(img) {
@@ -519,10 +554,25 @@ pub fn read(path: &Path) -> Result<Model, ReadError> {
         // What docs/vehicles/CONTRACT.md adds.
         let own = &m["extras"]["bhippi"];
         let wear_uv = num(own, "wear_uv", 1.0);
+        // What else lies on this surface keeps its place when only the
+        // colour is laid down more often; otherwise all go along.
+        let others = [
+            pbr.and_then(|p| p.get("metallicRoughnessTexture")),
+            m.get("occlusionTexture"),
+            m.get("normalTexture"),
+            m.get("emissiveTexture"),
+        ];
+        let moved = |t: &Value| t["extensions"].get("KHR_texture_transform").is_some();
+        let plain = own.is_object() || others.into_iter().flatten().any(|t| !moved(t));
+        let alone = color.transform.and_then(|t| t.only_scales()).filter(|_| plain);
+        if alone.is_some() {
+            color.transform = None;
+        }
         out.materials.push(Material {
             name: m.get("name").and_then(Value::as_str).unwrap_or("").to_string(),
             base_color: color.factor,
             base_color_texture: slot,
+            base_color_uv: alone.unwrap_or(1.0),
             metallic: pbr.map_or(0.0, |p| num(p, "metallicFactor", 1.0)),
             roughness: pbr.map_or(0.6, |p| num(p, "roughnessFactor", 1.0)),
             emissive: floats(m, "emissiveFactor", [0.0; 3]).map(|v| v * strength),
@@ -593,6 +643,8 @@ pub fn read(path: &Path) -> Result<Model, ReadError> {
         bone_of.insert(ni, bone);
         placed.push((ni, bone, world));
         out.lights.extend(lights(n, bone, &world));
+        out.moves.extend(movement(n, bone, &local));
+        out.views.extend(views(n, bone, &world));
         for c in index_list(n, "children").into_iter().rev() {
             stack.push((c, Some(bone), world));
         }
@@ -1172,6 +1224,23 @@ mod tests {
             "KHR_materials_transmission": {}, "KHR_materials_ior": {}
         }});
         assert_eq!(glass(&bare), (0.0, 1.5));
+    }
+
+    /// The axis of a part is given in its parent's ways and kept in its own.
+    #[test]
+    fn a_turned_part_moves_about_its_own_axis() {
+        let node = |of: Value| serde_json::json!({ "name": "door", "extras": { "bhippi": { "move": of } } });
+        // A quarter turn about Y: its own X runs back along the parent's Z.
+        let half = std::f32::consts::FRAC_1_SQRT_2;
+        let local = pose::trs([1.0, 2.0, 3.0], [0.0, half, 0.0, half], [2.0; 3]);
+        let of = serde_json::json!({ "kind": "turn", "axis": [0, 0, -1], "range": [0, 70] });
+        let m = movement(&node(of), 4, &local).unwrap();
+        assert_eq!((m.node, m.kind, m.name.as_str()), (4, MoveKind::Turn, "door"));
+        assert_eq!(m.range, [0.0, 70.0]);
+        assert!((m.axis[0] - 1.0).abs() < 1e-6 && m.axis[1].abs() + m.axis[2].abs() < 1e-6);
+        for odd in [r#"{ "kind": "jump", "axis": [0, 1, 0] }"#, r#"{ "kind": "turn" }"#, "null"] {
+            assert_eq!(movement(&node(serde_json::from_str(odd).unwrap()), 0, &local), None);
+        }
     }
 
     #[test]

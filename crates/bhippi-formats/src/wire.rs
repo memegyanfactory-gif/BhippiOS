@@ -10,11 +10,12 @@ use crate::model::{
     Bone, Clip, Material, Mesh, Model, Morph, MorphChannel, MorphShape, Skin, Stats, Surface,
     Texture, Track, WeightTrack,
 };
+use crate::motion::{Move, MoveKind, Viewpoint};
 
 const MAGIC: &[u8; 4] = b"BHMD";
-const VERSION: u32 = 8;
+const VERSION: u32 = 9;
 /// Changes whenever the encoding or what readers produce changes (cache keys use it).
-pub const FORMAT_TAG: &str = "bhmd-7-flashing-lights-2026-12-29";
+pub const FORMAT_TAG: &str = "bhmd-8-moving-parts-2026-12-29";
 
 type M4 = [[f32; 4]; 4];
 
@@ -223,6 +224,7 @@ pub fn encode(m: &Model) -> Vec<u8> {
         w.str(&mat.name);
         w.floats(&[mat.base_color]);
         w.opt(mat.base_color_texture);
+        w.f32(mat.base_color_uv);
         w.f32(mat.metallic);
         w.f32(mat.roughness);
         w.floats(&[mat.emissive]);
@@ -303,6 +305,20 @@ pub fn encode(m: &Model) -> Vec<u8> {
         w.f32(l.radius);
         w.floats(&[l.dir]);
         w.opt(l.node);
+    }
+    w.len(m.moves.len());
+    for p in &m.moves {
+        w.u64(p.node as u64);
+        w.u8(p.kind as u8);
+        w.floats(&[p.axis]);
+        w.floats(&[p.range]);
+        w.str(&p.name);
+    }
+    w.len(m.views.len());
+    for v in &m.views {
+        w.str(&v.name);
+        w.floats(&[v.at, v.to]);
+        w.u64(v.node as u64);
     }
     w.m4s(&[m.root]);
     w.u64(m.joint_count as u64);
@@ -428,6 +444,7 @@ pub fn decode(bytes: &[u8]) -> Result<Model, ReadError> {
         let name = r.str()?;
         let base_color = *r.floats::<4>()?.first().ok_or_else(bad)?;
         let base_color_texture = r.opt()?;
+        let base_color_uv = r.f32()?;
         let metallic = r.f32()?;
         let roughness = r.f32()?;
         let emissive = *r.floats::<3>()?.first().ok_or_else(bad)?;
@@ -435,6 +452,7 @@ pub fn decode(bytes: &[u8]) -> Result<Model, ReadError> {
             name,
             base_color,
             base_color_texture,
+            base_color_uv,
             metallic,
             roughness,
             emissive,
@@ -536,6 +554,22 @@ pub fn decode(bytes: &[u8]) -> Result<Model, ReadError> {
             dir: *r.floats::<3>()?.first().ok_or_else(bad)?,
             node: r.opt()?,
         });
+    }
+    let np = r.len(16)?;
+    for _ in 0..np {
+        m.moves.push(Move {
+            node: r.usize()?,
+            kind: one_of(&MoveKind::ALL, r.u8()?)?,
+            axis: *r.floats::<3>()?.first().ok_or_else(bad)?,
+            range: *r.floats::<2>()?.first().ok_or_else(bad)?,
+            name: r.str()?,
+        });
+    }
+    let nv = r.len(16)?;
+    for _ in 0..nv {
+        let (name, places, node) = (r.str()?, r.floats::<3>()?, r.usize()?);
+        let [at, to] = places[..] else { return Err(bad()) };
+        m.views.push(Viewpoint { name, at, to, node });
     }
     m.root = *r.m4s()?.first().ok_or_else(bad)?;
     m.joint_count = r.usize()?;

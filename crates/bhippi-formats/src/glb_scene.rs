@@ -568,7 +568,7 @@ fn primitive(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{LampFunction, LampShape, LampSide, Surface};
+    use crate::{LampFunction, LampShape, LampSide, MoveKind, Surface};
 
     fn picture(name: &str, rgba: [u8; 4]) -> SceneTexture {
         let mut out = std::io::Cursor::new(Vec::new());
@@ -762,6 +762,74 @@ mod tests {
         assert_eq!((again.materials, again.lights), (model.materials, model.lights));
     }
 
+    /// A turret with its barrel, a wheel that spins, a place to look from.
+    #[test]
+    fn what_can_move_and_where_to_look_from_read_back() {
+        let mut scene = vehicle();
+        scene.nodes[0].translation = [0.0, 0.5, 2.0];
+        let moving = |kind, axis, range, name: &str| {
+            Some(SceneMotion { kind, axis, range, name: name.into() })
+        };
+        let part = |name: &str, parent, motion| SceneNode {
+            name: name.into(),
+            parent: Some(parent),
+            translation: [0.0, 1.0, 0.0],
+            meshes: vec![quads(0)],
+            motion,
+        };
+        scene.nodes[1].motion = moving("spin", [1.0, 0.0, 0.0], [0.0, 8.0], "");
+        let turret = moving("turn", [0.0, 1.0, 0.0], [-180.0, 180.0], "Turret");
+        scene.nodes.push(part("turret", 0, turret));
+        let recoils = moving("slide", [0.0, 0.0, -2.0], [0.0, 0.3], "Barrel");
+        scene.nodes.push(part("turret_barrel", 2, recoils));
+        let view = |name: &str, at, to| SceneView { name: name.into(), at, to };
+        scene.views = vec![view("Seat", [0.3, 1.1, -2.0], [0.3, 1.0, 1.0])];
+        let model = read_back("moves", write_scene(&scene).unwrap());
+        let found: Vec<_> = (model.moves.iter())
+            .map(|m| (model.bones[m.node].name.as_str(), m.kind, m.axis, m.range, m.name.as_str()))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                // Without a name of its own it goes by its node's.
+                ("wheel_fl", MoveKind::Spin, [1.0, 0.0, 0.0], [0.0, 8.0], "wheel_fl"),
+                ("turret", MoveKind::Turn, [0.0, 1.0, 0.0], [-180.0, 180.0], "Turret"),
+                ("turret_barrel", MoveKind::Slide, [0.0, 0.0, -1.0], [0.0, 0.3], "Barrel"),
+            ]
+        );
+        let [seat] = &model.views[..] else { panic!("{:?}", model.views) };
+        assert_eq!(
+            (seat.name.as_str(), seat.at, seat.to),
+            ("Seat", [0.3, 1.6, 0.0], [0.3, 1.5, 3.0])
+        );
+        assert_eq!(model.bones[seat.node].name, "body");
+        let again = crate::wire::decode(&crate::wire::encode(&model)).unwrap();
+        assert_eq!((again.moves, again.views), (model.moves, model.views));
+    }
+
+    /// The colour picture alone laid down more often than the rest.
+    #[test]
+    fn the_colour_picture_has_a_scale_of_its_own() {
+        let mut scene = vehicle();
+        let paint = &mut scene.materials[0];
+        (paint.base_color_texture, paint.base_color_uv) = (Some(2), 0.25);
+        let model = read_back("livery", write_scene(&scene).unwrap());
+        assert_eq!(model.materials[0].base_color_uv, 0.25);
+        assert_eq!(model.meshes[0].uvs, quads(0).uvs, "the other maps lie as they did");
+        let again = crate::wire::decode(&crate::wire::encode(&model)).unwrap();
+        assert_eq!(again.materials, model.materials);
+        // Where nothing else lies on the surface the UVs say it all.
+        scene.materials[0] = SceneMaterial {
+            name: "sign".into(),
+            base_color_texture: Some(2),
+            base_color_uv: 0.25,
+            ..SceneMaterial::default()
+        };
+        let model = read_back("sign", write_scene(&scene).unwrap());
+        assert_eq!(model.materials[0].base_color_uv, 1.0);
+        assert_eq!(model.meshes[0].uvs[4], [2.0, 0.25]);
+    }
+
     /// A body that stands somewhere else, and what a later version may say.
     #[test]
     fn lights_stand_where_their_node_puts_them_and_strange_words_are_passed_over() {
@@ -790,6 +858,7 @@ mod tests {
         assert_eq!(LAMP_FUNCTIONS, LampFunction::ALL.map(LampFunction::name));
         assert!(LampSide::ALL.iter().all(|s| LAMP_SIDES.contains(&s.name())));
         assert_eq!(LIGHT_KINDS, LampShape::ALL.map(LampShape::name));
+        assert_eq!(MOTIONS, MoveKind::ALL.map(MoveKind::name));
         assert_eq!(SURFACES, Surface::ALL.map(Surface::name));
     }
 
