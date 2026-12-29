@@ -439,6 +439,8 @@ pub struct Foil {
     /// The master it stands on, and how wide the fillet to it is.
     pub root: Option<String>,
     pub fillet: f64,
+    /// What the fillet is made of, if not of the wing's own material.
+    pub fillet_m: Option<String>,
     pub surf: Vec<Surf>,
     /// Openings in its skin with their covers: gear doors, spoilers.
     pub lids: Vec<Hatch>,
@@ -471,6 +473,7 @@ impl Default for Foil {
             tip: "round".into(),
             root: None,
             fillet: 0.0,
+            fillet_m: None,
             surf: Vec::new(),
             lids: Vec::new(),
             tracks: Vec::new(),

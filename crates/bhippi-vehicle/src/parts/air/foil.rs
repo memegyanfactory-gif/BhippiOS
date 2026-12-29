@@ -328,6 +328,85 @@ impl<'a> Piece<'a> {
     }
 }
 
+impl Piece<'_> {
+    /// How far along the chord one of its points lies on the smooth skin at a
+    /// share of the span; on which side.
+    fn on_skin(&self, s: &Stop, t: f64) -> Option<(f64, bool)> {
+        match *s {
+            Stop::Skin { u, top } => {
+                let l = self.lead.map_or(0.0, |s| cut(s, t));
+                let c = self.trail.map_or(1.0, |s| cut(s, t));
+                Some((mix(l, c, u), top))
+            }
+            Stop::Line { x, beside, top, .. } => Some((x + beside / self.shape.rib(t).chord, top)),
+            _ => None,
+        }
+    }
+
+    /// Lays the points of a ring onto the line that this piece and its
+    /// neighbour have in common there: no slit opens where one has points
+    /// that the other one lacks.
+    fn meet(&self, other: &Piece<'_>, t: f64, ring: &mut [V]) {
+        let list = |p: &Piece<'_>| -> Vec<f64> {
+            let mut x: Vec<f64> =
+                p.ring.iter().filter_map(|s| p.on_skin(s, t)).filter(|q| q.1).map(|q| q.0).collect();
+            x.sort_by(f64::total_cmp);
+            x
+        };
+        let (mine, its) = (list(self), list(other));
+        let has = |all: &[f64], x: f64| all.iter().any(|q| (q - x).abs() < 1e-6);
+        let common: Vec<f64> = mine.iter().copied().filter(|x| has(&its, *x)).collect();
+        let (Some(lo), Some(hi)) = (common.first().copied(), common.last().copied()) else { return };
+        let (Some(a), Some(b)) = (mine.first(), its.first()) else { return };
+        let front = if a <= b { &mine } else { &its };
+        let (Some(a), Some(b)) = (mine.last(), its.last()) else { return };
+        let rear = if a >= b { &mine } else { &its };
+        let mut line: Vec<f64> = front.iter().copied().filter(|x| *x < lo - 1e-6).collect();
+        line.extend(&common);
+        line.extend(rear.iter().copied().filter(|x| *x > hi + 1e-6));
+        for (s, p) in self.ring.iter().zip(ring.iter_mut()) {
+            let Some((x, top)) = self.on_skin(s, t) else { continue };
+            let k = line.partition_point(|q| *q < x - 1e-6);
+            if k < line.len() && (line[k] - x).abs() < 1e-6 {
+                continue;
+            }
+            if k == 0 || k == line.len() {
+                continue;
+            }
+            let (x0, x1) = (line[k - 1], line[k]);
+            let (a, b) = (self.shape.at(t, x0, top, 0.0), self.shape.at(t, x1, top, 0.0));
+            *p = a.lerp(b, (x - x0) / (x1 - x0));
+        }
+    }
+}
+
+/// Shades the skin of a wing by its own shape instead of by its faces: it
+/// runs on smoothly from piece to piece. `on` says which share of the span
+/// and of the chord a point lies at, above or below; `None` leaves it alone.
+fn shade(shape: &Shape, skin: Geo, on: &dyn Fn(usize) -> Option<(f64, f64, bool)>, smooth: &dyn Fn(usize) -> bool) -> Geo {
+    let plain = skin.clone().shaded(38.0);
+    let mut g = Geo::default();
+    let mut known: std::collections::HashMap<(u32, bool), u32> = std::collections::HashMap::new();
+    for (k, (old, new)) in skin.q.iter().zip(&plain.q).enumerate() {
+        let mut corners = [0u32; 4];
+        for i in 0..4 {
+            let place = if smooth(k) { on(old[i] as usize) } else { None };
+            let key = if place.is_some() { (old[i], true) } else { (new[i], false) };
+            corners[i] = *known.entry(key).or_insert_with(|| {
+                let from = new[i] as usize;
+                g.p.push(plain.p[from]);
+                g.n.push(place.map_or(plain.n[from], |(t, x, top)| shape.out(t, x, top)));
+                g.uv.push(plain.uv[from]);
+                g.isl.push(plain.isl[from]);
+                g.p.len() as u32 - 1
+            });
+        }
+        g.q.push(corners);
+        g.m.push(plain.m[k]);
+    }
+    g
+}
+
 /// Fills a flat ring whose points run there above and back below.
 pub(super) fn ladder(ring: &[V], m: Mat) -> Geo {
     let n = ring.len();
@@ -393,11 +472,21 @@ pub(crate) fn foil(shop: &Shop, f: &Foil) -> Result<Geo, String> {
     };
     let same = |a: Option<&Surf>, b: Option<&Surf>| a.map(|s| s.c) == b.map(|s| s.c);
     let mut g = Geo::default();
+    let mut skins = Geo::default();
+    // Round noses of large wings need more steps.
+    let widest = f.s.iter().map(|s| s[3]).fold(0.0, f64::max);
+    let fine = 14 + (((widest - 2.5) * 1.1).clamp(0.0, 8.0) as usize);
+    let pieces: Vec<Piece<'_>> = (keys.windows(2))
+        .map(|w| {
+            let mid = (w[0] + w[1]) / 2.0;
+            Piece::new(shape, has(mid, true), has(mid, false), f, mid, fine)
+        })
+        .collect();
     for (k, w) in keys.windows(2).enumerate() {
         let (a, b) = (w[0], w[1]);
         let mid = (a + b) / 2.0;
         let (lead, trail) = (has(mid, true), has(mid, false));
-        let piece = Piece::new(shape, lead, trail, f, mid, 14);
+        let piece = &pieces[k];
         let mut rings: Vec<Vec<V>> = Vec::new();
         let steps = spans(shape, a, b, f.q, &f.ribs, f.line);
         let mut dark: Vec<bool> = Vec::new();
@@ -406,6 +495,12 @@ pub(crate) fn foil(shop: &Shop, f: &Foil) -> Result<Geo, String> {
             if i > 0 {
                 dark.push(*sink > 0.0 || steps[i - 1].2 > 0.0);
             }
+        }
+        if k > 0 {
+            piece.meet(&pieces[k - 1], a, &mut rings[0]);
+        }
+        if let (Some(next), Some(ring)) = (pieces.get(k + 1), rings.last_mut()) {
+            piece.meet(next, b, ring);
         }
         let last = b > 1.0 - 1e-6;
         if last && f.tip != "square" {
@@ -464,6 +559,19 @@ pub(crate) fn foil(shop: &Shop, f: &Foil) -> Result<Geo, String> {
                 };
             }
         }
+        // Smooth by its own shape, but not in grooves nor round the nose.
+        let place = |id: usize| -> Option<(f64, f64, bool)> {
+            let (i, j) = (id % (n + 1) % n, id / (n + 1));
+            let t = steps.get(j)?.0;
+            let (x, top) = piece.on_skin(&piece.ring[i], t)?;
+            (x > 0.03).then_some((t, x, top))
+        };
+        let flat = |face: usize| {
+            let (i, j) = (face % n, face / n);
+            let (p, q) = (at(&piece.ring[i]), at(&piece.ring[(i + 1) % n]));
+            p.2 == 0.0 && q.2 == 0.0 && p.1 == q.1 && !dark[j]
+        };
+        let mut skin = shade(shape, skin, &place, &flat);
         for h in f.lids.iter().filter(|h| h.a[0] < mid && mid < h.a[1]) {
             let there = |s: &Stop| {
                 let (x, top, sink) = at(s);
@@ -471,7 +579,7 @@ pub(crate) fn foil(shop: &Shop, f: &Foil) -> Result<Geo, String> {
             };
             skin.keep(|k| !(there(&piece.ring[k % n]) && there(&piece.ring[(k % n + 1) % n])));
         }
-        g.add(skin);
+        skins.add(skin);
         let along = shape.rib(b).along;
         // Faces where it is cut otherwise from here on.
         let other = |t: f64| !same(has(t, true), lead) || !same(has(t, false), trail);
@@ -509,7 +617,8 @@ pub(crate) fn foil(shop: &Shop, f: &Foil) -> Result<Geo, String> {
         }
     }
     if let Some(on) = f.root.as_deref().filter(|_| f.fillet > 0.0) {
-        g.add(fillet(shop, f, shape, on, m, under)?);
+        let own = f.fillet_m.as_deref().map(mat).transpose()?;
+        g.add(fillet(shop, f, shape, on, own.unwrap_or(m), own.unwrap_or(under))?);
     }
     for t in &f.tracks {
         g.add(track(shape, *t, under));
@@ -537,6 +646,7 @@ pub(crate) fn foil(shop: &Shop, f: &Foil) -> Result<Geo, String> {
         g.add(room(shape, h)?);
     }
     let mut g = g.shaded(38.0);
+    g.add(skins);
     if f.nav {
         g.add(tip_light(shape));
     }
@@ -675,7 +785,8 @@ fn window(shape: &Shape, s: &Surf, (a, b): (f64, f64)) -> Geo {
         shape.at(t, x, top, if edge { 0.0025 } else { 0.0 })
     };
     let (nu, nv) = (way.len() - 1, span.len() - 1);
-    let mut g = grid(nu, nv, Mat::Lens, at);
+    let clear = s.m.as_deref().map(mat).transpose().ok().flatten().unwrap_or(Mat::Lens);
+    let mut g = grid(nu, nv, clear, at);
     for j in 0..nv {
         for i in 0..nu {
             if i == 0 || i + 1 == nu || j == 0 || j + 1 == nv {
@@ -852,7 +963,7 @@ fn fillet(shop: &Shop, f: &Foil, shape: &Shape, on: &str, m: Mat, under: Mat) ->
     let lead = f.surf.iter().find(|s| s.lead && s.a[0] < 0.02);
     let trail = f.surf.iter().find(|s| !s.lead && s.a[0] < 0.02);
     let (l, c) = (lead.map_or(0.0, |s| s.c[0] + 0.01), trail.map_or(1.0, |s| s.c[0] - 0.01));
-    let n = 26;
+    let n = 26 + ((shape.rib(0.0).chord - 2.5).clamp(0.0, 8.0) * 2.0) as usize;
     let mut stops: Vec<(f64, bool)> = Vec::new();
     // Close together round the nose.
     let power = if lead.is_some() { 1.0 } else { 1.55 };

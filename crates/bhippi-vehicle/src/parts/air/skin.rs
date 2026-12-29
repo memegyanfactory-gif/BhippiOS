@@ -60,8 +60,8 @@ pub(crate) fn pane(shop: &Shop, p: &Pane) -> Result<Geo, String> {
     let more = if p.frame.is_some() { 0.013 } else { 0.005 };
     let mut g = filled(d, m, p.back, mat(&p.m)?, more)?;
     if let Some(stuff) = &p.frame {
-        // A smooth border over the edge of its opening.
-        let rows = [(0.014, 0.0008), (-0.004, -0.0020), (-0.0085, 0.0015), (-0.0100, p.back + 0.003)];
+        // A smooth border over the edge of its opening, whose corners are cut.
+        let rows = [(0.014, 0.0008), (-0.007, -0.0020), (-0.0150, 0.0015), (-0.0165, p.back + 0.003)];
         g.add(hem(d, m, &rows, 44, mat(stuff)?, 0).shaded(50.0));
     }
     if d.closed && d.line.length() > 1.5 {
@@ -116,7 +116,7 @@ pub(crate) fn reveal(shop: &Shop, r: &Reveal) -> Result<Geo, String> {
     let out = m.snap(mid).1;
     // A funnel, a flange over the edge of the wall, and back behind it.
     let rows = [
-        (-0.011, r.back + 0.003),
+        (-0.0185, r.back + 0.003),
         (0.008, r.deep - 0.002),
         (0.021, r.deep + 0.008),
         (0.034, r.deep + 0.002),
