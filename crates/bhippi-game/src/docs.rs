@@ -486,6 +486,7 @@ Ready props and materials for any project. Three sources are searched together: 
   style (realistic, stylized, low_poly, flat2d, pixel); keep one scene to one style.
 - Items with download: true are detailed CC0 models of Poly Haven. library_add downloads them with their
   credit (needs the internet); look with dry_run: true first. They have no command list to edit.
+- Vehicles (category vehicles/cars, vehicles/jets ...) are made when they are added; topic `vehicles`.
 - library_add { item: \"starter/chair\", name: \"kitchen-chair\" }: copies it into assets/ and writes its
   licence in docs/credits.md. Items with a .model.txt are recipes: change them with model_run and
   paint_run (keep_steps goes back to an earlier step), as if you had made them.
@@ -536,8 +537,10 @@ lines of <name>.model.txt, so read that file before you run more commands on the
 /// Topic `vehicles`. Its scene and its script are run by a test.
 const VEHICLES: &str = r#"# Vehicles that get muddy, wet, scratched and dented
 
-library_search { query: "vehicle" } lists the cars and trucks that come with Bhippi. Any .glb made the same
-way works as well: metres, the front towards +Z, the left side at +X, the tyres on y = 0.
+library_search { category: "vehicles" } lists the shelves of those that come with Bhippi: vehicles/sports, jets,
+ships ... library_add makes the model then, which takes some ten seconds; its answer names what moves on it and
+the places to look from. pictures: 1024 makes them smaller, for traffic and weak PCs. Any .glb made the same way
+works as well: metres, the front towards +Z, the left side at +X, the tyres on y = 0, a boat's waterline too.
 - Parts go by name: body; wheel_fl, wheel_fr, wheel_rl, wheel_rr (more axles: wheel_ml, wheel_r2l, ...),
   each with its middle at the hub and the axle along X; hub_fl and so on steer with their wheel but do not
   roll (the brake caliper).
@@ -664,7 +667,7 @@ export function onUpdate(state: any) {
 ```
 What the file needs, as the library's vehicles have it: every lamp is a material that says in its extras which
 side it is on (left is +X) and what light it gives for what: { "dynamic": { "lamp": { "side": "left",
-"day": [6, 5.8, 5.5], "turn": [9, 2.6, 0.12] } } }, linear RGB, any of day, beam, high, fog, tail, brake,
+"day": [6, 5.8, 5.5], "turn": [9, 1.7, 0.05] } } }, linear RGB, any of day, beam, high, fog, tail, brake,
 reverse, turn, flash and engine. For `turn` its U runs from the middle of the car outwards, 0 to 1; for `flash`
 it is the light's place in the round, 0 to 1: 0 and 0.5 take turns. The node `body` lists where the light leaves,
 for real lights: { "dynamic": { "lights": [{ "kind": "beam", "group": "beam", "p": [[0.7, 0.66, 2.05]],

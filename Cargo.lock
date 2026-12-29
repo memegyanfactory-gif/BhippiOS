@@ -1025,6 +1025,7 @@ dependencies = [
  "bhippi-protocol",
  "bhippi-store",
  "bhippi-texture",
+ "bhippi-vehicle",
  "flate2",
  "image",
  "kira",

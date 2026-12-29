@@ -21,6 +21,8 @@ bhippi-draw.workspace = true
 # Rulers on pictures and the reader of sounds, shared with all chats' tools.
 bhippi-media.workspace = true
 bhippi-texture = { path = "../bhippi-texture" }
+# Makes the vehicles of the library when one is added (G3.48f).
+bhippi-vehicle.workspace = true
 serde_json.workspace = true
 serde.workspace = true
 # Agent tools on Bhippi's MCP server (G2.18).
@@ -50,3 +52,5 @@ bhippi-adapters.workspace = true
 
 [build-dependencies]
 sha2 = "0.10"
+# Packs the settings of the library's vehicles.
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }

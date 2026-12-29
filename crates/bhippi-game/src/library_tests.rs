@@ -571,3 +571,118 @@ fn a_ready_person_is_made_when_added() {
     let change = json!({ "file": files[1], "hair": "bald", "dry_run": true });
     assert!(crate::character_tools::call(&d.0, &change).is_ok());
 }
+
+/// G3.48f: the program has the settings of every vehicle on the list with all
+/// they build on, and the list says of each what its settings say.
+#[test]
+fn every_vehicle_on_the_list_is_in_the_program() {
+    const FLEET: [&str; 14] = [
+        "sports",
+        "cars",
+        "offroad",
+        "trucks",
+        "bikes",
+        "army",
+        "planes",
+        "jets",
+        "helicopters",
+        "space",
+        "flying",
+        "boats",
+        "ships",
+        "machines",
+    ];
+    let pack = library_vehicles::pack();
+    assert!(pack.pack.items.len() >= 12, "vehicles.json opens");
+    let mut last = 0;
+    for item in &pack.pack.items {
+        let spec =
+            library_vehicles::read(&item.files[0]).unwrap_or_else(|e| panic!("{}: {e}", item.id));
+        let shelf = item.category.strip_prefix("vehicles/").unwrap();
+        assert_eq!(
+            (spec.name.as_str(), spec.category.as_str()),
+            (item.name.as_str(), shelf),
+            "{}: run tools/library/vehicles.py",
+            item.id
+        );
+        let at = FLEET.iter().position(|s| *s == shelf).unwrap();
+        assert!(at >= last, "{}: the shelves are in the fleet's order", item.id);
+        last = at;
+        assert!(item.triangles.is_some() && item.size_m.is_some(), "{}", item.id);
+        assert!(item.tags.iter().any(|t| t == "vehicle"), "{}", item.id);
+        let picture = pack.thumbnail(item).unwrap();
+        assert!(picture.starts_with(b"\x89PNG"), "{}: the app shows PNGs", item.id);
+        assert_eq!(image::load_from_memory(&picture).unwrap().width(), THUMBNAIL, "{}", item.id);
+    }
+    assert!(library_vehicles::read("nothing.vehicle.json").is_err());
+}
+
+/// G3.48f: vehicles are found by kind and by shelf, with what moves on them.
+#[test]
+fn vehicles_are_found_by_their_shelves() {
+    let d = Dir::new("vehicle-shelves");
+    let run = |args: Value| said(&call(None, &d.0, "library_search", &args).unwrap());
+    let all = run(json!({ "category": "vehicles" }));
+    let count = library_vehicles::pack().pack.items.len();
+    assert_eq!(all["found"], count);
+    let shelves: Vec<&str> =
+        all["shelves"].as_array().unwrap().iter().map(|s| s.as_str().unwrap()).collect();
+    assert!(shelves[0].starts_with("vehicles/sports: "), "{shelves:?}");
+    let on: usize =
+        shelves.iter().map(|s| s.rsplit(' ').next().unwrap().parse::<usize>().unwrap()).sum();
+    assert_eq!(on, count, "{shelves:?}");
+    let jets = run(json!({ "category": "vehicles/jets" }));
+    assert!(jets["shelves"].is_null() && jets["found"].as_u64().unwrap() > 0, "{jets}");
+    let jet = &run(json!({ "query": "delta fighter jet" }))["items"][0];
+    assert_eq!(jet["item"], "vehicles/jet-delta");
+    let has = |key: &str, what: &str| jet[key].as_array().unwrap().iter().any(|n| n == what);
+    assert!(has("moves", "Landing gear") && has("moves", "Canards"), "a pair by one name: {jet}");
+    assert!(has("views", "Cockpit"), "{jet}");
+    assert_eq!(run(json!({ "query": "cars" }))["categories"], Value::Null);
+    let wrong = json!({ "item": "vehicles/jet-delta", "pictures": 100 });
+    assert_eq!(call(None, &d.0, "library_add", &wrong).unwrap_err().location, "pictures");
+}
+
+/// G3.48f: the settings stay in the program; the project gets the model, and
+/// placing it once more uses that one.
+#[test]
+fn a_vehicle_is_made_when_added() {
+    let d = Dir::new("vehicle");
+    let args = json!({ "item": "vehicles/formula", "pictures": 256 });
+    let look = json!({ "item": "vehicles/formula", "dry_run": true });
+    let look = said(&call(None, &d.0, "library_add", &look).unwrap());
+    let file = "assets/models/formula.glb";
+    assert_eq!(look["files"], json!([file]));
+    assert!(!d.0.join("assets").exists(), "looking makes nothing");
+    let out = said(&call(None, &d.0, "library_add", &args).unwrap());
+    assert_eq!(out["files"], json!([file]));
+    let library = Library::open(None, None);
+    let (pack, item) = library.find("vehicles/formula").unwrap();
+
+    // What the plan is told is what the gate needs.
+    let plan = &out["plan"];
+    let expect = Expect {
+        triangles: plan["triangles"].as_u64().unwrap(),
+        pivot: serde_json::from_value(plan["pivot"].clone()).unwrap(),
+        ..expect_of(item)
+    };
+    assert_eq!((plan["open"].as_bool(), plan["shared_uvs"].as_bool()), (Some(true), Some(true)));
+    let check = check_asset(&d.0.join(file), file, &expect).unwrap();
+    assert!(check.passed, "{:?}", check.items);
+    let model = bhippi_formats::read(&d.0.join(file)).unwrap();
+    let listed = item.triangles.unwrap() as f64;
+    assert!((model.stats.triangles as f64 / listed - 1.0).abs() < 0.1, "{listed}");
+    assert!(model.bones.iter().any(|b| b.name == "wheel_fl"));
+    let coloured = model.materials.iter().find(|m| m.name == "paint").unwrap();
+    assert_eq!(model.textures[coloured.base_color_texture.unwrap()].width, 256);
+    let bytes = std::fs::read(d.0.join(file)).unwrap();
+    assert!(!bytes.windows(6).any(|w| w.eq_ignore_ascii_case(b"bhippi")), "no maker's name");
+
+    assert_eq!(call(None, &d.0, "library_add", &args).unwrap_err().code, "file_exists");
+    let (again, written) = add_to_place(&d.0, &library, "vehicles/formula").unwrap();
+    assert_eq!((again.as_str(), written.len()), (file, 0));
+    // A file that only has the name is not taken for it.
+    assert!(credited(&d.0, pack, item, "formula") && !credited(&d.0, pack, item, "form"));
+    std::fs::write(d.0.join("docs/credits.md"), "- formula: \"Milk\" from Kitchen\n").unwrap();
+    assert!(!credited(&d.0, pack, item, "formula"));
+}
