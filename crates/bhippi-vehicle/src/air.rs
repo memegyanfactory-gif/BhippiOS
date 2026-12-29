@@ -927,6 +927,8 @@ pub struct Pit {
     pub dash: P3,
     /// Ends of the tub: z in front, z behind.
     pub ends: P2,
+    /// The master its walls stay inside of, where that is narrower.
+    pub on: String,
     /// `stick`, `side`, `yoke`, `cyclic`.
     pub stick: String,
     pub hud: bool,
@@ -953,6 +955,7 @@ impl Default for Pit {
             wall: 0.42,
             dash: [0.78, 0.36, 0.36],
             ends: [0.0; 2],
+            on: String::new(),
             stick: "stick".into(),
             hud: true,
             over: 0.0,

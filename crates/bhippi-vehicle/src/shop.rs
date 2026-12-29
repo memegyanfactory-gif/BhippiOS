@@ -375,6 +375,21 @@ fn dense(c: &Curve) -> Result<Vec<V>, String> {
         }
         cuts.push((l.at[i * per], r, p[i]));
     }
+    // Two that stand closer together than they are round share the way there.
+    let all = cuts.clone();
+    for k in 0..all.len() {
+        let j = (k + 1) % all.len();
+        if all.len() < 2 || (j == 0 && !c.closed) {
+            continue;
+        }
+        let far = if j > k { all[j].0 - all[k].0 } else { all[j].0 + total - all[k].0 };
+        let share = far / (all[k].1 + all[j].1);
+        if share < 1.0 {
+            for i in [k, j] {
+                cuts[i].1 = cuts[i].1.min(all[i].1 * share);
+            }
+        }
+    }
     let mut out: Vec<V> = Vec::new();
     let bend = |s: f64, r: f64, k: V| -> Vec<V> {
         let wrap = |s: f64| if c.closed { s.rem_euclid(total) } else { s.clamp(0.0, total) };

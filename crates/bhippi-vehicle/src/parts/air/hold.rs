@@ -233,13 +233,13 @@ fn bank(n: usize, wide: f64, m: Mat, m2: Mat, business: bool, hip: f64) -> Geo {
 }
 
 /// How far out the skin lies at z and y, from inside.
-struct Room<'a> {
-    m: &'a Master,
-    deep: f64,
+pub(super) struct Room<'a> {
+    pub(super) m: &'a Master,
+    pub(super) deep: f64,
 }
 
 impl Room<'_> {
-    fn half(&self, z: f64, y: f64) -> f64 {
+    pub(super) fn half(&self, z: f64, y: f64) -> f64 {
         let (p, _) = self.m.seen(Side::S, z, y);
         if (p.z - z).abs() < 0.05 && (p.y - y).abs() < 0.05 { (p.x - self.deep).max(0.05) } else { 0.05 }
     }
@@ -254,7 +254,17 @@ pub(crate) fn shelf(shop: &Shop, s: &Shelf) -> Result<Geo, String> {
         let u = i as f64 / nu as f64 * 2.0 - 1.0;
         v(u * room.half(z, y), y + 0.012 * (1.0 - u * u), z)
     });
-    Ok(top.facing(Y).shaded(50.0))
+    // Its rear edge rolls down.
+    let (z, y) = (s.ends[1].min(s.ends[0]), s.y[if s.ends[1] < s.ends[0] { 1 } else { 0 }]);
+    let lip = grid(nu, 5, mat(&s.m)?, |i, j| {
+        let a = (j as f64 / 4.0).min(1.0) * std::f64::consts::FRAC_PI_2;
+        let down = if j == 5 { 0.045 } else { 0.014 * (1.0 - a.cos()) };
+        let u = i as f64 / nu as f64 * 2.0 - 1.0;
+        v(u * room.half(z, y), y + 0.012 * (1.0 - u * u) - down, z - 0.014 * a.sin())
+    });
+    let mut g = top.facing(Y).shaded(50.0);
+    g.add(lip.facing(-Z).shaded(50.0));
+    Ok(g)
 }
 
 /// A wall right across, up to the crown, seen from both sides, with a door
@@ -420,7 +430,11 @@ fn across(room: &Room<'_>, c: &Rows, z: f64, s: f64, way: f64, m: Mat) -> Geo {
     let y0 = c.floor;
     let (nv, nu) = (12, 5);
     let edge = |y: f64| room.half(z, y) + 0.01;
-    let top = y0 + c.ceiling;
+    let mut top = y0 + c.ceiling;
+    // Without a way through it closes the cabin up to the crown.
+    while way == 0.0 && room.half(z, top + 0.02) > 0.08 {
+        top += 0.02;
+    }
     let mut g = Geo::default();
     for side in [1.0, -1.0] {
         let half = grid(nu, nv, m, |i, j| {

@@ -798,7 +798,7 @@ impl Livery {
         if !l.text.is_empty() {
             // Read from the front of its side: letters run left to right.
             let along = match l.v {
-                _ if l.under => -(q[0] - l.at[0]),
+                _ if l.under => q[0] - l.at[0],
                 Some(Side::S) | None => {
                     if n.x > 0.0 {
                         -(q[0] - l.at[0])

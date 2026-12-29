@@ -3,6 +3,7 @@
 
 use std::f64::consts::{PI, TAU};
 
+use super::hold::Room;
 use super::{rod, round_box, slab, stick};
 use crate::air::{Eject, Pit};
 use crate::flight::{self, Dial};
@@ -11,6 +12,7 @@ use crate::mats::Mat;
 use crate::mesh::*;
 use crate::parts::soft::Face;
 use crate::parts::trim::{mat, outward};
+use crate::shop::Shop;
 
 /// Part of the instruments' picture on a flat place, `out` in front of it.
 fn page(f: &Face, size: [f64; 2], px: [f64; 4], out: f64) -> Geo {
@@ -452,6 +454,8 @@ struct Row {
 
 struct Pits<'a> {
     p: &'a Pit,
+    /// The skin its walls stay inside of.
+    skin: Option<Room<'a>>,
     /// How many rows of seats there are.
     rows: usize,
     trim: Mat,
@@ -459,7 +463,7 @@ struct Pits<'a> {
     g: Geo,
 }
 
-pub(crate) fn pit(p: &Pit) -> Result<Geo, String> {
+pub(crate) fn pit(shop: &Shop, p: &Pit) -> Result<Geo, String> {
     if p.seats.is_empty() {
         return Err("a cockpit needs a seat".into());
     }
@@ -479,8 +483,13 @@ pub(crate) fn pit(p: &Pit) -> Result<Geo, String> {
     for r in &mut rows {
         r.mid = r.seats.iter().fold(V::default(), |a, b| a + *b) * (1.0 / r.seats.len() as f64);
     }
+    let skin = match p.on.as_str() {
+        "" => None,
+        on => Some(Room { m: shop.master(Some(on))?, deep: 0.035 }),
+    };
     let mut c = Pits {
         p,
+        skin,
         rows: rows.len(),
         trim: mat(&p.trim)?,
         chance: Chance(p.seats.len() as u64 * 7919 + (p.wide * 1000.0) as u64),
@@ -533,10 +542,18 @@ fn half_at(p: &Pit, z: f64, rows: &[Row]) -> f64 {
         p.wide * mix(1.0, p.taper, t) * mix(1.0, p.tail, back)
 }
 
+/// The tub's half width at a height, inside of the skin.
+fn half_in(p: &Pit, skin: Option<&Room<'_>>, z: f64, y: f64, rows: &[Row], share: f64) -> f64 {
+    let w = half_at(p, z, rows) * share;
+    skin.map_or(w, |r| w.min(r.half(z, y)))
+}
+
 impl Pits<'_> {
     /// Floor, walls with their frames, the bulkheads.
     fn tub(&mut self, rows: &[Row]) {
         let p = self.p;
+        let skin = self.skin.as_ref();
+        let half = |z: f64, y: f64, share: f64| half_in(p, skin, z, y, rows, share);
         let [z0, z1] = p.ends;
         let n = ((z0 - z1) / 0.075).ceil().max(8.0) as usize;
         // Each row has its own floor; a step behind the seat in front.
@@ -562,14 +579,17 @@ impl Pits<'_> {
             for t in [0.35, 0.7, 1.0] {
                 q.push(v(w * mix(0.94, 1.0, t), mix(lo + r, hi, t), z));
             }
+            for p in &mut q {
+                p.x = p.x.min(half(z, p.y, 1.0));
+            }
             q
         };
         let rings: Vec<Vec<V>> = (0..=n).map(|j| section(mix(z0, z1, j as f64 / n as f64))).collect();
         let k = rings[0].len() - 1;
-        let half = grid(k, n, self.trim, |i, j| rings[j][i]);
-        let up = half.q[0];
-        let half = if half.face_normal(up).y < 0.0 { half.flipped() } else { half };
-        self.g.add(half.both().shaded(40.0));
+        let left = grid(k, n, self.trim, |i, j| rings[j][i]);
+        let up = left.q[0];
+        let left = if left.face_normal(up).y < 0.0 { left.flipped() } else { left };
+        self.g.add(left.both().shaded(40.0));
         // Frames along the walls, a rail on their upper edge.
         let frames = ((z0 - z1) / 0.42).round().max(2.0) as usize;
         for j in 1..frames {
@@ -586,12 +606,12 @@ impl Pits<'_> {
         // Walls across at both ends, ribbed.
         for (z, s) in [(z0, -1.0), (z1, 1.0)] {
             let (lo, hi) = level(z);
-            let w = half_at(p, z, rows);
             let (nu, nv) = (12, 7);
             let wall = grid(nu, nv, self.trim, |i, j| {
                 let u = i as f64 / nu as f64 * 2.0 - 1.0;
                 let rib = if (i + j) % 2 == 0 && i > 0 && i < nu && j > 0 && j < nv { 0.006 } else { 0.0 };
-                v(u * w, mix(lo, hi, j as f64 / nv as f64), z + s * rib)
+                let y = mix(lo, hi, j as f64 / nv as f64);
+                v(u * half(z, y, 1.0), y, z + s * rib)
             });
             self.g.add(wall.facing(Z * s).shaded(30.0));
         }
@@ -603,7 +623,7 @@ impl Pits<'_> {
                     let t = f64::from(j) / f64::from(steps);
                     let z = mix(z0 - 0.05, z1 + 0.05, t);
                     let (lo, hi) = level(z);
-                    let w = half_at(p, z, rows) * mix(0.94, 1.0, h);
+                    let w = half(z, mix(lo, hi, h), mix(0.94, 1.0, h));
                     v(w - 0.013 - r, mix(lo, hi, h) + 0.006 * (t * 19.0 + h * 40.0).sin(), z)
                 })
                 .collect();
@@ -837,13 +857,17 @@ impl Pits<'_> {
             let (za, zb) = (r.mid.z + p.dash[0] - 0.05, r.mid.z - 0.20);
             let low = r.mid.y - p.floor;
             let high = |z: f64| r.mid.y + mix(0.045, 0.125, ((z - zb) / (za - zb)).clamp(0.0, 1.0));
+            // Inside of the skin, further down even more so.
+            let skin = self.skin.as_ref();
+            let most = |z: f64, y: f64| skin.map_or(f64::MAX, |k| k.half(z, y));
+            let x1 = (0..=6).map(|j| mix(za, zb, f64::from(j) / 6.0)).fold(x1, |x, z| x.min(most(z, high(z))));
             let b = 0.010;
             for s in [1.0, -1.0] {
                 let rings: Vec<Vec<V>> = (0..=6)
                     .map(|j| {
                         let z = mix(za, zb, f64::from(j) / 6.0);
                         let h = high(z);
-                        [(x0, low), (x0, h - b), (x0 + b, h), (x1 - b, h), (x1, h - b), (x1, low)]
+                        [(x0, low), (x0, h - b), (x0 + b, h), (x1 - b, h), (x1, h - b), (x1.min(most(z, low)).max(x0 + b), low)]
                             .iter()
                             .map(|(x, y)| v(r.mid.x + s * x, *y, z))
                             .collect()
@@ -1009,10 +1033,12 @@ impl Pits<'_> {
             return;
         }
         let high = r.mid.y + p.wall;
+        let skin = self.skin.as_ref();
         // The wall at (z, height under its upper edge), s 1 left, -1 right:
         // a face that looks inwards.
         let on = |s: f64, z: f64, down: f64| {
-            let x = half_at(p, z, rows) * mix(1.0, 0.962, (down / p.wall).clamp(0.0, 1.0)) - 0.002;
+            let share = mix(1.0, 0.962, (down / p.wall).clamp(0.0, 1.0));
+            let x = half_in(p, skin, z, high - down, rows, share) - 0.002;
             Face { at: v(r.mid.x + s * x, high - down, z), right: Z * s, up: Y }
         };
         let far = p.dash[0];

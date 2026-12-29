@@ -1184,6 +1184,9 @@ fn moving(
         return Err(format!("it is fixed to {of}, which does not come before it"));
     }
     let mirror = n.both.then(|| work.geo.mirrored());
+    // With letters on it the other one needs a picture of its own, or they
+    // would be mirrored there.
+    let lettered = n.both && lettered(spec, &work.geo, at);
     if n.both {
         // The lamps on it are there on the other side as well.
         let mut lights = shop.lights.borrow_mut();
@@ -1209,12 +1212,27 @@ fn moving(
             at: at.mirrored(),
             geo,
             inside: n.inside,
-            as_piece: Some(first),
+            as_piece: (!lettered).then_some(first),
             solid: work.solid,
+            shut: n.motion.as_ref().map_or(0.0, |m| m.shut.to_radians()),
             ..Piece::default()
         });
     }
     Ok(())
+}
+
+/// Whether words of the livery lie on this piece, seen from the side.
+fn lettered(spec: &Spec, g: &Geo, at: V) -> bool {
+    let words = spec.livery.iter().filter(|l| {
+        !l.text.is_empty() && !l.under && matches!(l.v, None | Some(spec::Side::S))
+    });
+    words.into_iter().any(|l| {
+        let half = l.h * 0.4 * l.text.chars().count() as f64;
+        g.p.iter().any(|p| {
+            let p = *p + at;
+            (p.z - l.at[0]).abs() < half && (p.y - l.at[1]).abs() < l.h * 0.5
+        })
+    })
 }
 
 /// Where a node stands on the vehicle, and how far it is turned.

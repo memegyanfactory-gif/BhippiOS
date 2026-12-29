@@ -45,7 +45,7 @@ pub(crate) fn air(shop: &Shop, a: &Air) -> Result<Geo, String> {
         Air::Leg(l) => gear::leg(&l.of)?,
         Air::Link(l) => gear::stay(l)?,
         Air::Wheel(w) => gear::tyre(w)?,
-        Air::Pit(p) => pit::pit(p)?,
+        Air::Pit(p) => pit::pit(shop, p)?,
         Air::Seat(s) => pit::seat(s)?,
         Air::Cabin(c) => hold::cabin(shop, c)?,
         Air::Walls(w) => hold::walls(shop, w)?,
