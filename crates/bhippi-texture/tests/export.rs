@@ -171,6 +171,10 @@ fn every_preset_in_every_format_reads_back_with_the_documented_packing() {
             let written = export_as(&set, preset, kind, &sub, "crate").unwrap();
             for (path, (_, holds, bits)) in written.iter().zip(files) {
                 let path_text = path.display();
+                // People hand these on: no maker's name in them.
+                let bytes = std::fs::read(path).unwrap();
+                let named = bytes.windows(6).any(|w| w.eq_ignore_ascii_case(b"bhippi"));
+                assert!(!named, "{path_text} has a name in it");
                 let picture =
                     Picture::open(path).unwrap_or_else(|e| panic!("{path_text}: {}", e.message()));
                 let got = picture.decode(Selection::default(), 4096).unwrap();

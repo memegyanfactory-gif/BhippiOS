@@ -597,6 +597,7 @@ fn the_camera_is_found_again() {
     for name in ["cam.csv", "cam.chan", "cam.py", "cam.gltf"] {
         run(dir.path(), "camera_track", json!({ "video": "room", "save": name })).unwrap();
         let text = std::fs::read_to_string(dir.path().join(name)).unwrap();
+        assert!(!text.to_lowercase().contains("bhippi"), "{name} has a maker's name in it");
         match name {
             "cam.gltf" => {
                 assert!(serde_json::from_str::<Value>(&text).unwrap()["cameras"].is_array())
