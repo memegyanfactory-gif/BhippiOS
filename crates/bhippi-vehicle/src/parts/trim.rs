@@ -1,0 +1,495 @@
+//! Bars, tubes, boxes, mirrors, handles, wipers, wings, pipes, plates,
+//! letters and the underside.
+
+use crate::font;
+use crate::math::*;
+use crate::mats::Mat;
+use crate::mesh::*;
+use crate::shop::Shop;
+use crate::spec::Side;
+
+pub(crate) fn mat(name: &str) -> Result<Mat, String> {
+    Mat::of(name).ok_or_else(|| {
+        let all: Vec<&str> = Mat::ALL.iter().map(|m| m.name()).collect();
+        format!("there is no material called {name}; there are: {}", all.join(", "))
+    })
+}
+
+/// Turned over when its quads look inwards: works for closed bodies.
+pub(crate) fn outward(g: Geo) -> Geo {
+    // The signed volume, from a corner of the box round it.
+    let o = g.p.first().copied().unwrap_or_default();
+    let volume: f64 =
+        g.q.iter()
+            .map(|q| {
+                let c = q.iter().fold(V::default(), |a, i| a + (g.p[*i as usize] - o)) * 0.25;
+                c.dot(g.face_normal(*q))
+            })
+            .sum();
+    if volume < 0.0 { g.flipped() } else { g }
+}
+
+/// A bar laid on a surface along part of a line.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn strip(
+    shop: &Shop,
+    c: &str,
+    on: Option<&str>,
+    span: [f64; 2],
+    size: [f64; 2],
+    off: f64,
+    lift: f64,
+    m: Mat,
+) -> Result<Geo, String> {
+    let d = shop.line(c)?;
+    let master = shop.master(Some(on.unwrap_or(&d.on)))?;
+    let long = d.line.length();
+    let part = d.line.part(span[0] * long, span[1] * long);
+    let n = ((part.length() / 0.03).ceil() as usize).clamp(3, 220);
+    let pts = part.even(n);
+    let mut path = Vec::with_capacity(n + 1);
+    let mut ups = Vec::with_capacity(n + 1);
+    for (i, p) in pts.iter().enumerate() {
+        let (q, k) = master.snap(*p);
+        let t = (pts[(i + 1).min(n)] - pts[i.saturating_sub(1)]).unit();
+        let side = k.cross(t).unit();
+        path.push(q + side * off + k * lift);
+        ups.push(k);
+    }
+    Ok(sweep(&path, Some(&ups), &bar_section(size[0], size[1], size[0].min(size[1]) * 0.35), m)
+        .shaded(50.0))
+}
+
+pub(crate) fn path(p: &[[f64; 3]], lin: bool) -> Vec<V> {
+    if lin || p.len() < 3 { p.iter().map(|a| V::of(*a)).collect() } else { smooth_path(p, 6) }
+}
+
+/// A box, its top smaller if wanted, turned and put in place.
+pub(crate) fn boxed(at: V, size: [f64; 3], r: f64, rot: [f64; 3], top: [f64; 2], m: Mat) -> Geo {
+    rbox(size, r, m)
+        .moved(|p| {
+            let t = (p.y / size[1] + 0.5).clamp(0.0, 1.0);
+            let q = v(p.x * mix(1.0, top[0], t), p.y, p.z * mix(1.0, top[1], t));
+            turned(q, rot) + at
+        })
+        .shaded(50.0)
+}
+
+/// Rounded rectangles from one to the next.
+pub(crate) fn sections(s: &[Vec<f64>], along: &str, steps: usize, m: Mat) -> Result<Geo, String> {
+    if s.len() < 2 || s.iter().any(|a| a.len() < 6) {
+        return Err(
+            "a loft needs two sections or more of 6 numbers: x y z width height corner".into()
+        );
+    }
+    let list: Vec<Vec<f64>> = if steps > 1 && s.len() > 2 {
+        let n = (s.len() - 1) * steps;
+        (0..=n)
+            .map(|i| {
+                let t = i as f64 / steps as f64;
+                (0..6)
+                    .map(|k| {
+                        let stops: Vec<(f64, f64)> =
+                            s.iter().enumerate().map(|(j, a)| (j as f64, a[k])).collect();
+                        through(&stops, t)
+                    })
+                    .collect()
+            })
+            .collect()
+    } else {
+        s.to_vec()
+    };
+    let rings: Vec<Vec<V>> = list
+        .iter()
+        .map(|a| {
+            let (w, h) = (a[3] / 2.0, a[4] / 2.0);
+            let r = a[5].min(w * 0.98).min(h * 0.98).max(1e-5);
+            let mut ring = Vec::new();
+            for (cx, cy, from) in [
+                (w - r, h - r, 0.0),
+                (-w + r, h - r, 90.0),
+                (-w + r, -h + r, 180.0),
+                (w - r, -h + r, 270.0),
+            ] {
+                for k in 0..=3 {
+                    let t = f64::to_radians(from + 30.0 * k as f64);
+                    let (x, y) = (cx + r * t.cos(), cy + r * t.sin());
+                    ring.push(
+                        match along {
+                            "x" => v(0.0, y, x),
+                            "y" => v(x, 0.0, y),
+                            _ => v(x, y, 0.0),
+                        } + v(a[0], a[1], a[2]),
+                    );
+                }
+            }
+            ring
+        })
+        .collect();
+    Ok(outward(loft(&rings, [true, true], m)).shaded(42.0))
+}
+
+/// A sheet between four corners, bulged in the middle.
+pub(crate) fn sheet(p: &[[f64; 3]], thick: f64, bulge: f64, m: Mat) -> Result<Geo, String> {
+    if p.len() != 4 {
+        return Err("a sheet has four corners".into());
+    }
+    let c: Vec<V> = p.iter().map(|a| V::of(*a)).collect();
+    let n = (c[2] - c[0]).cross(c[3] - c[1]).unit();
+    let long = |a: V, b: V, c: V, d: V| (((b - a).len() + (d - c).len()) / 0.16).ceil() as usize;
+    let nu = long(c[0], c[1], c[3], c[2]).clamp(1, 24);
+    let nv = long(c[1], c[2], c[0], c[3]).clamp(1, 24);
+    let at = |i: usize, j: usize, up: f64| {
+        let (x, y) = (i as f64 / nu as f64, j as f64 / nv as f64);
+        c[0].lerp(c[1], x).lerp(c[3].lerp(c[2], x), y)
+            + n * (up + bulge * 16.0 * x * (1.0 - x) * y * (1.0 - y))
+    };
+    let mut g = grid(nu, nv, m, |i, j| at(i, j, thick / 2.0));
+    g.add(grid(nu, nv, m, |i, j| at(i, j, -thick / 2.0)).flipped());
+    let mut around: Vec<(usize, usize)> = Vec::new();
+    around.extend((0..nu).map(|i| (i, 0)));
+    around.extend((0..nv).map(|j| (nu, j)));
+    around.extend((0..nu).map(|i| (nu - i, nv)));
+    around.extend((0..nv).map(|j| (0, nv - j)));
+    let k = around.len();
+    g.add(grid(k, 1, m, |i, j| {
+        let (a, b) = around[i % k];
+        at(a, b, if j == 0 { -thick / 2.0 } else { thick / 2.0 })
+    }));
+    Ok(g.shaded(40.0))
+}
+
+/// A door mirror on its arm; the glass looks back.
+pub(crate) fn mirror(at: V, size: V, foot: V, slim: bool, m: Mat) -> Geo {
+    let mut g = Geo::default();
+    let shell = |k: f64, cut: f64, m: Mat| -> Geo {
+        blob([size.x * k, size.y * k, size.z * 2.0 * k], 3.2, 8, m).moved(|p| {
+            // Flat behind, and drawn in towards the front.
+            let t = (p.z / size.z).clamp(-1.0, 1.0);
+            let taper = 1.0 - 0.30 * smooth(0.0, 1.0, t);
+            let z = if p.z < cut { cut + (p.z - cut) * 0.03 } else { p.z };
+            v(p.x * taper - 0.10 * size.x * smooth(0.0, 1.0, t), p.y * taper, z)
+        })
+    };
+    let cut = -size.z * 0.35;
+    g.add(shell(1.0, cut, m));
+    g.add(shell(0.93, cut - 0.0015, Mat::Gloss));
+    g.add(shell(0.86, cut - 0.003, Mat::Mirror));
+    let mut g = g.at(at).shaded(40.0);
+    let start = at + v(-size.x * 0.32, -size.y * 0.30, size.z * 0.1);
+    let mid = foot.lerp(start, 0.55) + v(0.0, 0.012, 0.0);
+    let arm = if slim { [0.012, 0.03] } else { [0.026, 0.055] };
+    let line = spline(&[foot, mid, start], &[], false, 5);
+    let ups = vec![Y; line.len()];
+    g.add(
+        sweep(
+            &line,
+            Some(&ups),
+            &bar_section(arm[1], arm[0], arm[0] * 0.45),
+            if slim { Mat::Carbon } else { Mat::Gloss },
+        )
+        .shaded(50.0),
+    );
+    if !slim {
+        // The indicator in its shell.
+        let p: Vec<V> = (0..=8)
+            .map(|i| {
+                let a = mix(-0.1, 1.15, i as f64 / 8.0);
+                at + v(
+                    size.x * 0.487 * a.sin() - 0.02 * size.x,
+                    -size.y * 0.06,
+                    size.z * 0.80 * a.cos(),
+                )
+            })
+            .collect();
+        g.add(tube(&p, 0.004, 6, Mat::LensAmber).shaded(60.0));
+    }
+    g
+}
+
+pub(crate) fn handle(
+    shop: &Shop,
+    at: [f64; 2],
+    style: &str,
+    l: f64,
+    m: Mat,
+    on: Option<&str>,
+) -> Result<Geo, String> {
+    let master = shop.master(on)?;
+    let n = 14;
+    let on_side = |t: f64, dy: f64| master.seen(Side::S, at[0] + l * (0.5 - t), at[1] + dy);
+    let mut g = Geo::default();
+    // The hollow behind it.
+    let hollow = |w: f64, h: f64, m: Mat, lift: f64| -> Geo {
+        let ring: Vec<V> = (0..24)
+            .map(|i| {
+                let a = i as f64 / 24.0 * std::f64::consts::TAU;
+                let e = |c: f64| c.signum() * c.abs().powf(0.6);
+                let (p, k) = master.seen(
+                    Side::S,
+                    at[0] - e(a.cos()) * w / 2.0,
+                    at[1] + e(a.sin()) * h / 2.0,
+                );
+                p + k * lift
+            })
+            .collect();
+        let c = cap_of(&ring, m);
+        if c.face_normal(c.q[0]).x > 0.0 { c } else { c.flipped() }
+    };
+    match style {
+        "flush" => {
+            g.add(hollow(l + 0.008, 0.034, Mat::Dark, 0.0004));
+            g.add(hollow(l, 0.026, m, 0.0012));
+            return Ok(g.shaded(60.0));
+        }
+        "bar" => {
+            for t in [0.08, 0.92] {
+                let (p, k) = on_side(t, 0.0);
+                g.add(tube(&[p, p + k * 0.045], 0.010, 8, m));
+            }
+        }
+        _ => g.add(hollow(l * 0.62, 0.052, Mat::Dark, 0.0005)),
+    }
+    let mut line = Vec::new();
+    let mut ups = Vec::new();
+    for i in 0..=n {
+        let t = i as f64 / n as f64;
+        let (p, k) = on_side(t, 0.0);
+        let out =
+            if style == "bar" { 0.045 } else { 0.004 + 0.034 * (1.0 - (2.0 * t - 1.0).powi(4)) };
+        line.push(p + k * out);
+        ups.push(k);
+    }
+    g.add(sweep(&line, Some(&ups), &bar_section(0.026, 0.013, 0.005), m));
+    Ok(g.shaded(55.0))
+}
+
+/// A wiper on the glass: arm, blade and rubber.
+pub(crate) fn wiper(
+    shop: &Shop,
+    foot: [f64; 2],
+    tip: [f64; 2],
+    blade: f64,
+    on: Option<&str>,
+) -> Result<Geo, String> {
+    let master = shop.master(on)?;
+    let on_glass = |x: f64, z: f64, up: f64| {
+        let (p, k) = master.seen(Side::T, x, z);
+        (p + k * up, k)
+    };
+    let mut g = Geo::default();
+    let at = |t: f64| [mix(foot[0], tip[0], t), mix(foot[1], tip[1], t)];
+    let mut line = Vec::new();
+    let mut ups = Vec::new();
+    let reach = 0.62;
+    for i in 0..=8 {
+        let t = i as f64 / 8.0;
+        let a = at(t * reach);
+        let (p, k) = on_glass(a[0], a[1], 0.022 + 0.018 * (t * std::f64::consts::PI).sin());
+        line.push(p);
+        ups.push(k);
+    }
+    g.add(sweep(&line, Some(&ups), &bar_section(0.013, 0.007, 0.002), Mat::Plastic));
+    let (p, k) = on_glass(foot[0], foot[1], 0.0);
+    g.add(tube(&[p, p + k * 0.030], 0.013, 10, Mat::Plastic));
+    let long = if blade > 0.0 { blade } else { 0.55 };
+    let dir = {
+        let d = [tip[0] - foot[0], tip[1] - foot[1]];
+        let l = (d[0] * d[0] + d[1] * d[1]).sqrt().max(1e-6);
+        [d[0] / l, d[1] / l]
+    };
+    let mid = at(reach);
+    let mut line = Vec::new();
+    let mut ups = Vec::new();
+    for i in 0..=16 {
+        let s = (i as f64 / 16.0 - 0.5) * long;
+        let (p, k) = on_glass(mid[0] + dir[0] * s, mid[1] + dir[1] * s, 0.006);
+        line.push(p);
+        ups.push(k);
+    }
+    g.add(sweep(&line, Some(&ups), &bar_section(0.012, 0.011, 0.003), Mat::Plastic));
+    Ok(g.shaded(50.0))
+}
+
+/// A wing section, chord 1, nose at 0: upper then lower side.
+fn airfoil(n: usize, thick: f64) -> Vec<[f64; 2]> {
+    let half = |x: f64| {
+        5.0 * thick
+            * (0.2969 * x.sqrt() - 0.126 * x - 0.3516 * x * x + 0.2843 * x.powi(3)
+                - 0.1036 * x.powi(4))
+    };
+    let camber = |x: f64| -0.06 * 4.0 * x * (1.0 - x);
+    let at = |i: usize| (1.0 - (i as f64 / n as f64 * std::f64::consts::PI).cos()) / 2.0;
+    let mut p: Vec<[f64; 2]> =
+        (0..=n).rev().map(|i| [at(i), camber(at(i)) + half(at(i)) + 0.002]).collect();
+    p.extend((1..n).map(|i| [at(i), camber(at(i)) - half(at(i)) - 0.002]));
+    p
+}
+
+pub(crate) struct WingShape {
+    pub at: V,
+    pub span: f64,
+    pub chord: f64,
+    pub angle: f64,
+    pub thick: f64,
+    pub sweep: f64,
+    pub flap: bool,
+}
+
+/// A wing across the vehicle, its nose to the front.
+pub(crate) fn wing(w: &WingShape, m: Mat) -> Geo {
+    let mut g = Geo::default();
+    let one = |at: V, chord: f64, angle: f64, thick: f64| -> Geo {
+        let foil = airfoil(8, thick / chord);
+        let a = angle.to_radians();
+        let steps = 18;
+        let rings: Vec<Vec<V>> = (0..=steps)
+            .map(|i| {
+                let t = i as f64 / steps as f64 * 2.0 - 1.0;
+                let drop = w.sweep * t.abs().powi(3);
+                foil.iter()
+                    .map(|q| {
+                        let (z, y) = (-(q[0] - 0.5) * chord, q[1] * chord);
+                        let (s, c) = a.sin_cos();
+                        // Tail up.
+                        at + v(t * w.span / 2.0, y * c - z * s + drop, z * c + y * s)
+                    })
+                    .collect()
+            })
+            .collect();
+        outward(loft(&rings, [true, true], m)).shaded(40.0)
+    };
+    g.add(one(w.at, w.chord, w.angle, w.thick));
+    if w.flap {
+        let a = w.angle.to_radians();
+        let back = w.at + v(0.0, a.sin() * w.chord * 0.5 + 0.035, -a.cos() * w.chord * 0.5 - 0.045);
+        g.add(one(back, w.chord * 0.42, w.angle + 16.0, w.thick * 0.6));
+    }
+    g
+}
+
+/// A pipe's end, open at the back, dark inside.
+pub(crate) fn exhaust(at: V, r: f64, l: f64, wide: f64, rot: [f64; 3], m: Mat) -> Geo {
+    let shape = |g: Geo| {
+        g.moved(|p| {
+            // The lathe's X axis points to the rear.
+            let q = v(p.z * wide, p.y, -p.x);
+            turned(q, rot) + at
+        })
+    };
+    let outer = [
+        (-l, r * 0.93),
+        (-l * 0.3, r * 0.98),
+        (-0.004, r),
+        (0.0, r - 0.0015),
+        (0.0, r - 0.004),
+        (-0.004, r - 0.0055),
+    ];
+    let mut g = shape(lathe(&outer, 28, m));
+    let inner = [(-0.004, r - 0.0055), (-l * 0.8, r * 0.86), (-l * 0.8, 0.0005)];
+    g.add(shape(lathe(&inner, 28, Mat::Dark)));
+    g.shaded(40.0)
+}
+
+/// Raised letters: `put` places a point of the text (in heights) with the
+/// height above the ground.
+pub(crate) fn letters(
+    text: &str,
+    w: f64,
+    lean: f64,
+    m: Mat,
+    put: impl Fn([f64; 2], f64) -> V,
+    face: V,
+) -> Geo {
+    let (ribbons, long) = font::ribbons(text, w, lean);
+    let mut g = Geo::default();
+    for l in ribbons.iter().filter(|l| l.len() > 1) {
+        let n = l.len() - 1;
+        let at = |i: usize, j: usize, up: f64| {
+            let q = l[i][j];
+            put([q[0] - long / 2.0, q[1] - 0.5], up)
+        };
+        // Top and both flanks in one strip.
+        let s = grid(n, 3, m, |i, j| match j {
+            0 => at(i, 0, 0.0),
+            1 => at(i, 0, 1.0),
+            2 => at(i, 1, 1.0),
+            _ => at(i, 1, 0.0),
+        });
+        let q = s.q[n];
+        g.add(if s.face_normal(q).dot(face) > 0.0 { s } else { s.flipped() });
+    }
+    g.shaded(30.0)
+}
+
+pub(crate) fn plate(at: V, rot: [f64; 3], text: &str, size: [f64; 2]) -> Geo {
+    let mut g = boxed(
+        v(0.0, 0.0, 0.0),
+        [size[0] + 0.02, size[1] + 0.02, 0.008],
+        0.004,
+        [0.0; 3],
+        [1.0, 1.0],
+        Mat::Plastic,
+    );
+    g.add(boxed(
+        v(0.0, 0.0, 0.004),
+        [size[0], size[1], 0.005],
+        0.002,
+        [0.0; 3],
+        [1.0, 1.0],
+        Mat::Plate,
+    ));
+    let h = size[1] * 0.62;
+    g.add(letters(
+        text,
+        0.17,
+        0.0,
+        Mat::PlateText,
+        |q, up| v(q[0] * h, q[1] * h, 0.0066 + up * 0.0012),
+        Z,
+    ));
+    for x in [-0.42, 0.42] {
+        let bolt = lathe(&[(0.0, 0.006), (0.002, 0.005), (0.0025, 0.0005)], 8, Mat::Steel)
+            .moved(|p| v(p.z + size[0] * x * 0.95, p.y + size[1] * 0.36, p.x + 0.0068));
+        g.add(bolt.shaded(40.0));
+    }
+    g.turned(rot).at(at)
+}
+
+/// The underside between the wheels, with fins at the rear if wanted.
+pub(crate) fn floor(y: f64, ends: [f64; 2], x: f64, wells: &[(f64, f64)], fins: usize) -> Geo {
+    let mut g = Geo::default();
+    let n = 40;
+    let at = |j: usize| mix(ends[0], ends[1], j as f64 / n as f64);
+    let narrow = |z: f64| -> f64 {
+        let ends = smooth(0.0, 0.25, (z - ends[1]).min(ends[0] - z));
+        mix(x * 0.82, x, ends)
+    };
+    for j in 0..n {
+        let (z0, z1) = (at(j), at(j + 1));
+        let mid = (z0 + z1) / 2.0;
+        let well = wells.iter().any(|w| (mid - w.0).abs() < w.1 + 0.02);
+        let side = |z: f64| if well { 0.46f64.min(narrow(z)) } else { narrow(z) };
+        let (a, b) = (side(z0), side(z1));
+        let s = grid(6, 1, Mat::Dark, |i, k| {
+            let t = i as f64 / 6.0 * 2.0 - 1.0;
+            let (w, z) = if k == 0 { (a, z0) } else { (b, z1) };
+            v(t * w, y, z)
+        });
+        // Looks down.
+        g.add(if s.face_normal(s.q[0]).y < 0.0 { s } else { s.flipped() });
+    }
+    let mut g = g.shaded(30.0);
+    for k in 0..fins {
+        let t = if fins > 1 { k as f64 / (fins - 1) as f64 * 2.0 - 1.0 } else { 0.0 };
+        g.add(boxed(
+            v(t * x * 0.55, y + 0.05, ends[1] + 0.16),
+            [0.008, 0.12, 0.34],
+            0.003,
+            [0.0; 3],
+            [1.0, 1.0],
+            Mat::Carbon,
+        ));
+    }
+    g
+}

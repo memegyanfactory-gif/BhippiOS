@@ -1310,6 +1310,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bhippi-vehicle"
+version = "0.1.47"
+dependencies = [
+ "bhippi-formats",
+ "image",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "bhippi-video"
 version = "0.1.47"
 dependencies = [

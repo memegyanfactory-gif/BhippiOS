@@ -1,0 +1,458 @@
+//! Master surfaces: the smooth shape a body's panels are cut from. A cage
+//! of few points (Catmull-Clark) gives the shape; pressings (arches, crease
+//! lines, scoops) are worked into it; panels then lie on it exactly, so that
+//! reflections run on from one to the next.
+
+use crate::math::*;
+use crate::mesh::Cage;
+use crate::spec::{Body, Loft, MasterSpec, Press, Side};
+use crate::tree::Tree;
+
+/// Lines across half of the top: the middle, two between, the roof rail or
+/// hood line, the foot of the glass, the shoulder.
+const ACROSS: usize = 5;
+
+pub(crate) struct Master {
+    p: Vec<V>,
+    n: Vec<V>,
+    tri: Vec<[u32; 3]>,
+    tree: Tree,
+}
+
+/// Where an arch is: its middle (z, y) and radius, seen from the side.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ArchAt {
+    pub z: f64,
+    pub y: f64,
+    pub r: f64,
+}
+
+impl Master {
+    pub fn new(spec: &MasterSpec, press: &[&Press], arches: &[ArchAt]) -> Result<Master, String> {
+        let mut cage = match spec {
+            MasterSpec::Body(b) => body_cage(b)?,
+            MasterSpec::Loft(l) => loft_cage(l)?,
+        };
+        let steps = if cage.q.len() > 900 { 3 } else { 4 };
+        for _ in 0..steps {
+            cage = cage.refined();
+        }
+        let mut m = Master::of(cage);
+        if !press.is_empty() {
+            let ready: Vec<Ready> = press.iter().map(|f| Ready::new(f)).collect();
+            let moved: Vec<V> =
+                m.p.iter()
+                    .zip(&m.n)
+                    .map(|(p, n)| ready.iter().fold(*p, |q, f| f.pressed(*p, *n, q, arches)))
+                    .collect();
+            m.p = moved;
+            m.normals();
+            m.tree = tree_of(&m.p, &m.tri);
+        }
+        Ok(m)
+    }
+
+    fn of(cage: Cage) -> Master {
+        let mut tri = Vec::with_capacity(cage.q.len() * 2);
+        for q in &cage.q {
+            tri.push([q[0], q[1], q[2]]);
+            tri.push([q[0], q[2], q[3]]);
+        }
+        let mut m = Master { tree: tree_of(&cage.p, &tri), n: Vec::new(), p: cage.p, tri };
+        m.normals();
+        m
+    }
+
+    fn normals(&mut self) {
+        let mut n = vec![V::default(); self.p.len()];
+        for t in &self.tri {
+            let [a, b, c] = t.map(|i| self.p[i as usize]);
+            let f = (b - a).cross(c - a);
+            for i in t {
+                n[*i as usize] += f;
+            }
+        }
+        self.n = n.into_iter().map(V::unit).collect();
+    }
+
+    fn at(&self, tri: u32, w: [f64; 3]) -> (V, V) {
+        let t = self.tri[tri as usize].map(|i| i as usize);
+        let p = self.p[t[0]] * w[0] + self.p[t[1]] * w[1] + self.p[t[2]] * w[2];
+        let n = self.n[t[0]] * w[0] + self.n[t[1]] * w[1] + self.n[t[2]] * w[2];
+        (p, n.unit())
+    }
+
+    /// The nearest place on the surface, and which way it faces.
+    pub fn snap(&self, p: V) -> (V, V) {
+        self.tree.nearest(p).map_or((p, Y), |h| self.at(h.tri, h.w))
+    }
+
+    /// What is seen from a side at two of its coordinates.
+    pub fn seen(&self, side: Side, a: f64, b: f64) -> (V, V) {
+        let (o, d, near) = match side {
+            Side::S => (v(6.0, b, a), v(-1.0, 0.0, 0.0), v(0.85, b, a)),
+            Side::T => (v(a, 9.0, b), v(0.0, -1.0, 0.0), v(a, 1.2, b)),
+            Side::F => (v(a, b, 9.0), v(0.0, 0.0, -1.0), v(a, b, 2.2)),
+            Side::R => (v(a, b, -9.0), v(0.0, 0.0, 1.0), v(a, b, -2.2)),
+        };
+        match self.tree.ray(o, d, 30.0) {
+            Some(h) => self.at(h.tri, h.w),
+            None => self.snap(near),
+        }
+    }
+
+    pub fn bounds(&self) -> (V, V) {
+        let (mut lo, mut hi) = (V::of([1e9; 3]), V::of([-1e9; 3]));
+        for p in &self.p {
+            lo = v(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z));
+            hi = v(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z));
+        }
+        (lo, hi)
+    }
+
+    /// The bare surface, for looking at the shape by itself.
+    pub fn shown(&self) -> (Vec<V>, Vec<V>, Vec<[u32; 3]>) {
+        (self.p.clone(), self.n.clone(), self.tri.clone())
+    }
+}
+
+fn tree_of(p: &[V], tri: &[[u32; 3]]) -> Tree {
+    Tree::new(tri.iter().map(|t| t.map(|i| p[i as usize])).collect())
+}
+
+/// Half a cage's points with those in the middle shared by both halves.
+struct Halves {
+    cage: Cage,
+    /// Each point's number on the left and on the right.
+    ids: Vec<[u32; 2]>,
+}
+
+impl Halves {
+    fn new() -> Self {
+        Self { cage: Cage::default(), ids: Vec::new() }
+    }
+    fn point(&mut self, p: V, middle: bool) -> usize {
+        let a = self.cage.p.len() as u32;
+        if middle {
+            self.cage.p.push(v(0.0, p.y, p.z));
+            self.ids.push([a, a]);
+        } else {
+            self.cage.p.push(p);
+            self.cage.p.push(p.mirrored());
+            self.ids.push([a, a + 1]);
+        }
+        self.ids.len() - 1
+    }
+    /// A quad whose corners run anticlockwise seen from outside on the left.
+    fn quad(&mut self, q: [usize; 4]) {
+        let l = q.map(|i| self.ids[i][0]);
+        let r = q.map(|i| self.ids[i][1]);
+        self.cage.q.push(l);
+        self.cage.q.push([r[3], r[2], r[1], r[0]]);
+    }
+    fn crease(&mut self, a: usize, b: usize, s: f64) {
+        for k in 0..2 {
+            let (a, b) = (self.ids[a][k], self.ids[b][k]);
+            self.cage.crease(a, b, s);
+        }
+    }
+    /// Moves the cage so that the smooth surface goes through its points.
+    fn fitted(mut self, share: f64) -> Cage {
+        if share > 0.0 {
+            let want = self.cage.p.clone();
+            for _ in 0..4 {
+                let fine = self.cage.refined().refined();
+                for (i, w) in want.iter().enumerate() {
+                    self.cage.p[i] += (*w - fine.p[i]) * share;
+                }
+            }
+        }
+        self.cage
+    }
+}
+
+fn body_cage(b: &Body) -> Result<Cage, String> {
+    if b.plan.len() < 4 || b.rows.len() < 2 || b.top.len() < 2 {
+        return Err("a body needs at least four plan points, two sections and two top lines".into());
+    }
+    let plan: Vec<V> = b.plan.iter().map(|p| v(p[0], 0.0, p[1])).collect();
+    let outline = Line::new(spline(&plan, &[], false, 24));
+    let corner = |p: [f64; 2]| outline.nearest(v(p[0], 0.0, p[1])).0;
+    let (cf, cr) = (corner(b.corners[0]), corner(b.corners[1]));
+    // Where each column stands on the outline.
+    let mut cols: Vec<f64> = Vec::new();
+    for k in 0..=ACROSS {
+        cols.push(cf * b.front.get(k).copied().unwrap_or(k as f64 / ACROSS as f64));
+    }
+    let side = outline.part(cf, cr);
+    for t in &b.top {
+        // The outline's place at this z, between the corners.
+        let mut best = (0.0, f64::MAX);
+        for (q, s) in side.p.iter().zip(&side.at) {
+            if (q.z - t[0]).abs() < best.1 {
+                best = (*s, (q.z - t[0]).abs());
+            }
+        }
+        cols.push(cf + best.0);
+    }
+    let rear = outline.length() - cr;
+    for k in 0..=ACROSS {
+        let f = b.rear.get(k).copied().unwrap_or(k as f64 / ACROSS as f64);
+        cols.push(cr + rear * f);
+    }
+    if cols.windows(2).any(|w| w[1] < w[0] - 1e-9) {
+        return Err("the top lines must run from front to rear, between the corners".into());
+    }
+    // The sections, keyed by their place on the outline.
+    let count = b.rows[0].s.len();
+    if count < 2 || b.rows.iter().any(|r| r.s.len() != count) {
+        return Err("every section needs the same number of points".into());
+    }
+    let mut keyed: Vec<(f64, &Vec<Vec<f64>>)> = Vec::new();
+    for r in &b.rows {
+        let at = match &r.at {
+            crate::spec::Key::Name(n) => match n.as_str() {
+                "f" => 0.0,
+                "fc" => cf,
+                "rc" => cr,
+                "r" => outline.length(),
+                _ => return Err(format!("a section stands at f, fc, a z, rc or r, not {n}")),
+            },
+            crate::spec::Key::At(z) => {
+                let mut best = (0.0, f64::MAX);
+                for (q, s) in side.p.iter().zip(&side.at) {
+                    if (q.z - z).abs() < best.1 {
+                        best = (cf + *s, (q.z - z).abs());
+                    }
+                }
+                best.0
+            }
+        };
+        keyed.push((at, &r.s));
+    }
+    keyed.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let value = |row: usize, k: usize, s: f64| -> f64 {
+        let stops: Vec<(f64, f64)> =
+            keyed.iter().map(|(a, r)| (*a, r[row].get(k).copied().unwrap_or(0.0))).collect();
+        through(&stops, s)
+    };
+    let mut h = Halves::new();
+    let last = cols.len() - 1;
+    let mut wall: Vec<Vec<usize>> = Vec::new();
+    for (c, s) in cols.iter().enumerate() {
+        let p = outline.along(*s);
+        let t = outline.tangent(*s);
+        // Out of the outline: to the left of the way round, front to rear.
+        let mut out = v(-t.z, 0.0, t.x);
+        if c == 0 {
+            out = Z;
+        } else if c == last {
+            out = -Z;
+        }
+        let mut column = Vec::new();
+        for row in 0..count {
+            let (y, inset) = (value(row, 0, *s), value(row, 1, *s));
+            let q = p - out * inset;
+            column.push(h.point(v(q.x.max(0.0), y, q.z), c == 0 || c == last));
+        }
+        wall.push(column);
+    }
+    for c in 0..last {
+        for row in 0..count - 1 {
+            h.quad([wall[c][row], wall[c + 1][row], wall[c + 1][row + 1], wall[c][row + 1]]);
+            let s = value(row, 2, (cols[c] + cols[c + 1]) / 2.0);
+            h.crease(wall[c][row], wall[c + 1][row], s);
+        }
+        let s = value(count - 1, 2, (cols[c] + cols[c + 1]) / 2.0);
+        h.crease(wall[c][count - 1], wall[c + 1][count - 1], s);
+    }
+    // The top: from the front edge over hood, glass and roof to the rear.
+    let edge = |c: usize| wall[c][count - 1];
+    let rows = b.top.len() + 2;
+    let mut top: Vec<Vec<usize>> = Vec::with_capacity(rows);
+    top.push((0..=ACROSS).map(edge).collect());
+    for (i, t) in b.top.iter().enumerate() {
+        if t.len() < 8 {
+            return Err(
+                "a top line has at least 8 numbers: z, foot x y, rail x y z, middle y z".into()
+            );
+        }
+        let (bx, by) = (t[1], t[2]);
+        let rail = v(t[3], t[4], t[5]);
+        let (cy, cz) = (t[6], t[7]);
+        let mut line = vec![h.point(v(0.0, cy, cz), true)];
+        for f in [0.37, 0.71] {
+            let k = f64::powf(f, b.crown);
+            line.push(h.point(v(rail.x * f, mix(cy, rail.y, k), mix(cz, rail.z, f * f)), false));
+        }
+        line.push(h.point(rail, false));
+        // The foot of the glass: between the shoulder's place and the rail's.
+        let e = h.cage.p[h.ids[edge(ACROSS + 1 + i)][0] as usize];
+        let share = ((e.y - by).abs() / (e.y - rail.y).abs().max(0.05)).clamp(0.0, 0.35);
+        line.push(h.point(v(bx, by, mix(e.z, rail.z, share)), false));
+        line.push(edge(ACROSS + 1 + i));
+        top.push(line);
+    }
+    top.push((0..=ACROSS).map(|k| edge(last - k)).collect());
+    for i in 0..rows - 1 {
+        for k in 0..ACROSS {
+            // Seen from above with the front away: the left is at +x.
+            h.quad([top[i][k], top[i][k + 1], top[i + 1][k + 1], top[i + 1][k]]);
+        }
+        if (1..rows - 2).contains(&i) {
+            let t = &b.top[i - 1];
+            let get = |k: usize| t.get(k).copied().unwrap_or(0.0);
+            h.crease(top[i][3], top[i + 1][3], get(9));
+            h.crease(top[i][4], top[i + 1][4], get(10));
+        }
+        if (1..rows - 1).contains(&i) {
+            let s = b.top[i - 1].get(8).copied().unwrap_or(0.0);
+            for k in 0..ACROSS {
+                h.crease(top[i][k], top[i][k + 1], if k < 3 { s } else { s * 0.5 });
+            }
+        }
+    }
+    Ok(h.fitted(b.fit))
+}
+
+fn loft_cage(l: &Loft) -> Result<Cage, String> {
+    let count = l.sections.first().map_or(0, |s| s.p.len());
+    if l.sections.len() < 2 || count < 2 || l.sections.iter().any(|s| s.p.len() != count) {
+        return Err("a loft needs two sections or more, all with the same number of points".into());
+    }
+    let mut h = Halves::new();
+    let mut ids: Vec<Vec<usize>> = Vec::new();
+    for s in &l.sections {
+        let line =
+            s.p.iter()
+                .map(|p| {
+                    let z = s.z + p.get(2).copied().unwrap_or(0.0);
+                    h.point(v(p[0], p[1], z), p[0].abs() < 1e-9)
+                })
+                .collect();
+        ids.push(line);
+    }
+    for i in 0..ids.len() - 1 {
+        for j in 0..count - 1 {
+            // Points go from the bottom up; sections from front to rear.
+            h.quad([ids[i][j], ids[i + 1][j], ids[i + 1][j + 1], ids[i][j + 1]]);
+        }
+        for (j, s) in l.sharp.iter().enumerate().take(count) {
+            h.crease(ids[i][j], ids[i + 1][j], *s);
+        }
+    }
+    for (i, s) in l.sections.iter().enumerate() {
+        for j in 0..count - 1 {
+            h.crease(ids[i][j], ids[i][j + 1], s.sharp);
+        }
+    }
+    Ok(h.fitted(l.fit))
+}
+
+/// How far a pressing reaches at a distance: 1 there, 0 at the end.
+fn fall(t: f64) -> f64 {
+    let t = t.clamp(0.0, 1.0);
+    (1.0 - t) * (1.0 - t) * (1.0 + 2.0 * t)
+}
+
+/// A pressing with its line and reach worked out once.
+struct Ready<'a> {
+    f: &'a Press,
+    line: Line,
+    lo: [f64; 2],
+    hi: [f64; 2],
+}
+
+impl<'a> Ready<'a> {
+    fn new(f: &'a Press) -> Self {
+        let line = if f.p.len() > 1 {
+            let p: Vec<V> = f.p.iter().map(|a| v(a[0], a[1], 0.0)).collect();
+            Line::new(spline(&p, &[], false, 10))
+        } else {
+            Line::default()
+        };
+        let reach = f.w[0].max(f.w[1]);
+        let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
+        for q in line.p.iter().map(|p| [p.x, p.y]).chain(f.area.iter().copied()) {
+            for k in 0..2 {
+                lo[k] = lo[k].min(q[k] - reach);
+                hi[k] = hi[k].max(q[k] + reach);
+            }
+        }
+        Self { f, line, lo, hi }
+    }
+
+    /// Where a point goes when this is worked in. `p` and `n` are the place
+    /// on the plain surface; `now` is where it has got to.
+    fn pressed(&self, p: V, n: V, now: V, arches: &[ArchAt]) -> V {
+        let f = self.f;
+        let left = v(p.x.abs(), p.y, p.z);
+        let ln = v(if p.x < 0.0 { -n.x } else { n.x }, n.y, n.z);
+        if let Some(k) = f.arch {
+            let Some(a) = arches.get(k) else { return now };
+            if ln.x < 0.15 {
+                return now;
+            }
+            let dz = (left.z - a.z).abs();
+            let d = if left.y > a.y { (dz * dz + (left.y - a.y).powi(2)).sqrt() } else { dz };
+            // Round it off where the surface turns to the top.
+            let side = smooth(0.15, 0.6, ln.x);
+            let much = if d < a.r { 1.0 } else { fall((d - a.r) / f.w[0].max(1e-6)) };
+            let much = if f.edge { much.sqrt() } else { much };
+            return now + v(if p.x < 0.0 { -1.0 } else { 1.0 }, 0.0, 0.0) * (much * f.h * side);
+        }
+        let (q, facing) = match f.v {
+            Side::S => ([left.z, left.y], smooth(0.05, 0.35, ln.x)),
+            Side::T => ([left.x, left.z], smooth(0.05, 0.35, ln.y)),
+            Side::F => ([left.x, left.y], smooth(0.05, 0.35, ln.z)),
+            Side::R => ([left.x, left.y], smooth(0.05, 0.35, -ln.z)),
+        };
+        if facing <= 0.0 || (0..2).any(|k| q[k] < self.lo[k] || q[k] > self.hi[k]) {
+            return now;
+        }
+        let much = if f.area.len() > 2 {
+            let inside = depth_in(&f.area, q);
+            if inside <= 0.0 {
+                return now;
+            }
+            let ramp = f.ramp.map_or(1.0, |r| {
+                let span = r[1] - r[0];
+                let t = if span.abs() < 1e-9 { 1.0 } else { (q[0] - r[0]) / span };
+                smooth(0.0, 1.0, t)
+            });
+            smooth(0.0, f.w[0].max(1e-6), inside) * ramp
+        } else {
+            let at = v(q[0], q[1], 0.0);
+            let (s, d) = self.line.nearest(at);
+            let t = s / self.line.length().max(1e-9);
+            let left_of = self.line.tangent(s).cross(at - self.line.along(s)).z > 0.0;
+            let w = if left_of { f.w[0] } else { f.w[1] }.max(1e-6);
+            let ends =
+                smooth(0.0, f.ends[0].max(1e-6), t) * smooth(0.0, f.ends[1].max(1e-6), 1.0 - t);
+            let body = if f.edge { (1.0 - (d / w).clamp(0.0, 1.0)).powi(2) } else { fall(d / w) };
+            body * ends
+        };
+        now + n * (much * f.h * facing)
+    }
+}
+
+/// How far inside a polygon a point is (below zero: outside).
+fn depth_in(area: &[[f64; 2]], q: [f64; 2]) -> f64 {
+    let n = area.len();
+    let mut inside = false;
+    let mut near = f64::MAX;
+    for i in 0..n {
+        let (a, b) = (area[i], area[(i + 1) % n]);
+        if (a[1] > q[1]) != (b[1] > q[1])
+            && q[0] < (b[0] - a[0]) * (q[1] - a[1]) / (b[1] - a[1]) + a[0]
+        {
+            inside = !inside;
+        }
+        let ab = [b[0] - a[0], b[1] - a[1]];
+        let l = ab[0] * ab[0] + ab[1] * ab[1];
+        let t = (((q[0] - a[0]) * ab[0] + (q[1] - a[1]) * ab[1]) / l.max(1e-18)).clamp(0.0, 1.0);
+        let d = ((a[0] + ab[0] * t - q[0]).powi(2) + (a[1] + ab[1] * t - q[1]).powi(2)).sqrt();
+        near = near.min(d);
+    }
+    if inside { near } else { -near }
+}

@@ -1,0 +1,524 @@
+//! Quad meshes: building blocks, smooth shading, and Catmull-Clark.
+
+use std::collections::HashMap;
+
+use crate::math::*;
+use crate::mats::Mat;
+
+/// A mesh in quads. A triangle (rare) names its last corner twice.
+#[derive(Clone, Default)]
+pub(crate) struct Geo {
+    pub p: Vec<V>,
+    /// One for each point once shaded; empty before.
+    pub n: Vec<V>,
+    /// Metres within the point's island.
+    pub uv: Vec<[f64; 2]>,
+    /// Which island of the unwrap the point lies on.
+    pub isl: Vec<u32>,
+    pub q: Vec<[u32; 4]>,
+    pub m: Vec<Mat>,
+}
+
+impl Geo {
+    pub fn vert(&mut self, p: V, uv: [f64; 2], isl: u32) -> u32 {
+        self.p.push(p);
+        self.uv.push(uv);
+        self.isl.push(isl);
+        self.p.len() as u32 - 1
+    }
+    pub fn quad(&mut self, q: [u32; 4], m: Mat) {
+        self.q.push(q);
+        self.m.push(m);
+    }
+    pub fn islands(&self) -> u32 {
+        self.isl.iter().max().map_or(0, |m| m + 1)
+    }
+    /// Takes in another mesh; its islands stay its own.
+    pub fn add(&mut self, o: Geo) {
+        debug_assert!(self.p.is_empty() || self.n.is_empty() == o.n.is_empty());
+        let (base, isl) = (self.p.len() as u32, self.islands());
+        self.p.extend(o.p);
+        self.n.extend(o.n);
+        self.uv.extend(o.uv);
+        self.isl.extend(o.isl.iter().map(|i| i + isl));
+        self.q.extend(o.q.iter().map(|q| q.map(|i| i + base)));
+        self.m.extend(o.m);
+    }
+    /// Takes in another mesh whose places in the unwrap are already in the
+    /// same islands.
+    pub fn add_same(&mut self, o: Geo) {
+        let base = self.p.len() as u32;
+        self.p.extend(o.p);
+        self.n.extend(o.n);
+        self.uv.extend(o.uv);
+        self.isl.extend(o.isl);
+        self.q.extend(o.q.iter().map(|q| q.map(|i| i + base)));
+        self.m.extend(o.m);
+    }
+    /// All of it on one island, each point's place told by `f`.
+    pub fn laid(mut self, f: impl Fn(V) -> [f64; 2]) -> Geo {
+        for i in 0..self.p.len() {
+            self.uv[i] = f(self.p[i]);
+            self.isl[i] = 0;
+        }
+        self
+    }
+    pub fn moved(mut self, f: impl Fn(V) -> V) -> Geo {
+        for p in &mut self.p {
+            *p = f(*p);
+        }
+        self
+    }
+    pub fn at(self, o: V) -> Geo {
+        self.moved(|p| p + o)
+    }
+    /// Turned by degrees about X, Y, Z, normals too.
+    pub fn turned(mut self, deg: [f64; 3]) -> Geo {
+        for p in self.p.iter_mut().chain(&mut self.n) {
+            *p = turned(*p, deg);
+        }
+        self
+    }
+    pub fn flipped(mut self) -> Geo {
+        for q in &mut self.q {
+            q.reverse();
+        }
+        for n in &mut self.n {
+            *n = -*n;
+        }
+        self
+    }
+    /// The same on the other side of the vehicle.
+    pub fn mirrored(&self) -> Geo {
+        let mut g = self.clone();
+        for p in g.p.iter_mut().chain(&mut g.n) {
+            *p = p.mirrored();
+        }
+        for q in &mut g.q {
+            // A triangle keeps its doubled corner last.
+            *q = if q[2] == q[3] { [q[1], q[0], q[2], q[2]] } else { [q[3], q[2], q[1], q[0]] };
+        }
+        g
+    }
+    /// Both sides.
+    pub fn both(self) -> Geo {
+        let mut g = self.mirrored();
+        g.add(self);
+        g
+    }
+    pub fn painted(mut self, m: Mat) -> Geo {
+        self.m.iter_mut().for_each(|x| *x = m);
+        self
+    }
+    pub fn face_normal(&self, q: [u32; 4]) -> V {
+        let [a, b, c, d] = q.map(|i| self.p[i as usize]);
+        // Twice the area along the normal; right for bent quads too.
+        (c - a).cross(d - b)
+    }
+    /// Smooth normals, broken where faces meet at more than `angle` degrees.
+    pub fn shaded(self, angle: f64) -> Geo {
+        let limit = angle.to_radians().cos();
+        let mut spots: HashMap<[i64; 3], Vec<(u32, u8)>> = HashMap::new();
+        let key = |p: V| [p.x, p.y, p.z].map(|c| (c * 50_000.0).round() as i64);
+        let mut faces = Vec::with_capacity(self.q.len());
+        for (i, q) in self.q.iter().enumerate() {
+            faces.push(self.face_normal(*q));
+            for k in 0..4 {
+                if k == 3 && q[3] == q[2] {
+                    continue;
+                }
+                spots.entry(key(self.p[q[k] as usize])).or_default().push((i as u32, k as u8));
+            }
+        }
+        let units: Vec<V> = faces.iter().map(|n| n.unit()).collect();
+        let mut g = Geo::default();
+        let mut made: Vec<Vec<(V, u32)>> = vec![Vec::new(); self.p.len()];
+        for (i, q) in self.q.iter().enumerate() {
+            let mut corners = [0u32; 4];
+            for k in 0..4 {
+                if k == 3 && q[3] == q[2] {
+                    corners[3] = corners[2];
+                    continue;
+                }
+                let at = q[k] as usize;
+                let mut n = V::default();
+                for (f, _) in &spots[&key(self.p[at])] {
+                    if units[*f as usize].dot(units[i]) >= limit {
+                        n += faces[*f as usize];
+                    }
+                }
+                let n = if n.len() > 1e-14 { n.unit() } else { units[i] };
+                let known = made[at].iter().find(|(m, _)| (*m - n).len() < 1e-3);
+                corners[k] = known.map(|k| k.1).unwrap_or_else(|| {
+                    g.p.push(self.p[at]);
+                    g.n.push(n);
+                    g.uv.push(self.uv[at]);
+                    g.isl.push(self.isl[at]);
+                    let id = g.p.len() as u32 - 1;
+                    made[at].push((n, id));
+                    id
+                });
+            }
+            g.q.push(corners);
+            g.m.push(self.m[i]);
+        }
+        g
+    }
+}
+
+/// A surface over a grid of `nu` by `nv` quads. Closed ways join up in
+/// shape, with a seam in the unwrap.
+pub(crate) fn grid(nu: usize, nv: usize, m: Mat, f: impl Fn(usize, usize) -> V) -> Geo {
+    let mut g = Geo::default();
+    let rows: Vec<Vec<V>> = (0..=nv).map(|j| (0..=nu).map(|i| f(i, j)).collect()).collect();
+    // The unwrap: mean lengths along each way.
+    let mut us = vec![0.0; nu + 1];
+    let mut vs = vec![0.0; nv + 1];
+    for i in 1..=nu {
+        let mean: f64 = rows.iter().map(|r| (r[i] - r[i - 1]).len()).sum::<f64>() / (nv + 1) as f64;
+        us[i] = us[i - 1] + mean;
+    }
+    for j in 1..=nv {
+        let mean: f64 =
+            (0..=nu).map(|i| (rows[j][i] - rows[j - 1][i]).len()).sum::<f64>() / (nu + 1) as f64;
+        vs[j] = vs[j - 1] + mean;
+    }
+    for (j, row) in rows.iter().enumerate() {
+        for (i, p) in row.iter().enumerate() {
+            g.vert(*p, [us[i], vs[j]], 0);
+        }
+    }
+    let id = |i: usize, j: usize| (j * (nu + 1) + i) as u32;
+    for j in 0..nv {
+        for i in 0..nu {
+            g.quad([id(i, j), id(i + 1, j), id(i + 1, j + 1), id(i, j + 1)], m);
+        }
+    }
+    g
+}
+
+/// Rings of points joined one to the next. `caps`: the first and the last
+/// ring are closed with quads.
+pub(crate) fn loft(rings: &[Vec<V>], caps: [bool; 2], m: Mat) -> Geo {
+    let n = rings[0].len();
+    let mut g = grid(n, rings.len() - 1, m, |i, j| rings[j][i % n]);
+    for (cap, ring, back) in [(caps[0], &rings[0], true), (caps[1], &rings[rings.len() - 1], false)]
+    {
+        if cap {
+            let c = cap_of(ring, m);
+            g.add(if back { c.flipped() } else { c });
+        }
+    }
+    g
+}
+
+/// A ring closed with a grid of quads; its points run anticlockwise as seen
+/// from the side it faces. Needs an even number of points.
+pub(crate) fn cap_of(ring: &[V], m: Mat) -> Geo {
+    let n = ring.len();
+    let mut g = Geo::default();
+    let c = ring.iter().fold(V::default(), |a, b| a + *b) * (1.0 / n as f64);
+    let normal =
+        (0..n).fold(V::default(), |a, i| a + (ring[i] - c).cross(ring[(i + 1) % n] - c)).unit();
+    let u = (ring[0] - c).unit();
+    let w = normal.cross(u);
+    let flat = |p: V| [(p - c).dot(u), (p - c).dot(w)];
+    if n == 4 {
+        let ids: Vec<u32> = ring.iter().map(|p| g.vert(*p, flat(*p), 0)).collect();
+        g.quad([ids[0], ids[1], ids[2], ids[3]], m);
+        return g;
+    }
+    // Opposite sides joined by ladders: no point where many edges meet.
+    let half = n / 2;
+    let side = (half / 2).max(1);
+    let along = half - side;
+    let at = |i: usize, j: usize| -> V {
+        // The four corners sit at 0, along, half, half + along.
+        let (s, t) = (i as f64 / along as f64, j as f64 / side as f64);
+        let b = ring[i];
+        let top = ring[(half + along - i) % n];
+        let r = ring[along + j];
+        let l = ring[(n - j) % n];
+        let (c0, c1, c2, c3) = (ring[0], ring[along], ring[half], ring[half + along]);
+        b * (1.0 - t) + top * t + l * (1.0 - s) + r * s
+            - (c0 * ((1.0 - s) * (1.0 - t))
+                + c1 * (s * (1.0 - t))
+                + c2 * (s * t)
+                + c3 * ((1.0 - s) * t))
+    };
+    for j in 0..=side {
+        for i in 0..=along {
+            let p = at(i, j);
+            g.vert(p, flat(p), 0);
+        }
+    }
+    let id = |i: usize, j: usize| (j * (along + 1) + i) as u32;
+    for j in 0..side {
+        for i in 0..along {
+            g.quad([id(i, j), id(i + 1, j), id(i + 1, j + 1), id(i, j + 1)], m);
+        }
+    }
+    g
+}
+
+/// Turned on a lathe about the X axis: (x, radius) from one end to the
+/// other. Faces out when x grows.
+pub(crate) fn lathe(profile: &[(f64, f64)], n: usize, m: Mat) -> Geo {
+    grid(n, profile.len() - 1, m, |i, j| {
+        let a = (i % n) as f64 / n as f64 * std::f64::consts::TAU;
+        let (x, r) = profile[j];
+        v(x, r * a.cos(), r * a.sin())
+    })
+}
+
+/// A tube along a path; the ends are closed.
+pub(crate) fn tube(path: &[V], r: f64, n: usize, m: Mat) -> Geo {
+    let ring: Vec<[f64; 2]> = (0..n)
+        .map(|i| {
+            let a = i as f64 / n as f64 * std::f64::consts::TAU;
+            [a.cos() * r, a.sin() * r]
+        })
+        .collect();
+    sweep(path, None, &ring, m)
+}
+
+/// A closed section carried along a path. `up`: which way the section's
+/// second number points at each point; without it the section turns as
+/// little as it can. The ends are closed.
+pub(crate) fn sweep(path: &[V], up: Option<&[V]>, section: &[[f64; 2]], m: Mat) -> Geo {
+    let n = path.len();
+    let mut rings = Vec::with_capacity(n);
+    let first = (path[1] - path[0]).unit();
+    let mut last = if first.y.abs() < 0.9 { Y } else { Z };
+    for i in 0..n {
+        let (before, after) = (path[i.saturating_sub(1)], path[(i + 1).min(n - 1)]);
+        let t = (after - before).unit();
+        let u = up.map_or(last, |u| u[i]);
+        let side = u.cross(t).unit();
+        let u = t.cross(side).unit();
+        last = u;
+        // A bend's section is wider across, so that the tube keeps its width.
+        let wide = if i > 0 && i + 1 < n {
+            let c = (path[i] - before).unit().dot((after - path[i]).unit());
+            1.0 / ((1.0 + c) / 2.0).max(0.25).sqrt()
+        } else {
+            1.0
+        };
+        let bend = if i > 0 && i + 1 < n {
+            ((path[i] - before).unit() - (after - path[i]).unit()).unit()
+        } else {
+            V::default()
+        };
+        rings.push(
+            section
+                .iter()
+                .map(|s| {
+                    let o = side * s[0] + u * s[1];
+                    path[i] + o + bend * (o.dot(bend) * (wide - 1.0))
+                })
+                .collect::<Vec<V>>(),
+        );
+    }
+    loft(&rings, [true, true], m)
+}
+
+/// A section with rounded corners, `w` across and `h` up from its foot.
+pub(crate) fn bar_section(w: f64, h: f64, r: f64) -> Vec<[f64; 2]> {
+    let (a, r) = (w / 2.0, r.min(w / 2.0 * 0.98).min(h / 2.0 * 0.98));
+    let k = r * 0.293;
+    vec![
+        [a - r, 0.0],
+        [a - k, k],
+        [a, r],
+        [a, h - r],
+        [a - k, h - k],
+        [a - r, h],
+        [-a + r, h],
+        [-a + k, h - k],
+        [-a, h - r],
+        [-a, r],
+        [-a + k, k],
+        [-a + r, 0.0],
+    ]
+}
+
+/// A box with rounded edges: three by three quads on each side.
+pub(crate) fn rbox(size: [f64; 3], r: f64, m: Mat) -> Geo {
+    let h = size.map(|s| s / 2.0);
+    let r = r.min(h[0] * 0.95).min(h[1] * 0.95).min(h[2] * 0.95).max(1e-5);
+    let mut g = Geo::default();
+    for side in 0..6 {
+        let k = side / 2;
+        let (a, b) = ((k + 1) % 3, (k + 2) % 3);
+        let sign = if side % 2 == 0 { 1.0 } else { -1.0 };
+        let face = grid(3, 3, m, |i, j| {
+            let stop = |i: usize, h: f64| [-h, -h + r, h - r, h][i];
+            let mut c = [0.0; 3];
+            c[k] = h[k] * sign;
+            c[a] = stop(i, h[a]);
+            c[b] = stop(j, h[b]);
+            let inner = [0, 1, 2].map(|q| c[q].clamp(-h[q] + r, h[q] - r));
+            let d = V::of([0, 1, 2].map(|q| c[q] - inner[q]));
+            V::of(inner) + d.unit() * r
+        });
+        g.add(if sign > 0.0 { face } else { face.flipped() });
+    }
+    g
+}
+
+/// A ball whose sides may be flat or full: exponents of 1 are round, small
+/// ones boxy. Six faces of `n` by `n` quads.
+pub(crate) fn blob(size: [f64; 3], power: f64, n: usize, m: Mat) -> Geo {
+    let mut g = Geo::default();
+    for side in 0..6 {
+        let k = side / 2;
+        let (a, b) = ((k + 1) % 3, (k + 2) % 3);
+        let sign = if side % 2 == 0 { 1.0 } else { -1.0 };
+        let face = grid(n, n, m, |i, j| {
+            let t = |i: usize| {
+                (((i as f64 / n as f64) * 2.0 - 1.0) * std::f64::consts::FRAC_PI_4).tan()
+            };
+            let mut c = [0.0; 3];
+            c[k] = sign;
+            c[a] = t(i);
+            c[b] = t(j);
+            // On the superellipsoid |x|^p + |y|^p + |z|^p = 1.
+            let s = c.iter().map(|q: &f64| q.abs().powf(power)).sum::<f64>().powf(-1.0 / power);
+            v(c[0] * s * size[0] / 2.0, c[1] * s * size[1] / 2.0, c[2] * s * size[2] / 2.0)
+        });
+        g.add(if sign > 0.0 { face } else { face.flipped() });
+    }
+    g
+}
+
+/// A coarse cage for Catmull-Clark.
+#[derive(Clone, Default)]
+pub(crate) struct Cage {
+    pub p: Vec<V>,
+    pub q: Vec<[u32; 4]>,
+    /// How sharp an edge is: it stays sharp for that many steps.
+    pub sharp: HashMap<(u32, u32), f64>,
+}
+
+pub(crate) fn edge(a: u32, b: u32) -> (u32, u32) {
+    (a.min(b), a.max(b))
+}
+
+impl Cage {
+    pub fn crease(&mut self, a: u32, b: u32, s: f64) {
+        if s > 0.0 {
+            let e = self.sharp.entry(edge(a, b)).or_insert(0.0);
+            *e = e.max(s);
+        }
+    }
+
+    /// One step of Catmull-Clark with half-sharp creases (DeRose 1998). The
+    /// old points come first, in their old order.
+    pub fn refined(&self) -> Cage {
+        let np = self.p.len();
+        let mut edges: HashMap<(u32, u32), (u32, [u32; 2], u8)> = HashMap::new();
+        let mut order: Vec<(u32, u32)> = Vec::new();
+        for (f, q) in self.q.iter().enumerate() {
+            for k in 0..4 {
+                let e = edge(q[k], q[(k + 1) % 4]);
+                let entry = edges.entry(e).or_insert_with(|| {
+                    order.push(e);
+                    (order.len() as u32 - 1, [f as u32, u32::MAX], 0)
+                });
+                if entry.2 == 1 {
+                    entry.1[1] = f as u32;
+                }
+                entry.2 += 1;
+            }
+        }
+        let centre: Vec<V> = self
+            .q
+            .iter()
+            .map(|q| q.iter().fold(V::default(), |a, i| a + self.p[*i as usize]) * 0.25)
+            .collect();
+        let sharp = |e: &(u32, u32)| -> f64 {
+            if edges[e].2 < 2 { 100.0 } else { self.sharp.get(e).copied().unwrap_or(0.0) }
+        };
+        let mut out = Cage { p: vec![V::default(); np], ..Cage::default() };
+        // Edge points.
+        let edge_points: Vec<V> = order
+            .iter()
+            .map(|e| {
+                let middle = (self.p[e.0 as usize] + self.p[e.1 as usize]) * 0.5;
+                let info = &edges[e];
+                if info.2 < 2 {
+                    return middle;
+                }
+                let soft =
+                    (middle * 2.0 + centre[info.1[0] as usize] + centre[info.1[1] as usize]) * 0.25;
+                soft.lerp(middle, sharp(e).min(1.0))
+            })
+            .collect();
+        // Old points.
+        let mut faces_sum = vec![V::default(); np];
+        let mut faces_n = vec![0.0f64; np];
+        for (q, c) in self.q.iter().zip(&centre) {
+            for i in q {
+                faces_sum[*i as usize] += *c;
+                faces_n[*i as usize] += 1.0;
+            }
+        }
+        let mut edge_sum = vec![V::default(); np];
+        let mut edge_n = vec![0.0f64; np];
+        let mut creases: Vec<Vec<(u32, f64)>> = vec![Vec::new(); np];
+        for e in &order {
+            let s = sharp(e);
+            for (a, b) in [(e.0, e.1), (e.1, e.0)] {
+                edge_sum[a as usize] += self.p[b as usize];
+                edge_n[a as usize] += 1.0;
+                if s > 0.0 {
+                    creases[a as usize].push((b, s));
+                }
+            }
+        }
+        for i in 0..np {
+            let p = self.p[i];
+            let n = edge_n[i].max(1.0);
+            let soft = if faces_n[i] < 1.0 {
+                p
+            } else {
+                let f = faces_sum[i] * (1.0 / faces_n[i]);
+                let r = (edge_sum[i] * (1.0 / n) + p) * 0.5;
+                (f + r * 2.0 + p * (n - 3.0)) * (1.0 / n)
+            };
+            out.p[i] = match creases[i].len() {
+                0 | 1 => soft,
+                2 => {
+                    let c = &creases[i];
+                    let line =
+                        (p * 6.0 + self.p[c[0].0 as usize] + self.p[c[1].0 as usize]) * 0.125;
+                    soft.lerp(line, ((c[0].1 + c[1].1) * 0.5).min(1.0))
+                }
+                k => {
+                    let s = creases[i].iter().map(|c| c.1).sum::<f64>() / k as f64;
+                    soft.lerp(p, s.min(1.0))
+                }
+            };
+        }
+        let first_edge = np as u32;
+        out.p.extend(&edge_points);
+        let first_face = out.p.len() as u32;
+        out.p.extend(&centre);
+        for (f, q) in self.q.iter().enumerate() {
+            let mid = |k: usize| first_edge + edges[&edge(q[k], q[(k + 1) % 4])].0;
+            for k in 0..4 {
+                out.q.push([q[k], mid(k), first_face + f as u32, mid((k + 3) % 4)]);
+            }
+        }
+        for (e, s) in &self.sharp {
+            if *s > 1.0
+                && let Some(info) = edges.get(e)
+            {
+                let m = first_edge + info.0;
+                out.sharp.insert(edge(e.0, m), s - 1.0);
+                out.sharp.insert(edge(e.1, m), s - 1.0);
+            }
+        }
+        out
+    }
+}

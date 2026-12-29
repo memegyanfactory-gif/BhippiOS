@@ -1,0 +1,890 @@
+//! The vehicle maker (engine plan G3.48). A vehicle is a settings file
+//! ([`Spec`]): smooth master surfaces, the lines its panels are cut along,
+//! and what is fitted to it. [`make`] models it in quads and gives a `.glb`
+//! that keeps to `docs/vehicles/CONTRACT.md`: wheels as nodes of their own,
+//! one unique unwrap for everything outside, a baked map of sky light,
+//! edges and thrown mud, and materials that say what they are.
+//!
+//! All shapes, pictures and letters are made here.
+
+mod atlas;
+mod bake;
+mod font;
+mod maps;
+mod master;
+mod math;
+mod mats;
+mod mesh;
+mod panel;
+mod parts;
+mod shop;
+pub mod spec;
+mod tree;
+
+use std::collections::{BTreeMap, HashMap};
+
+use bhippi_formats::glb_scene::{
+    Scene, SceneMaterial, SceneMesh, SceneNode, SceneTexture, write_scene,
+};
+
+use math::*;
+use mats::{Mat, hex};
+use mesh::Geo;
+use panel::{End, Hole, Net, crossing};
+use parts::{cabin, lamp, trim, wheel};
+use shop::Shop;
+pub use spec::Spec;
+use spec::{Panel, Part};
+
+/// The file ending of a vehicle's settings.
+pub const FILE: &str = ".vehicle.json";
+pub const LICENCE: &str = "CC0-1.0";
+
+/// Numbers about a finished vehicle.
+#[derive(Clone, Debug, Default, serde::Serialize)]
+pub struct Facts {
+    pub name: String,
+    pub quads: usize,
+    pub triangles: usize,
+    pub vertices: usize,
+    /// Quads as a share of all faces.
+    pub quad_share: f64,
+    /// Across, up, long, in metres.
+    pub size_m: [f32; 3],
+    pub materials: usize,
+    pub textures: usize,
+    /// Metres of surface on one side of the wear map.
+    pub map_metres: f64,
+}
+
+pub struct Vehicle {
+    pub scene: Scene,
+    pub facts: Facts,
+}
+
+impl Vehicle {
+    pub fn glb(&self) -> Result<Vec<u8>, String> {
+        write_scene(&self.scene)
+    }
+}
+
+/// Reads a settings file.
+pub fn read(text: &str) -> Result<Spec, String> {
+    let spec: Spec = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    if spec.format != "bhippi-vehicle" {
+        return Err("a vehicle's settings start with \"format\": \"bhippi-vehicle\"".into());
+    }
+    Ok(spec)
+}
+
+/// The bare master surface as a mesh, to look at the shape by itself.
+pub fn shape(spec: &Spec, master: &str) -> Result<Vec<u8>, String> {
+    let shop = Shop::new(spec)?;
+    let (p, n, t) = shop.master(Some(master))?.shown();
+    let scene = Scene {
+        name: format!("{} shape", spec.name),
+        textures: Vec::new(),
+        materials: vec![mats::base(Mat::Paint)],
+        nodes: vec![SceneNode {
+            name: "body".into(),
+            parent: None,
+            translation: [0.0; 3],
+            meshes: vec![SceneMesh {
+                name: "shape".into(),
+                positions: p.iter().map(|p| p.f32()).collect(),
+                normals: n.iter().map(|p| p.f32()).collect(),
+                uvs: vec![[0.0; 2]; p.len()],
+                indices: t.into_iter().flatten().collect(),
+                material: 0,
+            }],
+        }],
+    };
+    write_scene(&scene)
+}
+
+/// A panel's side as it is asked for.
+enum Edge<'a> {
+    Drawn(&'a str, &'a shop::Drawn),
+    Middle,
+    Straight,
+}
+
+/// The four sides of a panel, cut where their curves meet, and the part of
+/// each curve that was used.
+#[allow(clippy::type_complexity)]
+fn sides(shop: &Shop, p: &Panel) -> Result<([Line; 4], Vec<(String, f64, f64)>), String> {
+    if p.s.len() != 4 {
+        return Err("a panel has four sides".into());
+    }
+    let on = shop.master(p.on.as_deref())?;
+    let mut e: Vec<Edge<'_>> = Vec::new();
+    for s in &p.s {
+        e.push(match s.as_str() {
+            "@c" => Edge::Middle,
+            "-" => Edge::Straight,
+            name => Edge::Drawn(name, shop.line(name)?),
+        });
+    }
+    // Where each drawn side starts and ends along its curve.
+    let mut start = [None::<f64>; 4];
+    let mut end = [None::<f64>; 4];
+    let mut corner = [None::<V>; 4];
+    for k in 0..4 {
+        let j = (k + 1) % 4;
+        match (&e[k], &e[j]) {
+            (Edge::Drawn(an, a), Edge::Drawn(bn, b)) => {
+                let (s, t, off) = crossing(&a.line, &b.line);
+                if off > 0.03 {
+                    let q = a.line.along(s);
+                    return Err(format!(
+                        "the curves {an} and {bn} do not meet: they pass {:.0} mm apart near x {:.2} y {:.2} z {:.2}",
+                        off * 1000.0,
+                        q.x,
+                        q.y,
+                        q.z
+                    ));
+                }
+                end[k] = Some(s);
+                start[j] = Some(t);
+                corner[k] = Some(a.line.along(s).lerp(b.line.along(t), 0.5));
+            }
+            (Edge::Drawn(_, a), Edge::Middle) => {
+                let s = middle_end(&a.line);
+                end[k] = Some(s);
+                corner[k] = Some(v(0.0, a.line.along(s).y, a.line.along(s).z));
+            }
+            (Edge::Middle, Edge::Drawn(_, b)) => {
+                let s = middle_end(&b.line);
+                start[j] = Some(s);
+                corner[k] = Some(v(0.0, b.line.along(s).y, b.line.along(s).z));
+            }
+            _ => {}
+        }
+    }
+    // Straight sides start where their neighbours end, away from the
+    // corner that is known.
+    for k in 0..4 {
+        if !matches!(e[k], Edge::Straight) {
+            continue;
+        }
+        let (before, after) = ((k + 3) % 4, (k + 1) % 4);
+        if let Edge::Drawn(_, a) = &e[before] {
+            let s = start[before].map_or(a.line.length(), |s| {
+                if s < a.line.length() / 2.0 { a.line.length() } else { 0.0 }
+            });
+            end[before] = Some(s);
+            corner[before] = Some(a.line.along(s));
+        }
+        if let Edge::Drawn(_, b) = &e[after] {
+            let s = end[after]
+                .map_or(0.0, |s| if s < b.line.length() / 2.0 { b.line.length() } else { 0.0 });
+            start[after] = Some(s);
+            corner[k] = Some(b.line.along(s));
+        }
+    }
+    let mut used = Vec::new();
+    let mut out: Vec<Line> = Vec::new();
+    for k in 0..4 {
+        let (a, b) = (corner[(k + 3) % 4], corner[k]);
+        let (Some(a), Some(b)) = (a, b) else {
+            return Err(format!("the corners of side {k} could not be found"));
+        };
+        let line = match &e[k] {
+            Edge::Drawn(name, d) => {
+                let (s, t) = (start[k].unwrap_or(0.0), end[k].unwrap_or(d.line.length()));
+                let mut l = d.line.part(s, t);
+                if d.closed && (s - t).abs() > d.line.length() / 2.0 {
+                    // The shorter way round.
+                    let (lo, hi) = (s.min(t), s.max(t));
+                    let mut p = d.line.part(hi, d.line.length()).p;
+                    p.pop();
+                    p.extend(d.line.part(0.0, lo).p);
+                    if s < t {
+                        p.reverse();
+                    }
+                    l = Line::new(p);
+                } else {
+                    used.push((name.to_string(), s.min(t), s.max(t)));
+                }
+                let n = l.p.len() - 1;
+                l.p[0] = a;
+                l.p[n] = b;
+                Line::new(l.p)
+            }
+            straight => {
+                let steps = 32;
+                let mut p: Vec<V> = (0..=steps)
+                    .map(|i| {
+                        let mut q = on.snap(a.lerp(b, i as f64 / steps as f64)).0;
+                        if matches!(straight, Edge::Middle) {
+                            q.x = 0.0;
+                        }
+                        q
+                    })
+                    .collect();
+                p[0] = a;
+                p[steps] = b;
+                Line::new(p)
+            }
+        };
+        if line.length() < 1e-4 {
+            return Err(format!("side {k} ({}) has no length", p.s[k]));
+        }
+        out.push(line);
+    }
+    let sides: [Line; 4] = out.try_into().map_err(|_| "a panel has four sides")?;
+    Ok((sides, used))
+}
+
+fn middle_end(l: &Line) -> f64 {
+    if l.p[0].x.abs() <= l.p[l.p.len() - 1].x.abs() { 0.0 } else { l.length() }
+}
+
+fn panel(shop: &Shop, spec: &Spec, p: &Panel) -> Result<(Geo, Vec<(String, f64, f64)>), String> {
+    let on = shop.master(p.on.as_deref())?;
+    let (sides, used) = sides(shop, p)?;
+    let mut ends = [End::Gap; 4];
+    for (k, c) in p.e.chars().enumerate().take(4) {
+        if c == 'j' {
+            ends[k] = End::Joined;
+        }
+    }
+    for k in 0..4 {
+        if p.s[k] == "@c" {
+            ends[k] = End::Middle;
+        }
+    }
+    let mut holes = Vec::new();
+    for h in &p.holes {
+        let d = shop.line(&h.c)?;
+        let dir = h.dir.map_or(v(-1.0, 0.0, 0.0), |a| V::of(a).unit());
+        holes.push(Hole {
+            line: d.line.p.clone(),
+            roll: h.roll,
+            liner: if h.deep > 0.0 { Some((dir, h.deep, trim::mat(&h.m)?)) } else { None },
+        });
+    }
+    let mut guides = Vec::new();
+    for g in &p.guides {
+        // From the left side to the right one.
+        let d = &shop.line(g)?.line;
+        let (a, _, off_a) = crossing(d, &sides[3]);
+        let (b, _, off_b) = crossing(d, &sides[1]);
+        if off_a > 0.03 || off_b > 0.03 {
+            return Err(format!(
+                "the guide {g} does not reach from the left side to the right one"
+            ));
+        }
+        guides.push(d.part(a, b));
+    }
+    let middle = ends.contains(&End::Middle);
+    let net = Net {
+        on,
+        sides,
+        ends,
+        holes,
+        size: p.q.unwrap_or(if spec.quad > 0.0 { spec.quad } else { 0.028 }),
+        rim: match &p.rim {
+            Some((w, m)) => Some((*w, trim::mat(m)?)),
+            None => None,
+        },
+        mat: trim::mat(if p.m.is_empty() { "paint" } else { &p.m })?,
+        gap: p.gap.unwrap_or(if spec.gap > 0.0 { spec.gap } else { 0.0045 }),
+        roll: p.roll.unwrap_or([0.0032, 0.020]),
+        lift: p.lift,
+        guides,
+    };
+    let g = net.build()?;
+    Ok((if middle { g } else { g.both() }, used))
+}
+
+fn pair(g: Geo, both: bool) -> Geo {
+    if both { g.both() } else { g }
+}
+
+fn part(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
+    let m = trim::mat;
+    Ok(match p {
+        Part::Strip { c, from, to, w, h, off, lift, m: k, both, on } => pair(
+            trim::strip(shop, c, on.as_deref(), [*from, *to], [*w, *h], *off, *lift, m(k)?)?,
+            *both,
+        ),
+        Part::Tube { p, r, m: k, n, lin, both } => {
+            if p.len() < 2 {
+                return Err("a tube needs two points or more".into());
+            }
+            pair(mesh::tube(&trim::path(p, *lin), *r, *n, m(k)?).shaded(55.0), *both)
+        }
+        Part::Bar { p, w, h, r, up, m: k, lin, both } => {
+            if p.len() < 2 {
+                return Err("a bar needs two points or more".into());
+            }
+            let path = trim::path(p, *lin);
+            let ups = vec![V::of(*up); path.len()];
+            pair(
+                mesh::sweep(&path, Some(&ups), &mesh::bar_section(*w, *h, *r), m(k)?).shaded(48.0),
+                *both,
+            )
+        }
+        Part::Box { at, size, r, rot, m: k, top, both } => {
+            pair(trim::boxed(V::of(*at), *size, *r, *rot, *top, m(k)?), *both)
+        }
+        Part::Blob { at, size, pow, rot, m: k, n, both } => {
+            let g = mesh::blob(*size, *pow, *n, m(k)?).shaded(60.0).turned(*rot).at(V::of(*at));
+            pair(g, *both)
+        }
+        Part::Lathe { at, p, rot, m: k, n, both } => {
+            let l: Vec<(f64, f64)> = p.iter().map(|a| (a[0], a[1].max(0.0004))).collect();
+            if l.len() < 2 {
+                return Err("a lathe needs two points or more".into());
+            }
+            pair(mesh::lathe(&l, *n, m(k)?).shaded(38.0).turned(*rot).at(V::of(*at)), *both)
+        }
+        Part::Loft { s, along, m: k, smooth, both } => {
+            pair(trim::sections(s, along, *smooth, m(k)?)?, *both)
+        }
+        Part::Sheet { p, thick, bulge, m: k, both } => {
+            pair(trim::sheet(p, *thick, *bulge, m(k)?)?, *both)
+        }
+        Part::Lamp { c, dir, depth, cover, house, items, on, both } => {
+            let g = lamp::lamp(
+                shop,
+                &lamp::LampShape {
+                    c,
+                    dir: V::of(*dir),
+                    depth: *depth,
+                    cover: m(cover)?,
+                    house: m(house)?,
+                    items,
+                    on: on.as_deref(),
+                    quad: spec.quad.clamp(0.018, 0.026),
+                },
+            )?;
+            // The cover of a lamp across the middle is whole already.
+            pair(g, *both)
+        }
+        Part::Grille { c, dir, style, size, w, d, back, m: k, frame, frame_m, on, both } => {
+            let g = lamp::grille(
+                shop,
+                &lamp::GrilleShape {
+                    c,
+                    dir: V::of(*dir),
+                    style,
+                    size: *size,
+                    w: *w,
+                    d: *d,
+                    back: *back,
+                    m: m(k)?,
+                    frame: *frame,
+                    frame_m: m(frame_m)?,
+                    on: on.as_deref(),
+                },
+            )?;
+            pair(g, *both)
+        }
+        Part::Mirror { at, size, foot, m: k, slim } => {
+            trim::mirror(V::of(*at), V::of(*size), V::of(*foot), *slim, m(k)?).both()
+        }
+        Part::Handle { at, style, m: k, l, on } => {
+            trim::handle(shop, *at, style, *l, m(k)?, on.as_deref())?.both()
+        }
+        Part::Wiper { foot, tip, blade, on } => {
+            trim::wiper(shop, *foot, *tip, *blade, on.as_deref())?
+        }
+        Part::Wing { at, span, chord, angle, thick, sweep, plate, feet, flap, m: k, plate_m } => {
+            let at = V::of(*at);
+            let shape = trim::WingShape {
+                at,
+                span: *span,
+                chord: *chord,
+                angle: *angle,
+                thick: *thick,
+                sweep: *sweep,
+                flap: *flap,
+            };
+            let mut g = trim::wing(&shape, m(k)?);
+            if plate[0] > 0.0 {
+                let o = at + v(span / 2.0 + 0.006, sweep - plate[1] * 0.18, -chord * 0.10);
+                g.add(
+                    trim::boxed(
+                        o,
+                        [0.010, plate[1], plate[0]],
+                        0.004,
+                        [0.0; 3],
+                        [1.0, 0.92],
+                        m(plate_m)?,
+                    )
+                    .both(),
+                );
+            }
+            for f in feet {
+                // From its foot up to the wing, swept.
+                let (foot, head) = (V::of(*f), v(f[0], at.y - thick * 0.4, at.z + chord * 0.06));
+                let mid = foot.lerp(head, 0.55) + v(0.0, 0.0, 0.02);
+                let line = spline(&[foot, mid, head], &[], false, 5);
+                let ups = vec![X; line.len()];
+                g.add(
+                    mesh::sweep(
+                        &line,
+                        Some(&ups),
+                        &mesh::bar_section(chord * 0.34, 0.012, 0.005),
+                        m(plate_m)?,
+                    )
+                    .shaded(48.0)
+                    .both(),
+                );
+            }
+            g
+        }
+        Part::Exhaust { at, r, l, wide, rot, m: k, both } => {
+            pair(trim::exhaust(V::of(*at), *r, *l, *wide, *rot, m(k)?), *both)
+        }
+        Part::Plate { at, rot, text, size, both } => {
+            pair(trim::plate(V::of(*at), *rot, text, *size), *both)
+        }
+        Part::Text { text, v: side, at, at3, rot, h, w, d, m: k, on, both } => {
+            let g = if let Some(o) = at3 {
+                let o = V::of(*o);
+                trim::letters(text, *w, 0.0, m(k)?, |q, up| v(q[0] * h, q[1] * h, up * d), Z)
+                    .turned(*rot)
+                    .at(o)
+            } else {
+                let master = shop.master(on.as_deref())?;
+                let (mirror, face) = match side {
+                    spec::Side::S => (-1.0, X),
+                    spec::Side::T => (1.0, Y),
+                    spec::Side::F => (1.0, Z),
+                    spec::Side::R => (-1.0, -Z),
+                };
+                let put = |q: [f64; 2], up: f64| {
+                    let (p, n) = master.seen(*side, at[0] + mirror * q[0] * h, at[1] + q[1] * h);
+                    p + n * (up * d)
+                };
+                let g = trim::letters(text, *w, 0.0, m(k)?, put, face);
+                if *both && *side == spec::Side::S {
+                    // Letters must not be mirrored: the right side has its own.
+                    let put = |q: [f64; 2], up: f64| {
+                        let (p, n) = master.seen(*side, at[0] + q[0] * h, at[1] + q[1] * h);
+                        (p + n * (up * d)).mirrored()
+                    };
+                    let mut g = g;
+                    g.add(trim::letters(text, *w, 0.0, m(k)?, put, -X));
+                    return Ok(g);
+                }
+                g
+            };
+            g
+        }
+        Part::Floor { y, ends, x, fins } => {
+            let wells: Vec<(f64, f64)> =
+                spec.axles.iter().filter(|a| !a.open).map(|a| (a.z, a.arch)).collect();
+            trim::floor(*y, *ends, *x, &wells, *fins)
+        }
+        Part::Seat { at, style, m: k, m2, both } => {
+            pair(cabin::seat(V::of(*at), style, m(k)?, m(m2)?), *both)
+        }
+        Part::Steering { at, tilt, r, race } => cabin::steering(V::of(*at), *tilt, *r, *race),
+    })
+}
+
+struct Piece {
+    name: String,
+    /// Where its node stands; its points are relative to it.
+    at: V,
+    geo: Geo,
+    /// All of it is inside: no wear, no place in the one unwrap.
+    inside: bool,
+    /// Uses the unwrap of an earlier piece (the wheel on the other side).
+    as_piece: Option<usize>,
+}
+
+/// Models a vehicle.
+pub fn make(spec: &Spec) -> Result<Vehicle, String> {
+    let shop = Shop::new(spec)?;
+    let mut body = Geo::default();
+    let mut cuts: BTreeMap<String, (f64, f64)> = BTreeMap::new();
+    for p in &spec.panels {
+        let (g, used) = panel(&shop, spec, p).map_err(|e| format!("panel {}: {e}", p.n))?;
+        body.add(g);
+        for (k, (name, a, b)) in used.into_iter().enumerate() {
+            if p.e.chars().nth(k) == Some('j') {
+                continue;
+            }
+            let c = cuts.entry(name).or_insert((a, b));
+            *c = (c.0.min(a), c.1.max(b));
+        }
+    }
+    // Something dark behind every shut line.
+    for (name, (a, b)) in &cuts {
+        let long = shop.line(name)?.line.length();
+        if long < 0.05 {
+            continue;
+        }
+        let g = trim::strip(
+            &shop,
+            name,
+            None,
+            [a / long, b / long],
+            [0.05, 0.004],
+            0.0,
+            -0.026,
+            Mat::Dark,
+        )?;
+        body.add(g.both());
+    }
+    for (i, p) in spec.parts.iter().enumerate() {
+        body.add(part(&shop, spec, p).map_err(|e| format!("part {i}: {e}"))?);
+    }
+    let mut pieces = vec![Piece {
+        name: "body".into(),
+        at: V::default(),
+        geo: body,
+        inside: false,
+        as_piece: None,
+    }];
+    if let Some(c) = &spec.cabin {
+        let g = cabin::cabin(c).map_err(|e| format!("cabin: {e}"))?;
+        pieces.push(Piece {
+            name: "cabin".into(),
+            at: V::default(),
+            geo: g,
+            inside: true,
+            as_piece: None,
+        });
+    }
+    let count = spec.axles.len();
+    for (k, a) in spec.axles.iter().enumerate() {
+        let w = spec
+            .wheels
+            .get(&a.wheel)
+            .cloned()
+            .ok_or_else(|| format!("axle {k}: there is no wheel called {}", a.wheel))?;
+        let name = if k == 0 {
+            "f".to_string()
+        } else if k + 1 == count {
+            "r".into()
+        } else if count == 3 {
+            "m".into()
+        } else {
+            format!("m{k}")
+        };
+        // The calipers stay with the body.
+        let c = wheel::caliper(a, &w).at(v(a.x, a.r, a.z));
+        if !c.p.is_empty() {
+            pieces[0].geo.add(c.both());
+        }
+        let left = wheel::wheel(a, &w);
+        let right = left.mirrored();
+        let first = pieces.len();
+        pieces.push(Piece {
+            name: format!("wheel_{name}l"),
+            at: v(a.x, a.r, a.z),
+            geo: left,
+            inside: false,
+            as_piece: None,
+        });
+        pieces.push(Piece {
+            name: format!("wheel_{name}r"),
+            at: v(-a.x, a.r, a.z),
+            geo: right,
+            inside: false,
+            as_piece: Some(first),
+        });
+    }
+    finish(spec, pieces)
+}
+
+/// Unwraps, bakes, and puts the file's lists together.
+fn finish(spec: &Spec, mut pieces: Vec<Piece>) -> Result<Vehicle, String> {
+    // Nothing without a size.
+    for p in &mut pieces {
+        let g = &mut p.geo;
+        let keep: Vec<bool> = g.q.iter().map(|q| g.face_normal(*q).len() > 1e-10).collect();
+        let mut k = keep.iter();
+        g.q.retain(|_| *k.next().unwrap_or(&true));
+        let mut k = keep.iter();
+        g.m.retain(|_| *k.next().unwrap_or(&true));
+        if g.p.iter().chain(&g.n).any(|v| !(v.x + v.y + v.z).is_finite()) {
+            return Err(format!("{} has a point that is not a number", p.name));
+        }
+    }
+    // Which islands lie outside.
+    let outside: Vec<Vec<bool>> = pieces
+        .iter()
+        .map(|p| {
+            let mut o = vec![false; p.geo.islands() as usize];
+            if !p.inside && p.as_piece.is_none() {
+                for (q, m) in p.geo.q.iter().zip(&p.geo.m) {
+                    if m.outside() {
+                        o[p.geo.isl[q[0] as usize] as usize] = true;
+                    }
+                }
+            }
+            o
+        })
+        .collect();
+    let meshes: Vec<&Geo> = pieces.iter().map(|p| &p.geo).collect();
+    let (places, metres) =
+        atlas::pack(&meshes, &|k, i| outside[k].get(i as usize).copied().unwrap_or(false));
+    // Sky light: what stands still shades what stands still.
+    let mut tris = Vec::new();
+    for p in &pieces {
+        bake::blockers(&p.geo, p.at, &mut tris);
+    }
+    let all = tree::Tree::new(tris);
+    let wheels: Vec<(f64, f64, f64)> = spec.axles.iter().map(|a| (a.z, a.r, a.x)).collect();
+    let (mut lo, mut hi) = (V::of([1e9; 3]), V::of([-1e9; 3]));
+    for p in &pieces {
+        for q in &p.geo.p {
+            let q = *q + p.at;
+            lo = v(lo.x.min(q.x), lo.y.min(q.y), lo.z.min(q.z));
+            hi = v(hi.x.max(q.x), hi.y.max(q.y), hi.z.max(q.z));
+        }
+    }
+    let size = if metres > 9.0 { 2048 } else { 1024 };
+    let mut guide = bake::Picture::new(size);
+    let livery = bake::Livery::new(&spec.livery)?;
+    let painted = !spec.livery.is_empty();
+    let mut color = bake::Picture::new(if painted { 2048 } else { 1 });
+    let paint = |m: Mat| -> [f32; 3] {
+        let p = if m == Mat::Paint2 {
+            spec.paint2.as_ref().unwrap_or(&spec.paint)
+        } else {
+            &spec.paint
+        };
+        hex(&p.color).unwrap_or([0.5, 0.0, 0.0])
+    };
+    for (k, p) in pieces.iter().enumerate() {
+        if p.inside || p.as_piece.is_some() {
+            continue;
+        }
+        let g = &p.geo;
+        let light = if p.name == "body" {
+            bake::sky(g, p.at, &all, 40, 0.9)
+        } else {
+            // A wheel turns: only its own shape shades it.
+            let mut own = Vec::new();
+            bake::blockers(g, V::default(), &mut own);
+            bake::sky(g, V::default(), &tree::Tree::new(own), 32, 0.35)
+        };
+        let edge = bake::edges(g);
+        for (q, m) in g.q.iter().zip(&g.m) {
+            let place = &places[k][g.isl[q[0] as usize] as usize];
+            if !place.used || !m.outside() {
+                continue;
+            }
+            for t in [[0, 1, 2], [0, 2, 3]] {
+                let ids = t.map(|c| q[c] as usize);
+                if ids[1] == ids[2] {
+                    continue;
+                }
+                let uv = ids.map(|i| place.uv(g.uv[i]));
+                let value = ids.map(|i| {
+                    let mud = if p.name == "body" {
+                        bake::mud_at(g.p[i] + p.at, g.n[i], &wheels, (lo.z, hi.z))
+                    } else {
+                        0.85
+                    };
+                    [f64::from(light[i]), f64::from(edge[i]), mud]
+                });
+                guide.triangle(uv, |w| {
+                    [0, 1, 2].map(|c| (0..3).map(|k| value[k][c] * w[k]).sum::<f64>() as f32)
+                });
+                if painted && matches!(m, Mat::Paint | Mat::Paint2) {
+                    let at = ids.map(|i| g.p[i] + p.at);
+                    let ns = ids.map(|i| g.n[i]);
+                    let base = paint(*m);
+                    color.triangle(uv, |w| {
+                        let q = at[0] * w[0] + at[1] * w[1] + at[2] * w[2];
+                        let n = ns[0] * w[0] + ns[1] * w[1] + ns[2] * w[2];
+                        livery.color(q, n.unit(), base, *m)
+                    });
+                }
+            }
+        }
+    }
+    guide.spread(4, [1.0, 0.0, 0.3]);
+    let mut textures = vec![SceneTexture {
+        name: "sky_edge_mud".into(),
+        bytes: guide.png(false)?,
+        mime: "image/png",
+    }];
+    let mut livery_at = None;
+    if painted {
+        color.spread(5, paint(Mat::Paint));
+        livery_at = Some(textures.len());
+        textures.push(SceneTexture {
+            name: "livery".into(),
+            bytes: color.png(true)?,
+            mime: "image/png",
+        });
+    }
+    // Materials, each once, and the pictures they need.
+    let mut keys: BTreeMap<(Mat, bool), usize> = BTreeMap::new();
+    for p in &pieces {
+        for m in &p.geo.m {
+            let n = keys.len();
+            keys.entry((*m, p.inside)).or_insert(n);
+        }
+    }
+    let mut tiles: HashMap<&'static str, usize> = HashMap::new();
+    let mut materials: Vec<SceneMaterial> = vec![SceneMaterial::default(); keys.len()];
+    let mut tiling: Vec<f64> = vec![1.0; keys.len()];
+    for ((m, inside), at) in &keys {
+        let mut s = mats::base(*m);
+        tint(spec, *m, &mut s)?;
+        // How wide the material's own picture is, in metres.
+        let mut tile = |name: &'static str,
+                        make: &dyn Fn() -> Result<Vec<u8>, String>|
+         -> Result<usize, String> {
+            if let Some(i) = tiles.get(name) {
+                return Ok(*i);
+            }
+            textures.push(SceneTexture { name: name.into(), bytes: make()?, mime: "image/png" });
+            tiles.insert(name, textures.len() - 1);
+            Ok(textures.len() - 1)
+        };
+        let mut wide = 0.0;
+        match m {
+            Mat::Leather | Mat::Leather2 => {
+                s.normal_texture = Some(tile("leather_normal", &maps::leather)?);
+                s.normal_scale = 0.55;
+                wide = 0.16;
+            }
+            Mat::Trim | Mat::Plastic => {
+                s.normal_texture = Some(tile("grain_normal", &maps::grain)?);
+                s.normal_scale = 0.45;
+                wide = 0.09;
+            }
+            Mat::Fabric | Mat::Carpet => {
+                s.normal_texture = Some(tile("cloth_normal", &maps::cloth)?);
+                s.normal_scale = 0.8;
+                wide = 0.06;
+            }
+            Mat::Carbon => {
+                s.normal_texture = Some(tile("carbon_normal", &|| Ok(maps::carbon()?.1))?);
+                s.normal_scale = 0.35;
+                s.base_color_texture = Some(tile("carbon_color", &|| Ok(maps::carbon()?.0))?);
+                s.base_color = [0.16, 0.165, 0.175, 1.0];
+                wide = 0.10;
+            }
+            Mat::Satin | Mat::Steel => {
+                s.normal_texture = Some(tile("brushed_normal", &maps::brushed)?);
+                s.normal_scale = 0.25;
+                wide = 0.12;
+            }
+            _ => {}
+        }
+        if painted && matches!(m, Mat::Paint | Mat::Paint2) {
+            s.base_color_texture = livery_at;
+            s.base_color = [1.0; 4];
+        }
+        if *inside {
+            s.name = format!("{}_in", s.name);
+            s.surface = "none";
+        }
+        if s.surface != "none" {
+            s.occlusion_texture = Some(0);
+            if wide > 0.0 {
+                tiling[*at] = metres / wide;
+                s.wear_uv = (wide / metres) as f32;
+            }
+        } else {
+            tiling[*at] = if wide > 0.0 { 1.0 / wide } else { 1.0 };
+        }
+        s.double_sided =
+            matches!(m, Mat::Glass | Mat::Privacy | Mat::Lens | Mat::LensRed | Mat::LensAmber);
+        materials[*at] = s;
+    }
+    let mut facts = Facts {
+        name: spec.name.clone(),
+        size_m: (hi - lo).f32(),
+        materials: materials.len(),
+        textures: textures.len(),
+        map_metres: (metres * 100.0).round() / 100.0,
+        ..Facts::default()
+    };
+    let mut faces = 0;
+    let mut nodes: Vec<SceneNode> = Vec::new();
+    for (k, p) in pieces.iter().enumerate() {
+        let g = &p.geo;
+        let from = p.as_piece.unwrap_or(k);
+        let mut parts: BTreeMap<usize, (SceneMesh, HashMap<u32, u32>)> = BTreeMap::new();
+        for (q, m) in g.q.iter().zip(&g.m) {
+            let at = keys[&(*m, p.inside)];
+            let (mesh, names) = parts.entry(at).or_insert_with(|| {
+                (
+                    SceneMesh {
+                        name: format!("{}_{}", p.name, m.name()),
+                        material: at,
+                        ..SceneMesh::default()
+                    },
+                    HashMap::new(),
+                )
+            });
+            let ids = q.map(|i| {
+                *names.entry(i).or_insert_with(|| {
+                    let i = i as usize;
+                    // Rounded a little: the file packs better.
+                    let round = |x: f32, s: f32| (x * s).round() / s;
+                    mesh.positions.push(g.p[i].f32().map(|c| round(c, 32768.0)));
+                    let n = g.n[i].f32();
+                    mesh.normals.push(n);
+                    let place = &places[from][g.isl[i] as usize];
+                    let uv = if place.used && !p.inside { place.uv(g.uv[i]) } else { g.uv[i] };
+                    mesh.uvs.push([(uv[0] * tiling[at]) as f32, (uv[1] * tiling[at]) as f32]);
+                    mesh.positions.len() as u32 - 1
+                })
+            });
+            faces += 1;
+            if ids[2] == ids[3] {
+                mesh.indices.extend([ids[0], ids[1], ids[2]]);
+                facts.triangles += 1;
+                continue;
+            }
+            // Folded along the shorter way across.
+            let c = q.map(|i| g.p[i as usize]);
+            let start = usize::from((c[2] - c[0]).len() > (c[3] - c[1]).len() * 1.0001);
+            let o = [0, 1, 2, 3].map(|j| ids[(j + start) % 4]);
+            mesh.indices.extend([o[0], o[1], o[2], o[0], o[2], o[3]]);
+            facts.quads += 1;
+            facts.triangles += 2;
+        }
+        let meshes: Vec<SceneMesh> = parts.into_values().map(|p| p.0).collect();
+        facts.vertices += meshes.iter().map(|m| m.positions.len()).sum::<usize>();
+        nodes.push(SceneNode {
+            name: p.name.clone(),
+            parent: None,
+            translation: p.at.f32(),
+            meshes,
+        });
+    }
+    facts.quad_share = facts.quads as f64 / f64::from(faces.max(1));
+    let scene = Scene { name: spec.name.clone(), textures, materials, nodes };
+    Ok(Vehicle { scene, facts })
+}
+
+/// The colours a settings file gives.
+fn tint(spec: &Spec, m: Mat, s: &mut SceneMaterial) -> Result<(), String> {
+    let paint = match m {
+        Mat::Paint => Some(&spec.paint),
+        Mat::Paint2 => Some(spec.paint2.as_ref().unwrap_or(&spec.paint)),
+        _ => None,
+    };
+    if let Some(p) = paint {
+        let c = hex(&p.color).ok_or_else(|| format!("{} is not a colour like #aabbcc", p.color))?;
+        s.base_color = [c[0], c[1], c[2], 1.0];
+        s.flakes = p.flakes;
+        s.flake_size = p.flake_mm / 1000.0;
+        s.roughness = p.roughness;
+        s.clearcoat = p.coat;
+        s.clearcoat_roughness = p.coat_roughness;
+        // Flakes are aluminium: the more of them, the more metal it is.
+        s.metallic = (p.flakes * 0.85).clamp(0.0, 0.9);
+    }
+    if let Some(c) = spec.colors.get(m.name()) {
+        let c = hex(c).ok_or_else(|| format!("{c} is not a colour like #aabbcc"))?;
+        s.base_color = [c[0], c[1], c[2], s.base_color[3]];
+    }
+    Ok(())
+}

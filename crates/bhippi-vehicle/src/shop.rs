@@ -1,0 +1,369 @@
+//! What the parts are made from: the masters, the lines drawn on them, and
+//! four-sided cloths that fill an outline.
+
+use std::collections::{BTreeMap, HashMap};
+
+use crate::master::{ArchAt, Master};
+use crate::math::*;
+use crate::spec::{Curve, Press, Side, Spec};
+
+#[derive(Clone)]
+pub(crate) struct Drawn {
+    pub line: Line,
+    pub closed: bool,
+    pub on: String,
+}
+
+pub(crate) struct Shop {
+    pub masters: HashMap<String, Master>,
+    pub lines: BTreeMap<String, Drawn>,
+}
+
+/// Where each axle's arch is.
+pub(crate) fn arches(spec: &Spec) -> Vec<ArchAt> {
+    spec.axles.iter().map(|a| ArchAt { z: a.z, y: a.r + a.arch_up, r: a.arch }).collect()
+}
+
+impl Shop {
+    pub fn new(spec: &Spec) -> Result<Shop, String> {
+        let arches = arches(spec);
+        let mut masters = HashMap::new();
+        for (name, m) in &spec.masters {
+            let on = |p: &&Press| p.on == *name;
+            let plain: Vec<&Press> =
+                spec.press.iter().filter(on).filter(|p| p.only.is_none()).collect();
+            masters.insert(name.clone(), Master::new(m, &plain, &arches)?);
+            let mut only: Vec<&String> =
+                spec.press.iter().filter(on).filter_map(|p| p.only.as_ref()).collect();
+            only.sort();
+            only.dedup();
+            for o in only {
+                let own: Vec<&Press> = spec
+                    .press
+                    .iter()
+                    .filter(on)
+                    .filter(|p| p.only.as_ref().is_none_or(|x| x == o))
+                    .collect();
+                masters.insert(o.clone(), Master::new(m, &own, &arches)?);
+            }
+        }
+        let mut shop = Shop { masters, lines: BTreeMap::new() };
+        for (name, c) in &spec.curves {
+            let on = c.on.clone().unwrap_or_else(|| "body".into());
+            let line = shop.lay(c, &on).map_err(|e| format!("curve {name}: {e}"))?;
+            shop.lines.insert(name.clone(), Drawn { line, closed: c.closed, on });
+        }
+        // Arches, as closed outlines that run down past the sill.
+        if shop.masters.contains_key("body") {
+            for (k, a) in spec.axles.iter().enumerate().filter(|(_, a)| !a.open) {
+                let name = format!("arch{k}");
+                if shop.lines.contains_key(&name) {
+                    continue;
+                }
+                let y = a.r + a.arch_up;
+                let mut p: Vec<Vec<f64>> = Vec::new();
+                let n = 40;
+                for i in 0..=n {
+                    let t = (i as f64 / n as f64) * std::f64::consts::PI;
+                    let (s, c) = t.sin_cos();
+                    let e = 2.0 / a.square.max(0.5);
+                    p.push(vec![
+                        a.z + a.arch * c.signum() * c.abs().powf(e),
+                        y + a.arch * s.abs().powf(e),
+                    ]);
+                }
+                p.push(vec![a.z - a.arch * 0.995, y - a.arch * 0.5]);
+                p.push(vec![a.z - a.arch * 0.97, -0.05]);
+                p.push(vec![a.z + a.arch * 0.97, -0.05]);
+                p.push(vec![a.z + a.arch * 0.995, y - a.arch * 0.5]);
+                let c = Curve { v: Some(Side::S), p, closed: true, lin: true, on: None };
+                let line = shop.lay(&c, "body").map_err(|e| format!("{name}: {e}"))?;
+                shop.lines.insert(name, Drawn { line, closed: true, on: "body".into() });
+            }
+        }
+        Ok(shop)
+    }
+
+    pub fn master(&self, name: Option<&str>) -> Result<&Master, String> {
+        let name = name.unwrap_or("body");
+        self.masters.get(name).ok_or_else(|| {
+            let mut all: Vec<&str> = self.masters.keys().map(String::as_str).collect();
+            all.sort_unstable();
+            format!("there is no master called {name}; there are: {}", all.join(", "))
+        })
+    }
+
+    pub fn line(&self, name: &str) -> Result<&Drawn, String> {
+        self.lines.get(name).ok_or_else(|| {
+            let all: Vec<&str> = self.lines.keys().map(String::as_str).collect();
+            format!("there is no curve called {name}; there are: {}", all.join(", "))
+        })
+    }
+
+    /// A drawn curve, on the surface.
+    fn lay(&self, c: &Curve, on: &str) -> Result<Line, String> {
+        let m = self.master(Some(on))?;
+        let flat = dense(c)?;
+        let mut p: Vec<V> = flat
+            .iter()
+            .map(|a| match c.v {
+                Some(side) => m.seen(side, a.x, a.y).0,
+                None => m.snap(*a).0,
+            })
+            .collect();
+        for (q, a) in p.iter_mut().zip(&flat) {
+            // Points drawn in the middle stay in the middle.
+            let x = match c.v {
+                Some(Side::S) => 1.0,
+                _ => a.x,
+            };
+            if x.abs() < 1e-9 {
+                q.x = 0.0;
+            }
+        }
+        p.dedup_by(|a, b| (*a - *b).len() < 1e-6);
+        if c.closed && p.len() > 2 {
+            let first = p[0];
+            let last = p.len() - 1;
+            if (p[last] - first).len() > 1e-6 {
+                p.push(first);
+            } else {
+                p[last] = first;
+            }
+        }
+        if p.len() < 2 {
+            return Err("it has no length on the surface".into());
+        }
+        Ok(Line::new(p))
+    }
+}
+
+/// A curve's points close together, corners rounded, before it is laid on.
+fn dense(c: &Curve) -> Result<Vec<V>, String> {
+    let need = if c.v.is_some() { 2 } else { 3 };
+    if c.p.len() < 2 || c.p.iter().any(|p| p.len() < need) {
+        return Err(format!("it needs at least two points of {need} numbers"));
+    }
+    let p: Vec<V> =
+        c.p.iter()
+            .map(|a| if need == 2 { v(a[0], a[1], 0.0) } else { v(a[0], a[1], a[2]) })
+            .collect();
+    let round: Vec<Option<f64>> = c.p.iter().map(|a| a.get(need).copied()).collect();
+    let corners: Vec<bool> = round.iter().map(|r| r.is_some() || c.lin).collect();
+    let per = (240 / p.len()).clamp(8, 40);
+    let line = spline(&p, &corners, c.closed, per);
+    if !round.iter().any(|r| r.is_some_and(|r| r > 0.0)) {
+        return Ok(line);
+    }
+    // Round the corners: cut both ways off and bend across.
+    let l = Line::new(line);
+    let n = p.len();
+    let total = l.length();
+    let mut cuts: Vec<(f64, f64, V)> = Vec::new();
+    for (i, r) in round.iter().enumerate() {
+        let Some(r) = r.filter(|r| *r > 0.0) else { continue };
+        if !c.closed && (i == 0 || i == n - 1) {
+            continue;
+        }
+        cuts.push((l.at[i * per], r, p[i]));
+    }
+    let mut out: Vec<V> = Vec::new();
+    let bend = |s: f64, r: f64, k: V| -> Vec<V> {
+        let wrap = |s: f64| if c.closed { s.rem_euclid(total) } else { s.clamp(0.0, total) };
+        let (a, b) = (l.along(wrap(s - r)), l.along(wrap(s + r)));
+        (0..=8)
+            .map(|i| {
+                let t = i as f64 / 8.0;
+                a.lerp(k, t).lerp(k.lerp(b, t), t)
+            })
+            .collect()
+    };
+    let mut at = 0.0;
+    let mut end = total;
+    if let Some((s, r, k)) = cuts.first().copied()
+        && s < 1e-9
+    {
+        // The start itself is a rounded corner of a closed line.
+        let b = bend(s, r, k);
+        out.extend(&b[4..]);
+        at = r;
+        end = total - r;
+        cuts.remove(0);
+        for (s, r, k) in &cuts {
+            out.extend(between(&l, at, s - r));
+            out.extend(bend(*s, *r, *k));
+            at = s + r;
+        }
+        out.extend(between(&l, at, end));
+        out.extend(&b[..=4]);
+        return Ok(out);
+    }
+    for (s, r, k) in &cuts {
+        out.extend(between(&l, at, s - r));
+        out.extend(bend(*s, *r, *k));
+        at = s + r;
+    }
+    out.extend(between(&l, at, end));
+    Ok(out)
+}
+
+fn between(l: &Line, a: f64, b: f64) -> Vec<V> {
+    if b <= a { Vec::new() } else { l.part(a, b).p }
+}
+
+/// An outline cut into bottom, right, top and left, each going round. An
+/// open outline starts and ends in the middle of the vehicle. `dir` is the
+/// way it faces.
+pub(crate) fn quarters(d: &Drawn, m: &Master, dir: V) -> Result<[Line; 4], String> {
+    let up = if dir.y.abs() > 0.8 { Z } else { Y };
+    let right = up.cross(dir).unit();
+    let up = dir.cross(right).unit();
+    let mut p = Line::new(d.line.p.clone()).even(240);
+    if d.closed {
+        p.pop();
+    }
+    let flat = |p: V| [p.dot(right), p.dot(up)];
+    let q: Vec<[f64; 2]> = p.iter().map(|p| flat(*p)).collect();
+    let turn: f64 = (0..q.len())
+        .map(|i| {
+            let (a, b) = (q[i], q[(i + 1) % q.len()]);
+            a[0] * b[1] - b[0] * a[1]
+        })
+        .sum();
+    let (mut p, mut q) = (p, q);
+    if turn < 0.0 {
+        p.reverse();
+        q.reverse();
+    }
+    let n = p.len();
+    let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
+    for a in &q {
+        for k in 0..2 {
+            lo[k] = lo[k].min(a[k]);
+            hi[k] = hi[k].max(a[k]);
+        }
+    }
+    // An open half: its middle is on the vehicle's middle line.
+    let open_right = !d.closed && (q[0][0] - lo[0]).abs() < (q[0][0] - hi[0]).abs();
+    let mid_x = if d.closed {
+        (lo[0] + hi[0]) / 2.0
+    } else if open_right {
+        lo[0]
+    } else {
+        hi[0]
+    };
+    let half_x = if d.closed { (hi[0] - lo[0]) / 2.0 } else { hi[0] - lo[0] };
+    let mid = [mid_x, (lo[1] + hi[1]) / 2.0];
+    let half = [half_x.max(1e-9), ((hi[1] - lo[1]) / 2.0).max(1e-9)];
+    let angle = |a: [f64; 2]| ((a[1] - mid[1]) / half[1]).atan2((a[0] - mid[0]) / half[0]);
+    let step = (n / 60).max(1);
+    let bend = |i: usize| -> f64 {
+        if !d.closed && (i < step || i + step >= n) {
+            return 0.0;
+        }
+        let (a, b, c) = (p[(i + n - step) % n], p[i], p[(i + step) % n]);
+        1.0 - (b - a).unit().dot((c - b).unit())
+    };
+    let corner = |want: f64| -> usize {
+        let off = |i: usize| {
+            let d = (angle(q[i]) - want).rem_euclid(std::f64::consts::TAU);
+            d.min(std::f64::consts::TAU - d)
+        };
+        let near = (0..n).min_by(|a, b| off(*a).total_cmp(&off(*b))).unwrap_or(0);
+        (0..n)
+            .filter(|i| off(*i) < 0.65 && bend(*i) > 0.1)
+            .max_by(|a, b| (bend(*a) - off(*a) * 0.3).total_cmp(&(bend(*b) - off(*b) * 0.3)))
+            .unwrap_or(near)
+    };
+    use std::f64::consts::FRAC_PI_4;
+    let run = |a: usize, b: usize| -> Line {
+        let b = if b <= a { b + n } else { b };
+        Line::new((a..=b).map(|i| p[i % n]).collect())
+    };
+    if d.closed {
+        let c = [-3.0, -1.0, 1.0, 3.0].map(|k| corner(k * FRAC_PI_4));
+        let order_ok = (0..4).all(|k| c[k] != c[(k + 1) % 4]);
+        if !order_ok {
+            return Err("two corners of the outline fall together".into());
+        }
+        return Ok([run(c[0], c[1]), run(c[1], c[2]), run(c[2], c[3]), run(c[3], c[0])]);
+    }
+    // Anticlockwise, a right half runs from the lower to the upper end.
+    let middle = |a: V, b: V| -> Line {
+        let p: Vec<V> = (0..=24)
+            .map(|i| {
+                let mut q = m.snap(a.lerp(b, i as f64 / 24.0)).0;
+                q.x = 0.0;
+                q
+            })
+            .collect();
+        let mut l = p;
+        l[0] = a;
+        l[24] = b;
+        Line::new(l)
+    };
+    if open_right {
+        let (c1, c2) = (corner(-FRAC_PI_4), corner(FRAC_PI_4));
+        if c1 == 0 || c2 <= c1 || c2 == n - 1 {
+            return Err("the corners of the half outline were not found".into());
+        }
+        Ok([run(0, c1), run(c1, c2), run(c2, n - 1), middle(p[n - 1], p[0])])
+    } else {
+        let (c1, c2) = (corner(3.0 * FRAC_PI_4), corner(-3.0 * FRAC_PI_4));
+        if c1 == 0 || c2 <= c1 || c2 == n - 1 {
+            return Err("the corners of the half outline were not found".into());
+        }
+        // Bottom from left to right, right side is the middle.
+        Ok([run(c2, n - 1), middle(p[n - 1], p[0]), run(0, c1), run(c1, c2)])
+    }
+}
+
+/// A cloth over an outline: places by (u, v) from lower left to upper right.
+pub(crate) struct Cloth {
+    n: [usize; 2],
+    p: Vec<V>,
+    m: Vec<V>,
+    /// Mean size across and up.
+    pub size: [f64; 2],
+}
+
+impl Cloth {
+    pub fn new(sides: &[Line; 4], m: &Master) -> Cloth {
+        let n = [36, 20];
+        let mut top = sides[2].p.clone();
+        top.reverse();
+        let mut left = sides[3].p.clone();
+        left.reverse();
+        let (b, r, t, l) = (&sides[0], &sides[1], Line::new(top), Line::new(left));
+        let size = [(b.length() + t.length()) / 2.0, (r.length() + l.length()) / 2.0];
+        let (mut p, mut normal) = (Vec::new(), Vec::new());
+        for j in 0..=n[1] {
+            for i in 0..=n[0] {
+                let (x, y) = (i as f64 / n[0] as f64, j as f64 / n[1] as f64);
+                let q = b.get(x) * (1.0 - y) + t.get(x) * y + l.get(y) * (1.0 - x) + r.get(y) * x
+                    - (b.get(0.0) * ((1.0 - x) * (1.0 - y))
+                        + b.get(1.0) * (x * (1.0 - y))
+                        + t.get(0.0) * ((1.0 - x) * y)
+                        + t.get(1.0) * (x * y));
+                let (s, k) = m.snap(q);
+                p.push(s);
+                normal.push(k);
+            }
+        }
+        Cloth { n, p, m: normal, size }
+    }
+    /// The place and the way the surface faces there.
+    pub fn at(&self, u: f64, w: f64) -> (V, V) {
+        let (x, y) = (u.clamp(0.0, 1.0) * self.n[0] as f64, w.clamp(0.0, 1.0) * self.n[1] as f64);
+        let i = (x.floor() as usize).min(self.n[0] - 1);
+        let j = (y.floor() as usize).min(self.n[1] - 1);
+        let (a, b) = (x - i as f64, y - j as f64);
+        let id = |i: usize, j: usize| j * (self.n[0] + 1) + i;
+        let pick = |s: &[V]| {
+            s[id(i, j)]
+                .lerp(s[id(i + 1, j)], a)
+                .lerp(s[id(i, j + 1)].lerp(s[id(i + 1, j + 1)], a), b)
+        };
+        (pick(&self.p), pick(&self.m).unit())
+    }
+}

@@ -1,0 +1,859 @@
+//! What a vehicle is, as its settings file says it. Lengths are metres:
+//! x to the vehicle's left, y up, z to its front, the origin on the ground
+//! half way between the axles. `docs/vehicles/SETTINGS.md` explains it all.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+pub(crate) type P2 = [f64; 2];
+pub(crate) type P3 = [f64; 3];
+
+/// Which side a thing is drawn from: the left side (z, y), the top (x, z),
+/// the front (x, y) or the rear (x, y).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Side {
+    #[default]
+    S,
+    T,
+    F,
+    R,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Spec {
+    pub format: String,
+    pub version: u32,
+    pub name: String,
+    pub about: String,
+    pub paint: Paint,
+    /// The second colour: roof, stripes, cab.
+    pub paint2: Option<Paint>,
+    /// Other materials' colours, "#rrggbb" by the material's name.
+    pub colors: BTreeMap<String, String>,
+    pub masters: BTreeMap<String, MasterSpec>,
+    pub press: Vec<Press>,
+    pub curves: BTreeMap<String, Curve>,
+    pub panels: Vec<Panel>,
+    pub axles: Vec<Axle>,
+    pub wheels: BTreeMap<String, Wheel>,
+    pub cabin: Option<Cabin>,
+    pub parts: Vec<Part>,
+    pub livery: Vec<Layer>,
+    /// Size of a panel's quads.
+    pub quad: f64,
+    /// Gap at the shut lines.
+    pub gap: f64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Paint {
+    pub color: String,
+    /// How much metal flake, 0 to 1.
+    pub flakes: f32,
+    pub flake_mm: f32,
+    pub roughness: f32,
+    /// Clear coat: 1 gloss, 0 bare; and how rough it is (satin 0.35).
+    pub coat: f32,
+    pub coat_roughness: f32,
+}
+
+impl Default for Paint {
+    fn default() -> Self {
+        Self {
+            color: "#8a1016".into(),
+            flakes: 0.5,
+            flake_mm: 0.35,
+            roughness: 0.42,
+            coat: 1.0,
+            coat_roughness: 0.03,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum MasterSpec {
+    Body(Body),
+    Loft(Loft),
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Key {
+    At(f64),
+    Name(String),
+}
+
+/// A section of the side: [y, inset, sharpness] from the bottom up.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Section {
+    /// `f` front middle, `fc` front corner, a z, `rc` rear corner, `r`.
+    pub at: Key,
+    pub s: Vec<Vec<f64>>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Body {
+    /// Half the outline from above, [x, z], front middle to rear middle.
+    pub plan: Vec<P2>,
+    /// The front and rear corners on it.
+    pub corners: [P2; 2],
+    /// Where the columns of front and rear stand, as shares of the way.
+    pub front: Vec<f64>,
+    pub rear: Vec<f64>,
+    pub rows: Vec<Section>,
+    /// Lines across the top: z at the shoulder, foot of the glass x y, rail
+    /// x y z, middle y z, then sharpness across, along the rail, at the foot.
+    pub top: Vec<Vec<f64>>,
+    pub crown: f64,
+    /// How closely the smooth surface goes through the points, 0 to 1.
+    pub fit: f64,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct LoftSection {
+    pub z: f64,
+    /// [x, y, dz] from the bottom up; x 0 is the middle.
+    pub p: Vec<Vec<f64>>,
+    pub sharp: f64,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Loft {
+    pub sections: Vec<LoftSection>,
+    /// Sharpness along each line.
+    pub sharp: Vec<f64>,
+    pub fit: f64,
+}
+
+/// A shape worked into a master surface.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Press {
+    pub v: Side,
+    /// A line; the shape falls off to both sides of it.
+    pub p: Vec<P2>,
+    /// Or an area, with soft borders `w[0]` wide.
+    pub area: Vec<P2>,
+    /// Or a flare round an axle's arch.
+    pub arch: Option<usize>,
+    /// How far it reaches to the left and right of the line.
+    pub w: P2,
+    /// How high it is at the line; below zero is inwards.
+    pub h: f64,
+    /// A sharp ridge instead of a round one.
+    pub edge: bool,
+    /// Shares of the line over which it fades in and out.
+    pub ends: P2,
+    /// An area grows from the first to the second place along the first way.
+    pub ramp: Option<P2>,
+    /// The master it is for; and only the version called `only`.
+    pub on: String,
+    pub only: Option<String>,
+}
+
+impl Default for Press {
+    fn default() -> Self {
+        Self {
+            v: Side::S,
+            p: Vec::new(),
+            area: Vec::new(),
+            arch: None,
+            w: [0.1, 0.1],
+            h: 0.01,
+            edge: false,
+            ends: [0.15, 0.15],
+            ramp: None,
+            on: "body".into(),
+            only: None,
+        }
+    }
+}
+
+/// A line drawn from one side (or in space) and laid on a master.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Curve {
+    /// Left out: the points are x, y, z.
+    pub v: Option<Side>,
+    /// A further number on a point makes a corner there, with that radius.
+    pub p: Vec<Vec<f64>>,
+    pub closed: bool,
+    /// Straight from point to point.
+    pub lin: bool,
+    pub on: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Panel {
+    pub n: String,
+    pub m: String,
+    /// Four curves going round. `@c`: the middle. `-`: straight across.
+    pub s: Vec<String>,
+    /// How each side ends: `g` gap, `j` joined to the next panel.
+    pub e: String,
+    pub holes: Vec<HoleSpec>,
+    pub guides: Vec<String>,
+    pub q: Option<f64>,
+    /// Width of a border, and its material.
+    pub rim: Option<(f64, String)>,
+    pub lift: f64,
+    pub on: Option<String>,
+    pub gap: Option<f64>,
+    pub roll: Option<P2>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct HoleSpec {
+    pub c: String,
+    pub roll: P2,
+    /// How deep the wall behind it goes, which way and of what.
+    pub deep: f64,
+    pub dir: Option<P3>,
+    pub m: String,
+}
+
+impl Default for HoleSpec {
+    fn default() -> Self {
+        Self { c: String::new(), roll: [0.004, 0.02], deep: 0.0, dir: None, m: "dark".into() }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Axle {
+    pub z: f64,
+    /// Half the track: the middle of the tyre.
+    pub x: f64,
+    /// The tyre's radius and width, and the rim's radius.
+    pub r: f64,
+    pub w: f64,
+    pub rim: f64,
+    pub wheel: String,
+    /// The arch: radius, how far its middle is above the hub, how square
+    /// it is (2 is round).
+    pub arch: f64,
+    pub arch_up: f64,
+    pub square: f64,
+    /// Two tyres on each side.
+    pub dual: bool,
+    /// Radius of the brake disc; 0 for none.
+    pub disc: f64,
+    /// Where the caliper sits, degrees from the front over the top.
+    pub caliper: f64,
+    /// No curve or opening is made for it.
+    pub open: bool,
+    pub steer: f64,
+}
+
+impl Default for Axle {
+    fn default() -> Self {
+        Self {
+            z: 0.0,
+            x: 0.8,
+            r: 0.34,
+            w: 0.245,
+            rim: 0.24,
+            wheel: "a".into(),
+            arch: 0.385,
+            arch_up: 0.01,
+            square: 2.0,
+            dual: false,
+            disc: 0.17,
+            caliper: 200.0,
+            open: false,
+            steer: 0.0,
+        }
+    }
+}
+
+/// One spoke of a wheel's repeat.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Arm {
+    /// Degrees from the repeat's start, and how far it leans to the rim.
+    pub at: f64,
+    pub lean: f64,
+    /// Width and depth at the hub and at the rim.
+    pub w: P2,
+    pub d: P2,
+    /// Where along it starts and ends, 0 hub to 1 rim.
+    pub from: f64,
+    pub to: f64,
+}
+
+impl Default for Arm {
+    fn default() -> Self {
+        Self { at: 0.0, lean: 0.0, w: [0.045, 0.03], d: [0.045, 0.03], from: 0.0, to: 1.0 }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Wheel {
+    /// How many times the arms repeat round the hub.
+    pub n: usize,
+    pub arms: Vec<Arm>,
+    /// How far the hub lies behind the rim's face.
+    pub dish: f64,
+    pub hub: f64,
+    pub nuts: usize,
+    /// One central nut, as on race cars.
+    pub lock: bool,
+    /// Face and sides.
+    pub m: String,
+    pub m2: String,
+    /// slick, sport, road, all, mud, truck, rain
+    pub tread: String,
+    /// On the tyre's side.
+    pub text: String,
+    /// Colour of the outer edge of the rim, by material.
+    pub lip: Option<String>,
+    /// A plain steel wheel with round holes.
+    pub steel: bool,
+}
+
+impl Default for Wheel {
+    fn default() -> Self {
+        Self {
+            n: 5,
+            arms: vec![Arm::default()],
+            dish: 0.045,
+            hub: 0.075,
+            nuts: 5,
+            lock: false,
+            m: "rim".into(),
+            m2: "rim".into(),
+            tread: "road".into(),
+            text: "BHIPPI  GRAN SPORT".into(),
+            lip: None,
+            steel: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Cabin {
+    /// `sport`, `lux`, `work`, `race`.
+    pub style: String,
+    /// The floor's height, and the seat's hip point.
+    pub floor: f64,
+    pub hip: f64,
+    /// Rows of seats: z of the hip point, how many side by side.
+    pub rows: Vec<(f64, usize)>,
+    /// Half the distance between the front seats.
+    pub seat_x: f64,
+    /// The dashboard's edge: z, height; its half width.
+    pub dash: P3,
+    /// Front and rear end of the tub.
+    pub ends: P2,
+    /// Half width at the belt, and the belt's height.
+    pub belt: P2,
+    /// Height of the lining under the roof; 0 for none.
+    pub roof: f64,
+    /// Ends of the lining.
+    pub roof_ends: P2,
+    pub roof_x: f64,
+    /// Seat and accent materials.
+    pub m: String,
+    pub m2: String,
+    pub cage: bool,
+    pub right_hand: bool,
+}
+
+impl Default for Cabin {
+    fn default() -> Self {
+        Self {
+            style: "sport".into(),
+            floor: 0.2,
+            hip: 0.36,
+            rows: vec![(-0.15, 2)],
+            seat_x: 0.36,
+            dash: [0.62, 0.80, 0.66],
+            ends: [0.95, -0.7],
+            belt: [0.76, 0.84],
+            roof: 0.0,
+            roof_ends: [0.2, -0.6],
+            roof_x: 0.5,
+            m: "leather".into(),
+            m2: "leather2".into(),
+            cage: false,
+            right_hand: false,
+        }
+    }
+}
+
+/// Something inside a lamp, placed in the lamp's own (u, v) from lower left
+/// to upper right, `d` behind the cover.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Item {
+    /// projector, bulb, ring, led, cells, block, fins
+    pub i: String,
+    pub at: P2,
+    pub p: Vec<P2>,
+    pub r: f64,
+    pub w: f64,
+    pub d: f64,
+    pub n: usize,
+    pub size: P2,
+    pub m: String,
+}
+
+impl Default for Item {
+    fn default() -> Self {
+        Self {
+            i: "led".into(),
+            at: [0.5, 0.5],
+            p: Vec::new(),
+            r: 0.03,
+            w: 0.01,
+            d: 0.03,
+            n: 5,
+            size: [0.03, 0.03],
+            m: "led_white".into(),
+        }
+    }
+}
+
+/// Everything that is not a panel. `both`: on the other side as well.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "t", rename_all = "lowercase", deny_unknown_fields)]
+pub enum Part {
+    /// A bar laid along a curve of a master.
+    Strip {
+        c: String,
+        #[serde(default)]
+        from: f64,
+        #[serde(default = "one")]
+        to: f64,
+        #[serde(default = "strip_w")]
+        w: f64,
+        #[serde(default = "strip_h")]
+        h: f64,
+        #[serde(default)]
+        off: f64,
+        #[serde(default)]
+        lift: f64,
+        #[serde(default = "gloss")]
+        m: String,
+        #[serde(default = "yes")]
+        both: bool,
+        #[serde(default)]
+        on: Option<String>,
+    },
+    /// A round tube through points.
+    Tube {
+        p: Vec<P3>,
+        r: f64,
+        #[serde(default = "plastic")]
+        m: String,
+        #[serde(default = "ten")]
+        n: usize,
+        #[serde(default)]
+        lin: bool,
+        #[serde(default)]
+        both: bool,
+    },
+    /// A flat bar through points; `up` is the way its height goes.
+    Bar {
+        p: Vec<P3>,
+        w: f64,
+        h: f64,
+        #[serde(default = "edge_r")]
+        r: f64,
+        #[serde(default = "up")]
+        up: P3,
+        #[serde(default = "plastic")]
+        m: String,
+        #[serde(default)]
+        lin: bool,
+        #[serde(default)]
+        both: bool,
+    },
+    Box {
+        at: P3,
+        size: P3,
+        #[serde(default = "edge_r")]
+        r: f64,
+        #[serde(default)]
+        rot: P3,
+        #[serde(default = "plastic")]
+        m: String,
+        /// The top's size as a share of the bottom's, across and along.
+        #[serde(default = "ones")]
+        top: P2,
+        #[serde(default)]
+        both: bool,
+    },
+    Blob {
+        at: P3,
+        size: P3,
+        #[serde(default = "round")]
+        pow: f64,
+        #[serde(default)]
+        rot: P3,
+        #[serde(default = "plastic")]
+        m: String,
+        #[serde(default = "eight")]
+        n: usize,
+        #[serde(default)]
+        both: bool,
+    },
+    /// Turned about its own X axis: [x, radius] from end to end.
+    Lathe {
+        at: P3,
+        p: Vec<P2>,
+        #[serde(default)]
+        rot: P3,
+        #[serde(default = "steel")]
+        m: String,
+        #[serde(default = "twenty")]
+        n: usize,
+        #[serde(default)]
+        both: bool,
+    },
+    /// Rounded rectangles joined one to the next: middle, size, corner.
+    Loft {
+        /// [x, y, z, width, height, corner radius]
+        s: Vec<Vec<f64>>,
+        /// The way the sections look: `x`, `y` or `z`.
+        #[serde(default = "axis_z")]
+        along: String,
+        #[serde(default = "plastic")]
+        m: String,
+        #[serde(default)]
+        smooth: usize,
+        #[serde(default)]
+        both: bool,
+    },
+    /// A sheet between four corners, with a thickness.
+    Sheet {
+        p: Vec<P3>,
+        #[serde(default = "sheet_t")]
+        thick: f64,
+        #[serde(default)]
+        bulge: f64,
+        #[serde(default = "plastic")]
+        m: String,
+        #[serde(default)]
+        both: bool,
+    },
+    Lamp {
+        c: String,
+        /// The way it shines.
+        dir: P3,
+        #[serde(default = "lamp_d")]
+        depth: f64,
+        #[serde(default = "lens")]
+        cover: String,
+        #[serde(default = "gloss")]
+        house: String,
+        #[serde(default)]
+        items: Vec<Item>,
+        #[serde(default)]
+        on: Option<String>,
+        #[serde(default = "yes")]
+        both: bool,
+    },
+    Grille {
+        c: String,
+        #[serde(default = "front")]
+        dir: P3,
+        /// hex, slats, bars, mesh, cells
+        #[serde(default = "hex")]
+        style: String,
+        /// Size of a cell, or distance between bars.
+        #[serde(default = "cell")]
+        size: f64,
+        #[serde(default = "thin")]
+        w: f64,
+        /// How deep the bars are, and how far behind the surface they lie.
+        #[serde(default = "bar_d")]
+        d: f64,
+        #[serde(default = "set_back")]
+        back: f64,
+        #[serde(default = "gloss")]
+        m: String,
+        /// A frame of this width round it.
+        #[serde(default)]
+        frame: f64,
+        #[serde(default = "gloss")]
+        frame_m: String,
+        #[serde(default)]
+        on: Option<String>,
+        #[serde(default = "yes")]
+        both: bool,
+    },
+    /// A door mirror: its middle, size, and where its arm meets the body.
+    Mirror {
+        at: P3,
+        size: P3,
+        foot: P3,
+        #[serde(default = "paint")]
+        m: String,
+        /// Slim, as on race cars.
+        #[serde(default)]
+        slim: bool,
+    },
+    /// A door handle at (z, y): `pull`, `flush` or `bar`.
+    Handle {
+        at: P2,
+        #[serde(default = "pull")]
+        style: String,
+        #[serde(default = "paint")]
+        m: String,
+        #[serde(default = "handle_l")]
+        l: f64,
+        #[serde(default)]
+        on: Option<String>,
+    },
+    /// Two wipers resting on the glass: foot and tip as (x, z).
+    Wiper {
+        foot: P2,
+        tip: P2,
+        #[serde(default)]
+        blade: f64,
+        #[serde(default)]
+        on: Option<String>,
+    },
+    /// A wing across the vehicle.
+    Wing {
+        at: P3,
+        span: f64,
+        chord: f64,
+        #[serde(default)]
+        angle: f64,
+        #[serde(default = "thick")]
+        thick: f64,
+        /// How far the ends hang down (below zero) or rise.
+        #[serde(default)]
+        sweep: f64,
+        #[serde(default)]
+        plate: P2,
+        /// Feet: x of the uprights and the height they stand on.
+        #[serde(default)]
+        feet: Vec<P3>,
+        #[serde(default)]
+        flap: bool,
+        #[serde(default = "carbon")]
+        m: String,
+        #[serde(default = "carbon")]
+        plate_m: String,
+    },
+    Exhaust {
+        at: P3,
+        r: f64,
+        #[serde(default = "tip_l")]
+        l: f64,
+        /// Width as a share of the height.
+        #[serde(default = "one")]
+        wide: f64,
+        #[serde(default)]
+        rot: P3,
+        #[serde(default = "chrome")]
+        m: String,
+        #[serde(default = "yes")]
+        both: bool,
+    },
+    Plate {
+        at: P3,
+        #[serde(default)]
+        rot: P3,
+        text: String,
+        #[serde(default = "plate_size")]
+        size: P2,
+        #[serde(default)]
+        both: bool,
+    },
+    /// Raised letters. Drawn on a master from a side, at two of its
+    /// coordinates, or in space with `at3` and `rot`.
+    Text {
+        text: String,
+        #[serde(default)]
+        v: Side,
+        #[serde(default)]
+        at: P2,
+        #[serde(default)]
+        at3: Option<P3>,
+        #[serde(default)]
+        rot: P3,
+        h: f64,
+        #[serde(default = "stroke")]
+        w: f64,
+        #[serde(default = "raise")]
+        d: f64,
+        #[serde(default = "chrome")]
+        m: String,
+        #[serde(default)]
+        on: Option<String>,
+        #[serde(default)]
+        both: bool,
+    },
+    /// The underside: height, front and rear end, half width.
+    Floor {
+        y: f64,
+        ends: P2,
+        x: f64,
+        #[serde(default)]
+        fins: usize,
+    },
+    /// A seat by itself (open vehicles, race cars).
+    Seat {
+        at: P3,
+        #[serde(default = "sport")]
+        style: String,
+        #[serde(default = "leather")]
+        m: String,
+        #[serde(default = "leather2")]
+        m2: String,
+        #[serde(default)]
+        both: bool,
+    },
+    Steering {
+        at: P3,
+        #[serde(default = "tilt")]
+        tilt: f64,
+        #[serde(default = "wheel_r")]
+        r: f64,
+        #[serde(default)]
+        race: bool,
+    },
+}
+
+/// A layer of a livery, painted into the colour picture.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Layer {
+    /// Seen from: `s`, `t`, `f`, `r`; left out: from everywhere.
+    pub v: Option<Side>,
+    pub color: String,
+    /// An area.
+    pub area: Vec<P2>,
+    /// A line of width `w`.
+    pub p: Vec<P2>,
+    pub w: f64,
+    /// Letters: text, place of the lower left corner, height, stroke.
+    pub text: String,
+    pub at: P2,
+    pub h: f64,
+    pub lean: f64,
+    /// A disc round `at`.
+    pub disc: f64,
+    /// Checks of this size within the area.
+    pub check: f64,
+    /// Only on one side: 1 left, -1 right.
+    pub only: f64,
+    /// Which material it lies on (paint by default).
+    pub on: String,
+    /// Metal shine and roughness of the layer are the paint's own.
+    pub lin: bool,
+}
+
+fn one() -> f64 {
+    1.0
+}
+fn ones() -> P2 {
+    [1.0, 1.0]
+}
+fn yes() -> bool {
+    true
+}
+fn strip_w() -> f64 {
+    0.012
+}
+fn strip_h() -> f64 {
+    0.006
+}
+fn edge_r() -> f64 {
+    0.006
+}
+fn up() -> P3 {
+    [0.0, 1.0, 0.0]
+}
+fn ten() -> usize {
+    10
+}
+fn eight() -> usize {
+    8
+}
+fn twenty() -> usize {
+    24
+}
+fn round() -> f64 {
+    2.0
+}
+fn sheet_t() -> f64 {
+    0.008
+}
+fn lamp_d() -> f64 {
+    0.12
+}
+fn cell() -> f64 {
+    0.03
+}
+fn thin() -> f64 {
+    0.004
+}
+fn bar_d() -> f64 {
+    0.012
+}
+fn set_back() -> f64 {
+    0.02
+}
+fn handle_l() -> f64 {
+    0.2
+}
+fn thick() -> f64 {
+    0.03
+}
+fn tip_l() -> f64 {
+    0.14
+}
+fn plate_size() -> P2 {
+    [0.52, 0.112]
+}
+fn stroke() -> f64 {
+    0.16
+}
+fn raise() -> f64 {
+    0.003
+}
+fn tilt() -> f64 {
+    24.0
+}
+fn wheel_r() -> f64 {
+    0.182
+}
+fn front() -> P3 {
+    [0.0, 0.0, 1.0]
+}
+macro_rules! words {
+    ($($f:ident = $t:literal),*) => { $(fn $f() -> String { $t.into() })* };
+}
+words!(
+    gloss = "gloss",
+    plastic = "plastic",
+    steel = "steel",
+    paint = "paint",
+    chrome = "chrome",
+    carbon = "carbon",
+    lens = "lens",
+    hex = "hex",
+    pull = "pull",
+    axis_z = "z",
+    sport = "sport",
+    leather = "leather",
+    leather2 = "leather2"
+);
