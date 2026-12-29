@@ -1824,7 +1824,7 @@ fn repeats(spec: &Spec, m: Mat) -> bool {
         )
 }
 
-const SKIN_NAMES: [&str; 11] = [
+const SKIN_NAMES: [&str; 13] = [
     "rivets",
     "flush",
     "plates",
@@ -1836,6 +1836,8 @@ const SKIN_NAMES: [&str; 11] = [
     "panels",
     "canvas",
     "grip",
+    "net",
+    "rope",
 ];
 
 /// Where smoke comes out: the exhaust pipes, and the engines that glow.

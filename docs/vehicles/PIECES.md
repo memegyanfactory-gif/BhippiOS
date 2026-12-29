@@ -1,7 +1,7 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 109 pieces now.
+stands in `FLEET.md`. 120 pieces now.
 
 ## Race and sports cars (`sports`): 7
 
@@ -43,11 +43,16 @@ stands in `FLEET.md`. 109 pieces now.
 | street-sweeper | Brushtail 15 | Street sweeper | 318,302 | 7.3 m |
 | truck-ladder | Redwing Reach 32 | Turntable ladder | 346,807 | 10.0 m |
 
-## Bikes and scooters (`bikes`): 30
+## Bikes and scooters (`bikes`): 37
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
 | scooter-city | Lisetta 125 | City scooter | 143,442 | 2.0 m |
+| scooter-delivery | Lisetta Forno | Delivery scooter | 191,085 | 2.0 m |
+| moped | Pipit 50 | Moped | 147,975 | 1.8 m |
+| scooter-maxi | Corso 400 | Maxi scooter | 193,027 | 2.2 m |
+| scooter-three | Corso Tre | Three-wheel scooter | 221,623 | 2.2 m |
+| scooter-electric | Luma S | Electric scooter | 134,724 | 1.9 m |
 | scooter-kick | Flit 1 | Electric scooter | 73,224 | 1.1 m |
 | bike-super | Vireo RR | Superbike | 198,503 | 2.0 m |
 | bike-race | Vireo RR Cup | Race bike | 147,306 | 2.0 m |
@@ -65,6 +70,8 @@ stands in `FLEET.md`. 109 pieces now.
 | trike-motor | Sundown Three | Motor trike | 253,788 | 2.6 m |
 | bike-sidecar | Alder 750 Outfit | Motorcycle with sidecar | 264,094 | 2.4 m |
 | bike-dirt | Skirr 450 | Enduro bike | 142,619 | 2.2 m |
+| bike-supermoto | Skirr 450 SM | Supermoto | 139,597 | 2.1 m |
+| bike-trial | Skirr Trial 300 | Trial bike | 111,817 | 2.0 m |
 | bicycle-road | Tarn SL | Road bicycle | 108,747 | 1.7 m |
 | bicycle-aero | Tarn Aero | Time-trial bicycle | 97,976 | 1.7 m |
 | bicycle-mountain | Scree 150 | Mountain bicycle | 110,973 | 1.9 m |
@@ -105,7 +112,7 @@ stands in `FLEET.md`. 109 pieces now.
 
 ## Flying cars (`flying`): 0
 
-## Boats and jet skis (`boats`): 18
+## Boats and jet skis (`boats`): 22
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -123,10 +130,14 @@ stands in `FLEET.md`. 109 pieces now.
 | boat-kayak | Selkie 17 | Sea kayak | 45,602 | 5.4 m |
 | sail-cruiser | Albion 47 | Sailing yacht | 195,239 | 21.1 m |
 | boat-dinghy | Wagtail 42 | Sailing dinghy | 28,820 | 7.1 m |
-| boat-trawler | Morag Ann | Trawler | 102,971 | 19.3 m |
+| boat-trawler | Morag Ann | Trawler | 104,345 | 19.3 m |
 | boat-tug | Brawn | Harbour tug | 80,908 | 27.4 m |
 | boat-lifeboat | Courage | Rescue cruiser | 179,357 | 17.0 m |
 | boat-police | Harbour Watch 11 | Police boat | 87,160 | 13.8 m |
+| boat-fire | Cascade | Fire boat | 98,067 | 24.9 m |
+| boat-pilot | Guide 4 | Pilot boat | 136,730 | 17.0 m |
+| boat-taxi | Serafina | Venetian water taxi | 243,238 | 9.9 m |
+| boat-landing | Mule 27 | Landing craft | 110,626 | 15.1 m |
 
 ## Ships and warships (`ships`): 32
 

@@ -163,7 +163,37 @@ pub(crate) fn sky(g: &Geo, at: V, tree: &Tree, rays: usize, far: f64) -> Vec<f32
         }
     });
     mend(g, &sunk, &mut out);
+    calm(g, &sunk, &mut out);
     out
+}
+
+/// Takes the grain of the few rays out of the shade: a point leans on those
+/// next to it that see about as much as it does, so that a ceiling is even
+/// and the dark line where two parts meet stays.
+fn calm(g: &Geo, sunk: &[bool], out: &mut [f32]) {
+    let mut last = vec![(0.0f32, 0.0f32); out.len()];
+    for _ in 0..4 {
+        last.fill((0.0, 0.0));
+        for q in &g.q {
+            for k in 0..4 {
+                let (a, b) = (q[k] as usize, q[(k + 1) % 4] as usize);
+                if a == b || sunk[a] || sunk[b] {
+                    continue;
+                }
+                let flat = g.n[a].dot(g.n[b]) as f32;
+                let step = (out[a] - out[b]) / 0.16;
+                let w = (-step * step).exp() * ((flat - 0.80) / 0.15).clamp(0.0, 1.0);
+                last[a].0 += out[b] * w;
+                last[a].1 += w;
+                last[b].0 += out[a] * w;
+                last[b].1 += w;
+            }
+        }
+        for (o, (sum, w)) in out.iter_mut().zip(&last) {
+            // Each edge comes twice, once for each of its faces.
+            *o = (*o * 2.0 + sum) / (2.0 + w);
+        }
+    }
 }
 
 /// Where one part runs into another, its points inside there are dark, and

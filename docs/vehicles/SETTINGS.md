@@ -77,7 +77,7 @@ light: `"lamp_engine": "#40ff90"`.
 **Skin**: a fine relief over a material: `"skin": {"paint": "flush"}`; `"plates:0.5"` is half as large. There are `rivets`
 (round heads: old aircraft, buses, trains), `flush` (sunk rivets: jets, airliners), `plates` (a ship's welded side),
 `cast` (tank armour), `tread` (chequer plate), `corrugated` (containers), `planks`, `tiles` (heat shield), `panels`
-(spacecraft plating), `canvas` (doped fabric over ribs), `grip` (rough walkway). With a skin give the paint `coat: 0`,
+(spacecraft plating), `canvas` (doped fabric over ribs), `grip` (rough walkway), `net` (netting of knotted twine in folds), `rope` (rope wound side by side). With a skin give the paint `coat: 0`,
 `flakes: 0` and a roughness of 0.3 (gloss) to 0.7 (matt army paint): lacquer would hide it.
 
 **Livery** is painted from sides: `area`, line `p` with `w`, `text`, `disc`, `check`, `stripe [width, slant]`, `star` (points;

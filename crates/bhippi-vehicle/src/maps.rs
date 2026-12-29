@@ -252,12 +252,14 @@ pub(crate) fn skin(name: &str) -> Option<(f64, Drawn)> {
         "panels" => (4.0, panels),
         "canvas" => (0.32, canvas),
         "grip" => (0.25, grip),
+        "net" => (0.36, net),
+        "rope" => (0.16, rope),
         _ => return None,
     })
 }
 
 pub(crate) const SKINS: &str =
-    "rivets, flush, plates, cast, tread, corrugated, planks, tiles, panels, canvas, grip";
+    "rivets, flush, plates, cast, tread, corrugated, planks, tiles, panels, canvas, grip, net, rope";
 
 /// Heights in metres over a square `wide` metres across.
 fn relief(size: usize, wide: f64, h: &dyn Fn(f64, f64) -> f64) -> Result<Vec<u8>, String> {
@@ -458,6 +460,32 @@ fn grip() -> Result<Vec<u8>, String> {
     relief(512, 0.25, &|x, y| {
         let (a, _) = cells(x / 0.25, y / 0.25, 70, 3);
         0.0011 * (1.0 - smooth(0.10, 0.46, a)) + waves(x, y, 0.25, 16, 2, 7.0) * 0.0009
+    })
+}
+
+/// Netting of knotted twine that lies in folds, 6 cm to a mesh.
+fn net() -> Result<Vec<u8>, String> {
+    relief(1024, 0.36, &|x, y| {
+        let twine = |d: f64| (1.0 - (d / 0.0036).powi(2)).max(0.0).sqrt();
+        let layer = |x: f64, y: f64| {
+            let (a, b) = (from_line(x + y, 0.06), from_line(x - y, 0.06));
+            let knot = 0.0016 * (1.0 - smooth(0.004, 0.0075, a.max(b)));
+            0.0044 * twine(a).max(twine(b)) + knot
+        };
+        // A second layer shows through the meshes of the first.
+        let under = layer(x + 0.023, y + 0.011) - 0.004;
+        let folds = waves(x, y, 0.36, 3, 2, 5.0) * 0.011;
+        layer(x, y).max(under) + folds
+    })
+}
+
+/// Rope wound side by side, 2 cm thick, three strands to a rope.
+fn rope() -> Result<Vec<u8>, String> {
+    relief(512, 0.16, &|x, y| {
+        let d = from_line(y, 0.02);
+        let round = (1.0 - ((0.01 - d) / 0.0101).powi(2)).max(0.0).sqrt();
+        let strand = from_line(x + (y / 0.02).floor() * 0.007 + y * 0.8, 0.02) / 0.01;
+        round * (0.0085 + 0.0020 * strand.min(1.0).powf(0.6))
     })
 }
 
