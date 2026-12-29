@@ -1,7 +1,7 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 354 pieces now.
+stands in `FLEET.md`. 355 pieces now.
 
 ## Race and sports cars (`sports`): 25
 
@@ -64,7 +64,7 @@ stands in `FLEET.md`. 354 pieces now.
 | hatch-school | Clover Learner | Driving-school car | 245,438 | 4.0 m |
 | robotaxi | Errand One | Self-driving taxi | 255,928 | 4.7 m |
 
-## SUVs and off-roaders (`offroad`): 10
+## SUVs and off-roaders (`offroad`): 11
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -78,6 +78,7 @@ stands in `FLEET.md`. 354 pieces now.
 | side-by-side | Ridgeback 1000R | Side-by-side | 201,853 | 3.8 m |
 | rock-crawler | Granite 540 | Rock crawler | 214,228 | 3.8 m |
 | amphibian-8x8 | Otter 8x8 | Amphibious eight-wheeler | 150,479 | 3.1 m |
+| desert-racer | Dust Devil 88 | Desert racing truck | 268,340 | 4.8 m |
 
 ## Trucks, vans and buses (`trucks`): 43
 
