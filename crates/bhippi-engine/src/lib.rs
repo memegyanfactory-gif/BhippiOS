@@ -13,6 +13,7 @@ pub mod gpu_turn;
 pub mod hud;
 pub mod input;
 pub mod inspect;
+pub mod lamps;
 pub mod particles;
 pub mod physics;
 pub mod physics2d;
@@ -41,5 +42,6 @@ pub fn registry() -> world::Registry {
     anim::register(&mut r);
     hud::register(&mut r);
     wear::register(&mut r);
+    lamps::register(&mut r);
     r
 }
