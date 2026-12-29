@@ -27,8 +27,9 @@ void main(){ivec2 i=ivec2(gl_FragCoord.xy)-ivec2(0,uFrom);vec3 c=vec3(0);vec4 a;
  a=texelFetch(tL2,i,0);c+=uG[8]*a.x+uG[9]*a.y+uG[10]*a.z+uG[11]*a.w;a=texelFetch(tL3,i,0);c+=uG[12]*a.x+uG[13]*a.y+uG[14]*a.z+uG[15]*a.w;
  a=texelFetch(tL4,i,0);c+=uG[16]*a.x+uG[17]*a.y+uG[18]*a.z+uG[19]*a.w;a=texelFetch(tL5,i,0);c+=uG[20]*a.x+uG[21]*a.y+uG[22]*a.z+uG[23]*a.w;o=vec4(c,1.);}`;
 
-  // Air with a little dust in it, and the star. Whether a lamp can be seen is
-  // asked once, not for every pixel.
+  // Shafts of light in damp air at night, and the star. In clean air there are
+  // none: a veil would lie over everything black near a lamp. Whether a lamp can
+  // be seen is asked once, not for every pixel.
   S.airV = `uniform sampler2D tC;uniform mat4 uVP;uniform vec4 uA[8],uB[8];uniform vec2 uSize;uniform vec3 uEye;out vec2 vT;flat out vec4 vSeen;flat out vec4 vAt[2];
 void main(){vec2 p=vec2(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.);vT=p*.5+.5;vSeen=vec4(0);vAt[0]=vAt[1]=vec4(-9);
  for(int i=0;i<4;i++){if(uA[i].w<=0.)continue;vec3 a=uA[i].xyz+uB[i].xyz*uA[i].w*.4;vec4 c=uVP*vec4(a,1.);if(c.w<=0.)continue;vec2 s=c.xy/c.w*.5+.5;float z=c.z/c.w*.5+.5,k=0.;vec4 e=uVP*vec4(a+vec3(0,uA[i].w,0),1.);float r=abs(e.y/e.w-c.y/c.w)*.5*uSize.y*.6;
@@ -49,7 +50,7 @@ void main(){
  float z=texelFetch(tC,ivec2(gl_FragCoord.xy),0).r;vec4 p=uInv*vec4(vT*2.-1.,z*2.-1.,1.);vec3 d=p.xyz/p.w-uEye;float far=length(d);d/=far;if(z>.99999)far=60.;if(d.y<-1e-4&&uEye.y>uGround)far=min(far,(uGround-uEye.y)/d.y);
  float jit=fract(ign(gl_FragCoord.xy)+uSeed*.61803399);vec3 c=vec3(0);
  for(int i=0;i<8;i++){
-  if(uCol[i].w<=0.)continue;vec3 a=uA[i].xyz-uEye,f=uB[i].xyz;float reach=uB[i].w,tc=dot(a,d),D=max(length(a-d*tc),uA[i].w*.7);
+  if(uCol[i].w<=0.)continue;vec3 a=uA[i].xyz-uEye,f=uB[i].xyz;float reach=uB[i].w,tc=dot(a,d),D=max(length(a-d*tc),max(uA[i].w*.7,.16));
   float t0=max(0.,tc-reach),t1=min(far,tc+reach);if(t1<=t0||D>reach)continue;
   float h0=atan((t0-tc)/D),h1=atan((t1-tc)/D),s=0.;
   for(int j=0;j<uSteps;j++){
@@ -60,8 +61,9 @@ void main(){
     float up=q.y+.05*(1.-uHigh);k=(exp(-q.x*q.x*14.-up*up*60.)*(1.+.9*uHigh)+.30*exp(-dot(q,q)*5.))*ray;
    }else{float ray=dust(q*.3+float(i)*.23);k=pow(g,2.5)*(.45+1.1*ray);}
    // Dust sends most of the light on, so shafts are brightest against the lamp.
-   float m=max(-dot(w,d),0.),ph=.55*(1.+2.*m*m*m);k*=ph*(.30+l*1.15)*smoothstep(reach,reach*.15,l)*smoothstep(uA[i].w*.2,uA[i].w*1.5,l);s+=k;}
+   float m=max(-dot(w,d),0.),ph=.55*(1.+2.*m*m*m);k*=ph*(.30+l*1.15)*smoothstep(reach,reach*.15,l)*smoothstep(uA[i].w*.2,uA[i].w*1.5,l)*smoothstep(.6,4.,t);s+=k;}
   c+=uCol[i].rgb*uCol[i].w*s/float(uSteps)*(h1-h0)/D;}
+ c/=1.+max(c.r,max(c.g,c.b))*28.;
  // The star of a lamp one looks into.
  vec3 g=vec3(0);vec2 px=gl_FragCoord.xy;
  for(int i=0;i<4;i++){
@@ -74,7 +76,7 @@ void main(){
   g+=uStarC*k*(e+fine+halo)*smoothstep(1.,.55,r)+vec3(1.,.55,.35)*ring*k*smoothstep(.38,.46,r)+vec3(.35,.55,1.)*ring*k*smoothstep(.46,.38,r);}
  o=vec4(c+g,max(g.r,max(g.g,g.b)));}`;
 
-  const P = BV.Car.prototype, WORK = ['day', 'beam', 'high', 'fog', 'tail', 'brake', 'reverse'], RATE = 90, LIT = 0.55, SWEEP = 0.2, FADE = 0.06, top3 = (c) => Math.max(c[0], c[1], c[2]);
+  const P = BV.Car.prototype, WORK = ['day', 'beam', 'high', 'fog', 'tail', 'brake', 'reverse', 'engine'], RATE = 90, LIT = 0.55, SWEEP = 0.2, FADE = 0.06, ROUND = 0.8, part_ = (x) => x - Math.floor(x), top3 = (c) => Math.max(c[0], c[1], c[2]);
 
   // What every lamp can do, as its file says (docs/vehicles/CONTRACT.md,
   // "Lamps"). Where a file says nothing: amber turns, red is tail and brake,
@@ -83,12 +85,17 @@ void main(){
     this.mats.forEach((m, i) => {
       m.does = null; m.side = 0; if (m.screen) return; if (this.matIn[i] && !m.lamp) { if (m.lit) m.u[11] = 4; return; }
       const of = (k) => [m.u[8] * k, m.u[9] * k, m.u[10] * k]; let d = null;
-      if (m.lamp) { d = {}; const beam = m.u[11] === 5; for (const k of [...WORK, 'turn']) if (m.lamp[k]) { const q = beam ? Math.max(1, 3.5 / Math.max(1e-3, top3(m.lamp[k]))) : 1; d[k] = m.lamp[k].map((x) => x * q); } m.side = { left: 1, right: -1 }[m.lamp.side] || 0; } else if (!m.lit) return;
+      if (m.lamp) { d = {}; const beam = m.u[11] === 5; for (const k of [...WORK, 'turn', 'flash']) if (m.lamp[k]) { const q = beam ? Math.max(1, 3.5 / Math.max(1e-3, top3(m.lamp[k]))) : 1; d[k] = m.lamp[k].map((x) => x * q); } m.side = { left: 1, right: -1 }[m.lamp.side] || 0; } else if (!m.lit) return;
       else if (m.amber) d = { turn: of(Math.max(1, 7 / top3(m.emit))) }; else if (m.red) d = { tail: of(1), brake: of(3.4) }; else if (m.u[11] === 5) d = { beam: of(1), high: of(1.6) }; else d = { day: of(1) };
-      m.does = d; if (!m.u[11] || m.u[11] === 2) m.u[11] = 1; m.u.set([0, 0, 0], 8); m.u[26] = m.lamp ? 1 : 0; m.u.set(d.turn ? [...d.turn, m.side > 0 ? 1 : m.side < 0 ? 2 : 3] : [0, 0, 0, 0], 28);
+      m.does = d; if (!m.u[11] || m.u[11] === 2) m.u[11] = 1; m.u.set([0, 0, 0], 8); m.u[26] = m.lamp ? 1 : 0; m.u.set(d.turn ? [...d.turn, m.side > 0 ? 1 : m.side < 0 ? 2 : 3] : d.flash ? [...d.flash, 4] : [0, 0, 0, 0], 28);
+      // Lit windows and position lights: bright, but with next to no glow.
+      m.window = !!m.lamp && !!d.day && /window/.test(m.name); if (m.window) m.u[11] = 6; if (m.lamp && Object.keys(d).join() === 'day') { const most = top3(d.day); if (m.window || most < 5) m.u[31] = m.window ? -0.06 : -0.3; }
     });
-    this.sweep = this.mats.some((m) => m.lamp && m.lamp.turn) ? SWEEP : 0; this.wants = { lights: 0, fog: 0, brake: 0, reverse: 0, turn: '', since: 0, hold: null };
-    this.on = Object.fromEntries(WORK.map((k) => [k, 0])); this.sigNow = [0, -1, 0, -1]; this.stillOld = this.sigOld = true;
+    // Places in the round of the flashing lights, four at most.
+    const at = new Set(), idx = this.glb.idx, uv = this.glb.uv; for (const q of this.list) if (this.mats[q.mat].does && this.mats[q.mat].does.flash) for (let i = q.first; i < q.first + q.count; i++) at.add(Math.round(part_(uv[idx[i] * 4] + 1e-4) * 100) / 100 % 1);
+    this.beats = at.size > 4 ? [0, 0.25, 0.5, 0.75] : [...at].sort((a, b) => a - b); this.flashNow = 0; this.stamp = 0;
+    this.sweep = this.mats.some((m) => m.lamp && m.lamp.turn) ? SWEEP : 0; this.wants = { lights: 0, fog: 0, brake: 0, reverse: 0, turn: '', since: 0, hold: null, flash: 0, sinceF: 0, engine: 0 };
+    this.on = Object.fromEntries(WORK.map((k) => [k, 0])); this.sigNow = [0, -1, 0, -1]; this.stillOld = true; this.mixedAs = null;
   };
   // Is a strip taken by the signal on its side now?
   const sideOf = (q) => (q.side > 0 ? 0 : 2);
@@ -97,39 +104,50 @@ void main(){
   P.stillNow = function (q) { return this.taken(q) ? [0, 0, 0] : still(this, this.mats[q.mat]); };
   P.turnNow = function (q) { if (!this.taken(q)) return [0, 0, 0]; const o = sideOf(q), k = this.sigNow[o] * Math.max(0, Math.min(1, (this.sigNow[o + 1] * 1.05 - q.seg[0]) / (q.seg[1] - q.seg[0]))); return this.mats[q.mat].does.turn.map((x) => x * k); };
 
+  // The nearest beat to a place in the round; what a lamp gives when some burn.
+  P.beatOf = function (p) { let best = 0, d = 9; this.beats.forEach((b, i) => { const x = Math.abs(part_(b - p + 0.5) - 0.5); if (x < d) { d = x; best = i; } }); return best; };
+  P.flashOf = function (q, bits) { return q.beat >= 0 && bits >> q.beat & 1 ? this.mats[q.mat].does.flash : [0, 0, 0]; };
+  // What blinks, in one of the pictures it is drawn in (`View.draw`).
+  P.blinkNow = function (q, part) { return part > 3 ? this.flashOf(q, 1 << (part - 4)) : part ? this.turnNow(q) : V.add(this.turnNow(q), this.flashOf(q, this.flashNow)); };
+
   // Has it a lamp for that?
   P.can = function (k) { return this.mats.some((m) => m.does && m.does[k]); };
 
   // Lamps come up and go within a blink. True while they still change.
   P.easeLamps = function (dt) {
-    const w = this.wants, to = { day: w.lights > 0, beam: w.lights > 1, high: w.lights > 2, fog: w.fog, tail: w.lights > 1, brake: w.brake, reverse: w.reverse }; let more = false;
-    for (const k of WORK) { const t = +to[k], v = this.on[k]; if (v === t) continue; const n = v + (t - v) * (1 - Math.exp(-dt * (k === 'brake' || k === 'reverse' ? 34 : 14))); this.on[k] = Math.abs(n - t) < 0.012 ? t : n; this.stillOld = true; if (this.on[k] !== t) more = true; }
+    const w = this.wants, to = { day: w.lights > 0, beam: w.lights > 1, high: w.lights > 2, fog: w.fog, tail: w.lights > 1, brake: w.brake, reverse: w.reverse, engine: w.engine }; let more = false;
+    for (const k of WORK) { const t = +to[k], v = this.on[k]; if (v === t) continue; const n = v + (t - v) * (1 - Math.exp(-dt * (k === 'brake' || k === 'reverse' ? 34 : k === 'engine' ? 3 : 14))); this.on[k] = Math.abs(n - t) < 0.012 ? t : n; this.stillOld = true; if (this.on[k] !== t) more = true; }
     return more;
   };
   P.lampsAt = function () { this.easeLamps(1e3); };
   // Where the indicators are in their flash. Gives back how many milliseconds
   // until something changes again.
   P.signal = function (now) {
-    const w = this.wants, was = this.sigNow, all = 60 / RATE, long = all * LIT; let next = Infinity, q = [0, -1, 0, -1];
+    const w = this.wants, was = this.sigNow, all = 60 / RATE, long = all * LIT; let next = Infinity, q = [0, -1, 0, -1], bits = 0;
+    if (w.flash && this.beats.length) {
+      const held = w.hold !== null, t = held ? w.hold : part_(Math.max(0, now - w.sinceF) / 1000 / ROUND);
+      this.beats.forEach((p, i) => { const x = part_(t - p); if (x < 0.10 || (x >= 0.16 && x < 0.26)) bits |= 1 << i; if (!held) for (const e of [0, 0.10, 0.16, 0.26]) next = Math.min(next, Math.max(part_(p + e - t), 1e-3) * ROUND * 1000); });
+    }
+    if (bits !== this.flashNow) { this.flashNow = bits; this.stamp++; }
     if (w.turn) {
       const t = w.hold !== null ? w.hold * all * 0.9999 : (Math.max(0, now - w.since) / 1000) % all, env = t < long ? 1 : Math.max(0, 1 - (t - long) / FADE), front = this.sweep && t < this.sweep ? t / this.sweep : 1, on = [env, front], off = [0, -1];
-      q = [...(w.turn !== 'right' ? on : off), ...(w.turn !== 'left' ? on : off)]; if (w.hold === null) next = t < this.sweep ? 0 : t < long ? (long - t) * 1000 : t < long + FADE ? 0 : (all - t) * 1000;
+      q = [...(w.turn !== 'right' ? on : off), ...(w.turn !== 'left' ? on : off)]; if (w.hold === null) next = Math.min(next, t < this.sweep ? 0 : t < long ? (long - t) * 1000 : t < long + FADE ? 0 : (all - t) * 1000);
     }
-    if (q.some((x, i) => x !== was[i])) { if (q[1] < 0 !== was[1] < 0 || q[3] < 0 !== was[3] < 0) this.stillOld = true; this.sigNow = q; this.sigOld = true; }
+    if (q.some((x, i) => x !== was[i])) { if (q[1] < 0 !== was[1] < 0 || q[3] < 0 !== was[3] < 0) this.stillOld = true; this.sigNow = q; this.stamp++; }
     return next;
   };
-  // Brings what the shaders know of the lamps up to date.
-  P.burn = function () {
+  // Brings what the shaders know of the lamps up to date, for one of the pictures.
+  P.burn = function (part = 0) {
     if (this.stillOld) {
       this.stillOld = false; for (const m of this.mats) if (m.does) m.u.set(still(this, m), 8);
       if (this.tTree) { const g = this.g, gl = g.gl, d = this.tree.data, at = this.tree.mats * 4; this.mats.forEach((m, i) => { if (m.does) { d.set([m.u[8], m.u[9], m.u[10], m.u[11]], at + i * 16 + 4); if (!m.clear) d.set(m.u.subarray(28, 32), at + i * 16 + 8); } }); gl.activeTexture(g.spare); gl.bindTexture(gl.TEXTURE_2D, this.tTree); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, this.tree.mats / 2048, 2048, 1, gl.RGBA, gl.FLOAT, d.subarray(at, at + 8192)); }
       if (this.reach) this.mixLamps(0);
     }
-    if (this.sigOld) { this.sigOld = false; if (this.reach) this.mixLamps(1); }
+    const key = part === 1 ? null : part > 3 ? 'f' + part : (part ? 't' : 'a' + this.flashNow + '/') + this.sigNow.join(); if (key && this.reach && key !== this.mixedAs) { this.mixedAs = key; this.mixLamps(1, part); }
   };
-  P.mixLamps = function (which) {
+  P.mixLamps = function (which, part) {
     const g = this.g, gl = g.gl, h = this.rows, F = this.floorS[0].w, col = new Float32Array(72), floor = new Float32Array(72); let any = false;
-    this.lit.forEach((q, i) => { const c = which ? this.turnNow(q) : this.stillNow(q); if (top3(c) > 0) any = true; col.set(c.map((x) => x * q.k), i * 3); const m = 1.48 / (1 + 0.12 * top3(c)); floor.set(c.map((x) => x * q.k * m), i * 3); }); this.any = this.any || [true, true]; if (!any && !this.any[which]) return; this.any[which] = any;
+    this.lit.forEach((q, i) => { const c = which ? this.blinkNow(q, part) : this.stillNow(q); if (top3(c) > 0) any = true; col.set(c.map((x) => x * q.k), i * 3); const m = 1.48 / (1 + 0.12 * top3(c)); floor.set(c.map((x) => x * q.k * m), i * 3); }); this.any = this.any || [true, true]; if (!any && !this.any[which]) return; this.any[which] = any;
     gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE); g.bind('tPts', null); g.bind(which ? 'tShineG' : 'tShineF', null); const p = g.use(g.program(S.fill, S.mixF), { uG: col, uFrom: h * (3 + which) }), layers = (of) => { for (let k = 0; k < 6; k++) g.bind('tL' + k, of[k] || g.black); };
     layers(this.reach); g.into(this.fPts, 1024, h, 0, h * (3 + which)); g.fill(); layers(this.reachF); g.put(p, { uFrom: 0, uG: floor }); g.into(this.fFloorS[which], F, F); g.fill();
   };
@@ -140,11 +158,11 @@ void main(){
   P.sources = function (glb) {
     const r = BV.chance(5), pos = glb.pos, idx = glb.idx, uv = glb.uv, mid = this.mid[2], corners = {}, white = []; let halves = 2, sets;
     const gather = () => { sets = new Map(); for (const q of this.list) {
-      const m = this.mats[q.mat], d = m.does; if (!d || q.group.wheel) continue; const L = Math.max(...Object.values(d).map(top3)); if (L < 0.05) continue;
+      const m = this.mats[q.mat], d = m.does; if (!d || q.group.wheel || m.window) continue; const L = Math.max(...Object.values(d).map(top3)); if (L < 0.05) continue;
       for (let i = q.first; i < q.first + q.count; i += 3) {
         const a = [0, 1, 2].map((k) => [0, 1, 2].map((c) => pos[idx[i + k] * 3 + c])), n = V.cross(V.sub(a[1], a[0]), V.sub(a[2], a[0])), s = V.len(n) / 2; if (s < 1e-9) continue;
-        const c = V.mul(V.add(V.add(a[0], a[1]), a[2]), 1 / 3), side = m.side || (d.turn || Math.abs(c[0]) > 0.3 ? (c[0] > 0 ? 1 : -1) : 0), along = !d.turn ? -1 : m.lamp ? (uv[idx[i] * 4] + uv[idx[i + 1] * 4] + uv[idx[i + 2] * 4]) / 3 : 0, half = along < 0 ? -1 : m.lamp ? Math.min(halves - 1, Math.floor(along * halves)) : 9;
-        const key = [q.mat, side, half].join(), set = sets.get(key) || sets.set(key, { mat: q.mat, side, seg: half < 0 ? null : half === 9 ? [-1, 0] : [half / halves, (half + 1) / halves], L, tris: [], area: 0 }).get(key);
+        const c = V.mul(V.add(V.add(a[0], a[1]), a[2]), 1 / 3), side = m.side || (d.turn || Math.abs(c[0]) > 0.3 ? (c[0] > 0 ? 1 : -1) : 0), place = d.flash ? this.beatOf(uv[idx[i] * 4]) : -1, along = !d.turn || d.flash ? -1 : m.lamp ? (uv[idx[i] * 4] + uv[idx[i + 1] * 4] + uv[idx[i + 2] * 4]) / 3 : 0, half = along < 0 ? -1 : m.lamp ? Math.min(halves - 1, Math.floor(along * halves)) : 9;
+        const key = [q.mat, side, half, place].join(), set = sets.get(key) || sets.set(key, { mat: q.mat, side, beat: place, seg: half < 0 ? null : half === 9 ? [-1, 0] : [half / halves, (half + 1) / halves], L, tris: [], area: 0 }).get(key);
         set.tris.push({ a, n: V.mul(n, 0.5 / s), w: s, c }); set.area += s;
       }
     } };
@@ -154,9 +172,9 @@ void main(){
       const m = this.mats[q.mat], d = m.does, red = d.tail || (d.brake && !d.turn), k = (m.u[11] === 5 ? 0.25 : 1) * (red ? 0.6 : 1), N = Math.max(4, Math.min(26, Math.round((150 * power(q)) / sum))); let run = 0, i = 0;
       for (const t of q.tris) { run += t.w; while (i < N && run >= ((i + 0.5) / N) * q.area) { let u = r(), v = r(); if (u + v > 1) { u = 1 - u; v = 1 - v; } const p = V.add(t.a[0], V.add(V.mul(V.sub(t.a[1], t.a[0]), u), V.mul(V.sub(t.a[2], t.a[0]), v))); this.shiners.push({ p: V.add(p, V.mul(t.n, 0.001)), n: t.n, w: q.area / N, g }); i++; } }
       const c = [0, 1, 2].map((e) => q.tris.reduce((s, t) => s + t.c[e] * t.w, 0) / q.area), front = c[2] > mid; if (d.day || d.beam || d.high) white.push(...q.tris);
-      if (!d.beam && !d.high && !(d.day && !d.turn)) this.glows.push({ p: c, w: q.area, g, dir: [0, 0.02, front ? 1 : -1] });
+      if (!d.beam && !d.high && !(d.day && !d.turn)) this.glows.push({ p: c, w: q.area, g, round: !!d.flash, dir: [0, 0.02, front ? 1 : -1] });
       if (Math.abs(c[0]) > 0.25) { const key = (c[0] > 0 ? 'l' : 'r') + (front ? 'f' : 'b'); (corners[key] = corners[key] || []).push(...q.tris); }
-      return { mat: q.mat, side: q.side, seg: q.seg, k };
+      return { mat: q.mat, side: q.side, seg: q.seg, beat: q.beat, z: c[2], k };
     });
     // Round each corner's lamps: only there rays are worth their cost.
     this.near = ['lf', 'rf', 'lb', 'rb'].map((k) => { const s = corners[k]; if (!s || !s.length) return [0, -9, 0, 0]; const by = (c) => [...s].sort((a, b) => a.c[c] - b.c[c])[s.length >> 1].c[c], m = [by(0), by(1), by(2)]; let far = 0; for (const t of s) { const d = V.len(V.sub(t.c, m)); if (d < 0.62) far = Math.max(far, d); } return [...m, Math.min(0.62, far + 0.07)]; });
@@ -183,7 +201,7 @@ void main(){
       const t = floor ? T(F, F) : T(1024, h, true), f = g.target([t]), p = g.use(g.program(S.fill, floor ? S.shineFloorF : S.shineF), floor ? { uFloorR: rect, uGround: ground } : null); (floor ? this.reachF : this.reach).push(t);
       if (floor) g.into(f, F, F); else g.into(f, 1024, h); gl.disable(gl.BLEND); gl.clear(gl.COLOR_BUFFER_BIT); gl.enable(gl.BLEND); for (const s of this.shiners) if (s.g >> 2 === k) { g.put(p, one(s)); g.fill(); } gl.deleteFramebuffer(f);
     }
-    gl.disable(gl.BLEND); this.stillOld = this.sigOld = true; this.any = null;
+    gl.disable(gl.BLEND); this.stillOld = true; this.mixedAs = null; this.any = null;
   };
   // What rays look up, new whenever the light or the paint has changed.
   P.points = function (place) {
@@ -195,11 +213,12 @@ void main(){
 
   // What the shaders are told of the lamps, for a place.
   const flat = (a, n) => { const o = new Float32Array(n * 4); a.slice(0, n).forEach((v, i) => o.set(v, i * 4)); return o; };
-  P.lampValues = function (place) {
+  P.lampValues = function (place, part = 0) {
     if (!this.beamA) { this.nearA = flat(this.near, 4); this.beamA = flat(this.beams.map((b) => [...b.p, b.dome ? b.r : -b.r]), 4); this.beamD = flat(this.beams.map((b) => [...b.look, 0]), 4); }
-    return { uSpill: place.p.spill || 2.2, uNear: this.nearA, uBeam: this.beamA, uBeamD: this.beamD, uRowsP: this.rows, uTree: this.treeAt, uSig: this.sigNow, uHigh: this.on.high };
+    return { uSpill: place.p.spill || 2.2, uNear: this.nearA, uBeam: this.beamA, uBeamD: this.beamD, uRowsP: this.rows, uTree: this.treeAt, uSig: part > 3 ? [0, -1, 0, -1] : this.sigNow, uBeat: [0, 1, 2, 3].map((i) => this.beats[i] ?? this.beats[0] ?? 0), uFlash: [0, 1, 2, 3].map((i) => (part > 3 ? +(i === part - 4) : part ? 0 : this.flashNow >> i & 1)), uHigh: this.on.high };
   };
-  P.thrown = function (place) { const k = (place.p.beam || [1, 1, 1])[0] * 520 * (this.on.beam + 0.8 * this.on.high), n = Math.max(1, this.beams.length); return { uPool: place.p.pool || 20, uHead: flat(this.beams.map((b) => [...b.p, (k * 2) / n]), 4), uHeadD: flat(this.beams.map((b) => [...b.dir, 0]), 4) }; };
+  P.thrown = function (place) { if (this.spots === undefined) this.spots = this.lit.some((q) => q.z > this.mid[2] && this.mats[q.mat].does.fog);
+    const k = (place.p.beam || [1, 1, 1])[0] * 520 * (this.on.beam + 0.8 * this.on.high + (this.spots ? 0.7 * this.on.fog : 0)), n = Math.max(1, this.beams.length); return { uPool: place.p.pool || 20, uHead: flat(this.beams.map((b) => [...b.p, (k * 2) / n]), 4), uHeadD: flat(this.beams.map((b) => [...b.dir, 0]), 4) }; };
 
   // The pieces of the lamps once more, with rays (`S.sparkF`): only what is seen.
   BV.View.prototype.sparks = function (car, values, glass) {
@@ -211,14 +230,14 @@ void main(){
 
   // Shafts and stars, over the picture with its depth. `part` 2: only what blinks.
   BV.View.prototype.air = function (car, place, vp, eye, w, h, part, seed) {
-    const g = this.g, gl = g.gl, k = place.p.beam || [1, 1, 1], n = Math.max(1, car.beams.length), A = [], B = [], C = [], beam = part === 2 ? 0 : car.on.beam + 0.6 * car.on.high; let star = 0;
+    const g = this.g, gl = g.gl, k = place.p.beam || [1, 1, 1], n = Math.max(1, car.beams.length), A = [], B = [], C = [], beam = part > 1 ? 0 : car.on.beam + 0.6 * car.on.high; let star = 0;
     for (let i = 0; i < 4; i++) { const b = car.beams[i]; A.push(b ? [...b.p, b.r] : [0, 0, 0, 0]); B.push(b ? [...b.dir, 5.5] : [0, 0, 1, 1]); C.push(b && beam > 0.01 ? [1, 0.985, 0.95, (0.055 * k[1] * beam * 2) / n] : [0, 0, 0, 0]); if (b) star = beam; }
     // At the back, and where it blinks: the strongest few.
-    const some = car.glows.map((b) => { const q = car.lit[b.g], c = [0, 0, 0]; if (part !== 2) car.stillNow(q).forEach((x, i) => (c[i] += x)); if (part !== 1) car.turnNow(q).forEach((x, i) => (c[i] += x)); const m = top3(c); return { b, c, m, w: m * b.w * (q.k > 0.5 ? 1 : 0) }; }).filter((x) => x.w > 1e-6).sort((a, b) => b.w - a.w).slice(0, 4);
-    for (const x of some) { A.push([...x.b.p, 0.05]); B.push([...x.b.dir, 1.7]); C.push([...x.c.map((v) => v / x.m), Math.min(0.020, 0.75 * k[1] * x.w)]); }
-    if (!some.length && beam < 0.01) return;
+    const some = car.glows.map((b) => { const q = car.lit[b.g], c = [0, 0, 0]; if (part < 2) car.stillNow(q).forEach((x, i) => (c[i] += x)); if (part !== 1) car.blinkNow(q, part).forEach((x, i) => (c[i] += x)); const m = top3(c); return { b, c, m, w: m * b.w * (q.k > 0.5 ? 1 : 0) }; }).filter((x) => x.w > 1e-6).sort((a, b) => b.w - a.w).slice(0, 4);
+    for (const x of some) { A.push([...x.b.p, 0.05]); B.push([...(x.b.round ? V.unit(V.sub(eye, x.b.p)) : x.b.dir), 1.7]); C.push([...x.c.map((v) => v / x.m), Math.min(0.020, 0.75 * k[1] * x.w)]); }
+    if (k[1] <= 0) for (const c of C) c[3] = 0; if (k[1] <= 0 ? star * k[2] < 0.01 : !some.length && beam < 0.01) return;
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.ms); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.fDepth); gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.fHdr); gl.viewport(0, 0, w, h); gl.disable(gl.DEPTH_TEST); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); g.bind('tC', this.depth); g.bind('tDetail', this.shared.detail);
-    g.use(g.program(S.airV, S.airF), { uVP: vp, uInv: M.inv(vp), uEye: eye, uA: flat(A, 8), uB: flat(B, 8), uCol: flat(C, 8), uSize: [w, h], uStar: [k[2] * star * 5, 0.30], uStarC: [1, 0.98, 0.95], uGround: car.ground, uSeed: seed, uSteps: 7, uHigh: car.on.high }); g.fill(); gl.disable(gl.BLEND);
+    g.use(g.program(S.airV, S.airF), { uVP: vp, uInv: M.inv(vp), uEye: eye, uA: flat(A, 8), uB: flat(B, 8), uCol: flat(C, 8), uSize: [w, h], uStar: [k[2] * star * 5, 0.26], uStarC: [1, 0.98, 0.95], uGround: car.ground, uSeed: seed, uSteps: 7, uHigh: car.on.high }); g.fill(); gl.disable(gl.BLEND);
   };
 })();

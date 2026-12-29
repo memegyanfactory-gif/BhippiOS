@@ -307,10 +307,12 @@ float openTo(float nv,float ao,float r){return clamp(pow(nv+ao,exp2(-16.*r-1.))-
 
   const NEAR = `
 // In and round the lamps a pass of its own follows the rays (\`S.sparkF\`).
-uniform vec4 uNear[4],uBeam[4],uBeamD[4],uSig;uniform float uTraced;
+uniform vec4 uNear[4],uBeam[4],uBeamD[4],uSig,uBeat,uFlash;uniform float uTraced;
 // What a lamp gives now. While a signal runs on its side (\`uSig\`: how bright,
-// how far out; left, then right) a strip belongs to it.
+// how far out; left, then right) a strip belongs to it. A flashing light burns
+// when its place in the round has its turn (uBeat, uFlash).
 vec3 glowNow(vec3 still,vec4 turn,float along,float x){
+ if(turn.w>3.5){vec4 d=abs(fract(uBeat-along+.5)-.5);float m=min(min(d.x,d.y),min(d.z,d.w));return still*uAll.x+turn.rgb*(min(dot(vec4(lessThan(d,vec4(m+.004))),uFlash),1.)*uAll.y);}
  if(turn.w>.5&&along>=0.){vec2 s=turn.w<1.5||(turn.w>2.5&&x>0.)?uSig.xy:uSig.zw;if(s.y>=0.)return turn.rgb*(s.x*smoothstep(0.,.05,s.y*1.05-along)*uAll.y);}
  return still*uAll.x;}
 float lampNear(vec3 p){float k=0.;if(uTraced>.5)for(int i=0;i<4;i++)k=max(k,1.-smoothstep(.80,1.,distance(p,uNear[i].xyz)/max(uNear[i].w,1e-3)));return k;}
@@ -373,14 +375,14 @@ void main(){
  vec3 guide=vec3(1,0,.35);if(uM[5].w>.5)guide=texture(tGuide,uM[5].w>1.5?vU.zw:wuv).rgb;
  vec4 map=surf>.5?texture(tWear,wuv):vec4(0);
  float f0=uM[4].x;vec3 emit=uM[2].rgb;if(uM[6].x>.5)emit*=texture(tEmi,setOf(uM[6].x)).rgb;
- // 1 strips and bulbs, 3 screens, 4 what glows in the cabin, 5 projectors.
+ // 1 strips and bulbs, 3 screens, 4 what glows in the cabin, 5 projectors, 6 windows.
  float kind=uM[2].w;emit=kind==3.||kind==4.||uIn>.5?emit*uShow:glowNow(emit,uM[7],vU.x*uM[6].z,vP.x);
  vec3 F0=mix(vec3(f0),base.rgb,metal),diff=base.rgb*(1.-metal);
  // Of the cabin, or seen from in there. Black cloth and leather still give
  // back three parts in a hundred.
  bool in_=uIn>.5||(uInner.w>.5&&!glass&&(!gl_FrontFacing||(all(greaterThan(vP,uCabLo))&&all(lessThan(vP,uCabHi)))));
  if(in_)diff=sqrt(diff*diff+vec3(.027*.027)*(1.-metal));
- if(kind>0.&&kind!=3.&&uMode!=1){float facing=clamp(abs(dot(n,V)),0.,1.);
+ if(kind>0.&&kind!=3.&&kind!=6.&&uMode!=1){float facing=clamp(abs(dot(n,V)),0.,1.);
   if(kind==5.){diff=vec3(.006,.009,.014);F0=vec3(.20,.245,.32);rough=.12;metal=0.;emit*=mix(.35,1.7,facing*facing*facing);}
   // Off: milky white, or a deep red, never brighter than its cover lets it be.
   else{float m=max(base.r,max(base.g,base.b)),l=min(base.r,min(base.g,base.b));bool white=l>.35*m;
@@ -543,7 +545,9 @@ void main(){
 #ifdef WATER
  if(sunk>=0.){vec3 k=exp(-uSea*sunk);col=col*k+deep(vW.xz)*(1.-k);emit*=k.r;}
 #endif
- // Alpha: the light a place gives by itself. Only that spreads a glow.
+ // Alpha: the light a place gives by itself. Only that spreads a glow, and
+ // windows and position lights hardly do.
+ if(uM[7].w<0.)emit*=-uM[7].w;
  o=vec4(max(col,0.),max(emit.r,max(emit.g,emit.b)));}`;
 
 
@@ -858,6 +862,11 @@ void main(){vec3 d=vB/max(fwidth(vB),vec3(1e-6));float e=1e9;if((vF&1u)!=0u)e=mi
 
   // ---- the finished picture
   S.accF = `in vec2 vT;out vec4 o;uniform sampler2D tA;uniform vec2 uUv;void main(){vec4 t=texture(tA,vT*uUv);vec3 c=min(t.rgb,vec3(4000.));float m=max(c.r,max(c.g,c.b));o=vec4(c/(1.+m),clamp(t.a/max(m,1e-4),0.,1.));}`;
+  // Several pictures of lamps in one.
+  S.mergeF = `in vec2 vT;out vec4 o;uniform sampler2D tA,tB,tC,tE0,tE1;uniform vec2 uUv;uniform float uK[5];
+vec3 all=vec3(0),own=vec3(0);
+void add(sampler2D s,float k){if(k<=0.)return;vec4 t=texture(s,vT*uUv);vec3 c=t.rgb/max(1.-max(t.r,max(t.g,t.b)),.0025)*k;all+=c;own+=c*t.a;}
+void main(){add(tA,uK[0]);add(tB,uK[1]);add(tC,uK[2]);add(tE0,uK[3]);add(tE1,uK[4]);float m=max(all.r,max(all.g,all.b));o=vec4(all/(1.+m),clamp(max(own.r,max(own.g,own.b))/max(m,1e-4),0.,1.));}`;
   S.downF = `in vec2 vT;out vec4 o;uniform sampler2D tA,tC;uniform vec2 uPx,uUv;uniform float uFirst,uAlso;
 // The first step takes only what places shine by themselves.
 vec3 own(vec4 t){vec3 c=t.rgb;float m=max(c.r,max(c.g,c.b));c/=max(1.-m,.0025);return c*(t.a*min(1.,24./max(max(c.r,max(c.g,c.b)),1e-3)));}

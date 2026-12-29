@@ -27,7 +27,7 @@
       this.seat = null; this.head = [0, 0, 0]; this.inset = { l: 0, r: 0, t: 0, b: 0 }; this.quality = 1; this.ratio = 1;
       this.turntable = false; this.driving = false; this.speed = 0; this.live = new Set(); this.on = {};
       this.raf = 0; this.last = 0; this.slow = 0; this.quick = 0; this.alarm = 0;
-      this.lamps = { lights: 0, fog: 0, brake: 0, reverse: 0, turn: '', since: 0 }; this.auto = true; this.byWheel = ''; this.braking = {};
+      this.lamps = { lights: 0, fog: 0, brake: 0, reverse: 0, turn: '', since: 0, flash: 0, sinceF: 0, engine: 0 }; this.auto = true; this.byWheel = ''; this.braking = {};
       canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); console.error('The graphics card dropped the picture.'); this.tell('error', 'The graphics card dropped the picture. Reload the page.'); });
       new ResizeObserver(() => this.resize()).observe(canvas); this.resize();
     }
@@ -104,7 +104,15 @@
     // One moving part. Its light follows once it stays where it is.
     setPart(car, m, v) { car.set(m, v); this.soon(car); this.redraw(); }
     soon(car) { clearTimeout(car.later); car.later = setTimeout(() => { for (const s of this.slots) if (s.car === car && !car.gone) this.light(s); }, 260); }
-    setSpin(m, on) { m.on = on; this.wake(); }
+    // Every part to and fro, slowly and one after the other, until it is told to
+    // stop. The light follows then.
+    play(car, on) {
+      if (car.playing) { this.live.delete(car.playing); car.playing = null; } if (!on) { this.soon(car); this.redraw(); this.tell('parts'); return; }
+      const lots = new Map(); for (const m of car.moves) { if (m.by || m.hi - m.lo < 1e-6) continue; const k = m.gear ? 'gear' : m.pair || m.name; (lots.get(k) || lots.set(k, []).get(k)).push(m); }
+      const ways = [...lots.values()].map((list, i) => { const m = list[0], span = m.hi - m.lo, long = m.kind === 'turn' ? Math.max(3.2, Math.min(12, span / 24)) : 3.6; return { list, long, wait: i * 0.45, at: Math.acos(1 - 2 * Math.max(0, Math.min(1, (m.v - m.lo) / span))) / Math.PI }; }); let t = 0;
+      car.playing = (dt) => { if (car.gone) return false; t += dt; for (const w of ways) { const k = 0.5 - 0.5 * Math.cos(Math.PI * (w.at + Math.max(0, t - w.wait) / w.long)); for (const m of w.list) car.set(m, m.lo + (m.hi - m.lo) * k); } this.tell('parts'); return true; }; this.live.add(car.playing); this.wake(); this.tell('parts');
+    }
+    setEngine(v) { this.setLamps({ engine: v }); this.redraw(); }
     setMode(mode) { if (!(mode in BV.MODES)) return; this.look.mode = mode; this.tell('state'); this.redraw(); }
     get comparing() { return this.slots.length > 1; }
     async compare(a, b) {
@@ -197,7 +205,7 @@
 
     // ---- lamps: what is switched on, for all that is shown
     setLamps(q) {
-      if ('turn' in q && q.turn !== this.lamps.turn) q.since = performance.now(); Object.assign(this.lamps, q); for (const s of this.slots) if (s.car) Object.assign(s.car.wants, this.lamps);
+      if ('turn' in q && q.turn !== this.lamps.turn) q.since = performance.now(); if (q.flash && !this.lamps.flash) q.sinceF = performance.now(); Object.assign(this.lamps, q); for (const s of this.slots) if (s.car) Object.assign(s.car.wants, this.lamps);
       if (!this.easing) { this.easing = (dt) => { let more = false; for (const s of this.slots) if (s.car && s.car.easeLamps(dt)) more = true; if (!more) this.easing = null; return more; }; this.live.add(this.easing); }
       this.tell('lamps'); this.wake();
     }
@@ -225,9 +233,9 @@
       for (const f of this.live) { const more = f(dt); if (more === undefined || more) moving = true; if (more === false) this.live.delete(f); }
       // Rotors and the like run on while the rest of the picture stands: it
       // stays, and they blur in it.
-      let whirl = false; for (const s of this.slots) if (s.car && s.car.bake && s.car.whirl(dt)) { whirl = true; s.view.n = Math.min(s.view.n, 9); }
+      let whirl = false; if (!this.shotMode) for (const s of this.slots) if (s.car && s.car.bake && s.car.whirl(dt)) { whirl = true; s.view.n = Math.min(s.view.n, 9); }
       // The indicators keep their own time.
-      let wait = Infinity; for (const s of this.slots) { const c = s.car; if (!c || !c.bake) continue; const was = c.sigNow; wait = Math.min(wait, c.signal(now)); if (c.sigNow !== was) { s.view.fresh = true; if (s === this.slots[this.active]) this.tell('flash', c.sigNow); } if (c.stillOld) s.view.n = 0; }
+      let wait = Infinity; for (const s of this.slots) { const c = s.car; if (!c || !c.bake) continue; const was = c.stamp; wait = Math.min(wait, c.signal(now)); if (c.stamp !== was) { s.view.fresh = true; if (s === this.slots[this.active]) this.tell('flash', c.sigNow); } if (c.stillOld) s.view.n = 0; }
       if (moving) for (const s of this.slots) s.view.n = 0;
       let more = moving || whirl, done = !whirl, any = false;
       this.slots.forEach((s, i) => {
@@ -240,13 +248,16 @@
         const v = s.view, a = this.area(i); if (v.scale !== k) { v.scale = k; v.n = 0; } if (!ready(s)) { if (!s.blank || s.blank !== a.w + 'x' + a.h) any = true; return; } s.blank = null; v.fit(a.w, a.h);
         // Indicators at rest are a picture of their own over the other one: drawn
         // while they run outwards, then kept, and shown as bright as they are now.
-        const c = s.car, q = c.sigNow, part = !moving && !whirl && c.wants.turn && BV.MODES[this.look.mode] === 0 ? 1 : 0, bright = Math.max(q[0], q[2]), held = c.wants.hold !== null; if (v.part !== part) { v.part = part; v.n = v.m = 0; }
-        v.blinks = !!part && bright > 0; v.swept = v.blinks && !held && Math.max(q[1], q[3]) < 1; v.level = held ? 1 : bright; v.lack = v.blinks && !v.swept && (held || bright === 1); if (v.n < SAMPLES || moving || v.fresh || (v.lack && v.m < BLINKS)) any = true;
+        const c = s.car, q = c.sigNow, beats = c.wants.flash ? c.beats.length : 0, part = !moving && !whirl && (c.wants.turn || beats) && BV.MODES[this.look.mode] === 0 ? 1 : 0, bright = Math.max(q[0], q[2]), held = c.wants.hold !== null; if (v.part !== part) { v.part = part; v.n = v.m = 0; }
+        v.blinks = !!part && bright > 0; v.swept = v.blinks && !held && Math.max(q[1], q[3]) < 1; v.level = held ? 1 : bright; v.lack = v.blinks && !v.swept && (held || bright === 1); v.flashes = c.flashNow;
+        // Of the flashing lights the beat with the fewest samples is next, one that burns first.
+        v.beat = -1; if (part && beats) { let low = BLINKS; if (!v.n) v.fm = [0, 0, 0, 0]; for (let b = 0; b < beats; b++) { const lit = c.flashNow >> b & 1, m = v.fm[b] - (lit ? 0.5 : 0); if (v.fm[b] < BLINKS && m < low && (!held || lit)) { low = m; v.beat = b; } } }
+        if (v.beat >= 0 || v.n < SAMPLES || moving || v.fresh || (v.lack && v.m < BLINKS)) any = true;
       });
       if (any) this.slots.forEach((s, i) => {
         const a = this.area(i), f = this.free(i), v = s.view; if (!ready(s)) { this.blank(a); s.blank = a.w + 'x' + a.h; return; }
-        const cam = { ...this.camOf(s), sx: f.sx, sy: f.sy }; if (!v.n) v.m = 0; if (v.n < SAMPLES || moving) v.draw(s.car, s.place, cam, this.look, v.part); if (v.swept) v.draw(s.car, s.place, cam, this.look, 3); else if (v.lack && v.m < BLINKS) v.draw(s.car, s.place, cam, this.look, 2);
-        v.fresh = false; v.show(null, a.x, a.y, a.w, a.h); if (v.n < SAMPLES || (v.lack && v.m < BLINKS)) { more = true; if (v.n < SAMPLES || s.car.wants.hold !== null) done = false; }
+        const cam = { ...this.camOf(s), sx: f.sx, sy: f.sy }; if (!v.n) { v.m = 0; v.fm = [0, 0, 0, 0]; } if (this.shotMode && !moving) s.car.blur(v.n % 32 ? BV.halton(v.n, 5) - 0.5 : 0); if (v.n < SAMPLES || moving) v.draw(s.car, s.place, cam, this.look, v.part); if (v.swept) v.draw(s.car, s.place, cam, this.look, 3); else if (v.lack && v.m < BLINKS) v.draw(s.car, s.place, cam, this.look, 2); if (v.beat >= 0) v.draw(s.car, s.place, cam, this.look, 4 + v.beat);
+        v.fresh = false; v.show(null, a.x, a.y, a.w, a.h); if (v.n < SAMPLES || (v.lack && v.m < BLINKS) || v.beat >= 0) { more = true; if (v.n < SAMPLES || s.car.wants.hold !== null) done = false; }
       });
       // Slow cards get fewer points while things move.
       if ((moving || whirl) && dt > 0.026) { if (++this.slow > 6) { this.quality = Math.max(0.5, this.quality - 0.15); this.slow = 0; } this.quick = 0; } else if (moving || whirl) { this.slow = Math.max(0, this.slow - 1); if (dt < 0.0125 && ++this.quick > 90) { this.quality = Math.min(1, this.quality + 0.1); this.quick = 0; } }
@@ -280,7 +291,7 @@
 
   // ---- from the address: pictures by script, and links to one vehicle
   // What the address says of the lamps.
-  BV.lampsFrom = (q) => { const num = (k) => Math.max(0, Math.min(1, Number(q.get(k)) || 0)); return { lights: { off: 0, day: 1, low: 2, high: 3 }[q.get('lights')] ?? (num('lamps') > 0.4 ? 2 : 0), brake: num('brake'), reverse: num('reverse'), fog: num('fog'), turn: ['left', 'right', 'hazard'].includes(q.get('turn')) ? q.get('turn') : '' }; };
+  BV.lampsFrom = (q) => { const num = (k) => Math.max(0, Math.min(1, Number(q.get(k)) || 0)); return { lights: { off: 0, day: 1, low: 2, high: 3 }[q.get('lights')] ?? (num('lamps') > 0.4 ? 2 : 0), brake: num('brake'), reverse: num('reverse'), fog: num('fog'), turn: ['left', 'right', 'hazard'].includes(q.get('turn')) ? q.get('turn') : '', flash: num('flash'), engine: num('engine') }; };
   BV.go = async (query) => {
     const app = BV.app, q = new URLSearchParams(query), num = (k) => Math.max(0, Math.min(1, Number(q.get(k)) || 0));
     document.title = 'busy'; app.shotMode = true; if (q.has('tone')) BV.tone = Number(q.get('tone'));
@@ -288,11 +299,11 @@
     app.look.mode = q.get('mode') in BV.MODES ? q.get('mode') : 'full'; app.look.place = q.get('env') in BV.PLACES ? q.get('env') : 'studio';
     app.look.water = q.get('sea') !== '0'; app.viewName = q.get('view') || 'front34'; app.seat = app.viewName === 'cabin' ? Number(q.get('seat')) || 0 : null;
     if (other) await app.compare(id, other); else await app.single(id);
-    for (const s of app.slots) if (s.car) { if (s.car.flies) s.car.lift = Number(q.get('lift')) || 0; for (const w of (q.get('parts') || '').split(';')) { const [n, v] = w.split(':'), m = s.car.moves.find((x) => x.name === n || x.title === n); if (!m) continue; if (m.kind === 'spin') { m.turns = Number(v) || 0; s.car.pose(); } else s.car.set(m, Number(v) || 0); } await app.lit(s); }
+    for (const s of app.slots) if (s.car) { if (s.car.flies) s.car.lift = Number(q.get('lift')) || 0; for (const w of (q.get('pose') || q.get('parts') || '').split(/[,;]/)) { const [n, v] = w.split(':'), as = (n || '').trim().toLowerCase(), all = s.car.moves.filter((m) => m.name === as || m.pair === as || m.title.toLowerCase() === as || (m.gear && as === 'gear')); for (const m of as ? all : []) { if (m.kind === 'spin') { m.turns = Number(v) || 0; s.car.pose(); } else s.car.set(m, Number(v) || 0); } } await app.lit(s); }
     for (const s of app.slots) {
       const c = s.car; if (!c) { document.title = 'error: ' + (s.error || 'nothing loaded'); return; }
       Object.assign(c.level, { mud: num('mud'), dust: num('dust'), scratches: num('scratches'), water: num('water'), dents: num('dents') });
-      const L = BV.lampsFrom(q); Object.assign(app.lamps, L); Object.assign(c.wants, L, { hold: L.turn ? (q.has('phase') ? num('phase') : 0.4) : null }); c.lampsAt();
+      const L = BV.lampsFrom(q); Object.assign(app.lamps, L); Object.assign(c.wants, L, { hold: L.turn || L.flash ? (q.has('phase') ? num('phase') : L.turn ? 0.4 : 0.05) : null }); c.lampsAt();
       c.domeOn = q.get('dome') !== '0'; c.wet = num('wet'); c.steer = (Number(q.get('steer')) || 0) * RAD; c.spin = Number(q.get('spin')) || 0; c.pose(); c.dents();
       if (q.get('color')) c.setPaint({ ...c.ownPaint, color: '#' + q.get('color').replace('#', '') });
     }

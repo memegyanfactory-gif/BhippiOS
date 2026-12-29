@@ -88,7 +88,10 @@
       const x = n.extras && n.extras.bhippi && n.extras.bhippi.move, room = in_ || n.name === 'cabin';
       if (x && Array.isArray(x.axis) && ['turn', 'slide', 'spin'].includes(x.kind)) {
         const [lo, hi] = Array.isArray(x.range) ? x.range : x.kind === 'spin' ? [0, 1] : x.kind === 'slide' ? [0, 0.5] : [-30, 30];
-        move = { name: n.name || 'part' + id, title: x.name || (n.name || 'Part').replace(/_/g, ' '), kind: x.kind, axis: BV.V.unit(M.dir(m, x.axis)), at: [m[12], m[13], m[14]], lo: Math.min(lo, hi), hi: Math.max(lo, hi), up: move, v: 0, turns: 0, rate: 0, on: false, anim: M.id(), still: null }; moves.push(move);
+        const name = n.name || 'part' + id, spin = x.kind === 'spin', twin = /^(.*)_([lr])(?=_|$)(.*)$/.exec(name);
+        // Known names are driven: by the steering, by the wheels' speed, by the engine.
+        move = { name, title: x.name || name.replace(/_/g, ' '), kind: x.kind, axis: BV.V.unit(M.dir(m, x.axis)), at: [m[12], m[13], m[14]], lo: spin ? lo : Math.min(lo, hi), hi: spin ? hi : Math.max(lo, hi), up: move, v: 0, turns: 0, rate: 0, anim: M.id(), still: null,
+          by: /^steer/.test(name) && !spin ? 'steer' : spin ? (/^wheel_/.test(name) ? 'wheel' : 'engine') : '', pair: twin ? twin[1] + twin[3] : null, side: twin ? twin[2] : '', gear: /^gear/.test(name) }; moves.push(move);
       }
       if (n.mesh !== undefined) for (const p of j.meshes[n.mesh].primitives) if ((p.mode === undefined || p.mode === 4) && p.attributes.POSITION !== undefined) pieces.push({ p, m, wheel: mine, move, node: room ? 'cabin' : n.name || 'body' });
       for (const c of n.children || []) walk(c, m, mine, move, room);
@@ -154,7 +157,7 @@
       return createImageBitmap(new Blob([new Uint8Array(buf, bin + (v.byteOffset || 0), v.byteLength)], { type: im.mimeType }), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
     }));
     const said = (k) => (j.nodes || []).map((n) => n.extras && n.extras.bhippi && n.extras.bhippi[k]).find((x) => x !== undefined && x !== null), told = said('lights');
-    return { pos, nor, uv, idx, groups, moves, mats, images, lo, hi, count: nv, lights: told && told.length ? told : null, waterline: said('waterline') };
+    return { pos, nor, uv, idx, groups, moves, mats, images, lo, hi, count: nv, lights: told && told.length ? told : null, waterline: said('waterline'), views: said('views') };
   };
 
   // For the wireframe: which of a triangle's three edges are real. The two
