@@ -109,7 +109,7 @@ stands in `FLEET.md`. 62 pieces now.
 | icebreaker | Polar Vigil | Icebreaker | 226,807 | 127.6 m |
 | ship-research | Tethys Explorer | Research ship | 173,941 | 92.9 m |
 | ship-hospital | Haven | Hospital ship | 330,160 | 219.6 m |
-| ship-liner | Empress Aurelia | Ocean liner of 1912 | 536,672 | 271.0 m |
+| ship-liner | Empress Aurelia | Ocean liner of 1912 | 536,276 | 271.0 m |
 | paddle-steamer | Magnolia Belle | Paddle steamer | 287,022 | 80.2 m |
 | tall-ship | Windhover | Full-rigged tall ship | 165,661 | 94.6 m |
 | cruise-ship | Aurora Serenade | Cruise ship | 1,066,199 | 334.5 m |
