@@ -740,6 +740,7 @@ fn add_mesh(
                 skinned: true,
             })
         });
+        let node = bone.filter(|_| skin.is_none());
         // Otherwise a mesh that animation may move with its node.
         let skin = skin.or_else(|| {
             bone.filter(|_| ctx.animated).map(|b| Skin {
@@ -794,6 +795,7 @@ fn add_mesh(
             indices,
             material,
             skin,
+            node,
         });
     }
 }

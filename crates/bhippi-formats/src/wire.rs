@@ -11,7 +11,7 @@ use crate::model::{
 };
 
 const MAGIC: &[u8; 4] = b"BHMD";
-const VERSION: u32 = 5;
+const VERSION: u32 = 6;
 /// Changes whenever the encoding or what readers produce changes (cache keys use it).
 pub const FORMAT_TAG: &str = "bhmd-5-clear-coat-2026-12-29";
 
@@ -171,6 +171,7 @@ pub fn encode(m: &Model) -> Vec<u8> {
             w.u32(*i);
         }
         w.opt(mesh.material);
+        w.opt(mesh.node);
         match &mesh.skin {
             None => w.u8(0),
             Some(s) => {
@@ -327,6 +328,7 @@ pub fn decode(bytes: &[u8]) -> Result<Model, ReadError> {
             indices.push(r.u32()?);
         }
         let material = r.opt()?;
+        let node = r.opt()?;
         let skin = match r.u8()? {
             0 => None,
             _ => {
@@ -387,7 +389,17 @@ pub fn decode(bytes: &[u8]) -> Result<Model, ReadError> {
             }
             morphs.push(Morph { channel, shapes });
         }
-        m.meshes.push(Mesh { name, positions, normals, uvs, indices, material, skin, morphs });
+        m.meshes.push(Mesh {
+            name,
+            positions,
+            normals,
+            uvs,
+            indices,
+            material,
+            skin,
+            node,
+            morphs,
+        });
     }
     let materials = r.len(8)?;
     for _ in 0..materials {
@@ -529,6 +541,8 @@ mod tests {
                 ..Default::default()
             }
         };
+        let mut model = model;
+        model.meshes[0].node = Some(3);
         let bytes = encode(&model);
         assert_eq!(decode(&bytes).expect("decode"), model);
         // Damage anywhere is an error, never a panic.

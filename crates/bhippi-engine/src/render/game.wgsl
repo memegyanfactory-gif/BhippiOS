@@ -43,6 +43,9 @@ struct Object {
     emissive: vec4<f32>, // rgb glow, w over 0 the optional ground grid, below 0 how far the shine runs along V, as on hair
     skin: vec4<u32>,        // x where its bones start in the palette, y its number in the ID picture, zw for glass (screen.wgsl)
     soft: vec4<f32>,        // rgb how far light bleeds through, as in skin; w where a cut-out ends
+    coat: vec4<f32>,        // the lacquer over it and its roughness, the metal flakes in it and the size of one in metres
+    worn: vec4<f32>,        // its UVs times x are its place in the wear map; y what it is and z what it has (dents.wgsl); w how much lacquer mirrors head on
+    core: vec4<u32>,        // six half floats: the middle of its model and how far its core reaches; four bytes: mud, dust, scratches, water
 }
 
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -60,6 +63,10 @@ const OBJECT: u32 = 0x1fffffffu;
 @group(2) @binding(3) var occlusion_tex: texture_2d<f32>;
 @group(2) @binding(4) var normal_tex: texture_2d<f32>;
 @group(2) @binding(5) var emissive_tex: texture_2d<f32>;
+// Red mud, green dust, blue scratches, alpha dents (render/wear.rs).
+@group(2) @binding(6) var wear_tex: texture_2d<f32>;
+// Red mud clumps, green grain, blue scratches, alpha drops (render/paint.rs).
+@group(2) @binding(7) var detail_tex: texture_2d<f32>;
 
 @group(3) @binding(0) var grid_mean: texture_3d<f32>;
 @group(3) @binding(1) var grid_x: texture_3d<f32>;
@@ -206,6 +213,10 @@ struct MeshOut {
     @location(0) world: vec3<f32>,
     @location(1) normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
+    // Its place in the model in metres and its normal there, before bones
+    // move it: what lies on a surface goes with it.
+    @location(4) own: vec3<f32>,
+    @location(5) own_n: vec3<f32>,
 }
 
 @vertex
@@ -228,18 +239,30 @@ fn vs_skinned(
     var posed = v;
     posed.pos = (skin * vec4<f32>(v.pos, 1.0)).xyz;
     posed.normal = normalize((skin * vec4<f32>(v.normal, 0.0)).xyz);
-    return placed(posed, entry);
+    return moved(posed, v, entry);
 }
 
 fn placed(v: MeshIn, entry: u32) -> MeshOut {
+    return moved(v, v, entry);
+}
+
+// `rest` is the vertex before its bones moved it.
+fn moved(v: MeshIn, rest: MeshIn, entry: u32) -> MeshOut {
     let id = entry & OBJECT;
-    let world = objects[id].model * vec4<f32>(v.pos, 1.0);
+    var world = objects[id].model * vec4<f32>(v.pos, 1.0);
+    if (u32(objects[id].worn.z) & HAS_DENTS) != 0u {
+        world += vec4<f32>(pushed_in(v.pos, v.uv, id), 0.0);
+    }
     var o: MeshOut;
     o.id = entry;
     o.pos = frame.view_proj * world;
     o.world = world.xyz;
     o.normal = (objects[id].normal * vec4<f32>(v.normal, 0.0)).xyz;
     o.uv = v.uv;
+    let m = objects[id].model;
+    let size = vec3<f32>(length(m[0].xyz), length(m[1].xyz), length(m[2].xyz));
+    o.own = rest.pos * size;
+    o.own_n = rest.normal / max(size, vec3<f32>(1e-6));
     return o;
 }
 
@@ -571,6 +594,7 @@ struct Place {
     on: Facing,
     strands: f32,           // how far its shine runs along `along`
     along: vec3<f32>,
+    paint: Paint,           // lacquer and flakes, in paint.wgsl; nothing without
 }
 
 fn point_at(in: MeshOut, front: bool) -> Place {
@@ -604,7 +628,7 @@ fn point_at(in: MeshOut, front: bool) -> Place {
     if object.material.w > 0.0 {
         s.n = bumped(s.n, in.world, in.uv, textureSample(normal_tex, base_sampler, in.uv).xyz, object.material.w);
     }
-    return s;
+    return finished(in, s);
 }
 
 // The light from all around: soft, with a broad shine outdoors.
@@ -647,7 +671,7 @@ fn direct(s: Place, world: vec3<f32>) -> vec3<f32> {
     if frame.sun_dir.w > 0.5 {
         let l = normalize(frame.sun_dir.xyz);
         let lit = sun_shadow(world, s.n, s.on);
-        c += shade(s.n, s.v, l, frame.sun_color.rgb, s.albedo, s.metallic, s.rough) * lit;
+        c += answer(s, l, frame.sun_color.rgb, frame.sun_texels.w) * lit;
         if s.soft.r > 0.0 { c += bleed(s.n, l, frame.sun_color.rgb, s.albedo, s.soft, lit); }
         if s.strands > 0.0 { c += hair_shine(s, l, frame.sun_color.rgb * lit); }
     }
@@ -667,7 +691,7 @@ fn direct(s: Place, world: vec3<f32>) -> vec3<f32> {
         if li.inner.y > 0.0 && att > 0.0 && dot(s.n, l) > 0.0 {
             lit = lamp_shadow(world, s.n, li, s.on);
         }
-        c += shade(s.n, s.v, l, li.color.rgb * att * lit, s.albedo, s.metallic, s.rough);
+        c += answer(s, l, li.color.rgb * att * lit, li.inner.w / max(dist, 1e-4));
         if s.soft.r > 0.0 && att > 0.0 { c += bleed(s.n, l, li.color.rgb * att, s.albedo, s.soft, lit); }
         if s.strands > 0.0 && att > 0.0 { c += hair_shine(s, l, li.color.rgb * att * lit); }
     }
@@ -695,8 +719,9 @@ fn developed(c: vec3<f32>, world: vec3<f32>, v: vec3<f32>) -> vec3<f32> {
 @fragment
 fn fs_mesh(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let s = point_at(in, front);
-    let c = indirect(s, in.world) + direct(s, in.world) + s.glow;
-    return vec4<f32>(developed(c, in.world, s.v), s.base.a);
+    let c = lacquered(s, in.world, body(s, in.world), lacquer_sky(s, in.world)) + direct(s, in.world) + s.glow;
+    let whole = over_pane(s, in.world, vec4<f32>(c, s.base.a));
+    return vec4<f32>(developed(whole.rgb, in.world, s.v), whole.a);
 }
 
 // How much of a pixel a cut-out picture covers. Smaller copies of a picture
@@ -724,7 +749,7 @@ struct CutOut {
 fn fs_cut(in: MeshOut, @builtin(front_facing) front: bool) -> CutOut {
     let s = point_at(in, front);
     let mask = samples(covered(s.base.a, in.uv, objects[in.id & OBJECT].soft.w));
-    let c = indirect(s, in.world) + direct(s, in.world) + s.glow;
+    let c = lacquered(s, in.world, body(s, in.world), lacquer_sky(s, in.world)) + direct(s, in.world) + s.glow;
     if mask == 0u { discard; }
     return CutOut(vec4<f32>(developed(c, in.world, s.v), 1.0), mask);
 }

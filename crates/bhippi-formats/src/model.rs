@@ -173,6 +173,9 @@ pub struct Mesh {
     pub material: Option<usize>,
     /// Set when the mesh moves with bones or animated nodes.
     pub skin: Option<Skin>,
+    /// The bone (a node of the file) it hangs on without a skin of its own:
+    /// `positions` are where that node puts them at rest.
+    pub node: Option<usize>,
     /// Blend shapes (morph targets), applied before skinning.
     pub morphs: Vec<Morph>,
 }

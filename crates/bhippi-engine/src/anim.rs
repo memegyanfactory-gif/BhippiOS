@@ -132,9 +132,26 @@ impl SceneComponent for Socket {
     }
 }
 
+/// Moves named parts of the entity's model file: turns and steers the wheels
+/// of a car, opens a door or a lid. Only the picture moves; colliders stay.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct Parts {
+    /// By the part's name in the file: how far it is from where the file has
+    /// it, along and around its own axes. Parts under it come along.
+    pub moved: BTreeMap<String, Transform>,
+}
+
+impl SceneComponent for Parts {
+    fn check(&self) -> Result<(), String> {
+        self.moved.iter().try_for_each(|(n, t)| t.check().map_err(|e| format!("part \"{n}\": {e}")))
+    }
+}
+
 pub fn register(registry: &mut Registry) {
     registry.register::<Animation>("animation");
     registry.register::<Socket>("socket");
+    registry.register::<Parts>("parts");
 }
 
 /// The moving side of a model file, kept without its meshes.
@@ -191,6 +208,20 @@ impl Rig {
             return Ok(());
         }
         Err(unknown("unknown_bone", "bone", name, self.bones.iter().map(|b| b.name.as_str())))
+    }
+
+    /// Why one of `parts` is no part of this model.
+    pub fn check_parts(&self, parts: &Parts) -> Result<(), EngineError> {
+        let names = || self.bones.iter().map(|b| b.name.as_str());
+        match parts.moved.keys().find(|n| !names().any(|b| b == *n)) {
+            Some(n) => Err(unknown("unknown_part", "part", n, names())),
+            None => Ok(()),
+        }
+    }
+
+    /// The bone and those it hangs on, from it upwards.
+    pub fn chain(&self, bone: usize) -> impl Iterator<Item = &Bone> {
+        std::iter::successors(Some(bone), |b| self.parent(*b)).map(|b| &self.bones[b])
     }
 }
 
@@ -356,7 +387,10 @@ pub fn follow(world: &mut World, rigs: &mut Rigs) {
         let Some(parent) = world.parent(e) else { continue };
         let posed = poses.entry(parent).or_insert_with(|| {
             let rig = model_of(world, parent).map(str::to_string).and_then(|f| rigs.get(&f))?;
-            let worlds = pose(&rig, world.get::<Animation>(parent)).bones;
+            let mut worlds = pose(&rig, world.get::<Animation>(parent)).bones;
+            if let Some(parts) = world.get::<Parts>(parent) {
+                place(&rig, parts, &mut worlds);
+            }
             Some((rig, worlds))
         });
         let Some((rig, worlds)) = posed else { continue };
@@ -446,6 +480,30 @@ pub fn pose(rig: &Rig, a: Option<&Animation>) -> Pose {
     Pose { bones, shapes }
 }
 
+/// Moves `bones` (where each stands) as `parts` says.
+pub fn place(rig: &Rig, parts: &Parts, bones: &mut [M4]) {
+    let before = bones.to_vec();
+    for i in 0..bones.len() {
+        if let Some(p) = rig.parent(i).filter(|p| bones[*p] != before[*p]) {
+            let own = math::mul(&math::invert(&before[p]), &before[i]);
+            bones[i] = math::mul(&bones[p], &own);
+        }
+        if let Some(t) = parts.moved.get(&rig.bones[i].name) {
+            bones[i] = math::mul(&bones[i], &t.matrix());
+        }
+    }
+}
+
+/// For each bone, what takes the meshes on it from where the file has them
+/// to where `parts` has them; `None` where nothing moved.
+pub fn moved(rig: &Rig, parts: &Parts) -> Vec<Option<M4>> {
+    let rest = posing::bones_at(&rig.bones, &rig.root, None, 0.0);
+    let mut now = rest.clone();
+    place(rig, parts, &mut now);
+    let by = |(now, rest): (&M4, &M4)| (now != rest).then(|| math::mul(now, &math::invert(rest)));
+    now.iter().zip(&rest).map(by).collect()
+}
+
 type Trs = ([f32; 3], [f32; 4], [f32; 3]);
 
 /// Each bone's place relative to its parent, so blending two poses turns
@@ -505,6 +563,16 @@ pub fn check(world: &World, rigs: &mut Rigs, file: &str) -> Vec<EngineError> {
         };
         let Some(rig) = rigs.get(model_file) else { continue };
         add(e, "socket/bone", rig.check_bone(&s.bone));
+    }
+    for (e, p) in world.query::<Parts>() {
+        let Some(model_file) = model_of(world, e) else {
+            let none =
+                EngineError::new("no_model", "", "There is no model whose parts could move.");
+            add(e, "parts", Err(none.fix("Give it a mesh with a model file.")));
+            continue;
+        };
+        let Some(rig) = rigs.get(model_file) else { continue };
+        add(e, "parts/moved", rig.check_parts(p));
     }
     out
 }

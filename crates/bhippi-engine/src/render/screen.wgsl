@@ -61,9 +61,9 @@ struct Hit {
     sure: f32,  // 0 nothing was met
 }
 
-// Walks a ray over the picture until it goes behind something. Steps are
-// even on the picture, closer together near the start.
-fn trace(start: vec3<f32>, dir: vec3<f32>, shift: f32) -> Hit {
+// Walks a ray over the picture until it goes behind something by `least`
+// metres. Steps are even on the picture, closer together near the start.
+fn trace(start: vec3<f32>, dir: vec3<f32>, shift: f32, least: f32) -> Hit {
     var hit = Hit(vec2<f32>(0.0), 0.0, 1.0, 0.0);
     let d0 = ahead_of(start);
     let turn = -(frame.view * vec4<f32>(dir, 0.0)).z;
@@ -98,8 +98,8 @@ fn trace(start: vec3<f32>, dir: vec3<f32>, shift: f32) -> Hit {
         let there = depth_at(na + go * s);
         let gap = ray - there;
         // Things are taken to be a little thick; behind that the ray goes on.
-        let thick = 0.05 + 0.02 * there;
-        if gap > 0.001 * there && gap < max(thick, abs(ray - before) * 1.5) {
+        let thick = 0.05 + 0.02 * there + least;
+        if gap > max(0.001 * there, least) && gap < max(thick, abs(ray - before) * 1.5) {
             // Close in on where it went in.
             var lo = last;
             var hi = s;
@@ -132,7 +132,7 @@ fn mirrored(s: Place, world: vec3<f32>) -> vec3<f32> {
     let dir = reflect(-s.v, s.n);
     let rest = beyond(world, dir, s.rough, false);
     let lift = 0.002 + 0.002 * ahead_of(world);
-    let hit = trace(world + s.on.plane * lift, dir, s.on.turn / (2.0 * PI));
+    let hit = trace(world + s.on.plane * lift, dir, s.on.turn / (2.0 * PI), 0.0);
     if hit.sure <= 0.0 { return rest; }
     return mix(rest, seen_at(hit.uv, hit.far * s.rough * s.rough, hit.w), hit.sure);
 }
@@ -150,19 +150,55 @@ fn shine_limit() -> f32 {
     return select(0.24, 0.5, frame.sky_ground.w > 0.5);
 }
 
+// The ground a model stands on, where the picture shows it. `trace` does not
+// find what comes towards the camera. How sure it is in w.
+fn from_ground(id: u32, world: vec3<f32>, dir: vec3<f32>, rough: f32) -> vec4<f32> {
+    let m = objects[id].model;
+    let up = normalize(m[1].xyz);
+    let far = dot(world - m[3].xyz, up) / max(-dot(dir, up), 1e-4);
+    if far <= 0.0 || far > 500.0 { return vec4<f32>(0.0); }
+    let there = world + dir * far;
+    let clip = frame.view_proj * vec4<f32>(there, 1.0);
+    if clip.w < 0.05 { return vec4<f32>(0.0); }
+    let at = clip.xy / clip.w;
+    let edge = 1.0 - max(abs(at.x), abs(at.y));
+    let deep = ahead_of(there);
+    let slack = 0.02 + 0.02 * deep;
+    let sure = smoothstep(0.0, 0.1, edge) * (1.0 - smoothstep(slack, 2.0 * slack, abs(depth_at(at) - deep)));
+    if sure <= 0.0 { return vec4<f32>(0.0); }
+    return vec4<f32>(seen_at(at * vec2<f32>(0.5, -0.5) + 0.5, far * rough * rough, clip.w), sure);
+}
+
+// What lacquer mirrors: the picture where it shows that.
+fn in_lacquer(s: Place, world: vec3<f32>, id: u32) -> vec3<f32> {
+    // How much further off the next pixel of it is. Seen along itself a
+    // surface meets rays from it by that much without being in their way.
+    let slope = fwidth(ahead_of(world));
+    let face = lacquer(s);
+    if face.w <= 0.0 { return vec3<f32>(0.0); }
+    let dir = reflect(-s.v, face.xyz);
+    let ground = from_ground(id, world, dir, face.w);
+    let rest = mix(lacquer_sky(s, world), ground.rgb, ground.w);
+    // Steps at the same places for every pixel: no grain on what is so clear.
+    let lift = 0.002 + 0.002 * ahead_of(world);
+    let hit = trace(world + s.on.plane * lift, dir, 0.5, min(1.5 * slope, 0.5));
+    if hit.sure <= 0.0 { return rest; }
+    return mix(rest, seen_at(hit.uv, hit.far * face.w * face.w, hit.w), hit.sure);
+}
+
 @fragment
 fn fs_mirror(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let s = point_at(in, front);
-    var c = indirect(s, in.world);
+    var c = body(s, in.world);
     let limit = shine_limit();
     let share = 1.0 - smoothstep(0.6 * limit, limit, s.rough);
     if share > 0.0 {
         let f0 = mix(vec3<f32>(0.04), s.albedo, s.metallic);
         let f = mirror_share(f0, s.rough, clamp(dot(s.n, s.v), 0.0, 1.0));
-        let body = s.albedo * soft_light(in.world, s.n) * (1.0 - s.metallic) * (1.0 - f);
-        c = mix(c, (body + mirrored(s, in.world) * f) * s.occlusion, share);
+        let under = s.albedo * soft_light(in.world, s.n) * (1.0 - s.metallic) * (1.0 - f);
+        c = mix(c, (under + mirrored(s, in.world) * f) * s.occlusion, share);
     }
-    c += direct(s, in.world) + s.glow;
+    c = lacquered(s, in.world, c, in_lacquer(s, in.world, in.id & OBJECT)) + direct(s, in.world) + s.glow;
     return vec4<f32>(developed(c, in.world, s.v), s.base.a);
 }
 
@@ -237,10 +273,10 @@ fn fs_glass(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec
     let mirror = mirrored(s, in.world);
 
     // The part that is not clear is an ordinary surface.
-    var c = indirect(s, in.world) * (1.0 - see) + s.glow;
+    var c = body(s, in.world) * (1.0 - see) + s.glow;
     c += see * (through * s.base.rgb * (1.0 - f) + mirror * f);
     s.albedo *= 1.0 - see;
     c += direct(s, in.world);
     // Glass covers what it stands before: alpha is not used.
-    return vec4<f32>(developed(c, in.world, s.v), 1.0);
+    return vec4<f32>(developed(over_pane(s, in.world, vec4<f32>(c, 1.0)).rgb, in.world, s.v), 1.0);
 }

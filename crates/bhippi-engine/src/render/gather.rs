@@ -4,8 +4,10 @@ use std::collections::HashMap;
 
 use super::{
     GameRenderer, M4, MeshRenderer, Morphed, ObjectU, Primitive, V3, math, objects_buffer,
-    objects_group, palette_buffer, posing, round, screen, vertex_buffer,
+    objects_group, paint, palette_buffer, posing, round, screen, vertex_buffer,
 };
+use crate::anim::{self, Parts};
+use crate::wear::{self, Marks, Wear};
 use crate::world::{Entity, StableId, World};
 
 /// Which part is drawn, with which maps.
@@ -39,6 +41,11 @@ pub(super) struct Draw {
     pub round: Option<(V3, f32)>,
     /// Some of it may be on the picture.
     pub seen: bool,
+    /// With lacquer, flakes or wear: drawn by the pipelines of `paint`.
+    pub painted: bool,
+    /// Its entity has a wear map, and dents in it.
+    pub marked: bool,
+    pub dented: bool,
 }
 
 pub(super) struct Scene {
@@ -70,6 +77,13 @@ impl GameRenderer {
         let mut shape_groups: HashMap<Primitive, usize> = HashMap::new();
         let mut bones: Vec<M4> = Vec::new();
         self.frames += 1;
+        let any_wear = !two_d && world.query::<Wear>().next().is_some();
+        // The entities with marks on them, and their models.
+        let mut worn: Vec<(Entity, String)> = Vec::new();
+        // Painted things that are still, and that bones bend.
+        let mut painted = [false; 2];
+        let mut plain: Vec<String> = Vec::new();
+        let mut wrong: Vec<String> = Vec::new();
         if !two_d {
             let mut meshes: Vec<(Entity, MeshRenderer)> =
                 world.query::<MeshRenderer>().map(|(e, m)| (e, m.clone())).collect();
@@ -92,18 +106,56 @@ impl GameRenderer {
                         }));
                         groups.len() - model.parts.len()
                     });
+                    // Its own wear or that of what it is a part of. Marks are
+                    // only made on the first.
+                    let owner = if any_wear { wear::owner(world, e) } else { None };
+                    let state = owner.and_then(|o| world.get::<Wear>(o));
+                    let marks = owner
+                        .filter(|o| *o == e)
+                        .and_then(|o| world.get::<Marks>(o))
+                        .filter(|m| m.count > 0);
+                    let levels = state.map_or([0.0; 4], Wear::levels);
+                    let dents = marks.is_some_and(|m| m.dented) && state.is_some_and(|w| w.dents);
+                    let mut has = if marks.is_some() { paint::HAS_MAP } else { 0 };
+                    has |= if dents { paint::HAS_DENTS } else { 0 };
+                    has |= if owner.is_some_and(|o| o != e) { paint::TURNS } else { 0 };
+                    let wears = |m: &super::GpuMaterial| m.finish.is_some_and(|f| f.wears());
+                    if owner == Some(e) && !model.materials.iter().any(wears) {
+                        plain.push(file.clone());
+                    } else if marks.is_some() {
+                        worn.push((e, file.clone()));
+                    }
+                    let core = paint::core(model.bounds, levels);
                     // The meshes stand in metres already (`Model::root` is
                     // only for posing bones).
                     let m = world_m;
                     let normal = math::transpose(&math::invert(&m));
+                    let parts = world.get::<Parts>(e).zip(model.rig.as_ref());
+                    if let Some(Err(told)) = parts.map(|(p, rig)| rig.check_parts(p)) {
+                        wrong.push(format!("model {file}: {} {}", told.message, told.fix));
+                    }
                     // Without an animation a model stands as its file shows it.
-                    let pose = world
-                        .get::<crate::anim::Animation>(e)
-                        .zip(model.rig.as_ref())
-                        .map(|(a, rig)| crate::anim::pose(rig, Some(a)));
+                    let pose = world.get::<anim::Animation>(e).zip(model.rig.as_ref());
+                    let pose = pose.map(|(a, rig)| {
+                        let mut pose = anim::pose(rig, Some(a));
+                        if let Some((p, rig)) = parts {
+                            anim::place(rig, p, &mut pose.bones);
+                        }
+                        pose
+                    });
+                    let moved = parts.map_or_else(Vec::new, |(p, rig)| anim::moved(rig, p));
                     for (i, part) in model.parts.iter().enumerate() {
                         let moving = pose.as_ref().zip(part.moving.as_deref());
                         let skin = moving.and_then(|(p, m)| Some((p, m.mesh.skin.as_ref()?)));
+                        // Where this part stands, when it left its place.
+                        let by = part.node.filter(|_| skin.is_none());
+                        let (m, normal) = match by.and_then(|n| *moved.get(n)?) {
+                            Some(by) => {
+                                let m = math::mul(&m, &by);
+                                (m, math::transpose(&math::invert(&m)))
+                            }
+                            None => (m, normal),
+                        };
                         let first = bones.len() as u32;
                         if let Some((p, skin)) = skin {
                             bones.extend(skin.bones.iter().zip(&skin.inverse_bind).map(
@@ -149,8 +201,16 @@ impl GameRenderer {
                         let [clear, thick] = mat.map_or([0; 2], |mat| {
                             screen::glass(mat.transmission, mat.ior, part.bounds, &m)
                         });
+                        let finish = mat.and_then(|m| m.finish);
+                        painted[usize::from(skin.is_some())] |= finish.is_some();
+                        let marked = marks.is_some() && finish.is_some_and(|f| f.wears());
+                        let has = if part.wheel { has | paint::TURNS } else { has };
                         ids.push(world.stable_id(e));
                         object_data.push(ObjectU {
+                            coat: finish.map_or([0.0; 4], |f| f.coat),
+                            worn: finish
+                                .map_or([0.0; 4], |f| f.worn(if f.wears() { has } else { 0 })),
+                            core: if finish.is_some() { core } else { [0; 4] },
                             model: m,
                             normal,
                             color,
@@ -180,6 +240,9 @@ impl GameRenderer {
                             morphed: morphed.then_some((e, i)),
                             round: (skin.is_none() && !morphed).then(|| round(part.bounds, &m)),
                             seen: true,
+                            painted: finish.is_some(),
+                            marked,
+                            dented: marked && dents,
                         });
                     }
                 } else if let Some(p) = mr.primitive {
@@ -202,6 +265,9 @@ impl GameRenderer {
                         ],
                         skin: [0, object_data.len() as u32 + 1, clear, thick],
                         soft: [0.0; 4],
+                        coat: [0.0; 4],
+                        worn: [0.0; 4],
+                        core: [0; 4],
                     });
                     let group = *shape_groups.entry(p).or_insert_with(|| {
                         groups.push(Group {
@@ -225,11 +291,27 @@ impl GameRenderer {
                         morphed: None,
                         round: self.shapes.get(&p).map(|s| round(s.parts[0].bounds, &world_m)),
                         seen: true,
+                        painted: false,
+                        marked: false,
+                        dented: false,
                     });
                 }
             }
         }
         self.morphed.retain(|_, m| m.frame == self.frames);
+        self.paint_marks(world, worn);
+        for skinned in [false, true] {
+            if painted[usize::from(skinned)] {
+                self.painted.ready(&self.device, &self.layouts, skinned);
+            }
+        }
+        for file in plain {
+            self.report(format!(
+                "model {file}: wear does not show on it, because none of its materials say what \
+                 surface they are."
+            ));
+        }
+        wrong.into_iter().for_each(|line| self.report(line));
         if !bones.is_empty() {
             let size = std::mem::size_of_val(bones.as_slice()) as u64;
             if size > self.palette.size() {

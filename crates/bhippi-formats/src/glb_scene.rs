@@ -527,6 +527,8 @@ mod tests {
         // The wheel stands where its node says.
         let near = |a: [f32; 3], b: [f32; 3]| (0..3).all(|k| (a[k] - b[k]).abs() < 1e-5);
         assert!(near(model.meshes[2].positions[0], [0.8, 0.35, 1.4]));
+        let on = |mesh: usize| model.bones[model.meshes[mesh].node.unwrap()].name.as_str();
+        assert_eq!([on(0), on(1), on(2)], ["body", "body", "wheel_fl"], "what a game moves it by");
 
         let close = |a: f32, b: f32| (a - b).abs() < 1e-4;
         let paint = &model.materials[0];

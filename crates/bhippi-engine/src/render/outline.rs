@@ -45,7 +45,7 @@ impl Outliner {
                 source: wgpu::ShaderSource::Wgsl(src.into()),
             })
         };
-        let seen = shader("selected", [include_str!("game.wgsl"), SEEN].concat());
+        let seen = shader("selected", super::paint::game_source(false, SEEN));
         let line = shader("outline", include_str!("outline.wgsl").into());
         let vertex = |array_stride, attributes| {
             let step_mode = wgpu::VertexStepMode::Vertex;
@@ -267,7 +267,7 @@ impl GameRenderer {
                     continue;
                 };
                 pass.set_pipeline(if d.skinned { &with.skinned } else { &with.still });
-                pass.set_bind_group(2, self.maps_of(g), &[]);
+                pass.set_bind_group(2, self.maps_of(d, g), &[]);
                 self.bind_vertices(&mut pass, part, d.skinned, d.morphed);
                 pass.draw_indexed(0..part.count, 0, row.clone());
             }

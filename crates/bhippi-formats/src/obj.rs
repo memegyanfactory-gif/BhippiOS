@@ -57,8 +57,7 @@ pub fn read(path: &Path) -> Result<Model, ReadError> {
             uvs,
             indices: mesh.indices,
             material: mesh.material_id,
-            skin: None,
-            morphs: Vec::new(),
+            ..Mesh::default()
         });
     }
     Ok(out)

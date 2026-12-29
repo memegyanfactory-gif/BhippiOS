@@ -22,6 +22,7 @@ pub mod sim;
 pub mod text;
 pub mod twod;
 pub mod viewer;
+pub mod wear;
 pub mod world;
 
 pub use bhippi_formats::hdri;
@@ -39,5 +40,6 @@ pub fn registry() -> world::Registry {
     render::register(&mut r);
     anim::register(&mut r);
     hud::register(&mut r);
+    wear::register(&mut r);
     r
 }

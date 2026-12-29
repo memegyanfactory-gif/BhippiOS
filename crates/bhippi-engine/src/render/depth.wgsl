@@ -8,6 +8,9 @@ struct Object {
     emissive: vec4<f32>,
     skin: vec4<u32>,
     soft: vec4<f32>,
+    coat: vec4<f32>,
+    worn: vec4<f32>,
+    core: vec4<u32>,
 }
 
 struct MeshIn {
@@ -41,6 +44,24 @@ fn placed(v: MeshIn, id: u32) -> vec4<f32> {
     return cascade.view_proj * objects[order[id] & OBJECT].model * vec4<f32>(v.pos, 1.0);
 }
 
+// The same with the dents of the wear map (dents.wgsl).
+@vertex
+fn vs_dented(v: MeshIn, @builtin(instance_index) id: u32) -> @builtin(position) vec4<f32> {
+    let push = pushed_in(v.pos, v.uv, order[id] & OBJECT);
+    return placed(v, id) + cascade.view_proj * vec4<f32>(push, 0.0);
+}
+
+@vertex
+fn vs_dented_skinned(
+    v: MeshIn,
+    @location(3) joints: vec4<u32>,
+    @location(4) weights: vec4<f32>,
+    @builtin(instance_index) id: u32,
+) -> @builtin(position) vec4<f32> {
+    let push = pushed_in(v.pos, v.uv, order[id] & OBJECT);
+    return bent(v, joints, weights, id) + cascade.view_proj * vec4<f32>(push, 0.0);
+}
+
 @vertex
 fn vs_depth_skinned(
     v: MeshIn,
@@ -60,6 +81,7 @@ fn vs_depth(v: MeshIn, @builtin(instance_index) id: u32) -> @builtin(position) v
 
 @group(2) @binding(0) var base_tex: texture_2d<f32>;
 @group(2) @binding(1) var base_sampler: sampler;
+@group(2) @binding(6) var wear_tex: texture_2d<f32>;
 
 struct Cut {
     @builtin(position) pos: vec4<f32>,

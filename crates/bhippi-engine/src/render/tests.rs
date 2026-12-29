@@ -5,6 +5,8 @@ use super::*;
 use crate::twod::Grid;
 use crate::world::{Name, Transform};
 
+mod worn;
+
 fn project(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("bhippi-render-{tag}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
