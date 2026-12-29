@@ -1,7 +1,7 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 51 pieces now.
+stands in `FLEET.md`. 59 pieces now.
 
 ## Race and sports cars (`sports`): 7
 
@@ -37,20 +37,25 @@ stands in `FLEET.md`. 51 pieces now.
 | semi | Longhaul 18 | Semi tractor | 381,469 | 8.0 m |
 | truck-6x6 | Goliath 6x6 | Expedition truck | 445,214 | 9.1 m |
 
-## Bikes and scooters (`bikes`): 2
+## Bikes and scooters (`bikes`): 6
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
+| scooter-city | Lisetta 125 | City scooter | 143,442 | 2.0 m |
+| scooter-kick | Flit 1 | Electric scooter | 73,224 | 1.1 m |
 | bike-super | Vireo RR | Superbike | 198,503 | 2.0 m |
 | bike-cruiser | Sundown 1700 | Cruiser | 197,525 | 2.4 m |
+| bike-dirt | Skirr 450 | Enduro bike | 142,619 | 2.2 m |
+| bicycle-road | Tarn SL | Road bicycle | 108,747 | 1.7 m |
 
 ## Tanks and army (`army`): 0
 
-## Planes (`planes`): 1
+## Planes (`planes`): 2
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
 | prop-trainer | Ostrel T2 | Single propeller plane | 179,574 | 11.3 m |
+| airliner | Halden 180 | Twin-engine airliner, cabin and cockpit | 426,216 | 37.8 m |
 
 ## Fighter jets (`jets`): 1
 
@@ -70,7 +75,7 @@ stands in `FLEET.md`. 51 pieces now.
 
 ## Boats and jet skis (`boats`): 0
 
-## Ships and warships (`ships`): 28
+## Ships and warships (`ships`): 31
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -102,6 +107,9 @@ stands in `FLEET.md`. 51 pieces now.
 | icebreaker | Polar Vigil | Icebreaker | 226,807 | 127.6 m |
 | ship-research | Tethys Explorer | Research ship | 173,941 | 92.9 m |
 | ship-hospital | Haven | Hospital ship | 330,160 | 219.6 m |
+| ship-liner | Empress Aurelia | Ocean liner of 1912 | 536,672 | 271.0 m |
+| paddle-steamer | Magnolia Belle | Paddle steamer | 287,022 | 80.2 m |
+| tall-ship | Windhover | Full-rigged tall ship | 165,661 | 94.6 m |
 
 ## Work machines (`machines`): 0
 

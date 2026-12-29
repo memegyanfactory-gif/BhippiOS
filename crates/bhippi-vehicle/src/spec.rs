@@ -408,6 +408,9 @@ pub struct House {
     /// Thickness of walls that have openings.
     pub thick: f64,
     pub lining: String,
+    /// The ceiling's material; the lining's by itself.
+    pub ceiling: String,
+    /// `none`: no floor of its own, for a hall over two storeys.
     pub floor: String,
     /// Closed below: a turret, whatever does not stand on a deck.
     pub base: bool,
@@ -436,6 +439,7 @@ impl Default for House {
             rail_m: "tone1".into(),
             thick: 0.08,
             lining: "tone1".into(),
+            ceiling: String::new(),
             floor: "carpet".into(),
             base: false,
             both: false,

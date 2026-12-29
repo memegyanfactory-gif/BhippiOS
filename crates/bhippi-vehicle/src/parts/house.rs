@@ -376,10 +376,13 @@ fn storey(
                 })
                 .collect()
         };
-        let under = flat(&within(&base), mat(&s.floor)?).facing(Y);
-        rooms.add(under.shaded(25.0).at(Y * 0.012));
+        if s.floor != "none" {
+            let under = flat(&within(&base), mat(&s.floor)?).facing(Y);
+            rooms.add(under.shaded(25.0).at(Y * 0.012));
+        }
         if s.roof != "open" {
-            rooms.add(flat(&within(&top), lining).facing(-Y).shaded(25.0).at(Y * -0.02));
+            let over = if s.ceiling.is_empty() { lining } else { mat(&s.ceiling)? };
+            rooms.add(flat(&within(&top), over).facing(-Y).shaded(25.0).at(Y * -0.02));
         }
     }
     // The roof: a slab that may stick out, its edge a little round.
