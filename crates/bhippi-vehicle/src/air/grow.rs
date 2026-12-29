@@ -388,7 +388,8 @@ impl Grow {
                         (2, _) => "Second seat".into(),
                         (_, k) => format!("Cockpit {}", k + 1),
                     };
-                    let eye = [s[0], s[1] + 0.78, s[2] + 0.06];
+                    let (up, ahead) = if p.kind == "glider" { (0.60, -0.34) } else { (0.78, 0.06) };
+                    let eye = [s[0], s[1] + up, s[2] + ahead];
                     let to = [s[0], s[1] + 0.36, s[2] + 1.1];
                     self.s.views.push(Look { n, at: eye, to });
                 }

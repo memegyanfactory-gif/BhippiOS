@@ -813,6 +813,7 @@ impl Livery {
             // On top they are read from the front of the vehicle.
             let up = (q[1] - l.at[1])
                 * if l.v == Some(Side::T) && !l.under { -1.0 } else { 1.0 };
+            let (along, up) = if l.aft { (-along, -up) } else { (along, up) };
             let h = l.h.max(1e-6);
             let high = up / h + 0.5;
             let a = [along / h + r.text.long / 2.0 - (high - 0.5) * l.lean, high];

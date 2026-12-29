@@ -376,7 +376,7 @@ fn throttle(f: &Face, at: V, m: Mat) -> Geo {
 }
 
 /// The hood over an instrument panel: from its lip forward to the glass.
-fn hood(top: V, half: f64, front: f64, share: f64, rise: f64, m: Mat) -> Geo {
+fn hood(top: V, half: f64, front: f64, share: f64, rise: f64, lip: f64, m: Mat) -> Geo {
     let long = (front - top.z).max(0.10);
     let (nu, nv) = (20, 12);
     let g = grid(nu, nv, m, |i, j| {
@@ -384,13 +384,13 @@ fn hood(top: V, half: f64, front: f64, share: f64, rise: f64, m: Mat) -> Geo {
         let (z, y, k) = match j {
             // Under the lip, round it, then forward.
             0 => (0.030, -0.020, 1.0),
-            1 => (-0.078, -0.020, 1.0),
-            2 => (-0.094, -0.012, 1.01),
-            3 => (-0.096, 0.000, 1.01),
-            4 => (-0.088, 0.012, 1.01),
+            1 => (0.018 - lip, -0.020, 1.0),
+            2 => (0.002 - lip, -0.012, 1.01),
+            3 => (-lip, 0.000, 1.01),
+            4 => (0.008 - lip, 0.012, 1.01),
             _ => {
                 let t = (j - 4) as f64 / (nv - 4) as f64;
-                (mix(-0.088, long, t), 0.012 + rise * (t * 1.6 * PI / 2.0).sin() * (1.0 - t * 0.5), mix(1.01, share, t * t))
+                (mix(0.008 - lip, long, t), 0.012 + rise * (t * 1.6 * PI / 2.0).sin() * (1.0 - t * 0.5), mix(1.01, share, t * t))
             }
         };
         // It bends down at the sides.
@@ -522,7 +522,9 @@ pub(crate) fn pit(shop: &Shop, p: &Pit) -> Result<Geo, String> {
                 "glider" => "sling",
                 _ => "bucket",
             };
-            let own = Eject { at: [s.x, s.y, s.z], kind: kind.into(), m: p.m.clone(), m2: p.m2.clone(), ..Eject::default() };
+            // In a glider one lies.
+            let lean = if p.kind == "glider" { 38.0 } else { Eject::default().lean };
+            let own = Eject { at: [s.x, s.y, s.z], kind: kind.into(), lean, m: p.m.clone(), m2: p.m2.clone(), ..Eject::default() };
             c.g.add(seat(&own)?);
         }
         said(&c.g, "seats");
@@ -787,7 +789,9 @@ impl Pits<'_> {
         let front = if k == 0 { p.ends[0] - 0.02 } else { top.z + 0.16 };
         let share = if k == 0 { p.taper } else { 0.9 };
         let hooded = top + v(0.0, 0.016, 0.004);
-        g.add(hood(hooded, half * 1.03, front, share, p.rise, Mat::Trim));
+        // Old ones shade their dials only a little.
+        let lip = if p.kind == "classic" { 0.036 } else { 0.096 };
+        g.add(hood(hooded, half * 1.03, front, share, p.rise, lip, Mat::Trim));
         if p.hud && !two && p.kind != "classic" {
             g.add(hud(hooded + v(0.0, 0.010, 0.020)));
         }

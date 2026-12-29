@@ -29,6 +29,7 @@ mod screens;
 mod seams;
 mod shop;
 pub mod spec;
+mod stance;
 mod tree;
 mod warp;
 mod wear;
@@ -1774,6 +1775,9 @@ pub fn make_at(spec: &Spec, most: u32) -> Result<Vehicle, String> {
     let (shop, pieces) = pieces(spec, false)?;
     let mut made = finish(spec, pieces, most)?;
     made.facts.lights = shop.lights.take();
+    if let Some(s) = spec.stand {
+        stance::tip(&mut made, s);
+    }
     made.scene.lights = (made.facts.lights.iter())
         .map(|l| SceneLight { kind: l.kind, group: l.group, p: l.p.clone(), r: l.r, dir: l.dir })
         .collect();

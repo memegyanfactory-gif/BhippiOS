@@ -72,6 +72,9 @@ pub struct Spec {
     pub views: Vec<Look>,
     /// How high the water reaches; boats and ships are drawn with it at 0.
     pub water: Option<f64>,
+    /// It stands on its tail wheel: drawn level, and at the end turned nose
+    /// up by so many degrees about its main wheels' axle (height, z).
+    pub stand: Option<P3>,
     pub livery: Vec<Layer>,
     /// What years of use left on it.
     pub wear: Wear,
@@ -1472,6 +1475,8 @@ pub struct Layer {
     pub depth: P2,
     /// Seen from below instead: the lower side of wings and a belly.
     pub under: bool,
+    /// Letters on top are read from behind instead, as on a wing.
+    pub aft: bool,
     /// Which material it lies on (paint by default).
     pub on: String,
     /// Metal shine and roughness of the layer are the paint's own.
