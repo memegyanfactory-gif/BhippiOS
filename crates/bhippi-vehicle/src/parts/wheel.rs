@@ -310,6 +310,9 @@ fn rim(w: &Wheel, t: &Tire, disc: f64) -> Geo {
         .map(|(x, r)| (x + deep - w.dish, *r))
         .collect();
         g.add(lathe(&p, 48, face).flipped());
+        // Its back, seen from below the vehicle.
+        let back: Vec<(f64, f64)> = p.iter().map(|(x, r)| (x - 0.004, *r)).collect();
+        g.add(lathe(&back, 48, side));
         for k in 0..w.n {
             let a = k as f64 / w.n as f64 * TAU;
             let c = polar(deep - w.dish + 0.0015, r * 0.77, a);
@@ -466,6 +469,9 @@ fn brake_disc(r: f64, x: f64) -> Geo {
         (x + thick, inner),
     ];
     g.add(lathe(&ring, 60, Mat::Disc));
+    // Closed towards the axle, which is seen from below.
+    let shut = disc_quads(inner + 0.002, 24, Mat::Dark).flipped();
+    g.add(shut.at(v(x - thick + 0.003, 0.0, 0.0)));
     let bell = [
         (x + thick - 0.002, inner + 0.004),
         (x + thick + 0.004, inner - 0.004),
@@ -500,6 +506,25 @@ pub(crate) fn caliper(a: &Axle, w: &Wheel, way: f64) -> Geo {
     let t = Tire::new(a.r, a.w, a.rim, high, false);
     let x = disc_x(&t, w);
     let mut g = Geo::default();
+    if a.open {
+        // A wheel that stands free shows its inner side: a drum round the
+        // brake closes it.
+        let (r, xi) = (a.rim - 0.036, -t.half * 0.82);
+        let p = [
+            (xi - 0.020, 0.0005),
+            (xi - 0.020, r * 0.34),
+            (xi - 0.012, r * 0.80),
+            (xi - 0.002, r * 0.95),
+            (xi + 0.020, r),
+            (x - 0.062, r),
+            (x - 0.056, r * 0.97),
+            (x - 0.056, 0.0005),
+        ];
+        let drum = lathe(&p, 48, Mat::Carbon);
+        // Its inner face looks to the middle of the vehicle.
+        let inwards = drum.face_normal(drum.q[0]).x < 0.0;
+        g.add(if inwards { drum } else { drum.flipped() });
+    }
     let at = a.caliper.to_radians();
     let half = 0.50;
     let steps = 14;
