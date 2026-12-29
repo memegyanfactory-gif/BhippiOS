@@ -656,12 +656,16 @@ fn shape_of(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
             let g = mesh::blob(*size, *pow, *n, m(k)?).shaded(60.0).turned(*rot).at(V::of(*at));
             pair(g, *both)
         }
-        Part::Lathe { at, p, rot, m: k, n, both } => {
+        Part::Lathe { at, p, rot, m: k, n, arc, both } => {
             let l: Vec<(f64, f64)> = p.iter().map(|a| (a[0], a[1].max(0.0004))).collect();
             if l.len() < 2 {
                 return Err("a lathe needs two points or more".into());
             }
-            pair(mesh::lathe(&l, *n, m(k)?).shaded(38.0).turned(*rot).at(V::of(*at)), *both)
+            let g = match arc {
+                Some(a) => mesh::lathe_arc(&l, *n, *a, m(k)?),
+                None => mesh::lathe(&l, *n, m(k)?),
+            };
+            pair(g.shaded(38.0).turned(*rot).at(V::of(*at)), *both)
         }
         Part::Loft { s, along, m: k, smooth, n, both } => {
             pair(trim::sections(s, along, *smooth, *n, m(k)?)?, *both)

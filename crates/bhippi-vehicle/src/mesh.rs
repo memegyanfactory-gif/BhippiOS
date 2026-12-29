@@ -571,6 +571,28 @@ pub(crate) fn lathe(profile: &[(f64, f64)], n: usize, m: Mat) -> Geo {
     })
 }
 
+/// The same over a part of the round, `arc` its two ends in degrees. A shell,
+/// an outline that comes back to where it began, gets an edge at both ends.
+pub(crate) fn lathe_arc(profile: &[(f64, f64)], n: usize, arc: [f64; 2], m: Mat) -> Geo {
+    let at = |a: f64, (x, r): (f64, f64)| v(x, r * a.cos(), r * a.sin());
+    let turn = |i: usize| (arc[0] + (arc[1] - arc[0]) * i as f64 / n as f64).to_radians();
+    let mut g = grid(n, profile.len() - 1, m, |i, j| at(turn(i), profile[j]));
+    let k = profile.len() - 1;
+    let shut = (profile[0].0 - profile[k].0).abs() + (profile[0].1 - profile[k].1).abs() < 1e-6;
+    if shut && k >= 4 && k.is_multiple_of(2) {
+        for (i, away) in [(0, -1.0), (n, 1.0)] {
+            let a = turn(i);
+            // The outer side of the shell against its inner one.
+            let edge =
+                grid(1, k / 2 - 1, m, |u, j| at(a, profile[if u == 0 { j } else { k - 1 - j }]));
+            let out = v(0.0, -a.sin(), a.cos()) * (away * (arc[1] - arc[0]).signum());
+            let q = edge.q[0];
+            g.add(if edge.face_normal(q).dot(out) < 0.0 { edge.flipped() } else { edge });
+        }
+    }
+    g
+}
+
 /// A tube along a path; the ends are closed.
 pub(crate) fn tube(path: &[V], r: f64, n: usize, m: Mat) -> Geo {
     let ring: Vec<[f64; 2]> = (0..n)

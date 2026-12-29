@@ -143,3 +143,25 @@ fn wrong_uses_are_told() {
     let e = make_at(&drawn(more), 256).err().unwrap();
     assert!(e.contains("local"), "{e}");
 }
+
+#[test]
+fn half_a_shell_has_an_edge_and_no_open_side() {
+    let v = made(&drawn(
+        r#", {"n": "lid", "local": true, "at": [0, 4, 0], "parts": [{"t": "lathe", "at": [0, 0, 0], "rot": [0, 0, 0], "n": 8, "arc": [0, 180], "m": "steel",
+        "p": [[0, 1], [1, 1], [2, 0.6], [2, 0.5], [1, 0.9], [0, 0.9], [0, 1]]}]}]"#,
+    ));
+    assert_eq!(v.facts.quad_share, 1.0);
+    // Where it is cut, between its outer and its inner side, a face looks out.
+    let lid = v.scene.nodes.iter().find(|n| n.name == "lid").unwrap();
+    let cut = |up: f32| {
+        lid.meshes
+            .iter()
+            .flat_map(|m| m.positions.iter().zip(&m.normals))
+            .any(|(p, n)| p[2].abs() < 1e-4 && (0.89..1.01).contains(&(p[1] * up)) && n[2] < -0.99)
+    };
+    assert!(cut(1.0) && cut(-1.0));
+    // From up over its own front to down: nothing lies behind the cut.
+    let (_, ends) = place(&v, "lid");
+    assert!(ends[0][2] > -1e-4 && (ends[1][2] - 1.0).abs() < 1e-3, "{ends:?}");
+    assert!((ends[0][1] - 3.0).abs() < 1e-3 && (ends[1][1] - 5.0).abs() < 1e-3, "{ends:?}");
+}

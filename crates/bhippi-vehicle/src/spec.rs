@@ -1002,6 +1002,10 @@ pub enum Part {
         m: String,
         #[serde(default = "twenty")]
         n: usize,
+        /// Only from this angle to that one, in degrees from its own up
+        /// towards its own front: half a fairing, a sector of a shell.
+        #[serde(default)]
+        arc: Option<P2>,
         #[serde(default)]
         both: bool,
     },

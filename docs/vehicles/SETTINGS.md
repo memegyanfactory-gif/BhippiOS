@@ -25,7 +25,7 @@ the vehicle's **left**, y up, z to the **front**, the ground (or the waterline o
 
 | Part | For |
 |---|---|
-| `tube` `bar` `box` `blob` `lathe` `loft` `sheet` | basic shapes. `lathe` turns `[x, radius]` about its own X axis: `rot [0,-90,0]` points it forward, `[0,90,0]` back, `[0,0,90]` up. `loft` joins rounded rectangles `[x,y,z, width, height, corner]` along `x`, `y` or `z` |
+| `tube` `bar` `box` `blob` `lathe` `loft` `sheet` | basic shapes. `lathe` turns `[x, radius]` about its own X axis: `rot [0,-90,0]` points it forward, `[0,90,0]` back, `[0,0,90]` up; `arc: [from, to]` makes a part of the round only (half a fairing), and an outline that comes back to its beginning gets an edge at both ends. `loft` joins rounded rectangles `[x,y,z, width, height, corner]` along `x`, `y` or `z` |
 | `slab` | a plate cut to an outline `p` (`[a, b]` or `[a, b, corner radius]` as seen from `v`), `thick`, `at` its middle on the way through it, `r` its rounded edges, `holes` `[a, b, radius]` that go through: frames, gussets, brackets, booms and arms (thick ones are box beams), armour, the sides of a bucket. `c`: which four points are the corners of its grid, if it says that it folds |
 | `group` | parts drawn once, put up many times: `n [6,1,1]` with `step`, or `round: 12` about `axis`; `at`, `rot`, `scale`, `both` |
 | `wheel` | a wheel in its own measures (landing gear, bikes, trailers): `r`, `w`, `rim`, `wheel` (one of `wheels`), `disc` |
