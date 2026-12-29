@@ -735,7 +735,7 @@ Replaces "The Entity" (U32). The owner chose it from pages that play: `docs/spla
 - [x] **U50.1** A cursor comes in from off the screen, draws a box and it opens into the card. The cursor is a tiny window of its own. (`app/src/splash/cursor.rs`, `timeline.rs`; test `the_cursor_comes_from_off_the_screen_draws_the_box_and_leaves`; pictures of the real app.)
 - [x] **U50.2** White lights run round a loop; under it the start-up as a git branch, a dot for every real step. (`art.rs`, `card.rs`; tests `the_lights_start_on_the_outline_and_gather_in_the_loop`, `dots_light_in_order_and_the_line_never_goes_back`.)
 - [x] **U50.3** The loop's holes open onto the live app window and you fly through. (Test `the_flight_opens_the_loop_onto_the_app_and_leaves_nothing`; pictures of the real app.)
-- [ ] **U50.4** Lint, all tests, smoke, and its speed in an optimised build.
+- [x] **U50.4** Lint, all tests, smoke, and its speed in an optimised build. (2026-12-29, with everything for 0.1.47: clippy clean; 4,007 tests passed, 0 failed, 69 ignored; `--smoke` exit 0; about 70 frames a second in the fly-through, optimised build.)
   (2026-12-29: `cargo clippy --workspace` exit 0; `--smoke` exit 0; the ending in the release build p50 13.6 ms, p95 16.5 ms, none over 20 ms. `cargo test --workspace`: 3,861 passed, 2 failed, both in `bhippi-film`: `two_hundred_at_once` (a time limit; fails when the whole crate's tests run together) and `two_that_finish_at_the_same_time` (failed once, beside a release build). Alone both passed 5 times of 5. Open until those two hold in a full run.)
 - [ ] **U50.5** The owner has seen it in the real app and is happy with it. Then the picture in `README.md` too.
 
