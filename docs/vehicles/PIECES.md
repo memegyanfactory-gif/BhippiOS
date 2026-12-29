@@ -1,7 +1,7 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 209 pieces now.
+stands in `FLEET.md`. 213 pieces now.
 
 ## Race and sports cars (`sports`): 7
 
@@ -39,7 +39,7 @@ stands in `FLEET.md`. 209 pieces now.
 | suv-box | Bastion | Boxy off-road SUV | 270,371 | 4.9 m |
 | offroad-4x4 | Burro 4x4 | Open 4x4 | 213,351 | 4.1 m |
 
-## Trucks, vans and buses (`trucks`): 24
+## Trucks, vans and buses (`trucks`): 28
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -62,11 +62,15 @@ stands in `FLEET.md`. 209 pieces now.
 | van-box | Carta Box | Box van | 297,478 | 7.1 m |
 | van-tipper | Carta Tipper | Builder's tipper | 258,209 | 6.1 m |
 | motorhome | Carta Nomad | Motorhome | 353,354 | 7.4 m |
+| van-parcel | Parcelway 70 | Parcel van | 260,465 | 6.5 m |
+| food-truck | Hungry Road | Food truck | 345,042 | 7.0 m |
 | minibus | Carta 17 | Minibus | 330,805 | 6.5 m |
-| bus-city | Cityline 12 | City bus | 387,990 | 12.1 m |
-| bus-double | Cityline Two | Double-decker bus | 448,046 | 11.0 m |
-| bus-coach | Horizon 13 | Touring coach | 446,342 | 13.1 m |
-| bus-sleeper | Nightliner | Sleeper bus | 421,753 | 12.1 m |
+| bus-city | Cityline 12 | City bus | 384,720 | 12.1 m |
+| bus-bendy | Cityline Long | Articulated bus | 588,253 | 18.1 m |
+| bus-double | Cityline Two | Double-decker bus | 444,628 | 11.0 m |
+| bus-school | Schoolmaster 72 | School bus | 332,619 | 11.4 m |
+| bus-coach | Horizon 13 | Touring coach | 446,982 | 13.1 m |
+| bus-sleeper | Nightliner | Sleeper bus | 422,508 | 12.1 m |
 
 ## Bikes and scooters (`bikes`): 40
 
