@@ -161,7 +161,10 @@ fn dense(c: &Curve) -> Result<Vec<V>, String> {
     let round: Vec<Option<f64>> = c.p.iter().map(|a| a.get(need).copied()).collect();
     let corners: Vec<bool> = round.iter().map(|r| r.is_some() || c.lin).collect();
     let per = (240 / p.len()).clamp(8, 40);
-    let line = spline(&p, &corners, c.closed, per);
+    // One that starts or ends in the middle crosses it without a kink.
+    let middle = |q: &V| c.v != Some(Side::S) && !c.lin && q.x.abs() < 1e-9;
+    let ends = [middle(&p[0]), middle(&p[p.len() - 1])];
+    let line = spline_from(&p, &corners, c.closed, per, ends);
     if !round.iter().any(|r| r.is_some_and(|r| r > 0.0)) {
         return Ok(line);
     }

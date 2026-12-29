@@ -176,6 +176,67 @@ impl Master {
         Line::new(line.into_iter().map(|i| self.place(at(i), self.n[i as usize]).0).collect())
     }
 
+    /// The way along the middle plane from one place to another.
+    pub fn middle(&self, a: V, b: V) -> Option<Line> {
+        let on = |i: u32| self.p[i as usize].x.abs() < 1e-9;
+        let mut next: std::collections::BTreeMap<u32, Vec<u32>> = Default::default();
+        for t in &self.tri {
+            for k in 0..3 {
+                let (i, j) = (t[k], t[(k + 1) % 3]);
+                if on(i) && on(j) {
+                    for (i, j) in [(i, j), (j, i)] {
+                        let l = next.entry(i).or_default();
+                        if !l.contains(&j) {
+                            l.push(j);
+                        }
+                    }
+                }
+            }
+        }
+        let mut done: std::collections::HashSet<u32> = Default::default();
+        let mut best: Option<(f64, Line)> = None;
+        // Lines with two ends first, then those that close.
+        let ends: Vec<u32> = next.iter().filter(|(_, l)| l.len() == 1).map(|(i, _)| *i).collect();
+        for start in ends.into_iter().chain(next.keys().copied()) {
+            if !done.insert(start) {
+                continue;
+            }
+            let mut line = vec![start];
+            let mut now = start;
+            while let Some(n) = next[&now].iter().copied().find(|n| !done.contains(n)) {
+                done.insert(n);
+                line.push(n);
+                now = n;
+            }
+            let closed = line.len() > 2 && next[&now].contains(&start);
+            if closed {
+                line.push(start);
+            }
+            let p = line.iter().map(|i| {
+                let i = *i as usize;
+                let q = self.place(self.p[i], self.n[i]).0;
+                v(0.0, q.y, q.z)
+            });
+            let l = Line::new(p.collect());
+            let ((s, da), (t, db)) = (l.nearest(a), l.nearest(b));
+            if best.as_ref().is_some_and(|b| b.0 <= da + db) || (s - t).abs() < 1e-6 {
+                continue;
+            }
+            let mut way = l.part(s, t);
+            if closed && (s - t).abs() > l.length() / 2.0 {
+                let mut p = l.part(s.max(t), l.length()).p;
+                p.pop();
+                p.extend(l.part(0.0, s.min(t)).p);
+                if s < t {
+                    p.reverse();
+                }
+                way = Line::new(p);
+            }
+            best = Some((da + db, way));
+        }
+        best.filter(|b| b.0 < 0.06).map(|b| b.1)
+    }
+
     /// The bare surface, for looking at the shape by itself.
     pub fn shown(&self) -> (Vec<V>, Vec<V>, Vec<[u32; 3]>) {
         let all: Vec<(V, V)> =
@@ -244,7 +305,7 @@ fn body_cage(b: &Body) -> Result<Cage, String> {
         return Err("a body needs at least four plan points, two sections and two top lines".into());
     }
     let plan: Vec<V> = b.plan.iter().map(|p| v(p[0], 0.0, p[1])).collect();
-    let outline = Line::new(spline(&plan, &[], false, 24));
+    let outline = Line::new(spline_from(&plan, &[], false, 24, [true; 2]));
     let corner = |p: [f64; 2]| outline.nearest(v(p[0], 0.0, p[1])).0;
     let (cf, cr) = (corner(b.corners[0]), corner(b.corners[1]));
     // Where each column stands on the outline.
@@ -435,7 +496,9 @@ impl Ready {
     fn new(f: &Press) -> Self {
         let line = if f.p.len() > 1 {
             let p: Vec<V> = f.p.iter().map(|a| v(a[0], a[1], 0.0)).collect();
-            Line::new(spline(&p, &[], false, 10))
+            let middle = |q: &V| f.v != Side::S && q.x.abs() < 1e-9;
+            let ends = [middle(&p[0]), middle(&p[p.len() - 1])];
+            Line::new(spline_from(&p, &[], false, 10, ends))
         } else {
             Line::default()
         };
@@ -495,8 +558,9 @@ impl Ready {
             let t = s / self.line.length().max(1e-9);
             let left_of = self.line.tangent(s).cross(at - self.line.along(s)).z > 0.0;
             let w = if left_of { f.w[0] } else { f.w[1] }.max(1e-6);
-            let ends =
-                smooth(0.0, f.ends[0].max(1e-6), t) * smooth(0.0, f.ends[1].max(1e-6), 1.0 - t);
+            // Without a share to fade over, it is whole up to its end.
+            let fade = |share: f64, t: f64| if share > 0.0 { smooth(0.0, share, t) } else { 1.0 };
+            let ends = fade(f.ends[0], t) * fade(f.ends[1], 1.0 - t);
             let body = if f.edge { (1.0 - (d / w).clamp(0.0, 1.0)).powi(2) } else { fall(d / w) };
             body * ends
         };

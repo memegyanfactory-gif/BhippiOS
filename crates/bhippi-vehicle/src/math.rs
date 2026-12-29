@@ -222,6 +222,18 @@ impl Line {
 /// A smooth curve through points (centripetal Catmull-Rom), `per` steps for
 /// each span. `corners[i]`: the curve breaks there.
 pub(crate) fn spline(p: &[V], corners: &[bool], closed: bool, per: usize) -> Vec<V> {
+    spline_from(p, corners, closed, per, [false; 2])
+}
+
+/// The same; where `middle` says so, its start or end lies on the vehicle's
+/// middle plane and runs straight across it, into its own mirror image.
+pub(crate) fn spline_from(
+    p: &[V],
+    corners: &[bool],
+    closed: bool,
+    per: usize,
+    middle: [bool; 2],
+) -> Vec<V> {
     let n = p.len();
     if n < 3 && !closed {
         let mut out = Vec::new();
@@ -249,8 +261,16 @@ pub(crate) fn spline(p: &[V], corners: &[bool], closed: bool, per: usize) -> Vec
     for i in 0..spans as isize {
         let (b, c) = (get(i), get(i + 1));
         // Past a break or an end the curve goes on as it came.
-        let a = if (!closed && i == 0) || corner(i) { b * 2.0 - c } else { get(i - 1) };
-        let d = if (!closed && i == spans as isize - 1) || corner(i + 1) {
+        let a = if !closed && i == 0 && middle[0] {
+            c.mirrored()
+        } else if (!closed && i == 0) || corner(i) {
+            b * 2.0 - c
+        } else {
+            get(i - 1)
+        };
+        let d = if !closed && i == spans as isize - 1 && middle[1] {
+            b.mirrored()
+        } else if (!closed && i == spans as isize - 1) || corner(i + 1) {
             c * 2.0 - b
         } else {
             get(i + 2)

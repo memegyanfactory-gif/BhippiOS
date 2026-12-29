@@ -661,6 +661,8 @@ impl Net<'_> {
                     w.exact.insert(new, goal[k].1);
                 } else if !on_border {
                     if l > 1 { loose.push(new) } else { stiff.push(new) }
+                } else if l > 1 && self.slides(w.on[new as usize]).is_some() {
+                    loose.push(new);
                 }
             }
         }
@@ -681,13 +683,19 @@ impl Net<'_> {
             for i in a0..=a1 {
                 let within = i > i0 && i < i1 && j > j0 && j < j1;
                 let id = grid_id(w, [i, j]);
-                if !within && w.on[id as usize] == 0 {
+                if !within && (w.on[id as usize] == 0 || self.slides(w.on[id as usize]).is_some()) {
                     loose.push(id);
                 }
             }
         }
         w.q.extend(quads);
         Ok(())
+    }
+
+    /// Which way a point on the vehicle's middle may move: along the panel's
+    /// side there, as 0 or 1. Points of every other border stay.
+    fn slides(&self, on: u8) -> Option<usize> {
+        (0..4).find(|s| on == 1 << s && self.ends[*s] == End::Middle).map(|s| s % 2)
     }
 
     /// Evens out the loops round openings. A point only goes where the quads
@@ -738,6 +746,20 @@ impl Net<'_> {
                 let i = *i as usize;
                 let here = at[i];
                 let mut now = worst(&at, fan);
+                if let Some(k) = self.slides(w.on[i]) {
+                    // Its neighbour inside counts twice, for its mirror image.
+                    let (mut s, mut n) = (0.0, 0.0);
+                    for o in l {
+                        let much = if w.on[*o as usize] == w.on[i] { 1.0 } else { 2.0 };
+                        s += at[*o as usize][k] * much;
+                        n += much;
+                    }
+                    at[i][k] = mix(here[k], s / n, 0.5);
+                    if worst(&at, fan) < now.min(0.5) {
+                        at[i] = here;
+                    }
+                    continue;
+                }
                 if *free {
                     let mut s = [0.0; 2];
                     for o in l {
@@ -791,16 +813,18 @@ impl Net<'_> {
                 continue;
             }
             let a = w.at[i];
+            let slid = self.slides(w.on[i]).is_some() && !w.exact.contains_key(&(i as u32));
             let raw = if let Some(e) = w.exact.get(&(i as u32)) {
                 *e
-            } else if i < grid_points && w.on[i] != 0 {
+            } else if i < grid_points && w.on[i] != 0 && !slid {
                 w.grid[i]
             } else {
                 w.eval(a[0], a[1])
             };
             let (q, m) = self.on.snap(raw);
             // Borders keep the place they were drawn at.
-            p[i] = if w.on[i] != 0 || w.exact.contains_key(&(i as u32)) { raw } else { q };
+            let fixed = w.on[i] != 0 || w.exact.contains_key(&(i as u32));
+            p[i] = if fixed && !slid { raw } else { q };
             normal[i] = m;
         }
         // The net may have been drawn the other way round.

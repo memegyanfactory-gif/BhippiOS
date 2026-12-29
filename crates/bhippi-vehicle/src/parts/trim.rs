@@ -62,6 +62,25 @@ pub(crate) fn strip(
         .shaded(50.0))
 }
 
+/// Something dark that lies behind a shut line and follows the surface, so
+/// that it does not come through at a sharp ledge.
+pub(crate) fn backing(shop: &Shop, c: &str, span: [f64; 2]) -> Result<Geo, String> {
+    let d = shop.line(c)?;
+    let master = shop.master(Some(&d.on))?;
+    let long = d.line.length();
+    let part = d.line.part(span[0] * long, span[1] * long);
+    let n = ((part.length() / 0.04).ceil() as usize).clamp(2, 200);
+    let pts = part.even(n);
+    let g = grid(n, 2, Mat::Dark, |i, j| {
+        let (q, k) = master.snap(pts[i]);
+        let t = (pts[(i + 1).min(n)] - pts[i.saturating_sub(1)]).unit();
+        let (p, k) = master.snap(q + k.cross(t).unit() * ((j as f64 - 1.0) * 0.022));
+        p - k * 0.024
+    });
+    let k = master.snap(pts[n / 2]).1;
+    Ok(g.facing(k).shaded(50.0))
+}
+
 pub(crate) fn path(p: &[[f64; 3]], lin: bool) -> Vec<V> {
     if lin || p.len() < 3 { p.iter().map(|a| V::of(*a)).collect() } else { smooth_path(p, 6) }
 }
@@ -611,6 +630,8 @@ pub(crate) fn well(shop: &Shop, a: &crate::spec::Axle, floor: f64) -> Result<Geo
         )
     });
     // Both its sides are seen: from the wheel and from below.
+    let hollow = shell.face_normal(shell.q[shell.q.len() / 2]).y < 0.0;
+    let shell = if hollow { shell } else { shell.flipped() };
     g.add(shell.clone().flipped().moved(|p| {
         let k = 1.0 + 0.003 / r;
         v(p.x, if p.y > cy { cy + (p.y - cy) * k } else { p.y }, a.z + (p.z - a.z) * k)
@@ -621,6 +642,7 @@ pub(crate) fn well(shop: &Shop, a: &crate::spec::Axle, floor: f64) -> Result<Geo
         let k = j as f64 / 3.0;
         v(inner, mix(y, mix(floor, y, 0.12), k), mix(z, a.z, k * 0.6))
     });
+    let wall = wall.facing(X);
     g.add(wall.clone().flipped().moved(|p| p - X * 0.003));
     g.add(wall);
     let mut g = g.shaded(30.0);
