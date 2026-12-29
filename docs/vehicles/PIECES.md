@@ -1,7 +1,7 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 261 pieces now.
+stands in `FLEET.md`. 265 pieces now.
 
 ## Race and sports cars (`sports`): 7
 
@@ -309,7 +309,7 @@ stands in `FLEET.md`. 261 pieces now.
 | tall-ship | Windhover | Full-rigged tall ship | 165,661 | 94.6 m |
 | cruise-ship | Aurora Serenade | Cruise ship | 1,066,199 | 334.5 m |
 
-## Work machines (`machines`): 17
+## Work machines (`machines`): 21
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -330,6 +330,10 @@ stands in `FLEET.md`. 261 pieces now.
 | dumper | Camel 40 | Articulated dump truck | 170,295 | 11.2 m |
 | roller | Pebble R12 | Road roller | 104,820 | 5.5 m |
 | grader | Levant G14 | Motor grader | 168,810 | 9.7 m |
+| paver | Blackroad P8 | Road paver | 48,975 | 6.8 m |
+| airport-tug | Pug 300 | Airport tug | 114,530 | 7.0 m |
+| golf-cart | Fairway 2 | Golf cart | 79,274 | 2.5 m |
+| mower | Meadow 107 | Ride-on mower | 66,001 | 2.7 m |
 
 ## ? (`?`): 3
 
