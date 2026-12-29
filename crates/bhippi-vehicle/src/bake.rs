@@ -139,76 +139,83 @@ impl Picture {
     }
 
     /// Paints a triangle; `f` gets the weights of its corners.
-    pub fn triangle(&mut self, t: [[f64; 2]; 3], mut f: impl FnMut([f64; 3]) -> [f32; 3]) {
-        let n = self.size as f64;
-        let q = t.map(|a| [a[0] * n, a[1] * n]);
-        let area =
-            (q[1][0] - q[0][0]) * (q[2][1] - q[0][1]) - (q[2][0] - q[0][0]) * (q[1][1] - q[0][1]);
-        if area.abs() < 1e-12 {
-            return;
-        }
-        let lo = [0, 1].map(|k| q.iter().map(|a| a[k]).fold(f64::MAX, f64::min) - 1.0);
-        let hi = [0, 1].map(|k| q.iter().map(|a| a[k]).fold(f64::MIN, f64::max) + 1.0);
-        let clip = |x: f64| x.clamp(0.0, n - 1.0) as usize;
-        for y in clip(lo[1])..=clip(hi[1]) {
-            for x in clip(lo[0])..=clip(hi[0]) {
-                let c = [x as f64 + 0.5, y as f64 + 0.5];
-                let side = |a: [f64; 2], b: [f64; 2]| {
-                    ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) / area
-                };
-                let w = [side(q[1], q[2]), side(q[2], q[0]), side(q[0], q[1])];
-                // Half a pixel over the edge, so that borders are filled.
-                let slack = |a: [f64; 2], b: [f64; 2]| {
-                    0.72 * ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt() / area.abs()
-                };
-                let s = [slack(q[1], q[2]), slack(q[2], q[0]), slack(q[0], q[1])];
-                if (0..3).any(|k| w[k] < -s[k]) {
-                    continue;
-                }
-                let inside = w.iter().all(|k| *k >= 0.0);
-                let p = &mut self.px[y * self.size + x];
-                if inside || p[3] < 0.5 {
-                    let sum: f64 = w.iter().map(|k| k.max(0.0)).sum();
-                    let w = w.map(|k| k.max(0.0) / sum.max(1e-9));
-                    let c = f(w);
-                    *p = [c[0], c[1], c[2], if inside { 1.0 } else { 0.5 }];
-                }
+    pub fn triangle(&mut self, t: [[f64; 2]; 3], f: impl FnMut([f64; 3]) -> [f32; 3]) {
+        fill(&mut self.px, self.size, 0, t, f);
+    }
+
+    /// Paints many triangles, a band of rows for each thread; `f` gets the
+    /// triangle's number and the weights of its corners.
+    pub fn triangles(
+        &mut self,
+        all: &[[[f64; 2]; 3]],
+        f: &(impl Fn(usize, [f64; 3]) -> [f32; 3] + Sync),
+    ) {
+        let size = self.size;
+        let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, 8);
+        let rows = size.div_ceil(threads * 4).max(16);
+        let bands: Vec<_> = self.px.chunks_mut(size * rows).enumerate().collect();
+        let bands = std::sync::Mutex::new(bands);
+        std::thread::scope(|s| {
+            for _ in 0..threads {
+                s.spawn(|| {
+                    loop {
+                        let Some((k, band)) = bands.lock().ok().and_then(|mut b| b.pop()) else {
+                            return;
+                        };
+                        let (y0, y1) = (k * rows, k * rows + band.len() / size);
+                        for (i, t) in all.iter().enumerate() {
+                            let high = t.iter().map(|a| a[1]).fold(f64::MIN, f64::max);
+                            let low = t.iter().map(|a| a[1]).fold(f64::MAX, f64::min);
+                            if (high * size as f64) + 1.5 > y0 as f64
+                                && (low * size as f64) - 1.5 < y1 as f64
+                            {
+                                fill(band, size, y0, *t, |w| f(i, w));
+                            }
+                        }
+                    }
+                });
             }
-        }
+        });
     }
 
     /// Spreads the borders outwards, so that smaller copies stay clean.
     pub fn spread(&mut self, steps: usize, empty: [f32; 3]) {
         let n = self.size as isize;
+        const ROUND: [(isize, isize); 8] =
+            [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, 1), (1, -1), (-1, -1)];
+        let round = move |i: usize| {
+            let (x, y) = (i as isize % n, i as isize / n);
+            ROUND.iter().filter_map(move |(dx, dy)| {
+                let (a, b) = (x + dx, y + dy);
+                (a >= 0 && b >= 0 && a < n && b < n).then_some((b * n + a) as usize)
+            })
+        };
+        // The empty places next to painted ones; then those next to them.
+        let mut edge: Vec<usize> = (0..self.px.len())
+            .filter(|i| self.px[*i][3] == 0.0 && round(*i).any(|o| self.px[o][3] > 0.0))
+            .collect();
         for _ in 0..steps {
-            let old = self.px.clone();
-            for y in 0..n {
-                for x in 0..n {
-                    let i = (y * n + x) as usize;
-                    if old[i][3] > 0.0 {
-                        continue;
-                    }
+            let new: Vec<[f32; 4]> = edge
+                .iter()
+                .map(|i| {
                     let (mut sum, mut k) = ([0.0f32; 3], 0.0f32);
-                    for (dx, dy) in
-                        [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, 1), (1, -1), (-1, -1)]
-                    {
-                        let (a, b) = (x + dx, y + dy);
-                        if a < 0 || b < 0 || a >= n || b >= n {
-                            continue;
+                    for o in round(*i).map(|o| self.px[o]).filter(|o| o[3] > 0.0) {
+                        for c in 0..3 {
+                            sum[c] += o[c];
                         }
-                        let o = old[(b * n + a) as usize];
-                        if o[3] > 0.0 {
-                            for c in 0..3 {
-                                sum[c] += o[c];
-                            }
-                            k += 1.0;
-                        }
+                        k += 1.0;
                     }
-                    if k > 0.0 {
-                        self.px[i] = [sum[0] / k, sum[1] / k, sum[2] / k, 0.25];
-                    }
-                }
+                    [sum[0] / k, sum[1] / k, sum[2] / k, 0.25]
+                })
+                .collect();
+            for (i, c) in edge.iter().zip(new) {
+                self.px[*i] = c;
             }
+            let mut next: Vec<usize> =
+                edge.iter().flat_map(|i| round(*i)).filter(|o| self.px[*o][3] == 0.0).collect();
+            next.sort_unstable();
+            next.dedup();
+            edge = next;
         }
         for p in &mut self.px {
             if p[3] == 0.0 {
@@ -219,24 +226,72 @@ impl Picture {
 
     /// As a PNG; `srgb` for colours.
     pub fn png(&self, srgb: bool) -> Result<Vec<u8>, String> {
-        let bytes: Vec<u8> = self
-            .px
-            .iter()
-            .flat_map(|p| {
-                [p[0], p[1], p[2]].map(|c| {
-                    let c = c.clamp(0.0, 1.0);
-                    let c = if !srgb {
-                        c
-                    } else if c <= 0.003_130_8 {
-                        c * 12.92
-                    } else {
-                        1.055 * c.powf(1.0 / 2.4) - 0.055
-                    };
-                    (c * 255.0 + 0.5) as u8
-                })
+        let level: Vec<u8> = (0..=65535u32)
+            .map(|i| {
+                let c = i as f32 / 65535.0;
+                let c = if !srgb {
+                    c
+                } else if c <= 0.003_130_8 {
+                    c * 12.92
+                } else {
+                    1.055 * c.powf(1.0 / 2.4) - 0.055
+                };
+                (c * 255.0 + 0.5) as u8
             })
             .collect();
+        let mut bytes = Vec::with_capacity(self.px.len() * 3);
+        for p in &self.px {
+            for c in &p[..3] {
+                bytes.push(level[(c.clamp(0.0, 1.0) * 65535.0 + 0.5) as usize]);
+            }
+        }
         png(&bytes, self.size as u32, self.size as u32)
+    }
+}
+
+/// Fills a triangle into rows of a picture `size` wide, `y0` the first row.
+fn fill(
+    px: &mut [[f32; 4]],
+    size: usize,
+    y0: usize,
+    t: [[f64; 2]; 3],
+    mut f: impl FnMut([f64; 3]) -> [f32; 3],
+) {
+    let n = size as f64;
+    let rows = px.len() / size;
+    let q = t.map(|a| [a[0] * n, a[1] * n]);
+    let area =
+        (q[1][0] - q[0][0]) * (q[2][1] - q[0][1]) - (q[2][0] - q[0][0]) * (q[1][1] - q[0][1]);
+    if area.abs() < 1e-12 {
+        return;
+    }
+    let lo = [0, 1].map(|k| q.iter().map(|a| a[k]).fold(f64::MAX, f64::min) - 1.0);
+    let hi = [0, 1].map(|k| q.iter().map(|a| a[k]).fold(f64::MIN, f64::max) + 1.0);
+    let clip = |x: f64| x.clamp(0.0, n - 1.0) as usize;
+    let side_of = |a: [f64; 2], b: [f64; 2], c: [f64; 2]| {
+        ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) / area
+    };
+    // Half a pixel over the edge, so that borders are filled.
+    let slack = |a: [f64; 2], b: [f64; 2]| {
+        0.72 * ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt() / area.abs()
+    };
+    let s = [slack(q[1], q[2]), slack(q[2], q[0]), slack(q[0], q[1])];
+    for y in clip(lo[1]).max(y0)..=clip(hi[1]).min(y0 + rows - 1) {
+        for x in clip(lo[0])..=clip(hi[0]) {
+            let c = [x as f64 + 0.5, y as f64 + 0.5];
+            let w = [side_of(q[1], q[2], c), side_of(q[2], q[0], c), side_of(q[0], q[1], c)];
+            if (0..3).any(|k| w[k] < -s[k]) {
+                continue;
+            }
+            let inside = w.iter().all(|k| *k >= 0.0);
+            let p = &mut px[(y - y0) * size + x];
+            if inside || p[3] < 0.5 {
+                let sum: f64 = w.iter().map(|k| k.max(0.0)).sum();
+                let w = w.map(|k| k.max(0.0) / sum.max(1e-9));
+                let c = f(w);
+                *p = [c[0], c[1], c[2], if inside { 1.0 } else { 0.5 }];
+            }
+        }
     }
 }
 
@@ -244,11 +299,13 @@ impl Picture {
 pub(crate) fn png(rgb: &[u8], w: u32, h: u32) -> Result<Vec<u8>, String> {
     use image::ImageEncoder;
     let mut out = Vec::new();
-    image::codecs::png::PngEncoder::new_with_quality(
-        &mut out,
-        image::codecs::png::CompressionType::Best,
-        image::codecs::png::FilterType::Adaptive,
-    )
+    // Big ones are liveries: plain areas, small enough without the effort.
+    let (how, filter) = if w > 2048 {
+        (image::codecs::png::CompressionType::Fast, image::codecs::png::FilterType::Up)
+    } else {
+        (image::codecs::png::CompressionType::Best, image::codecs::png::FilterType::Adaptive)
+    };
+    image::codecs::png::PngEncoder::new_with_quality(&mut out, how, filter)
     .write_image(rgb, w, h, image::ExtendedColorType::Rgb8)
     .map_err(|e| e.to_string())?;
     Ok(out)
@@ -327,7 +384,8 @@ impl Livery {
                 Some(Side::F) => q[0] - l.at[0],
                 Some(Side::R) => -(q[0] - l.at[0]),
             };
-            let up = q[1] - l.at[1];
+            // On top they are read from the front of the vehicle.
+            let up = (q[1] - l.at[1]) * if l.v == Some(Side::T) { -1.0 } else { 1.0 };
             let h = l.h.max(1e-6);
             let a = [along / h + r.text.1 / 2.0, up / h + 0.5];
             let w = if l.w > 0.0 { l.w } else { 0.2 };

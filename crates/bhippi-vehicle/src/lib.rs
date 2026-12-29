@@ -262,6 +262,9 @@ fn sides(shop: &Shop, p: &Panel) -> Result<Sides, String> {
                     from = next;
                 }
             }
+            Edge::Middle if on.middle(a, b).is_some() => {
+                p3 = on.middle(a, b).map(|l| l.even(64)).unwrap_or_default();
+            }
             straight => {
                 let steps = 32;
                 p3 = (0..=steps)
@@ -521,8 +524,10 @@ fn part(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
                     spec::Side::F => (1.0, Z),
                     spec::Side::R => (-1.0, -Z),
                 };
+                // On top they are read from the front of the vehicle.
+                let rise = if *side == spec::Side::T { -h } else { *h };
                 let put = |q: [f64; 2], up: f64| {
-                    let (p, n) = master.seen(*side, at[0] + mirror * q[0] * h, at[1] + q[1] * h);
+                    let (p, n) = master.seen(*side, at[0] + mirror * q[0] * h, at[1] + q[1] * rise);
                     p + n * (up * d)
                 };
                 let g = trim::letters(text, *w, 0.0, m(k)?, put, face);
@@ -613,15 +618,18 @@ pub fn make(spec: &Spec) -> Result<Vehicle, String> {
                 let to = (s - (b - a) / steps as f64).min(*b);
                 if to - f > 0.03 {
                     let span = [f / long, to / long];
-                    let size = [0.05, 0.004];
-                    let g = trim::strip(&shop, name, None, span, size, 0.0, -0.026, Mat::Dark)?;
-                    body.add(g.both());
+                    body.add(trim::backing(&shop, name, span)?.both());
                 }
             }
         }
     }
+    let count = std::env::var_os("COUNT").is_some();
     for (i, p) in spec.parts.iter().enumerate() {
-        body.add(part(&shop, spec, p).map_err(|e| format!("part {i}: {e}"))?);
+        let g = part(&shop, spec, p).map_err(|e| format!("part {i}: {e}"))?;
+        if count {
+            println!("part {i}: {} quads, {}", g.q.len(), format!("{p:?}").chars().take(70).collect::<String>());
+        }
+        body.add(g);
     }
     let mut pieces = vec![Piece {
         name: "body".into(),
@@ -748,7 +756,8 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>) -> Result<Vehicle, String> {
     let mut guide = bake::Picture::new(size);
     let livery = bake::Livery::new(&spec.livery)?;
     let painted = !spec.livery.is_empty();
-    let mut color = bake::Picture::new(if painted { 2048 } else { 1 });
+    let mut color = bake::Picture::new(if painted { 4096 } else { 1 });
+    let mut skin: Vec<([[f64; 2]; 3], [V; 3], [V; 3], Mat)> = Vec::new();
     let paint = |m: Mat| -> [f32; 3] {
         let p = if m == Mat::Paint2 {
             spec.paint2.as_ref().unwrap_or(&spec.paint)
@@ -794,14 +803,7 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>) -> Result<Vehicle, String> {
                     [0, 1, 2].map(|c| (0..3).map(|k| value[k][c] * w[k]).sum::<f64>() as f32)
                 });
                 if painted && matches!(m, Mat::Paint | Mat::Paint2) {
-                    let at = ids.map(|i| g.p[i] + p.at);
-                    let ns = ids.map(|i| g.n[i]);
-                    let base = paint(*m);
-                    color.triangle(uv, |w| {
-                        let q = at[0] * w[0] + at[1] * w[1] + at[2] * w[2];
-                        let n = ns[0] * w[0] + ns[1] * w[1] + ns[2] * w[2];
-                        livery.color(q, n.unit(), base, *m)
-                    });
+                    skin.push((uv, ids.map(|i| g.p[i] + p.at), ids.map(|i| g.n[i]), *m));
                 }
             }
         }
@@ -814,7 +816,15 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>) -> Result<Vehicle, String> {
     }];
     let mut livery_at = None;
     if painted {
-        color.spread(5, paint(Mat::Paint));
+        let base = [paint(Mat::Paint), paint(Mat::Paint2)];
+        let uv: Vec<[[f64; 2]; 3]> = skin.iter().map(|s| s.0).collect();
+        color.triangles(&uv, &|i, w| {
+            let (_, at, ns, m) = &skin[i];
+            let q = at[0] * w[0] + at[1] * w[1] + at[2] * w[2];
+            let n = ns[0] * w[0] + ns[1] * w[1] + ns[2] * w[2];
+            livery.color(q, n.unit(), base[usize::from(*m == Mat::Paint2)], *m)
+        });
+        color.spread(5, base[0]);
         livery_at = Some(textures.len());
         textures.push(SceneTexture {
             name: "livery".into(),

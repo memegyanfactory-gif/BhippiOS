@@ -32,6 +32,7 @@ pub enum Style {
 
 struct Tri {
     n: [V; 3],
+    uv: [[f32; 2]; 3],
     mat: u32,
     /// The edge between its last and first corner is a quad's fold.
     fold: u8,
@@ -43,6 +44,8 @@ pub struct Studio {
     tris: Vec<Tri>,
     p: Vec<[V; 3]>,
     mats: Vec<Mat>,
+    /// Colour pictures: width, height, three bytes a pixel.
+    pics: Vec<(usize, usize, Vec<u8>)>,
     size: V,
     mid: V,
 }
@@ -56,6 +59,7 @@ struct Mat {
     alpha: f64,
     clear: bool,
     glow: V,
+    pic: Option<usize>,
 }
 
 fn rgb(c: [f32; 3]) -> V {
@@ -76,6 +80,7 @@ impl Studio {
                     let second = c[0] == before[0] && c[1] == before[2];
                     tris.push(Tri {
                         n: c.map(|i| pick(&mesh.normals, i)),
+                        uv: c.map(|i| mesh.uvs.get(i as usize).copied().unwrap_or_default()),
                         mat: mesh.material as u32,
                         fold: if second { 2 } else { 0 },
                     });
@@ -92,6 +97,20 @@ impl Studio {
             lo = v(lo.x.min(q.x), lo.y.min(q.y), lo.z.min(q.z));
             hi = v(hi.x.max(q.x), hi.y.max(q.y), hi.z.max(q.z));
         }
+        let mut pics = Vec::new();
+        let mut known: Vec<(usize, Option<usize>)> = Vec::new();
+        let mut picture = |i: usize| -> Option<usize> {
+            if let Some(k) = known.iter().find(|k| k.0 == i) {
+                return k.1;
+            }
+            let made = image::load_from_memory(&scene.textures.get(i)?.bytes).ok().map(|p| {
+                let p = p.to_rgb8();
+                pics.push((p.width() as usize, p.height() as usize, p.into_raw()));
+                pics.len() - 1
+            });
+            known.push((i, made));
+            made
+        };
         let mats = scene
             .materials
             .iter()
@@ -104,9 +123,11 @@ impl Studio {
                 alpha: f64::from(m.base_color[3]),
                 clear: m.blend,
                 glow: rgb(m.emissive) * f64::from(m.emissive_strength),
+                pic: m.base_color_texture.and_then(&mut picture),
             })
             .collect();
-        Studio { tree: Tree::new(p.clone()), tris, p, mats, size: hi - lo, mid: (lo + hi) * 0.5 }
+        let (size, mid) = (hi - lo, (lo + hi) * 0.5);
+        Studio { tree: Tree::new(p.clone()), tris, p, mats, pics, size, mid }
     }
 
     /// A view that shows all of it.
@@ -161,6 +182,16 @@ impl Studio {
             }
         });
         out
+    }
+
+    /// The material's colour here, with its picture.
+    fn color(&self, t: &Tri, w: [f64; 3], m: &Mat) -> V {
+        let Some((wide, high, px)) = m.pic.map(|i| &self.pics[i]) else { return m.color };
+        let at = |k: usize| (0..3).map(|c| f64::from(t.uv[c][k]) * w[c]).sum::<f64>();
+        let place = |a: f64, n: usize| ((a.rem_euclid(1.0) * n as f64) as usize).min(n - 1);
+        let i = (place(at(1), *high) * wide + place(at(0), *wide)) * 3;
+        let line = |b: u8| (f64::from(b) / 255.0).powf(2.2);
+        v(m.color.x * line(px[i]), m.color.y * line(px[i + 1]), m.color.z * line(px[i + 2]))
     }
 
     fn trace(&self, o: V, d: V, style: Style, depth: usize, px: f64) -> V {
@@ -220,6 +251,7 @@ impl Studio {
             }
             return stripes(r) * 0.92 + v(0.02, 0.02, 0.02);
         }
+        let color = self.color(t, hit.w, m);
         if style == Style::Wire && depth == 0 {
             let l = self.light(q, n) * 0.55;
             let mut c3 = v(0.62, 0.64, 0.68);
@@ -227,7 +259,7 @@ impl Studio {
                 c3 = v(0.30, 0.42, 0.50);
             } else if m.metal > 0.5 {
                 c3 = v(0.60, 0.52, 0.40);
-            } else if m.color.x + m.color.y + m.color.z < 0.25 {
+            } else if color.x + color.y + color.z < 0.25 {
                 c3 = v(0.26, 0.27, 0.29);
             }
             // The distance to each edge that is not a fold.
@@ -259,11 +291,11 @@ impl Studio {
                 V::default()
             };
             let l = self.light(q, n);
-            let body = v(m.color.x * l.x, m.color.y * l.y, m.color.z * l.z) * m.alpha;
+            let body = v(color.x * l.x, color.y * l.y, color.z * l.z) * m.alpha;
             return mirror * f + (through * (1.0 - m.alpha) + body) * (1.0 - f);
         }
         let l = self.light(q, n);
-        let k = m.color * (1.0 - m.metal);
+        let k = color * (1.0 - m.metal);
         let mut out = v(k.x * l.x, k.y * l.y, k.z * l.z) + m.glow;
         // What the pigment, or the metal, mirrors.
         let shine = soft(r, m.rough);
@@ -272,7 +304,7 @@ impl Studio {
             let f0 = m.f0 * (1.0 - m.metal) + c * m.metal;
             f0 + (1.0 - f0) * see * (1.0 - m.rough)
         };
-        out += v(shine.x * f(m.color.x), shine.y * f(m.color.y), shine.z * f(m.color.z)) * open;
+        out += v(shine.x * f(color.x), shine.y * f(color.y), shine.z * f(color.z)) * open;
         if m.coat > 0.0 {
             let f = (0.04 + 0.96 * see) * m.coat;
             let mirror =
@@ -280,7 +312,7 @@ impl Studio {
             out = out * (1.0 - f) + mirror * f;
         } else if m.rough < 0.12 && m.metal > 0.5 && depth < 2 {
             let mirror = self.trace(q, r, style, depth + 2, px);
-            out = v(mirror.x * m.color.x, mirror.y * m.color.y, mirror.z * m.color.z);
+            out = v(mirror.x * color.x, mirror.y * color.y, mirror.z * color.z);
         }
         out
     }
