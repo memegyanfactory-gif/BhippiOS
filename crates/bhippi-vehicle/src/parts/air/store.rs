@@ -282,15 +282,22 @@ fn one(s: &Store) -> Result<Geo, String> {
                 g.add(slab(&round_box(l * 0.12, r * 0.7, 0.01, 2), v(-r * 0.985, 0.0, -l * z), Z, Y, 0.006, m2));
             }
         }
-        "ball" => {
-            // Hangs from its middle on top; the ball looks forward.
+        "ball" | "ball_mount" | "ball_head" => {
+            // Hangs from its middle on top; the ball looks forward. In two
+            // pieces when both turn: the mount, and the head in its middle.
             let c = v(0.0, -r * 1.55, 0.0);
+            if s.kind != "ball_head" {
             g.add(rod(v(0.0, -r * 0.42, 0.0), Y * r, &[(0.0, 0.0, m2), (0.0, r * 0.86, m2), (r * 0.10, r * 0.95, m), (r * 0.42, r * 0.98, m), (r * 0.44, 0.0, m)], 36));
             for x in [1.0, -1.0] {
                 let arm = [[-r * 0.36, 0.0], [r * 0.36, 0.0], [r * 0.34, r * 0.9], [r * 0.22, r * 1.42], [-r * 0.22, r * 1.42], [-r * 0.34, r * 0.9]];
                 g.add(slab(&arm, v(x * r * 0.99, -r * 0.36, 0.0), Z, -Y, r * 0.20, m));
                 g.add(rod(c + X * (x * r * 0.80), c + X * (x * r * 2.0), &[(0.0, r * 0.42, m2), (r * 0.36, r * 0.40, m2), (r * 0.38, r * 0.30, Mat::Steel), (r * 0.38, 0.0, Mat::Steel)], 24));
             }
+            }
+            if s.kind == "ball_mount" {
+                return Ok(g);
+            }
+            let c = if s.kind == "ball_head" { V::default() } else { c };
             g.add(blob([r * 1.78, r * 1.78, r * 1.78], 2.0, 14, m2).shaded(60.0).at(c));
             // Windows: a large one, two small ones, a laser's.
             for (x, y, q, stuff) in [(-0.24, 0.10, 0.40, Mat::Mirror), (0.36, 0.26, 0.21, Mat::Privacy), (0.38, -0.20, 0.17, Mat::Copper), (-0.20, -0.46, 0.13, Mat::Privacy)] {
@@ -299,16 +306,23 @@ fn one(s: &Store) -> Result<Geo, String> {
                 g.add(rod(o, o + Z, &[(0.0, r * q * 1.16, m2), (r * 0.10, r * q * 1.14, m2), (r * 0.11, r * q, m2), (r * 0.075, r * q * 0.98, stuff), (r * 0.09, 0.0, stuff)], 28));
             }
         }
-        "gun" => {
-            // Its pivot is at the top; it looks forward.
+        "gun" | "gun_mount" | "gun_body" => {
+            // Its pivot is at the top; it looks forward. In two pieces when
+            // both turn: the mount, and the weapon in its middle.
             let w = r;
-            g.add(rod(v(0.0, -w * 0.5, 0.0), Y * w, &[(0.0, 0.0, m2), (0.0, w * 1.5, m2), (w * 0.12, w * 1.62, m), (w * 0.5, w * 1.66, m), (w * 0.52, 0.0, m)], 32));
             let c = v(0.0, -w * 1.75, 0.0);
+            if s.kind != "gun_body" {
+            g.add(rod(v(0.0, -w * 0.5, 0.0), Y * w, &[(0.0, 0.0, m2), (0.0, w * 1.5, m2), (w * 0.12, w * 1.62, m), (w * 0.5, w * 1.66, m), (w * 0.52, 0.0, m)], 32));
             for x in [1.0, -1.0] {
                 let arm = [[-w * 0.7, 0.0], [w * 0.7, 0.0], [w * 0.45, w * 1.3], [w * 0.25, w * 1.6], [-w * 0.25, w * 1.6], [-w * 0.45, w * 1.3]];
                 g.add(slab(&arm, v(x * w * 0.92, -w * 0.45, 0.0), Z, -Y, w * 0.22, m));
                 g.add(stick(c + X * (x * w * 0.7), c + X * (x * w * 1.14), w * 0.26, 18, Mat::Steel));
             }
+            }
+            if s.kind == "gun_mount" {
+                return Ok(g);
+            }
+            let c = if s.kind == "gun_body" { V::default() } else { c };
             // The receiver, its motor and the feed's chute.
             let body = rbox([w * 1.1, w * 1.0, l * 0.34], w * 0.12, m2).at(c - Z * (l * 0.06)).shaded(45.0);
             g.add(body);
