@@ -134,7 +134,7 @@ fn bead(t: &Pipework, end: f64, o: &Pipework, twin: bool, w: f64, m: Mat) -> Opt
         let t = (b - a).unit();
         let u = (up[i] - t * up[i].dot(t)).unit();
         let side = t.cross(u);
-        let drop = if i % 2 == 0 { 1.0 } else { 0.80 };
+        let drop = if i.is_multiple_of(2) { 1.0 } else { 0.80 };
         let c = (j % k) as f64 / k as f64 * TAU;
         at[i] + side * (w * 1.25 * drop * c.cos()) + u * (w * 0.72 * drop * c.sin())
     });
@@ -208,7 +208,11 @@ pub(super) fn fork(f: &Fork) -> Result<Geo, String> {
         leg.add(put(lathe(&[(l, rs), (end - 0.040, rs)], 36, m2)));
     } else {
         let l = end - f.long;
-        leg.add(put(lathe(&[(0.0, rs - 0.0030), (0.0, rs - 0.0006), (0.0010, rs), (l + 0.01, rs)], 36, m2)));
+        leg.add(put(lathe(
+            &[(0.0, rs - 0.0030), (0.0, rs - 0.0006), (0.0010, rs), (l + 0.01, rs)],
+            36,
+            m2,
+        )));
         let tube = [
             (l - 0.0120, rs + 0.0002),
             (l - 0.0112, rs + 0.0030),
@@ -222,12 +226,14 @@ pub(super) fn fork(f: &Fork) -> Result<Geo, String> {
             (end - 0.020, rb * 0.92),
         ];
         leg.add(put(lathe(&tube, 40, m)));
-        let seal = [(l - 0.0200, rs + 0.0004), (l - 0.0190, rs + 0.0050), (l - 0.0100, rs + 0.0062)];
+        let seal =
+            [(l - 0.0200, rs + 0.0004), (l - 0.0190, rs + 0.0050), (l - 0.0100, rs + 0.0062)];
         leg.add(put(lathe(&seal, 36, Mat::Rubber)));
         if f.boots {
             let from = f.clamps[1] + 0.022;
             let n = 15;
-            let mut p = vec![(from - 0.012, rs + 0.0012), (from - 0.011, rs + 0.0060), (from, rs + 0.0060)];
+            let mut p =
+                vec![(from - 0.012, rs + 0.0012), (from - 0.011, rs + 0.0060), (from, rs + 0.0060)];
             for i in 0..=n * 2 {
                 let s = mix(from + 0.002, l - 0.012, i as f64 / (n * 2) as f64);
                 p.push((s, if i % 2 == 0 { rs + 0.0050 } else { rb + 0.0055 }));
@@ -276,7 +282,14 @@ pub(super) fn fork(f: &Fork) -> Result<Geo, String> {
     ];
     leg.add(outward(loft(&rings, [true, true], foot_m)));
     let wide = start * 0.88;
-    let eye = [(-wide, 0.0002), (-wide, 0.0165), (-wide + 0.0015, 0.0185), (wide - 0.0015, 0.0185), (wide, 0.0165), (wide, 0.0002)];
+    let eye = [
+        (-wide, 0.0002),
+        (-wide, 0.0165),
+        (-wide + 0.0015, 0.0185),
+        (wide - 0.0015, 0.0185),
+        (wide, 0.0165),
+        (wide, 0.0002),
+    ];
     leg.add(lathe(&eye, 32, foot_m).at(axle));
     leg.add(set(nut(0.0105, Mat::Steel), axle + X * wide, X, front));
     for k in [0.0, 0.016] {
@@ -286,7 +299,8 @@ pub(super) fn fork(f: &Fork) -> Result<Geo, String> {
     if f.eyes > 0.0 {
         // Two lugs behind for the caliper.
         for k in [0.0, 1.0] {
-            let at = axle - down * mix(f.eyes * 0.62, f.eyes * 1.10, k) - front * (start * 0.95 + 0.010);
+            let at =
+                axle - down * mix(f.eyes * 0.62, f.eyes * 1.10, k) - front * (start * 0.95 + 0.010);
             let lug = swept(
                 &[at + front * 0.030, at - front * 0.004],
                 X,
@@ -294,7 +308,12 @@ pub(super) fn fork(f: &Fork) -> Result<Geo, String> {
                 foot_m,
             );
             leg.add(lug.at(X * (-start * 0.35)));
-            leg.add(set(allen(0.0055, Mat::Steel), at - front * 0.004 - X * (start * 0.35), -front, X));
+            leg.add(set(
+                allen(0.0055, Mat::Steel),
+                at - front * 0.004 - X * (start * 0.35),
+                -front,
+                X,
+            ));
         }
     }
     let mut g = leg.both();
@@ -329,7 +348,8 @@ pub(super) fn fork(f: &Fork) -> Result<Geo, String> {
             .collect();
         g.add(outward(loft(&rings, [true, true], clamp)));
         for x in [1.0, -1.0] {
-            let at = v(x * (top.x - held * 0.2), top.y, top.z) + down * *s - front * (held + 0.0100);
+            let at =
+                v(x * (top.x - held * 0.2), top.y, top.z) + down * *s - front * (held + 0.0100);
             g.add(set(allen(0.0048, Mat::Steel), at, -front, X));
         }
     }
@@ -389,7 +409,12 @@ pub(super) fn shock(s: &Shock) -> Result<Geo, String> {
         let eye = [(-w, e * 0.5), (-w, e), (w, e), (w, e * 0.5)];
         g.add(lathe(&eye, 28, m2).at(c));
         for x in [1.0, -1.0] {
-            let one = set(lathe(&[(0.0, e * 0.72), (0.0016, e * 0.70), (0.0018, 0.0002)], 24, Mat::Rubber), c + X * (x * w), X * x, Y);
+            let one = set(
+                lathe(&[(0.0, e * 0.72), (0.0016, e * 0.70), (0.0018, 0.0002)], 24, Mat::Rubber),
+                c + X * (x * w),
+                X * x,
+                Y,
+            );
             g.add(one);
             g.add(set(nut(e * 0.36, Mat::Steel), c + X * (x * (w + 0.0016)), X * x, Y));
         }
@@ -430,7 +455,8 @@ pub(super) fn shock(s: &Shock) -> Result<Geo, String> {
         ];
         let at = a + X * s.tank + dir * 0.006;
         g.add(set(lathe(&p, 28, m2), at, dir, X));
-        let neck = swept(&[a + dir * 0.020, at + dir * 0.020], dir, |_| plate(0.018, 0.018, 0.006, 3), m2);
+        let neck =
+            swept(&[a + dir * 0.020, at + dir * 0.020], dir, |_| plate(0.018, 0.018, 0.006, 3), m2);
         g.add(neck);
     }
     Ok(pair(g.shaded(38.0), s.both))

@@ -464,7 +464,12 @@ pub(crate) fn mirror(at: V, size: V, foot: V, slim: bool, m: Mat) -> Geo {
     let mut g = g.at(at).shaded(40.0);
     let start = at + v(-size.x * 0.32, -size.y * 0.30, size.z * 0.1);
     let mid = foot.lerp(start, 0.55) + v(0.0, 0.012, 0.0);
-    let arm = if slim { [0.012, 0.03] } else { [0.026, 0.055] };
+    let arm = match (slim, size.x < 0.16) {
+        (true, _) => [0.012, 0.03],
+        // A motorcycle's.
+        (false, true) => [0.013, 0.032],
+        _ => [0.026, 0.055],
+    };
     let line = spline(&[foot, mid, start], &[], false, 5);
     let ups = vec![Y; line.len()];
     g.add(
@@ -784,6 +789,7 @@ pub(crate) fn letters(
     let (soft, fine) = if plain { (0.18, 0.5) } else { (0.24, 0.27) };
     typeface::set(text, w, k, if k < 0.9 { 0.13 } else { 0.21 })
         .raised(m, soft, fine, &put, face)
+        .metred()
         .shaded(34.0)
 }
 
@@ -796,7 +802,10 @@ pub(crate) fn printed(
     put: &dyn Fn([f64; 2]) -> V,
     face: V,
 ) -> Geo {
-    typeface::set(text, w, k, if k < 0.9 { 0.13 } else { 0.21 }).printed(m, put, face).shaded(34.0)
+    typeface::set(text, w, k, if k < 0.9 { 0.13 } else { 0.21 })
+        .printed(m, put, face)
+        .metred()
+        .shaded(34.0)
 }
 
 /// A disc, or a ring from the first radius to the second, whose points `put`
@@ -838,15 +847,16 @@ pub(crate) fn plate(at: V, rot: [f64; 3], text: &str, size: [f64; 2]) -> Geo {
         [1.0, 1.0],
         Mat::Plate,
     ));
-    let h = size[1] * 0.60;
-    g.add(letters(
-        text,
-        0.145,
-        0.62,
-        Mat::PlateText,
-        |q, up| v(q[0] * h, q[1] * h, 0.0066 + up * 0.0012),
-        Z,
-    ));
+    // One line or, with a bar between them, two; as large as there is room.
+    let lines: Vec<&str> = text.split('|').collect();
+    let many = lines.len() as f64;
+    for (k, line) in lines.iter().enumerate() {
+        let flat = letters(line, 0.145, 0.62, Mat::PlateText, |q, up| v(q[0], q[1], up), Z);
+        let wide = flat.p.iter().map(|p| p.x.abs()).fold(0.1, f64::max);
+        let h = (size[1] * if many > 1.0 { 0.78 / many } else { 0.60 }).min(size[0] * 0.46 / wide);
+        let y = size[1] * (0.5 - (k as f64 + 0.5) / many) * 0.90;
+        g.add(flat.moved(|p| v(p.x * h, p.y * h + y, 0.0066 + p.z * 0.0012)).metred());
+    }
     for x in [-0.42, 0.42] {
         let bolt = lathe(&[(0.0, 0.006), (0.002, 0.005), (0.0025, 0.0005)], 8, Mat::Steel)
             .moved(|p| v(p.z + size[0] * x * 0.95, p.y + size[1] * 0.36, p.x + 0.0068))

@@ -118,16 +118,19 @@ pub(super) fn saddle(s: &Saddle) -> Result<Geo, String> {
             more.add(tube(&p, 0.0024, 8, pm));
         }
     }
-    let below: Vec<V> = (2..rings.len() - 2)
-        .map(|k| rings[k][at].lerp(rings[k][at + 1], 0.55))
-        .collect();
+    let below: Vec<V> =
+        (2..rings.len() - 2).map(|k| rings[k][at].lerp(rings[k][at + 1], 0.55)).collect();
     for side in [1.0, -1.0] {
         let p: Vec<V> = below.iter().map(|p| v(p.x * side, p.y, p.z)).collect();
         stitches(&Line::new(p), |_| X * side, &mut more);
     }
     for z in &seams {
         let (ring, _) = section(*z + 0.0052);
-        let p: Vec<V> = (0..=9).rev().map(|i| v(-ring[i].x, ring[i].y, ring[i].z)).chain((1..=9).map(|i| ring[i])).collect();
+        let p: Vec<V> = (0..=9)
+            .rev()
+            .map(|i| v(-ring[i].x, ring[i].y, ring[i].z))
+            .chain((1..=9).map(|i| ring[i]))
+            .collect();
         stitches(&Line::new(p), |_| Y, &mut more);
     }
     g.add(more.shaded(50.0));
@@ -154,7 +157,11 @@ pub(super) fn guard(c: &Guard) -> Result<Geo, String> {
         // Points crowd at the edges.
         let u = (u * FRAC_PI_2).sin().mul_add(0.35, u * 0.65);
         let near = |d: f64, tip: f64| {
-            if tip <= 0.0 { 1.0 } else { (1.0 - (1.0 - (d / tip).min(1.0)).powi(2)).max(0.0).sqrt() }
+            if tip <= 0.0 {
+                1.0
+            } else {
+                (1.0 - (1.0 - (d / tip).min(1.0)).powi(2)).max(0.0).sqrt()
+            }
         };
         let k = near(a - a0, tips[0]).min(near(a1 - a, tips[1])).max(0.16);
         let t = (a - a0) / (a1 - a0);
@@ -217,20 +224,41 @@ pub(super) fn grip(c: &Grip) -> Result<Geo, String> {
             let n = ((long - 0.016) / 0.0062) as usize;
             for k in 0..n {
                 let x = 0.010 + k as f64 * 0.0062;
-                p.extend([(x, r - 0.0009), (x + 0.0010, r), (x + 0.0046, r), (x + 0.0056, r - 0.0009)]);
+                p.extend([
+                    (x, r - 0.0009),
+                    (x + 0.0010, r),
+                    (x + 0.0046, r),
+                    (x + 0.0056, r - 0.0009),
+                ]);
             }
-            p.extend([(long - 0.0040, r + 0.0018), (long - 0.0008, r + 0.0018), (long, r + 0.0006), (long, r * 0.70)]);
+            p.extend([
+                (long - 0.0040, r + 0.0018),
+                (long - 0.0008, r + 0.0018),
+                (long, r + 0.0006),
+                (long, r * 0.70),
+            ]);
             g.add(put(lathe(&p, 28, Mat::Rubber)));
         }
         "chrome" => {
             // Rings of rubber let into a bright sleeve.
-            let mut p = vec![(0.0, r * 0.7), (0.0, r + 0.0050), (0.0050, r + 0.0060), (0.0100, r + 0.0010)];
-            p.extend([(long - 0.010, r + 0.0010), (long - 0.004, r + 0.0030), (long, r + 0.0016), (long, r * 0.7)]);
+            let mut p =
+                vec![(0.0, r * 0.7), (0.0, r + 0.0050), (0.0050, r + 0.0060), (0.0100, r + 0.0010)];
+            p.extend([
+                (long - 0.010, r + 0.0010),
+                (long - 0.004, r + 0.0030),
+                (long, r + 0.0016),
+                (long, r * 0.7),
+            ]);
             g.add(put(lathe(&p, 32, Mat::Chrome)));
             let n = 5;
             for k in 0..n {
                 let x = mix(0.022, long - 0.022, k as f64 / (n - 1) as f64);
-                let q = [(x - 0.007, r + 0.0006), (x - 0.006, r + 0.0030), (x + 0.006, r + 0.0030), (x + 0.007, r + 0.0006)];
+                let q = [
+                    (x - 0.007, r + 0.0006),
+                    (x - 0.006, r + 0.0030),
+                    (x + 0.006, r + 0.0030),
+                    (x + 0.007, r + 0.0006),
+                ];
                 g.add(put(lathe(&q, 32, Mat::Rubber)));
             }
         }
@@ -250,7 +278,11 @@ pub(super) fn grip(c: &Grip) -> Result<Geo, String> {
         (long + 0.0290, w * 0.42),
     ];
     g.add(put(lathe(&weight, 28, em)));
-    g.add(put(lathe(&[(long + 0.0290, w * 0.42), (long + 0.0230, w * 0.40), (long + 0.0230, 0.0002)], 6, Mat::Dark)));
+    g.add(put(lathe(
+        &[(long + 0.0290, w * 0.42), (long + 0.0230, w * 0.40), (long + 0.0230, 0.0002)],
+        6,
+        Mat::Dark,
+    )));
     // In the grip's own measures: x out along it, y up, z ahead or behind.
     let zf = d.cross(up).dot(front).signum();
     let own = |x: f64, y: f64, f: f64| v(x, y, f * zf);
@@ -274,11 +306,23 @@ pub(super) fn grip(c: &Grip) -> Result<Geo, String> {
         let flat = own(0.0, tilt.cos(), tilt.sin());
         // The clamp on the bar with its arm to the pivot.
         let q = r * 0.70;
-        let ring = [(-0.0585, q), (-0.0585, q + 0.0070), (-0.0575, q + 0.0080), (-0.0445, q + 0.0080), (-0.0435, q + 0.0070), (-0.0435, q)];
+        let ring = [
+            (-0.0585, q),
+            (-0.0585, q + 0.0070),
+            (-0.0575, q + 0.0080),
+            (-0.0445, q + 0.0080),
+            (-0.0435, q + 0.0070),
+            (-0.0435, q),
+        ];
         g.add(put(lathe(&ring, 28, m)));
         let arm = [ahead(-0.051, 0.010), ahead(-0.048, far * 0.36), ahead(-0.036, far * 0.62)];
         let arm = spline(&arm, &[], false, 5);
-        g.add(put(swept(&arm, flat, |t| plate(mix(0.024, 0.018, t), mix(0.017, 0.020, t), 0.005, 3), m)));
+        g.add(put(swept(
+            &arm,
+            flat,
+            |t| plate(mix(0.024, 0.018, t), mix(0.017, 0.020, t), 0.005, 3),
+            m,
+        )));
         let pivot = [(-0.0118, 0.0002), (-0.0118, 0.0070), (0.0118, 0.0070), (0.0118, 0.0002)];
         let p = ahead(-0.034, far * 0.62);
         g.add(put(set(lathe(&pivot, 18, Mat::Steel), p, flat, X)));
@@ -310,7 +354,12 @@ pub(super) fn grip(c: &Grip) -> Result<Geo, String> {
         "sport" => {
             let foot = own(-0.052, r * 0.70 + 0.006, 0.022);
             let cup = foot + own(0.0, 0.034, 0.014);
-            g.add(put(swept(&[foot, cup - own(0.0, 0.004, 0.0)], X, |_| plate(0.014, 0.006, 0.002, 2), m)));
+            g.add(put(swept(
+                &[foot, cup - own(0.0, 0.004, 0.0)],
+                X,
+                |_| plate(0.014, 0.006, 0.002, 2),
+                m,
+            )));
             let p = [
                 (-0.016, 0.0002),
                 (-0.016, 0.0150),
@@ -340,7 +389,13 @@ pub(super) fn grip(c: &Grip) -> Result<Geo, String> {
             for (x, f) in [(-0.024, 0.0), (0.024, 0.0)] {
                 g.add(put(set(allen(0.0032, Mat::Steel), mid + own(x, 0.0175, f), y, X)));
             }
-            let eye = [(0.0, 0.0068), (0.0014, 0.0064), (0.0016, 0.0050), (0.0006, 0.0048), (0.0008, 0.0002)];
+            let eye = [
+                (0.0, 0.0068),
+                (0.0014, 0.0064),
+                (0.0016, 0.0050),
+                (0.0006, 0.0048),
+                (0.0008, 0.0002),
+            ];
             let at = mid + own(-0.010, 0.0, -0.0200);
             g.add(put(set(lathe(&eye, 20, Mat::Chrome), at, own(0.0, 0.0, -1.0), X)));
         }
@@ -433,7 +488,8 @@ pub(super) fn dial(c: &Dial) -> Result<Geo, String> {
     g.add(lathe(&[(0.0066, r * 0.955), (0.0086, r * 0.6), (0.0094, 0.0002)], 48, Mat::Lens));
     let [lo, hi, step] = c.scale;
     let turn = |t: f64| (t * 270.0 - 135.0_f64).to_radians();
-    let on = |a: f64, q: f64, w: f64| -> P2 { [q * a.sin() + w * a.cos(), q * a.cos() - w * a.sin()] };
+    let on =
+        |a: f64, q: f64, w: f64| -> P2 { [q * a.sin() + w * a.cos(), q * a.cos() - w * a.sin()] };
     let n = ((hi - lo) / step).round().max(1.0) as usize;
     for k in 0..=n * 5 {
         let a = turn(k as f64 / (n * 5) as f64);
@@ -449,7 +505,12 @@ pub(super) fn dial(c: &Dial) -> Result<Geo, String> {
     g.add(write(&c.text, [0.0, -r * 0.36], r * 0.10, 0.0004, ink));
     // The hand on its hub.
     let a = turn(((c.hand - lo) / (hi - lo)).clamp(0.0, 1.0));
-    let p = [on(a, -r * 0.16, -r * 0.030), on(a, -r * 0.16, r * 0.030), on(a, r * 0.80, r * 0.008), on(a, r * 0.80, -r * 0.008)];
+    let p = [
+        on(a, -r * 0.16, -r * 0.030),
+        on(a, -r * 0.16, r * 0.030),
+        on(a, r * 0.80, r * 0.008),
+        on(a, r * 0.80, -r * 0.008),
+    ];
     g.add(patch(p, 0.0036, hand));
     let hub = [(0.0, r * 0.085), (0.0042, r * 0.085), (0.0052, r * 0.065), (0.0052, 0.0002)];
     g.add(lathe(&hub, 24, Mat::Gloss));
@@ -502,7 +563,8 @@ pub(super) fn dash(c: &Dash) -> Result<Geo, String> {
             g.add(write("21 C", [hw * 0.78, -hh * 0.84], hh * 0.18, x, ink));
             for k in 0..6 {
                 let y0 = mix(-hh * 0.95, hh * 0.20, k as f64 / 6.0);
-                let p = [[hw * 0.93, y0], [hw, y0], [hw, y0 + hh * 0.13], [hw * 0.93, y0 + hh * 0.13]];
+                let p =
+                    [[hw * 0.93, y0], [hw, y0], [hw, y0 + hh * 0.13], [hw * 0.93, y0 + hh * 0.13]];
                 g.add(patch(p, x, ink));
             }
         }
@@ -515,7 +577,11 @@ pub(super) fn dash(c: &Dash) -> Result<Geo, String> {
                 let on = |r: f64, w: f64| [r * a.sin() + w * a.cos(), r * a.cos() - w * a.sin()];
                 let w = hh * 0.016;
                 let k = if k > 24 { ink2 } else { ink };
-                g.add(patch([on(q * (1.0 - l), -w), on(q * (1.0 - l), w), on(q, w), on(q, -w)], x, k));
+                g.add(patch(
+                    [on(q * (1.0 - l), -w), on(q * (1.0 - l), w), on(q, w), on(q, -w)],
+                    x,
+                    k,
+                ));
             }
             g.add(write("0", [0.0, hh * 0.08], hh * 0.62, x, ink));
             g.add(write("km/h", [0.0, -hh * 0.42], hh * 0.17, x, ink));
@@ -530,7 +596,12 @@ pub(super) fn dash(c: &Dash) -> Result<Geo, String> {
             g.add(write("km/h", [0.0, -hh * 0.36], hh * 0.20, x, ink));
             for k in 0..5 {
                 let x0 = mix(-hw * 0.72, hw * 0.72, k as f64 / 5.0);
-                let p = [[x0, -hh * 0.92], [x0 + hw * 0.22, -hh * 0.92], [x0 + hw * 0.22, -hh * 0.68], [x0, -hh * 0.68]];
+                let p = [
+                    [x0, -hh * 0.92],
+                    [x0 + hw * 0.22, -hh * 0.92],
+                    [x0 + hw * 0.22, -hh * 0.68],
+                    [x0, -hh * 0.68],
+                ];
                 g.add(patch(p, x, ink));
             }
         }
@@ -554,7 +625,13 @@ pub(super) fn peg(c: &Peg) -> Result<Geo, String> {
                 let x = 0.014 + k as f64 * 0.0046;
                 p.extend([(x, r), (x + 0.0026, r), (x + 0.0032, r * 0.86), (x + 0.0040, r * 0.86)]);
             }
-            p.extend([(l - 0.006, r), (l - 0.004, r * 1.18), (l - 0.001, r * 1.18), (l, r * 1.05), (l, 0.0002)]);
+            p.extend([
+                (l - 0.006, r),
+                (l - 0.004, r * 1.18),
+                (l - 0.001, r * 1.18),
+                (l, r * 1.05),
+                (l, 0.0002),
+            ]);
             g.add(out(lathe(&p, 20, m)));
         }
         "rubber" => {
@@ -562,7 +639,13 @@ pub(super) fn peg(c: &Peg) -> Result<Geo, String> {
             let rings: Vec<Vec<V>> = (0..=n)
                 .map(|k| {
                     let t = k as f64 / n as f64;
-                    let q = if k == 0 || k == n { 0.84 } else if k % 2 == 0 { 0.92 } else { 1.0 };
+                    let q = if k == 0 || k == n {
+                        0.84
+                    } else if k % 2 == 0 {
+                        0.92
+                    } else {
+                        1.0
+                    };
                     let o = plate(r * 3.0 * q, r * 1.9 * q, r * 0.7, 3);
                     o.iter().map(|q| v(mix(0.008, l, t), q[1], q[0])).collect()
                 })
@@ -598,16 +681,22 @@ pub(super) fn peg(c: &Peg) -> Result<Geo, String> {
             let rows = [(0.0, 0.985), (0.0010, 1.0), (0.0060, 1.0), (0.0072, 0.985)];
             let rings: Vec<Vec<V>> = rows
                 .iter()
-                .map(|(y, k)| top.iter().map(|q| v(q[0] * k + l / 2.0, y - 0.008, q[1] * k)).collect())
+                .map(|(y, k)| {
+                    top.iter().map(|q| v(q[0] * k + l / 2.0, y - 0.008, q[1] * k)).collect()
+                })
                 .collect();
             g.add(out(outward(loft(&rings, [true, true], m))));
             let n = 5;
             for k in 0..n {
                 let x = mix(l * 0.16, l * 0.84, k as f64 / (n - 1) as f64);
-                g.add(out(rbox([l * 0.085, 0.006, w * 0.86], 0.0022, Mat::Rubber).at(v(x, 0.0012, 0.0))));
+                g.add(out(
+                    rbox([l * 0.085, 0.006, w * 0.86], 0.0022, Mat::Rubber).at(v(x, 0.0012, 0.0))
+                ));
             }
         }
-        other => return Err(format!("no foot rest {other}; there are: sport, rubber, dirt, board")),
+        other => {
+            return Err(format!("no foot rest {other}; there are: sport, rubber, dirt, board"));
+        }
     }
     // The hinge it folds up on.
     if c.style != "board" {
@@ -620,8 +709,19 @@ pub(super) fn peg(c: &Peg) -> Result<Geo, String> {
         let (a, b) = (p(pivot, 0.004), p(tip, 0.014));
         let mid = a.lerp(b, 0.5) + Y * -0.006;
         let line = spline(&[a, mid, b], &[], false, 6);
-        g.add(swept(&line, X, |t| plate(mix(0.022, 0.013, (t * PI * 0.5).sin()), mix(0.0085, 0.0075, t), 0.0028, 3), m));
-        let boss = [(-0.009, 0.0002), (-0.009, 0.0150), (0.009, 0.0150), (0.0095, 0.0140), (0.0095, 0.0002)];
+        g.add(swept(
+            &line,
+            X,
+            |t| plate(mix(0.022, 0.013, (t * PI * 0.5).sin()), mix(0.0085, 0.0075, t), 0.0028, 3),
+            m,
+        ));
+        let boss = [
+            (-0.009, 0.0002),
+            (-0.009, 0.0150),
+            (0.009, 0.0150),
+            (0.0095, 0.0140),
+            (0.0095, 0.0002),
+        ];
         g.add(set(lathe(&boss, 24, m), a, X * s, Y));
         g.add(set(allen(0.0060, Mat::Steel), a + X * (s * 0.0095), X * s, Y));
         let toe = [

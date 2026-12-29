@@ -2211,7 +2211,8 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>, limit: u32) -> Result<Vehicle, St
                     let n = g.n[i].f32();
                     mesh.normals.push(n);
                     let place = &places[from][g.isl[i] as usize];
-                    let uv = if place.used && !p.inside { place.uv(g.uv[i]) } else { g.uv[i] };
+                    let mapped = place.used && !p.inside && materials[at].surface != "none";
+                    let uv = if mapped { place.uv(g.uv[i]) } else { g.uv[i] };
                     mesh.uvs.push([(uv[0] * tiling[at]) as f32, (uv[1] * tiling[at]) as f32]);
                     mesh.positions.len() as u32 - 1
                 })

@@ -292,7 +292,8 @@ fn knobs(kind: &Tread, t: &Tire) -> Geo {
                 );
                 let d = (q - p).unit();
                 let n = v(-d.y, d.x, 0.0);
-                let c = v(u * t.half, t.top(u.clamp(-1.0, 1.0)), 0.0) - n * (kind.depth * (1.0 - up));
+                let c =
+                    v(u * t.half, t.top(u.clamp(-1.0, 1.0)), 0.0) - n * (kind.depth * (1.0 - up));
                 polar(c.x, c.y, mid + b * half)
             };
             let top = 0.84;
@@ -382,11 +383,10 @@ fn cast(w: &Wheel) -> Result<Geo, String> {
                 .iter()
                 .map(|t| {
                     let a = mid + mix(near, far, *t);
-                    let flare =
-                        1.0 + 0.55 * (-t / 0.07).exp() + 0.9 * (-(1.0 - t) / 0.055).exp();
+                    let flare = 1.0 + 0.55 * (-t / 0.07).exp() + 0.9 * (-(1.0 - t) / 0.055).exp();
                     let wide = mix(w.spoke[0], w.spoke[1], *t) * flare;
-                    let deep = mix(w.spoke[2], w.spoke[3], *t)
-                        * (1.0 + 0.35 * (-(1.0 - t) / 0.06).exp());
+                    let deep =
+                        mix(w.spoke[2], w.spoke[3], *t) * (1.0 + 0.35 * (-(1.0 - t) / 0.06).exp());
                     let c = polar(0.0, mix(r0, r1, *t), a);
                     let round = polar(0.0, 1.0, a + PI / 2.0);
                     plate(wide, deep, wide.min(deep) * 0.34, 3)
@@ -519,8 +519,7 @@ impl<F: Fn(f64) -> f64> Ring<F> {
         let (nu, nv) = (self.n * S, self.rows * S);
         let at = |i: usize, j: usize, x: f64| -> V {
             let t = j as f64 / nv as f64;
-            let a = ((i % nu) as f64 / S as f64 + self.lean * t * self.rows as f64)
-                / self.n as f64
+            let a = ((i % nu) as f64 / S as f64 + self.lean * t * self.rows as f64) / self.n as f64
                 * TAU;
             polar(x, mix(self.r0, (self.r1)(a), t), a)
         };
@@ -644,7 +643,14 @@ pub(super) fn disc(d: &Disc) -> Result<Geo, String> {
         g.add(outward(loft(&rings, [true, true], m2)));
         let b = 0.0078;
         let x = d.thick / 2.0 + 0.0012;
-        let p = [(-x, 0.0002), (-x, b), (x, b), (x, b * 0.55), (x - 0.0016, b * 0.5), (x - 0.0016, 0.0002)];
+        let p = [
+            (-x, 0.0002),
+            (-x, b),
+            (x, b),
+            (x, b * 0.55),
+            (x - 0.0016, b * 0.5),
+            (x - 0.0016, 0.0002),
+        ];
         g.add(lathe(&p, 14, Mat::Satin).at(polar(0.0, d.inner + 0.0010, a)));
     }
     for k in 0..6 {
@@ -927,9 +933,10 @@ pub(super) fn chain(c: &Chain) -> Result<Geo, String> {
     let half: Vec<P2> = {
         let e = |deg: f64| [-r * deg.to_radians().cos(), r * deg.to_radians().sin()];
         let mut p = vec![e(18.0), e(52.0), e(90.0), [c.pitch / 2.0, r * 0.80]];
-        p.extend([90.0, 52.0, 18.0].map(|d: f64| {
-            [c.pitch + r * d.to_radians().cos(), r * d.to_radians().sin()]
-        }));
+        p.extend(
+            [90.0, 52.0, 18.0]
+                .map(|d: f64| [c.pitch + r * d.to_radians().cos(), r * d.to_radians().sin()]),
+        );
         p
     };
     let mut g = Geo::default();
@@ -948,10 +955,8 @@ pub(super) fn chain(c: &Chain) -> Result<Geo, String> {
                 put(half[i], s, if j == 0 { -1.0 } else { 1.0 }, x + thick / 2.0)
             });
             one.add_same(face.facing(X * s));
-            let around: Vec<(usize, f64)> = (0..k2)
-                .map(|i| (i, 1.0))
-                .chain((0..k2).rev().map(|i| (i, -1.0)))
-                .collect();
+            let around: Vec<(usize, f64)> =
+                (0..k2).map(|i| (i, 1.0)).chain((0..k2).rev().map(|i| (i, -1.0))).collect();
             let len = around.len();
             let edge = grid(len, 1, m, |i, j| {
                 let (i, u) = around[i % len];
@@ -1005,7 +1010,8 @@ pub(super) fn crank(c: &Crank) -> Result<Geo, String> {
         );
         g.add(arm);
         for (p, r) in [(polar(s * c.x, 0.0, 0.0), 0.0185), (eye, 0.0135)] {
-            let boss = [(-0.0080, 0.0002), (-0.0080, r), (0.0075, r), (0.0090, r * 0.9), (0.0090, 0.0002)];
+            let boss =
+                [(-0.0080, 0.0002), (-0.0080, r), (0.0075, r), (0.0090, r * 0.9), (0.0090, 0.0002)];
             g.add(set(lathe(&boss, 28, m), p, X * s, Y));
         }
         g.add(set(allen(0.0095, m2), polar(s * (c.x + 0.009), 0.0, 0.0), X * s, Y));
@@ -1047,7 +1053,9 @@ fn pedal(kind: &str, at: V, s: f64, m: Mat, m2: Mat) -> Result<Geo, String> {
             for x in [-0.043, 0.0, 0.043] {
                 g.add(rbox([0.010, 0.015, 0.088], 0.003, m).at(mid + v(x, 0.0, 0.0)));
             }
-            for (x, z) in (0..4).flat_map(|i| [-0.044, 0.044].map(|z| (i as f64 * 0.026 - 0.039, z))) {
+            for (x, z) in
+                (0..4).flat_map(|i| [-0.044, 0.044].map(|z| (i as f64 * 0.026 - 0.039, z)))
+            {
                 for y in [1.0, -1.0] {
                     let pin = lathe(&[(0.0, 0.0018), (0.0032, 0.0016), (0.0036, 0.0002)], 6, m2);
                     g.add(set(pin, mid + v(x, y * 0.0085, z), Y * y, X));
@@ -1059,7 +1067,13 @@ fn pedal(kind: &str, at: V, s: f64, m: Mat, m2: Mat) -> Result<Geo, String> {
             let rings: Vec<Vec<V>> = (0..=10)
                 .map(|k| {
                     let z = mix(-0.045, 0.045, k as f64 / 10.0);
-                    let s = if k == 0 || k == 10 { 0.86 } else if k % 2 == 0 { 1.0 } else { 0.94 };
+                    let s = if k == 0 || k == 10 {
+                        0.86
+                    } else if k % 2 == 0 {
+                        1.0
+                    } else {
+                        0.94
+                    };
                     body.iter().map(|q| mid + v(q[0] * 1.2, q[1] * s, z)).collect()
                 })
                 .collect();
@@ -1078,12 +1092,8 @@ pub(super) fn mech(a: &Mech) -> Result<Geo, String> {
     let joint = [a.at[0] - 0.006, a.at[1] - 0.022];
     let knee = [mix(a.at[0], a.up[0], 0.55) - 0.012, mix(a.at[1], a.up[1], 0.60)];
     for (from, to, r) in [(a.at, joint, 0.0105), (joint, knee, 0.012), (knee, a.up, 0.0115)] {
-        let body = swept(
-            &[p(from, -0.010), p(to, -0.012)],
-            X,
-            |_| plate(r * 2.0, 0.017, 0.005, 3),
-            m,
-        );
+        let body =
+            swept(&[p(from, -0.010), p(to, -0.012)], X, |_| plate(r * 2.0, 0.017, 0.005, 3), m);
         g.add(body);
         let cap = [(-0.011, 0.0002), (-0.011, r), (0.010, r), (0.0115, r * 0.85), (0.0115, 0.0002)];
         g.add(lathe(&cap, 24, m).at(p(from, -0.010)));
@@ -1092,7 +1102,11 @@ pub(super) fn mech(a: &Mech) -> Result<Geo, String> {
     g.add(set(bolt, p(a.at, -0.0215), -X, Y));
     // The cage's two plates and its wheels.
     for x in [-0.0068, 0.0068] {
-        let path = [p(a.up, x), p([mix(a.up[0], a.low[0], 0.5) - 0.006, mix(a.up[1], a.low[1], 0.5)], x), p(a.low, x)];
+        let path = [
+            p(a.up, x),
+            p([mix(a.up[0], a.low[0], 0.5) - 0.006, mix(a.up[1], a.low[1], 0.5)], x),
+            p(a.low, x),
+        ];
         let line = spline(&path, &[], false, 5);
         g.add(swept(&line, X, |t| plate(mix(0.016, 0.013, (t * PI).sin()), 0.0018, 0.0007, 1), m));
         for q in [a.up, a.low] {

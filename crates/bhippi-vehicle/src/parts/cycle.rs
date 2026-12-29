@@ -683,3 +683,60 @@ fn alike(g: &mut Geo, mut o: Geo, first: u32) {
 fn pair(g: Geo, both: bool) -> Geo {
     if both { g.both() } else { g }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every piece, in the few words a file has to say about it.
+    const ALL: &str = r#"[
+        {"i":"wheel"}, {"i":"wheel","style":"wire","n":36,"tread":"knob"},
+        {"i":"wheel","style":"disc","tread":"bicycle","r":0.34,"w":0.028,"rim":0.311},
+        {"i":"disc"}, {"i":"disc","wave":[8,0.004]}, {"i":"caliper"}, {"i":"sprocket"},
+        {"i":"chain","a":[0,0.3,15],"b":[-0.6,0.3,42]},
+        {"i":"frame","tubes":[{"p":[[0,0.8,0.4],[0,0.8,-0.2]],"r":0.02},{"p":[[0,0.8,-0.2],[0,0.4,-0.1]],"r":0.015,"r2":0.01}]},
+        {"i":"beam","p":[[0,0,0],[0,0.1,0.3],[0,0,0.6]],"s":[[0.03,0.05],[0.04,0.08],[0.03,0.05]]},
+        {"i":"fork"}, {"i":"fork","style":"tele","boots":true,"cans":"paint"},
+        {"i":"shock","a":[0,0.6,0],"b":[0,0.3,-0.1]}, {"i":"cylinder"}, {"i":"cylinder","cover":"cam"},
+        {"i":"cover"}, {"i":"cover","style":"ribs","long":0.05}, {"i":"cover","style":"dome"},
+        {"i":"pipe","p":[[0,0.5,0.3],[0,0.3,0.4],[0,0.2,0]],"flange":true,"clamps":[0.5],"open":true},
+        {"i":"can","a":[0,0.4,-0.3],"b":[0,0.5,-0.8]}, {"i":"can","a":[0,0.4,-0.3],"b":[0,0.5,-0.8],"tip":"twin","pow":3},
+        {"i":"radiator"}, {"i":"radiator","bend":0.02}, {"i":"bolts","p":[[0,0,0],[0,0.1,0]]},
+        {"i":"saddle","s":[[0,0.8,0.15,0.01,0.05],[-0.2,0.8,0.25,0,0.06],[-0.5,0.85,0.2,0,0.05]],"piping":"paint","ribs":[-0.1,-0.4,0.03]},
+        {"i":"guard"}, {"i":"grip","at":[0.2,0.9,0.4],"to":[0.33,0.9,0.36],"cup":"sport","both":true},
+        {"i":"grip","at":[0.2,0.9,0.4],"to":[0.33,0.9,0.36],"cup":"box","style":"chrome"},
+        {"i":"tape","p":[[0.05,0.9,0.4],[0.2,0.9,0.42],[0.21,0.8,0.5]]}, {"i":"dial"}, {"i":"dash"},
+        {"i":"dash","style":"round"}, {"i":"dash","style":"small"}, {"i":"peg"}, {"i":"peg","style":"dirt"},
+        {"i":"peg","style":"rubber","arm":[[0,0.4],[0.15,0.42]]}, {"i":"peg","style":"board"},
+        {"i":"crank"}, {"i":"mech","at":[-0.4,0.3],"up":[-0.4,0.25],"low":[-0.36,0.17]}
+    ]"#;
+
+    #[test]
+    fn every_piece_is_made_of_sound_quads() {
+        let all: Vec<Cycle> = serde_json::from_str(ALL).unwrap();
+        for c in &all {
+            let g = cycle(c).unwrap_or_else(|e| panic!("{c:?}: {e}"));
+            assert!(g.q.len() > 10, "{c:?}: only {} quads", g.q.len());
+            assert!(
+                g.p.iter().all(|p| p.len().is_finite() && p.len() < 3.0),
+                "{c:?}: a point far away"
+            );
+            for q in &g.q {
+                let mut k = q.to_vec();
+                k.sort_unstable();
+                k.dedup();
+                assert!(k.len() == 4 && (k[3] as usize) < g.p.len(), "{c:?}: {q:?} is no quad");
+            }
+        }
+    }
+
+    /// A stretched vehicle takes its pieces along.
+    #[test]
+    fn places_are_those_of_the_piece() {
+        let mut c: Cycle =
+            serde_json::from_str(r#"{"i":"shock","a":[0,0.6,0],"b":[0,0.3,-0.1]}"#).unwrap();
+        places(&mut c).into_iter().for_each(|p| p[2] += 1.0);
+        let Cycle::Shock(s) = c else { panic!("another piece") };
+        assert_eq!((s.a, s.b), ([0.0, 0.6, 1.0], [0.0, 0.3, 0.9]));
+    }
+}

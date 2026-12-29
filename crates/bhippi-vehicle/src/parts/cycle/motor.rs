@@ -119,7 +119,8 @@ pub(super) fn cylinder(c: &Cylinder) -> Result<Geo, String> {
             g.add(outward(stack(&rows, 6, [true, true], m2)));
             for (y, z) in [(0.27, 1.0), (-0.27, 1.0), (0.27, -1.0), (-0.27, -1.0)] {
                 let q = hc * 0.40;
-                let p = [(0.0, q), (0.006, q), (0.008, q * 0.92), (0.008, q * 0.5), (0.0065, 0.0002)];
+                let p =
+                    [(0.0, q), (0.006, q), (0.008, q * 0.92), (0.008, q * 0.5), (0.0065, 0.0002)];
                 let at = v(top + hc * 0.48, y * d, z * (w * 0.465 - 0.002));
                 g.add(set(lathe(&p, 26, m2), at, Z * z, X));
             }
@@ -192,11 +193,9 @@ pub(super) fn cover(c: &Cover) -> Result<Geo, String> {
             48,
             m2,
         ),
-        "flat" => put(
-            &[(0.0072, r * 0.86), (h - 0.0015, r * 0.83), (h, r * 0.80), (h, 0.0002)],
-            48,
-            m2,
-        ),
+        "flat" => {
+            put(&[(0.0072, r * 0.86), (h - 0.0015, r * 0.83), (h, r * 0.80), (h, 0.0002)], 48, m2)
+        }
         "step" => put(
             &[
                 (0.0072, r * 0.86),
@@ -236,7 +235,12 @@ pub(super) fn cover(c: &Cover) -> Result<Geo, String> {
     }
     for k in 0..c.n {
         let a = (k as f64 + 0.5) / c.n as f64 * TAU;
-        let boss = [(0.0, c.screw * 1.75), (0.0078, c.screw * 1.75), (0.0084, c.screw * 1.55), (0.0084, 0.0002)];
+        let boss = [
+            (0.0, c.screw * 1.75),
+            (0.0078, c.screw * 1.75),
+            (0.0084, c.screw * 1.55),
+            (0.0084, 0.0002),
+        ];
         let at = v(0.0, (r - c.screw * 0.4) * a.cos(), (r - c.screw * 0.4) * a.sin());
         g.add(lathe(&boss, 16, m).at(at));
         g.add(allen(c.screw, Mat::Steel).at(at + X * 0.0084));
@@ -271,9 +275,8 @@ pub(super) fn pipe(p: &Pipe) -> Result<Geo, String> {
     let long = line.length();
     // The radii are given at the points.
     let marks: Vec<f64> = p.p.iter().map(|a| line.nearest(V::of(*a)).0).collect();
-    let stops: Vec<(f64, f64)> = (marks.iter().enumerate())
-        .map(|(i, s)| (*s, p.r[i.min(p.r.len() - 1)]))
-        .collect();
+    let stops: Vec<(f64, f64)> =
+        (marks.iter().enumerate()).map(|(i, s)| (*s, p.r[i.min(p.r.len() - 1)])).collect();
     let r = |s: f64| through(&stops, s);
     let mut at: Vec<f64> = line.stops(0.0005, 0.06, 0.010).iter().map(|t| t * long).collect();
     at.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
@@ -390,14 +393,24 @@ pub(super) fn can(c: &Can) -> Result<Geo, String> {
         m2,
     );
     g.add(body(
-        &[(e0, 0.985, 0.992), (e0, 1.0, 1.0), (e0 + 0.004, 1.0, 1.004), (0.5, 1.0, 1.004), (e1, 1.0, 1.004)],
+        &[
+            (e0, 0.985, 0.992),
+            (e0, 1.0, 1.0),
+            (e0 + 0.004, 1.0, 1.004),
+            (0.5, 1.0, 1.004),
+            (e1, 1.0, 1.004),
+        ],
         slant,
         m,
     ));
     // Bands at both ends, with their rivets.
     for x in [e0 + 0.018 / long, e1 - 0.018 / long] {
         let w = 0.011 / long;
-        g.add(body(&[(x - w, 1.0, 1.006), (x - w, 1.0, 1.018), (x + w, 1.0, 1.018), (x + w, 1.0, 1.006)], slant, Mat::Satin));
+        g.add(body(
+            &[(x - w, 1.0, 1.006), (x - w, 1.0, 1.018), (x + w, 1.0, 1.018), (x + w, 1.0, 1.006)],
+            slant,
+            Mat::Satin,
+        ));
         for k in 0..12 {
             let i = (k * 44 / 12) % 44;
             let q = oval(c.w * 1.018, c.h * 1.018, c.pow, 44)[i];
@@ -412,13 +425,35 @@ pub(super) fn can(c: &Can) -> Result<Geo, String> {
     let wide = (q * 2.0 / c.w.min(c.h)).min(0.92);
     match c.tip.as_str() {
         "twin" => {
-            g.add(body(&[face(e1, 1.0), face(e1, 1.012), face(mix(e1, 1.0, 0.55), 0.985), face(mix(e1, 1.0, 0.85), 0.93), face(1.0, 0.84), face(1.0, 0.10)], slant, m2));
+            g.add(body(
+                &[
+                    face(e1, 1.0),
+                    face(e1, 1.012),
+                    face(mix(e1, 1.0, 0.55), 0.985),
+                    face(mix(e1, 1.0, 0.85), 0.93),
+                    face(1.0, 0.84),
+                    face(1.0, 0.10),
+                ],
+                slant,
+                m2,
+            ));
             for s in [1.0, -1.0] {
                 g.add(mouth(q * 0.62, m).at(v(long, 0.0, s * q * 0.80)));
             }
         }
         _ => {
-            g.add(body(&[face(e1, 1.0), face(e1, 1.012), face(mix(e1, 1.0, 0.45), 0.985), face(mix(e1, 1.0, 0.80), 0.90), face(1.0, mix(wide, 0.86, 0.4)), face(0.997, wide * 0.90)], slant, m2));
+            g.add(body(
+                &[
+                    face(e1, 1.0),
+                    face(e1, 1.012),
+                    face(mix(e1, 1.0, 0.45), 0.985),
+                    face(mix(e1, 1.0, 0.80), 0.90),
+                    face(1.0, mix(wide, 0.86, 0.4)),
+                    face(0.997, wide * 0.90),
+                ],
+                slant,
+                m2,
+            ));
             let open = mouth(q, m).moved(|p| v(p.x + slant * p.y, p.y, p.z));
             g.add(open.at(X * long));
         }
@@ -427,7 +462,11 @@ pub(super) fn can(c: &Can) -> Result<Geo, String> {
         // The strap it hangs on.
         let x = mix(e0, e1, 0.42);
         let w = 0.012 / long;
-        g.add(body(&[(x - w, 1.0, 1.004), (x - w, 1.0, 1.030), (x + w, 1.0, 1.030), (x + w, 1.0, 1.004)], 0.0, Mat::Gloss));
+        g.add(body(
+            &[(x - w, 1.0, 1.004), (x - w, 1.0, 1.030), (x + w, 1.0, 1.030), (x + w, 1.0, 1.004)],
+            0.0,
+            Mat::Gloss,
+        ));
     }
     let mut g = set(g, a, dir, up);
     if !c.text.is_empty() {
@@ -488,7 +527,9 @@ pub(super) fn radiator(r: &Radiator) -> Result<Geo, String> {
         let y = mix(-h / 2.0 + 0.004, h / 2.0 - 0.004, k as f64 / rows as f64);
         let one = grid(nz, 3, m, |i, j| {
             let z = mix(-inner / 2.0, inner / 2.0, i as f64 / nz as f64);
-            let (x, dy) = [(-d * 0.4, 0.0011), (d * 0.46, 0.0011), (d * 0.46, -0.0011), (-d * 0.4, -0.0011)][j];
+            let (x, dy) =
+                [(-d * 0.4, 0.0011), (d * 0.46, 0.0011), (d * 0.46, -0.0011), (-d * 0.4, -0.0011)]
+                    [j];
             v(x, y + dy, z)
         });
         let up = one.face_normal(one.q[0]).y > 0.0;
@@ -516,7 +557,14 @@ pub(super) fn radiator(r: &Radiator) -> Result<Geo, String> {
         g.add(outward(bar));
     }
     if r.cap {
-        let p = [(0.0, 0.015), (0.010, 0.015), (0.011, 0.020), (0.018, 0.020), (0.020, 0.017), (0.0205, 0.0002)];
+        let p = [
+            (0.0, 0.015),
+            (0.010, 0.015),
+            (0.011, 0.020),
+            (0.018, 0.020),
+            (0.020, 0.017),
+            (0.0205, 0.0002),
+        ];
         let at = v(0.0, h * 0.52, (w - tank) / 2.0 * 0.96);
         g.add(set(lathe(&p, 24, Mat::Satin), at, Y, X));
     }

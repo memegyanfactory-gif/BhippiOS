@@ -39,6 +39,20 @@ the vehicle's **left**, y up, z to the **front**, the ground (or the waterline o
 
 `both: true` puts it on the other side too.
 
+### Two-wheelers: `{"t": "cycle", "i": "…"}`
+
+| `i` | For |
+|---|---|
+| `wheel` | a round tyre on its wheel, the hub at `at`: `r`, `w`, `rim` (radius), `rim_w`, `crown` (how round it is across), `tread` `sport` `cruiser` `city` `knob` `trail` `slick` `bicycle`; `style` `cast` (`n` spokes, split in pairs by `fork` degrees, `lean`), `wire` (`n` wires, `cross`), `disc` |
+| `disc` `caliper` `sprocket` `chain` | brake discs with real holes, a caliper at `turn` degrees from the front over the top, teeth, links. `chain`: `a` and `b` are `[z, y, teeth]`; a belt or gears of a bicycle go over `jockey` wheels |
+| `frame` `beam` `fork` `shock` | welded tubes (`tubes: [{"p": …, "r": …}]`), beams with a width and height at each point, forks `usd` and `tele` with clamps and stem, springs round a damper |
+| `cylinder` `cover` `pipe` `can` `radiator` `bolts` `crank` `mech` | engine and gears: finned cylinders, covers with screws, exhausts with clamps, silencers (`tip` `round` `slash` `twin`), coolers, rows of screws, bicycle cranks and gear mechanisms |
+| `saddle` `grip` `tape` `peg` `guard` `dial` `dash` | what the rider touches and sees: padded seats, grips with switches, lever and cup, wound tape, foot rests (`sport` `rubber` `dirt` `board`) with a pedal, mudguards, round and flat instruments |
+
+Every field and what it is when left out: `src/parts/cycle.rs`. The front end goes into a node `steer` that turns about the tilted
+steering axis, the front wheel into `wheel_front` with `of: "steer"`, the rear one into `wheel_rear`.
+
+
 ## Materials
 
 `paint`, `paint2`; plain enamel `tone1` to `tone6`; `carbon gloss plastic dark rubber tire letter`; metals `chrome satin

@@ -293,6 +293,8 @@ pub struct Loft {
     /// Sharpness along each line.
     pub sharp: Vec<f64>,
     pub fit: f64,
+    /// Both its ends are closed: a nose or a tail one can cut an opening into.
+    pub close: bool,
     /// An open loft whose edges lie on this other master, for sections
     /// between these two z: an engine's trunk that grows out of a fuselage.
     pub on: Option<String>,
@@ -307,6 +309,7 @@ impl Default for Loft {
             n: 9,
             sharp: Vec::new(),
             fit: 0.8,
+            close: false,
             on: None,
             hold: [0.0; 2],
         }

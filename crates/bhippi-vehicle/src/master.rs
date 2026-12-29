@@ -507,6 +507,24 @@ fn loft_cage(l: &Loft) -> Result<Cage, String> {
             h.crease(ids[i][j], ids[i][j + 1], s.sharp);
         }
     }
+    // Closed across the middle, each point joined to its mirror image.
+    if l.close && count > 5 {
+        for (end, back) in [(0, false), (ids.len() - 1, true)] {
+            let ring = &ids[end];
+            let mut mid = vec![ring[0]; count];
+            for j in 2..count - 2 {
+                let p = h.cage.p[h.ids[ring[j]][0] as usize];
+                mid[j] = h.point(p, true);
+            }
+            let mut put = |q: [usize; 4]| h.quad(if back { [q[3], q[2], q[1], q[0]] } else { q });
+            put([ring[0], ring[1], ring[2], mid[2]]);
+            for j in 2..count - 3 {
+                put([ring[j], ring[j + 1], mid[j + 1], mid[j]]);
+            }
+            let j = count - 3;
+            put([ring[j], ring[j + 1], ring[j + 2], mid[j]]);
+        }
+    }
     Ok(h.fitted(l.fit))
 }
 
