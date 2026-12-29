@@ -9,7 +9,7 @@ use std::f32::consts::PI;
 
 use bhippi_formats::{LampFunction, LampLight, LampShape, LampSide, Model};
 
-use super::lamps::{Lit, lit, part, tint};
+use super::lamps::{Lit, lit, part, thrown, tint};
 use super::{COLOR, DEPTH, GameRenderer, M4, SAMPLES, V3, math};
 use crate::lamps::{Lamps, Shown};
 use crate::world::World;
@@ -31,7 +31,9 @@ pub(super) struct Flare {
     side: LampSide,
     /// One place, or the line it runs along from the inside out.
     points: Vec<V3>,
+    /// The way it looks, and the way it throws its light.
     dir: V3,
+    thrown: V3,
     /// To be seen from every side: emergency and position lights.
     around: bool,
     node: Option<usize>,
@@ -51,7 +53,7 @@ pub(super) struct Glare {
     /// Half its width, in metres.
     half: f32,
     /// In its middle.
-    light: V3,
+    pub(super) light: V3,
     /// How far from there half of it is left.
     radius: f32,
 }
@@ -71,6 +73,7 @@ pub(super) fn flares(model: &Model) -> Vec<Flare> {
             side: if points[0][0] >= 0.0 { LampSide::Left } else { LampSide::Right },
             points,
             dir: l.dir,
+            thrown: thrown(l.function, l.dir, l.points[0][0]),
             around: l.function == LampFunction::Flash
                 || l.function == LampFunction::Day && l.shape == LampShape::Spot,
             node: on.node,
@@ -131,15 +134,18 @@ impl Flare {
         let line: Vec<V3> = self.points.iter().map(|p| math::point(m, *p)).collect();
         let to = math::sub(eye, line[line.len() / 2]);
         let far = length(to).max(1e-3);
-        let way = math::normalize(math::sub(math::point(m, self.dir), math::point(m, [0.0; 3])));
+        // How much a way of the model's points at the eye.
+        let faces = |way: V3| {
+            let way = math::sub(math::point(m, way), math::point(m, [0.0; 3]));
+            (math::dot(math::normalize(way), to) / far).max(0.0)
+        };
         // Seen from its side a lamp fades. A beam dazzles who stands in it,
         // the dipped one much less.
-        let faces = (math::dot(way, to) / far).max(0.0);
-        let wide = (faces / 0.35).min(1.0).powi(2);
+        let wide = (faces(self.dir) / 0.35).min(1.0).powi(2);
         let seen = match self.function {
             _ if self.around => 1.0,
-            Beam => 0.3 * wide + 3.0 * faces.powi(60),
-            High => 0.3 * wide + 30.0 * faces.powi(60),
+            Beam => 0.3 * wide + 3.0 * faces(self.thrown).powi(60),
+            High => 0.3 * wide + 30.0 * faces(self.thrown).powi(60),
             _ => wide,
         };
         // A strip is as many lamps in a row as run into one another.

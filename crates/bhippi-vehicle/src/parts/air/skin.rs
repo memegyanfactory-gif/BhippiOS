@@ -272,7 +272,7 @@ pub(crate) fn door(shop: &Shop, d: &Door) -> Result<Geo, String> {
             let q = *p + n * t;
             let far = panes.iter().chain([&c]).map(|d| d.line.nearest(q).1).fold(f64::MAX, f64::min);
             let s = ((far - 0.045) / 0.022).clamp(0.0, 1.0);
-            *p = *p + n * (s * s * (3.0 - 2.0 * s) * (t * 0.5).min(0.014));
+            *p += n * (s * s * (3.0 - 2.0 * s) * (t * 0.5).min(0.014));
         }
         for d in &panes {
             within.add(ring(d, on, t + 0.002, [0.05, 0.014], inner));

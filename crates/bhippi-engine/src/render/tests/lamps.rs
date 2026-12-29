@@ -458,7 +458,8 @@ fn a_wide_low_lamp_glares_as_a_bar() {
 }
 
 /// One sees a position light from every side, a brake lamp only from behind;
-/// and of single lamps in a row that signal, each waits for its turn.
+/// headlamps dazzle who is ahead, though their glass looks outwards; and of
+/// single lamps in a row that signal, each waits for its turn.
 #[test]
 fn position_lights_glare_all_around_and_rows_signal_in_turn() {
     let dir = project("lamps-around");
@@ -472,6 +473,7 @@ fn position_lights_glare_all_around_and_rows_signal_in_turn() {
         lamp("mast", "both", &[("day", [4.; 3])]),
         lamp("brake", "both", &[("brake", [9., 0.2, 0.1])]),
         lamp("turn", "left", &[("turn", [9., 2.6, 0.1])]),
+        lamp("head", "both", &[("high", [14.; 3])]),
     ];
     let small = |at: V3, material, place: f32| {
         let mut m = block([0.05; 3], 1, material);
@@ -484,15 +486,15 @@ fn position_lights_glare_all_around_and_rows_signal_in_turn() {
     let row = [0.4, 0.6, 0.8].map(|x| ([x, 1., -2.], x * 2.5 - 1.));
     let mut meshes = vec![small([0., 3., 0.], 0, 0.), small([0., 1., -2.], 1, 0.)];
     meshes.extend(row.map(|(at, place)| small(at, 2, place)));
-    let light = |group, at: V3, z: f32| SceneLight {
-        kind: "spot",
-        group,
-        p: vec![at],
-        r: 0.025,
-        dir: [0., 0., z],
-    };
-    let mut lights = vec![light("day", [0., 3., 0.], 1.), light("brake", [0., 1., -2.], -1.)];
-    lights.extend(row.map(|(at, _)| light("turn", at, -1.)));
+    let heads = [1., -1.].map(|side: f32| ([0.6 * side, 0.7, 2.], [0.41 * side, 0.05, 0.91]));
+    meshes.extend(heads.map(|(at, _)| small(at, 3, 0.)));
+    let light =
+        |group, at: V3, dir: V3| SceneLight { kind: "spot", group, p: vec![at], r: 0.025, dir };
+    let back = [0., 0., -1.];
+    let mut lights =
+        vec![light("day", [0., 3., 0.], [0., 0., 1.]), light("brake", [0., 1., -2.], back)];
+    lights.extend(row.map(|(at, _)| light("turn", at, back)));
+    lights.extend(heads.map(|(at, dir)| light("high", at, dir)));
     let node = SceneNode { name: "body".into(), meshes, ..Default::default() };
     let file = File {
         name: "mast.glb".into(),
@@ -506,12 +508,20 @@ fn position_lights_glare_all_around_and_rows_signal_in_turn() {
     let mut w = World::new();
     night(&mut w);
     let mast = model(&mut w, "mast.glb", [0.; 3]);
-    let mut seen = |lamps: Lamps, steps: usize, from: V3| {
+    let mut bright = |lamps: Lamps, steps: usize, from: V3| -> Vec<f32> {
         w.insert(mast, Lamps { auto: false, real_lights: false, ..lamps });
         (0..steps).for_each(|_| crate::lamps::step(&mut w, DT));
         let ahead = math::normalize(math::sub([0., 1., 0.], from));
-        r.glares(&w, from, ahead, 1.).len()
+        r.glares(&w, from, ahead, 1.).iter().map(|g| g.light[0]).collect()
     };
+    // Both headlamps alike from ahead, and far less from where the glass of
+    // one of them looks.
+    let high = Lamps { lights: Lights::High, ..Default::default() };
+    let [there, aside] =
+        [[0., 0.7, 32.], [12., 0.7, 28.]].map(|from| bright(high, 1, from).split_off(1));
+    assert!(there.len() == 2 && (there[0] - there[1]).abs() < 0.05 * there[0], "{there:?}");
+    assert!(aside.iter().all(|a| *a < 0.1 * there[0]), "{aside:?} beside {there:?}");
+    let mut seen = |lamps, steps, from| bright(lamps, steps, from).len();
     let (day, dark) = (Lamps::default(), Lamps { lights: Lights::Off, ..Default::default() });
     let (ahead, side, behind) = ([0., 2., 12.], [12., 2., 0.], [0., 2., -12.]);
     for from in [ahead, side, behind] {

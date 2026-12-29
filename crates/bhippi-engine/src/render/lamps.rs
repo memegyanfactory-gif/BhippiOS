@@ -60,6 +60,19 @@ fn middle(of: impl Iterator<Item = V3>) -> V3 {
     math::scale(sum, 1.0 / n.max(1.0))
 }
 
+/// Which way a lamp at `x` throws its light. A headlamp shines straight ahead
+/// and hardly to its side, wherever the glass over it looks, which on most
+/// cars is outwards and up. One aimed down or to a side is meant that way.
+pub(super) fn thrown(function: LampFunction, looks: V3, x: f32) -> V3 {
+    let glass = looks[2].abs() > 0.5 && looks[1] > -0.1;
+    math::normalize(match function {
+        LampFunction::Beam | LampFunction::High if glass => {
+            [0.03 * x.signum(), 0.0, looks[2].signum()]
+        }
+        _ => looks,
+    })
+}
+
 /// The rays of a model: a beam for each headlamp, and for the rest one in
 /// the middle of all places that shine together.
 pub(super) fn rays(model: &Model, bounds: Bounds) -> Vec<Ray> {
@@ -72,13 +85,7 @@ pub(super) fn rays(model: &Model, bounds: Bounds) -> Vec<Ray> {
     let mut ray = |function, side, clear: f32, of: &[&LampLight]| {
         let Some(first) = of.first() else { return };
         let at = middle(of.iter().flat_map(|l| l.points.iter().copied()));
-        let looks = middle(of.iter().map(|l| l.dir));
-        // Headlamps shine straight ahead, wherever the glass over them looks,
-        // and hardly to their side.
-        let dir = math::normalize(match function {
-            Beam | High => [0.03 * at[0].signum(), 0.0, looks[2].signum()],
-            _ => looks,
-        });
+        let dir = thrown(function, middle(of.iter().map(|l| l.dir)), at[0]);
         out.push(Ray {
             function,
             side,

@@ -1226,7 +1226,6 @@ fn moving(
             as_piece: (!lettered).then_some(first),
             solid: work.solid,
             shut: n.motion.as_ref().map_or(0.0, |m| m.shut.to_radians()),
-            ..Piece::default()
         });
     }
     Ok(())

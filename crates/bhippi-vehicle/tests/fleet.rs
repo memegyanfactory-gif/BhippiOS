@@ -125,9 +125,10 @@ fn every_lamp_has_a_light_in_the_list() {
     all_well(&faults);
 }
 
-/// Vehicles of the road shelves that rightly have no lamps for a signal,
-/// each with the reason.
-const NO_SIGNALS: [(&str, &str); 0] = [];
+/// Who rides with pedals signals with an arm, and clips lamps on.
+fn has_pedals(spec: &Spec) -> bool {
+    serde_json::to_string(spec).unwrap().contains(r#""i":"crank""#)
+}
 
 /// Which corners a function has a light at.
 fn corners(lights: &[Light], does: &str) -> Vec<&'static str> {
@@ -148,8 +149,7 @@ fn road_vehicles_signal_at_all_four_corners_and_have_what_a_road_asks_for() {
     let mut faults = Vec::new();
     for One { id, spec, lamps } in fleet() {
         let road = ["sports", "cars", "offroad", "trucks", "bikes"];
-        let none = NO_SIGNALS.iter().any(|n| n.0 == id);
-        if !road.contains(&spec.category.as_str()) || none {
+        if !road.contains(&spec.category.as_str()) || has_pedals(spec) {
             continue;
         }
         let turn = corners(&lamps.lights, "turn");

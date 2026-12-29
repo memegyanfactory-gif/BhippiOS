@@ -95,10 +95,14 @@ pub struct Mover {
     ends: [f32; 2],
     /// What to call it, and both of a pair.
     label: String,
-    /// The names it goes by: its own ones, and those of both of a pair.
+    /// The names it goes by: its own ones, that of its node first, and those
+    /// of both of a pair.
     own: Vec<String>,
     pair: Vec<String>,
     by: By,
+    /// It goes the other way than the first that is called so, as the stay of
+    /// a leg does.
+    against: bool,
 }
 
 /// What moves a part that nobody names.
@@ -203,7 +207,14 @@ pub(crate) fn movers(model: &Model) -> Vec<Mover> {
             own: vec![node.to_string(), m.name.clone()],
             pair: vec![paired(node).to_string(), paired(&m.name).to_string()],
             by,
+            against: false,
         });
+    }
+    let firsts: Vec<f32> = (out.iter())
+        .map(|m| out.iter().find(|o| o.label == m.label).map_or(0.0, Mover::far))
+        .collect();
+    for (m, first) in out.iter_mut().zip(firsts) {
+        m.against = first * m.far() < 0.0;
     }
     // Cars: wheels roll about X, and the front ones and their hubs steer.
     let told = |bone: usize| model.moves.iter().any(|m| m.node == bone);
@@ -229,7 +240,8 @@ pub(crate) fn movers(model: &Model) -> Vec<Mover> {
             let pair = if two { &node[..node.len() - 1] } else { node };
             let (own, pair) = (called(&[node]), called(&[pair]));
             let above = above(bone).skip(1).collect();
-            Mover { bone, above, kind, axis, ends, label: node.to_string(), own, pair, by }
+            let label = node.to_string();
+            Mover { bone, above, kind, axis, ends, label, own, pair, by, against: false }
         };
         if front(bone) && !steered(bone) {
             let by = By::Steering { side: rest[bone][3][0], base, way: 1.0 };
@@ -268,6 +280,12 @@ impl Mover {
         }
     }
 
+    /// Its other end, when it stands at one of them.
+    fn far(&self) -> f32 {
+        let [a, b] = self.ends;
+        if self.kind != MoveKind::Spin && a * b == 0.0 { a + b } else { 0.0 }
+    }
+
     pub(crate) fn answers(&self, name: &str) -> bool {
         self.fit(name) > 0
     }
@@ -286,6 +304,11 @@ impl Mover {
             _ if self.round() => lo + (v - lo).rem_euclid(360.0),
             _ => v.clamp(lo, hi),
         }
+    }
+
+    /// The same of what `said` found for it.
+    fn told(&self, against: bool, v: f32) -> f32 {
+        self.within(if against { -v } else { v })
     }
 
     /// Where the steering puts it.
@@ -326,11 +349,13 @@ impl Mover {
     }
 }
 
-/// What `all` says of each part, by the name that fits it best. A name is
-/// for all that are called so. Where there are none it is for those whose
-/// names begin with it, without what they carry themselves: "gear" folds the
-/// legs and leaves the doors on them alone.
-fn said<'a, T>(movers: &[Mover], all: &'a BTreeMap<String, T>) -> Vec<Option<&'a T>> {
+/// What `all` says of each part, by the name that fits it best, and whether
+/// the part goes against it. A name is for all that are called so; what goes
+/// the other way than the first of them turns its sign, so that a leg and its
+/// stay fold together. Where there are none it is for those whose names begin
+/// with it, without what they carry themselves: "gear" folds the legs and
+/// leaves the doors on them alone.
+fn said<'a, T>(movers: &[Mover], all: &'a BTreeMap<String, T>) -> Vec<Option<(bool, &'a T)>> {
     let mut out = vec![(0, None); movers.len()];
     for (name, what) in all {
         let fits: Vec<u8> = movers.iter().map(|m| m.fit(name)).collect();
@@ -341,7 +366,8 @@ fn said<'a, T>(movers: &[Mover], all: &'a BTreeMap<String, T>) -> Vec<Option<&'a
         };
         for ((m, &fit), best) in movers.iter().zip(&fits).zip(&mut out) {
             if fit > best.0 && (fit > 1 || !named && !carried(m)) {
-                *best = (fit, Some(what));
+                let itself = m.own.first().is_some_and(|n| n.eq_ignore_ascii_case(name));
+                *best = (fit, Some((m.against && !itself, what)));
             }
         }
     }
@@ -452,14 +478,14 @@ impl Running {
 
 /// The parts of `rig` where a scene has them, before any time passes.
 fn standing(rig: &Rig, moves: &Moves) -> Vec<At> {
-    let at = |(m, told): (&Mover, Option<&f32>)| {
+    let at = |(m, told): (&Mover, Option<(bool, &f32)>)| {
         At::rest(told.map_or_else(
             || match m.by {
                 By::Steering { .. } => m.steered(moves.steer),
                 By::Engine => moves.engine,
                 _ => 0.0,
             },
-            |v| m.within(*v),
+            |(against, v)| m.told(against, *v),
         ))
     };
     rig.movers.iter().zip(said(&rig.movers, &moves.to)).map(at).collect()
@@ -483,8 +509,8 @@ pub fn step(world: &mut World, rigs: &mut Rigs, dt: f32) {
         if !now.is_of(&rig) {
             now.at = standing(&rig, &moves);
             for ((m, way), at) in rig.movers.iter().zip(&ways).zip(&mut now.at) {
-                if let Some(way) = way {
-                    *at = At::rest(way.before.map_or(0.0, |v| m.within(v)));
+                if let Some((against, way)) = way {
+                    *at = At::rest(way.before.map_or(0.0, |v| m.told(*against, v)));
                 }
             }
             now.rig = Some(rig.clone());
@@ -504,7 +530,8 @@ pub fn step(world: &mut World, rigs: &mut Rigs, dt: f32) {
         let mut steered = (usize::MAX, 0.0);
         let to = said(&rig.movers, &moves.to).into_iter().zip(ways);
         for ((mover, at), (told, way)) in rig.movers.iter().zip(&mut now.at).zip(to) {
-            let told = told.map(|v| mover.within(*v));
+            let told = told.map(|(against, v)| mover.told(against, *v));
+            let way = way.map(|(_, way)| way);
             match mover.by {
                 By::Steering { .. } if told.is_none() => at.go(mover.steered(moves.steer), 0.0, dt),
                 By::Engine if told.is_none() => at.follow(engine, dt),
@@ -835,6 +862,35 @@ mod tests {
             ("Gun", "main_a_gun_l main_a_gun_m main_a_gun_r main_b_gun_l"),
         ] {
             assert_eq!(reached(&ship, name), parts, "{name}");
+        }
+    }
+
+    /// An airliner's leg folds forwards and its stay backwards, as their files
+    /// have it: one number does for both.
+    #[test]
+    fn what_shares_a_name_folds_together() {
+        let nodes =
+            [("body", None), ("gear", Some(0)), ("gear_stay", Some(1)), ("gear_link", Some(2))];
+        let turns = |node, range| (node, MoveKind::Turn, X, range, "Landing gear");
+        let gear = model(
+            &nodes.map(|(name, on)| (name, on, [0.0; 3])),
+            &[turns(1, [0.0, -90.0]), turns(2, [0.0, 40.0]), turns(3, [0.0, -30.0])],
+        );
+        let at = |moves: &Moves| -> Vec<f32> {
+            standing(&Rig::of(&gear), moves).iter().map(|at| at.now).collect()
+        };
+        assert_eq!(at(&told(&[("Landing gear", -90.0)])), [-90.0, 40.0, -30.0]);
+        assert_eq!(at(&told(&[("Landing gear", 3.0)])), [0.0; 3], "it folds the other way");
+        assert_eq!(at(&told(&[("gear_stay", 20.0)])), [0.0, 20.0, 0.0], "its own name");
+        // Scripts find the end to fold it to, and it gets there as one.
+        let (mut w, mut rigs, e) = put(&gear, Moves::default());
+        step(&mut w, &mut rigs, 0.0);
+        let [a, b] = now(&w, e).unwrap().ends["Landing gear"];
+        assert_eq!(set(&mut w, e, "Landing gear", Some(a + b), Some(1.0)), Ok(true));
+        for (steps, share) in [(30, 0.5), (30, 1.0)] {
+            (0..steps).for_each(|_| step(&mut w, &mut rigs, DT));
+            let near = |name: &str, end: f32| (value(&w, e, name) - end * share).abs() < 0.01;
+            assert!(near("gear", -90.0) && near("gear_stay", 40.0) && near("gear_link", -30.0));
         }
     }
 

@@ -44,6 +44,8 @@ pub(crate) struct Lit {
     m: Mat,
     lo: V,
     hi: V,
+    /// How much of its surface looks ahead, how much back, and all of it.
+    looks: [f64; 3],
 }
 
 impl Lit {
@@ -91,12 +93,15 @@ pub(crate) fn lit(p: &Part, g: &Geo, out: &mut Vec<Lit>) {
         if m.lamp().is_empty() || quiet {
             continue;
         }
-        let first = g.p[q[0] as usize];
-        let one = Lit { m: *m, lo: first, hi: first };
+        let (first, n) = (g.p[q[0] as usize], g.face_normal(*q));
+        let one = Lit { m: *m, lo: first, hi: first, looks: [0.0; 3] };
         let e = boxes.entry((*m, g.isl[q[0] as usize])).or_insert(one);
         for i in q {
             let p = g.p[*i as usize];
             *e = e.with(p, p);
+        }
+        for (sum, a) in e.looks.iter_mut().zip([n.z.max(0.0), (-n.z).max(0.0), n.len()]) {
+            *sum += a;
         }
     }
     out.extend(boxes.into_values());
@@ -124,19 +129,31 @@ pub(crate) fn listed(mut left: Vec<Lit>, out: &mut Vec<Light>) {
         // One that lists its light itself, such as a spot lamp on a mast.
         let does = |name: &str| first.m.lamp().iter().any(|g| g.0 == name);
         let within =
-            |p: &[f32; 3]| all.gap(&Lit { m: first.m, lo: V::of32(*p), hi: V::of32(*p) }) < 0.02;
+            |p: &[f32; 3]| all.gap(&Lit { lo: V::of32(*p), hi: V::of32(*p), ..first }) < 0.02;
         if out.iter().any(|l| does(l.group) && l.p.iter().any(within)) {
             continue;
         }
         let at = all.mid();
-        let ahead = at.z >= 0.0 || matches!(first.m, Mat::LampFog | Mat::LampSpot);
-        let dir = if does("tail") || does("brake") || does("reverse") || !ahead { -Z } else { Z };
+        // It shines the way it looks. What looks both ways, or up, shines away
+        // from the vehicle's middle.
+        let [ahead, back, skin] = [0, 1, 2].map(|k| lamp.iter().map(|l| l.looks[k]).sum::<f64>());
+        let fore = if (ahead - back).abs() > 0.2 * skin {
+            ahead > back
+        } else {
+            at.z >= 0.0 || matches!(first.m, Mat::LampFog | Mat::LampSpot)
+        };
+        let dir = if does("tail") || does("brake") || does("reverse") || !fore { -Z } else { Z };
         let (kind, line, r) = match row(&lamp) {
             Some((line, r)) => ("strip", line, r),
             None if does("beam") || does("high") || does("fog") => ("beam", vec![at], all.half()),
             None => ("spot", vec![at], all.half()),
         };
-        kinds.entry(first.m).or_default().push((kind, line, r.clamp(0.0015, 0.2), dir));
+        // An indicator in the end of a bar is seen from ahead and from behind.
+        let both = first.m.blinks() && ahead.min(back) > 0.1 * skin;
+        let r = r.clamp(0.0015, 0.2);
+        for dir in [Some(dir), both.then_some(-dir)].into_iter().flatten() {
+            kinds.entry(first.m).or_default().push((kind, line.clone(), r, dir));
+        }
     }
     // The first of each kind, then the second of each, and so on.
     let most = kinds.values().map(Vec::len).max().unwrap_or(0);

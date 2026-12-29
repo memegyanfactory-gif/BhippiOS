@@ -595,7 +595,8 @@ export function onUpdate(state: any, dt: number) {
 - engine(id, 0 to 1): rotors and propellers speed up and run down. `engine` of `lamps` does it as well and makes
   the nozzles glow.
 - get(id): the settings, and by name where each part is `now` and the `ends` it moves between; 0 is as the file
-  has it. set(plane, "Landing gear", get(plane)!.ends["Landing gear"][1], 4) folds it up, 0 puts it down again.
+  has it. With [a, b] the ends of "Landing gear", set(plane, "Landing gear", a + b, 4) folds it up, since one of
+  them is 0, and 0 puts it down again. All that share a name go along, each its own way.
 - set(car, "wheel_r", 1) spins the rear wheels on the spot; after null they roll again.
 - A child entity with `socket` { "bone": "turret_gun" } goes along with a part: a camera, a muzzle flash. "bone"
   can also be a place to look from that the file lists, such as "Bridge" or "Driver"; a camera there looks the
