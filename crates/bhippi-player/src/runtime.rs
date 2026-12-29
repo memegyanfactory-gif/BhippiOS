@@ -180,6 +180,7 @@ impl Runtime {
                 Physics::Three(p) => {
                     p.step(&mut self.sim.world, dt);
                     bhippi_engine::wear::step(&mut self.sim.world, p, dt);
+                    bhippi_engine::lamps::step(&mut self.sim.world, dt);
                 }
             }
             if matches!(self.physics, Physics::Two(_)) {
