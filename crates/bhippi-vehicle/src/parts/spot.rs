@@ -73,7 +73,8 @@ fn curve(p: &[(f64, f64)], per: usize) -> Vec<(f64, f64)> {
 fn bowl_of(light: Mat) -> Mat {
     match light {
         Mat::LampSpot => Mat::LampSpotBowl,
-        Mat::LampBeam | Mat::LampBulb => Mat::Beam,
+        Mat::LampBeam => Mat::Beam,
+        Mat::LampBulb => Mat::LampBulbBowl,
         Mat::LampHigh => Mat::LampHighBowl,
         Mat::LampFog => Mat::LampFogBowl,
         // A small lamp of one colour lights its whole bowl.
