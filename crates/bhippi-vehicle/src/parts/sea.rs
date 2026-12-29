@@ -181,6 +181,8 @@ pub(crate) struct Look<'a> {
     pub under: Mat,
     pub boot: Mat,
     pub deck: Mat,
+    pub wall: Mat,
+    pub cap: Mat,
     /// Railings along the side's edge: from z, to z.
     /// Where there is a deck; empty: everywhere.
     pub decks: &'a [[f64; 2]],
@@ -234,21 +236,21 @@ pub(crate) fn hull(s: &ShipShape, look: &Look<'_>) -> Result<Geo, String> {
     if !flat.q.is_empty() {
         g.add(flat.shaded(26.0));
     }
-    let cap = mesh::grid(n, 1, look.m, |i, j| h.wall[j][i]);
+    let cap = mesh::grid(n, 1, look.cap, |i, j| h.wall[j][i]);
     g.add(cap.facing(Y).shaded(26.0).both());
     let inner = h.wall.len() - 1;
     if !s.sunk.is_empty() {
-        let wall = mesh::grid(n, inner - 1, look.m, |i, j| h.wall[1 + j][i]);
+        let wall = mesh::grid(n, inner - 1, look.wall, |i, j| h.wall[1 + j][i]);
         g.add(wall.flipped().shaded(26.0).both());
         // The transom's inner side.
         let (a, b) = (h.wall[1][0], h.wall[inner][0]);
         if a.y - b.y > 0.02 {
-            let back = mesh::grid(8, inner - 1, look.m, |i, j| {
+            let back = mesh::grid(8, inner - 1, look.wall, |i, j| {
                 let p = h.wall[1 + j][0];
                 v(p.x * (i as f64 / 4.0 - 1.0), p.y, p.z + s.thick)
             });
             g.add(back.facing(Z).shaded(26.0));
-            let top = mesh::grid(8, 1, look.m, |i, j| {
+            let top = mesh::grid(8, 1, look.cap, |i, j| {
                 v(a.x * (i as f64 / 4.0 - 1.0), a.y + 0.0005, a.z + s.thick * j as f64)
             });
             g.add(top.facing(Y).shaded(26.0));

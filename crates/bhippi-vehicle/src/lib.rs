@@ -754,7 +754,7 @@ fn shape_of(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
             deck::ladder(V::of(*from), V::of(*to), [*w, *r, *step], V::of(*out), *cage, m(k)?)?,
             *both,
         ),
-        Part::Hull { on, m: k, under, boot, deck, decks, rails, rail_h, rail_m } => {
+        Part::Hull { on, m: k, under, boot, deck, wall, cap, decks, rails, rail_h, rail_m } => {
             let Some(spec::MasterSpec::Ship(s)) = spec.masters.get(on) else {
                 return Err(format!("{on} is no master of kind ship"));
             };
@@ -763,6 +763,8 @@ fn shape_of(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
                 under: m(under)?,
                 boot: m(boot)?,
                 deck: m(deck)?,
+                wall: m(if wall.is_empty() { k } else { wall })?,
+                cap: m(if cap.is_empty() { k } else { cap })?,
                 decks,
                 rails,
                 rail_h: *rail_h,

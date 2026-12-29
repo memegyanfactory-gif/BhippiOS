@@ -1332,6 +1332,12 @@ pub enum Part {
         boot: String,
         #[serde(default = "tone1")]
         deck: String,
+        /// The inner side of its bulwark or cockpit, and the edge on top of
+        /// it; empty: like the side.
+        #[serde(default)]
+        wall: String,
+        #[serde(default)]
+        cap: String,
         /// Where it has a deck of its own, [from z, to z]; empty: everywhere.
         #[serde(default)]
         decks: Vec<P2>,

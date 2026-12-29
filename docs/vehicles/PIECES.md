@@ -1,7 +1,7 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 62 pieces now.
+stands in `FLEET.md`. 77 pieces now.
 
 ## Race and sports cars (`sports`): 7
 
@@ -39,7 +39,7 @@ stands in `FLEET.md`. 62 pieces now.
 | garbage-truck | Magpie 26 | Garbage truck | 388,587 | 10.5 m |
 | truck-fire | Redwing 18 | Fire engine | 473,918 | 8.1 m |
 
-## Bikes and scooters (`bikes`): 6
+## Bikes and scooters (`bikes`): 17
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -49,6 +49,17 @@ stands in `FLEET.md`. 62 pieces now.
 | bike-cruiser | Sundown 1700 | Cruiser | 197,525 | 2.4 m |
 | bike-dirt | Skirr 450 | Enduro bike | 142,619 | 2.2 m |
 | bicycle-road | Tarn SL | Road bicycle | 108,747 | 1.7 m |
+| bicycle-aero | Tarn Aero | Time-trial bicycle | 97,976 | 1.7 m |
+| bicycle-mountain | Scree 150 | Mountain bicycle | 110,973 | 1.9 m |
+| bicycle-city | Linden 7 | City bicycle | 125,608 | 1.8 m |
+| bicycle-electric | Linden E9 | Electric bicycle | 142,973 | 1.9 m |
+| bicycle-bmx | Curb 20 | BMX | 57,789 | 1.5 m |
+| bicycle-folding | Pleat 20 | Folding bicycle | 104,644 | 1.5 m |
+| bicycle-cargo | Barrow L | Cargo bicycle | 143,360 | 2.6 m |
+| trike-cargo | Stall 3 | Cargo tricycle with a coffee stall | 196,530 | 2.2 m |
+| bicycle-tandem | Duet Tour | Tandem | 166,887 | 2.5 m |
+| bicycle-high | Meridian 52 | High wheel bicycle of 1885 | 40,216 | 1.7 m |
+| bicycle-child | Pip 16 | Child's bicycle | 93,394 | 1.3 m |
 
 ## Tanks and army (`army`): 0
 
@@ -65,17 +76,24 @@ stands in `FLEET.md`. 62 pieces now.
 |---|---|---|---|---|
 | jet-delta | Corvane D | Single-engine delta fighter with canards | 216,821 | 15.0 m |
 
-## Helicopters (`helicopters`): 1
+## Helicopters (`helicopters`): 2
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
 | helicopter-attack | Tarrok A4 | Attack helicopter | 251,618 | 14.1 m |
+| helicopter-rescue | Merrow R5 | Rescue helicopter with cabin and winch | 285,808 | 17.4 m |
 
 ## Rockets, spaceships and UFOs (`space`): 0
 
 ## Flying cars (`flying`): 0
 
-## Boats and jet skis (`boats`): 0
+## Boats and jet skis (`boats`): 3
+
+| Id | Name | What | Quads | Longest side |
+|---|---|---|---|---|
+| speedboat | Skylark 24 | Speedboat | 172,332 | 8.1 m |
+| jetski | Mako RX 300 | Jet ski | 55,671 | 3.7 m |
+| yacht | Calypso 88 | Motor yacht | 523,112 | 28.4 m |
 
 ## Ships and warships (`ships`): 32
 
