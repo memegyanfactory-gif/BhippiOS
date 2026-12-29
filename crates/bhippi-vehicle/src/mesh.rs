@@ -66,6 +66,24 @@ impl Geo {
         }
         self
     }
+    /// Its places in the unwrap in metres, whatever measure they were drawn
+    /// in: letters are drawn one high and put up as large as they are wanted.
+    pub fn metred(mut self) -> Geo {
+        let (mut real, mut drawn) = (0.0, 0.0);
+        for q in &self.q {
+            for k in 0..4 {
+                let (a, b) = (q[k] as usize, q[(k + 1) % 4] as usize);
+                let (s, t) = (self.uv[a], self.uv[b]);
+                real += (self.p[a] - self.p[b]).len();
+                drawn += ((s[0] - t[0]).powi(2) + (s[1] - t[1]).powi(2)).sqrt();
+            }
+        }
+        if drawn > 1e-9 {
+            let k = real / drawn;
+            self.uv.iter_mut().for_each(|uv| *uv = uv.map(|c| c * k));
+        }
+        self
+    }
     pub fn moved(mut self, f: impl Fn(V) -> V) -> Geo {
         for p in &mut self.p {
             *p = f(*p);
@@ -211,8 +229,14 @@ impl Geo {
         let over = self.q.first().is_some_and(|q| self.face_normal(*q).dot(d) < 0.0);
         if over { self.flipped() } else { self }
     }
-    /// The same on the other side of the vehicle.
-    /// Turns every quad over that does not look along `d`.
+    /// Turned over as a whole when most of it does not look along `d`: for a
+    /// strip or a sheet in one piece, whose steep sides may look elsewhere.
+    pub fn looking(self, d: V) -> Geo {
+        let sum: f64 = self.q.iter().map(|q| self.face_normal(*q).dot(d)).sum();
+        if sum < 0.0 { self.flipped() } else { self }
+    }
+    /// Turns every quad over that does not look along `d`: for loose quads
+    /// that all have to look about that way.
     pub fn facing(mut self, d: V) -> Geo {
         for k in 0..self.q.len() {
             let q = self.q[k];
@@ -222,6 +246,7 @@ impl Geo {
         }
         self
     }
+    /// The same on the other side of the vehicle.
     pub fn mirrored(&self) -> Geo {
         let mut g = self.clone();
         for p in g.p.iter_mut().chain(&mut g.n) {
@@ -233,10 +258,112 @@ impl Geo {
         }
         g
     }
-    /// Both sides.
+    /// Both sides. What lies on the middle and is alike on both sides of it is
+    /// not put in twice.
     pub fn both(self) -> Geo {
         let mut g = self.mirrored();
+        let there = self.own_image();
+        if there.contains(&true) {
+            g = g.only(|k| !there[k]);
+        }
         g.add(self);
+        g
+    }
+    /// Which quads' mirror images are in the mesh already: those of a part on
+    /// the middle that is its own mirror image, and of two that stand opposite
+    /// each other. Empty when the mesh keeps to one side.
+    fn own_image(&self) -> Vec<bool> {
+        const NEAR: f64 = 2e-5;
+        let ends = |(a, b): (f64, f64), p: &V| (a.min(p.x), b.max(p.x));
+        let (lo, hi) = self.p.iter().fold((0.0, 0.0), ends);
+        let reach = hi.min(-lo) + NEAR;
+        if reach < 2.0 * NEAR {
+            return Vec::new();
+        }
+        let key = |p: V| [p.x, p.y, p.z].map(|c| (c / (2.0 * NEAR)).floor() as i64);
+        let mut cells: HashMap<[i64; 3], Vec<u32>> = HashMap::new();
+        let find = |cells: &HashMap<[i64; 3], Vec<u32>>, p: V| -> Option<u32> {
+            let k = key(p);
+            (0..27).find_map(|c| {
+                let c = [k[0] + c % 3 - 1, k[1] + c / 3 % 3 - 1, k[2] + c / 9 - 1];
+                let here = cells.get(&c)?.iter();
+                here.copied().find(|i| (self.p[*i as usize] - p).len() < NEAR)
+            })
+        };
+        // One number for all points at a place, and the place opposite it.
+        let mut spot: Vec<u32> = (0..self.p.len() as u32).collect();
+        for (i, p) in self.p.iter().enumerate().filter(|(_, p)| p.x.abs() <= reach) {
+            match find(&cells, *p) {
+                Some(first) => spot[i] = first,
+                None => cells.entry(key(*p)).or_default().push(i as u32),
+            }
+        }
+        let mut twin: Vec<Option<u32>> = vec![None; self.p.len()];
+        for i in cells.values().flatten() {
+            twin[*i as usize] = find(&cells, self.p[*i as usize].mirrored());
+        }
+        // The parts it is made of.
+        let mut part: Vec<u32> = (0..self.p.len() as u32).collect();
+        let root = |part: &mut Vec<u32>, mut i: u32| {
+            while part[i as usize] != i {
+                part[i as usize] = part[part[i as usize] as usize];
+                i = part[i as usize];
+            }
+            i
+        };
+        for q in &self.q {
+            for i in &q[1..] {
+                let a = root(&mut part, spot[q[0] as usize]);
+                part[a as usize] = root(&mut part, spot[*i as usize]);
+            }
+        }
+        let mut shares: HashMap<u32, (u32, u32)> = HashMap::new();
+        let mut known: HashMap<[u32; 4], Vec<V>> = HashMap::new();
+        for q in &self.q {
+            let at = q.map(|i| spot[i as usize]);
+            let share = shares.entry(root(&mut part, at[0])).or_default();
+            share.0 += 4;
+            share.1 += at.iter().filter(|i| twin[**i as usize].is_some()).count() as u32;
+            let mut at = at;
+            at.sort_unstable();
+            known.entry(at).or_default().push(self.face_normal(*q));
+        }
+        (self.q.iter())
+            .map(|q| {
+                let at = q.map(|i| spot[i as usize]);
+                // The middle of a lid may be divided otherwise.
+                let (all, met) = shares[&root(&mut part, at[0])];
+                if met * 10 >= all * 9 {
+                    return true;
+                }
+                let [Some(a), Some(b), Some(c), Some(d)] = at.map(|i| twin[i as usize]) else {
+                    return false;
+                };
+                let mut there = [a, b, c, d];
+                there.sort_unstable();
+                let n = self.face_normal(*q).mirrored();
+                known.get(&there).is_some_and(|l| l.iter().any(|m| m.dot(n) > 0.0))
+            })
+            .collect()
+    }
+    /// Only the wanted quads, with the points and the islands they need.
+    fn only(self, wanted: impl Fn(usize) -> bool) -> Geo {
+        let mut g = Geo::default();
+        let mut of = vec![u32::MAX; self.p.len()];
+        let mut islands: HashMap<u32, u32> = HashMap::new();
+        for (k, q) in self.q.iter().enumerate().filter(|(k, _)| wanted(*k)) {
+            let q = q.map(|i| {
+                let i = i as usize;
+                if of[i] == u32::MAX {
+                    let next = islands.len() as u32;
+                    let island = *islands.entry(self.isl[i]).or_insert(next);
+                    of[i] = g.vert(self.p[i], self.uv[i], island);
+                    g.n.extend(self.n.get(i));
+                }
+                of[i]
+            });
+            g.quad(q, self.m[k]);
+        }
         g
     }
     pub fn painted(mut self, m: Mat) -> Geo {

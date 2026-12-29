@@ -3,7 +3,6 @@
 
 use std::collections::HashMap;
 
-use crate::font;
 use crate::math::*;
 use crate::mats::{Mat, hex};
 use crate::mesh::Geo;

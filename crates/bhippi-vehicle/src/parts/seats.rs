@@ -288,7 +288,7 @@ fn pocket(p: &Pad, span: [f64; 2], m: Mat) -> Geo {
     let mut g = grid(10, n + 1, m, |i, j| {
         if j > n { at(i as f64, n, 0.62) - Y * 0.002 } else { at(i as f64, j, 1.0) }
     });
-    g = g.facing(-Z).shaded(50.0);
+    g = g.looking(-Z).shaded(50.0);
     let brim: Vec<V> = (0..=20).map(|i| at(f64::from(i) / 2.0, n, 1.0) - Y * 0.012).collect();
     let up: Vec<V> = brim.iter().map(|_| v(0.0, 0.25, -1.0).unit()).collect();
     g.add(seam(&brim, &up, 0.0038));

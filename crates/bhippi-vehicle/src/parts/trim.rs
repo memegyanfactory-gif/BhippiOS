@@ -502,8 +502,8 @@ pub(crate) fn mirror(at: V, size: V, foot: V, slim: bool, m: Mat) -> Geo {
         for (k, uv) in light.uv.iter_mut().enumerate() {
             *uv = [(k % 29) as f64 / 28.0, 0.0];
         }
-        g.add(frame.facing(v(0.6, 0.0, 0.8)).shaded(60.0));
-        let light = light.facing(v(0.6, 0.0, 0.8)).shaded(60.0);
+        g.add(frame.looking(v(0.6, 0.0, 0.8)).shaded(60.0));
+        let light = light.looking(v(0.6, 0.0, 0.8)).shaded(60.0);
         g.add(light);
     }
     g

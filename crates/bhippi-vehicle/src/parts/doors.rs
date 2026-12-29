@@ -114,7 +114,7 @@ pub(crate) fn door(c: &Cabin, s: f64, z: [f64; 2], first: bool, m: Mat, m2: Mat)
             }
         };
     }
-    let mut g = card.facing(v(-s, 0.35, 0.0)).shaded(38.0);
+    let mut g = card.looking(v(-s, 0.35, 0.0)).shaded(38.0);
     let inward = v(-s, 0.0, 0.0);
     if race {
         // A strap to pull it shut, and the bolts that hold it.

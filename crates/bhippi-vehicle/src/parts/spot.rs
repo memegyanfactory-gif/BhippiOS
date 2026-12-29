@@ -164,7 +164,7 @@ pub(crate) fn spot(shop: &Shop, s: &Spot) -> Result<Geo, String> {
                     if cut && j > 0 && j < rings && (i + j) % 2 == 1 { r * 0.020 } else { 0.0 };
                 v(x(q) + up, q * a.cos(), q * a.sin())
             };
-            let mut bowl = grid(n, rings, mirror, place).facing(X);
+            let mut bowl = grid(n, rings, mirror, place).looking(X);
             if light != Mat::Reflector && !light.lamp().is_empty() {
                 for (k, m) in bowl.m.iter_mut().enumerate() {
                     let (i, j) = (k % n, k / n);
@@ -261,7 +261,7 @@ pub(crate) fn spot(shop: &Shop, s: &Spot) -> Result<Geo, String> {
                 let up = if j > 0 && j < 6 && (i + j) % 2 == 1 { 0.0022 } else { 0.0 };
                 v(floor + up, q * a.cos(), q * a.sin())
             });
-            made.cut.add(put(wall.facing(X)));
+            made.cut.add(put(wall.looking(X)));
             // The ring of light, the projector in its middle, blades between.
             let wide = (r * 0.105).max(0.004);
             let round = r * 0.915 - wide / 2.0 - 0.0062;
@@ -314,7 +314,7 @@ pub(crate) fn spot(shop: &Shop, s: &Spot) -> Result<Geo, String> {
                     let up = if j > 0 && j < 5 && (i + j) % 2 == 1 { cell * 0.05 } else { 0.0 };
                     v(floor + 0.0012 - deep * (1.0 - t * t) * 0.6 + up, y + q * a.cos(), z + q * a.sin())
                 });
-                made.cut.add(put(cup.facing(X)));
+                made.cut.add(put(cup.looking(X)));
                 let o = v(0.0, y, z);
                 let hem = [
                     (floor - 0.0012, cell),

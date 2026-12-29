@@ -276,6 +276,15 @@ pub(crate) fn lamp(shop: &Shop, l: &LampShape<'_>) -> Result<Geo, String> {
         (0.0086 * k, mix(0.012, deep, 0.76), wall),
         (LIP * k, deep, wall),
     ];
+    // From the front, all of it faces the cover. Each strip is turned as a
+    // whole: where a lamp runs round a corner of the body, some of its facets
+    // look away from there.
+    let eye = c + room.aim.dir * (deep * 4.0).max(0.2);
+    let towards = |g: Geo| -> Geo {
+        let seen = |q: &[u32; 4]| g.face_normal(*q).dot((eye - g.p[q[0] as usize]).unit());
+        let sum: f64 = g.q.iter().map(seen).sum();
+        if sum < 0.0 { g.flipped() } else { g }
+    };
     let mut made = Made::default();
     let mut house = Geo::default();
     for s in (0..4).filter(|s| middle != Some(*s)) {
@@ -290,21 +299,9 @@ pub(crate) fn lamp(shop: &Shop, l: &LampShape<'_>) -> Result<Geo, String> {
         for (q, m) in side.m.iter_mut().enumerate() {
             *m = steps[q / n].2;
         }
-        house.add(side);
+        house.add(towards(side));
     }
-    // From the front, all of it faces the cover.
-    let eye = c + room.aim.dir * (deep * 4.0).max(0.2);
-    let towards = |g: Geo| -> Geo {
-        let mut g = g;
-        for k in 0..g.q.len() {
-            let q = g.q[k];
-            if g.face_normal(q).dot(eye - g.p[q[0] as usize]) < 0.0 {
-                g.q[k] = [q[3], q[2], q[1], q[0]];
-            }
-        }
-        g
-    };
-    made.soft.add(towards(house));
+    made.soft.add(house);
     // The rear wall is cut like a jewel: rows of small pyramids of mirror.
     let half = |s: f64, top: usize| ((s / 0.0098).round() as usize).clamp(3, top) * 2;
     let (nu, nv) = if clear { (half(cloth.size[0], 60), half(cloth.size[1], 16)) } else { (12, 6) };
@@ -652,7 +649,7 @@ pub(crate) fn projector(made: &mut Made, aim: &Aim, at: V, r: f64, color: Mat, l
         let a = (i % n) as f64 / n as f64 * TAU;
         v(x * r, q * r * a.cos(), q * r * a.sin())
     });
-    made.cut.add(put(cone.facing(X)));
+    made.cut.add(put(cone.looking(X)));
     // The lens' own ring.
     let ring = [
         (-r * 0.07, r * 1.075),
@@ -730,7 +727,7 @@ pub(crate) fn halo(made: &mut Made, aim: &Aim, at: V, [r, w]: [f64; 2], m: Mat, 
         let a = turn(i);
         aim.face(at, v((r + q) * a.cos(), (r + q) * a.sin(), z))
     });
-    made.cut.add(trough.facing(aim.dir));
+    made.cut.add(trough.looking(aim.dir));
     let hem = [
         (-0.012, r + w * 0.5 + 0.0050),
         (0.0032, r + w * 0.5 + 0.0050),
@@ -784,7 +781,7 @@ fn item(
                 let q = (r * 0.955 * t).max(r * 0.10);
                 v(0.004 - r * 0.62 * (1.0 - t * t) + lift, q * a.cos(), q * a.sin())
             });
-            made.cut.add(put(bowl.facing(X)));
+            made.cut.add(put(bowl.looking(X)));
             let bulb = blob([r * 0.42, r * 0.34, r * 0.34], 2.0, 4, m).at(v(-r * 0.40, 0.0, 0.0));
             made.soft.add(put(at_once(bulb)));
             // A cap in front of the bulb.
@@ -963,7 +960,7 @@ fn item(
                     let c = [[1.0, 1.0], [-1.0, 1.0], [-1.0, -1.0], [1.0, -1.0]][i % 4];
                     aim.face(at, v(c[0] * w * s, c[1] * h * s, [0.0003, 0.0016][j]))
                 });
-                made.cut.add(hem.facing(aim.dir));
+                made.cut.add(hem.looking(aim.dir));
                 let cup = grid(16, 2, Mat::Crystal, |i, j| {
                     let s = [0.445, 0.36, 0.25][j];
                     let z = [0.0016, -deep * 0.42, -deep][j]
@@ -974,7 +971,7 @@ fn item(
                     let (a, b) = (k[c], k[(c + 1) % 4]);
                     aim.face(at, v(mix(a[0], b[0], t) * w * s, mix(a[1], b[1], t) * h * s, z))
                 });
-                made.cut.add(cup.facing(aim.dir));
+                made.cut.add(cup.looking(aim.dir));
                 let mut light = rbox([w * 0.52, h * 0.52, 0.002], 0.0008, m);
                 let outer = room.cover(b).0.x.abs() >= c_first;
                 let s = if outer { t } else { 1.0 - t };
@@ -1063,24 +1060,23 @@ fn clear_of(m: Mat, room: &Room<'_>) -> Mat {
 }
 
 impl Geo {
-    /// Turned over quad by quad to look the way the guide's places face.
+    /// A strip turned over as a whole when most of it does not look the way
+    /// the guide's places face. Quad by quad, steep walls in a bend would be
+    /// turned against their neighbours.
     fn toward(self, at: &[(V, V)]) -> Geo {
         let near =
             |p: V| at.iter().min_by(|a, b| (a.0 - p).len().total_cmp(&(b.0 - p).len())).copied();
-        let mut g = self;
-        for k in 0..g.q.len() {
-            let q = g.q[k];
-            let mid = q.iter().fold(V::default(), |a, i| a + g.p[*i as usize]) * 0.25;
+        let mut sum = 0.0;
+        for q in &self.q {
+            let mid = q.iter().fold(V::default(), |a, i| a + self.p[*i as usize]) * 0.25;
             let Some((p, up)) = near(mid) else { continue };
             // Sides look away from the middle, tops look up.
-            let n = g.face_normal(q).unit();
+            let n = self.face_normal(*q);
             let away = mid - (p + up * -0.004);
             let flank = away - up * away.dot(up);
-            if n.dot(up) * 2.0 + n.dot(flank.unit()) * 0.6 < 0.0 {
-                g.q[k] = [q[3], q[2], q[1], q[0]];
-            }
+            sum += n.dot(up) * 2.0 + n.dot(flank.unit()) * 0.6;
         }
-        g
+        if sum < 0.0 { self.flipped() } else { self }
     }
 }
 
