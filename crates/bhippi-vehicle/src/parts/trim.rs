@@ -46,7 +46,15 @@ pub(crate) fn strip(
     let d = shop.line(c)?;
     let master = shop.master(Some(on.unwrap_or(&d.on)))?;
     let long = d.line.length();
-    let part = d.line.part(span[0] * long, span[1] * long);
+    // Round a closed outline it may start before its beginning.
+    let part = if span[0] < 0.0 && d.closed {
+        let mut p = d.line.part((1.0 + span[0]) * long, long).p;
+        p.pop();
+        p.extend(d.line.part(0.0, span[1] * long).p);
+        Line::new(p)
+    } else {
+        d.line.part(span[0] * long, span[1] * long)
+    };
     let n = ((part.length() / 0.03).ceil() as usize).clamp(3, 220);
     let pts = part.even(n);
     let mut path = Vec::with_capacity(n + 1);

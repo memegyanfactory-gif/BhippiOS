@@ -140,7 +140,7 @@ impl Picture {
 
     /// Paints a triangle; `f` gets the weights of its corners.
     pub fn triangle(&mut self, t: [[f64; 2]; 3], f: impl FnMut([f64; 3]) -> [f32; 3]) {
-        fill(&mut self.px, self.size, 0, t, f);
+        fill(&mut self.px, self.size, 0, t, false, f);
     }
 
     /// Paints many triangles, a band of rows for each thread; `f` gets the
@@ -169,7 +169,7 @@ impl Picture {
                             if (high * size as f64) + 1.5 > y0 as f64
                                 && (low * size as f64) - 1.5 < y1 as f64
                             {
-                                fill(band, size, y0, *t, |w| f(i, w));
+                                fill(band, size, y0, *t, true, |w| f(i, w));
                             }
                         }
                     }
@@ -250,11 +250,13 @@ impl Picture {
 }
 
 /// Fills a triangle into rows of a picture `size` wide, `y0` the first row.
+/// `fine` smooths where one colour meets another.
 fn fill(
     px: &mut [[f32; 4]],
     size: usize,
     y0: usize,
     t: [[f64; 2]; 3],
+    fine: bool,
     mut f: impl FnMut([f64; 3]) -> [f32; 3],
 ) {
     let n = size as f64;
@@ -286,9 +288,23 @@ fn fill(
             let inside = w.iter().all(|k| *k >= 0.0);
             let p = &mut px[(y - y0) * size + x];
             if inside || p[3] < 0.5 {
-                let sum: f64 = w.iter().map(|k| k.max(0.0)).sum();
-                let w = w.map(|k| k.max(0.0) / sum.max(1e-9));
-                let c = f(w);
+                let mut at = |dx: f64, dy: f64| {
+                    let c = [c[0] + dx, c[1] + dy];
+                    let w = [(1, 2), (2, 0), (0, 1)].map(|(a, b)| side_of(q[a], q[b], c).max(0.0));
+                    let sum: f64 = w.iter().sum();
+                    f(w.map(|k| k / sum.max(1e-9)))
+                };
+                let mut c = at(if fine { 0.36 } else { 0.0 }, if fine { 0.36 } else { 0.0 });
+                if fine && (c != at(-0.36, -0.36) || c != at(0.36, -0.36)) {
+                    let mut sum = [0.0f32; 3];
+                    for i in 0..16 {
+                        let a = at((i % 4) as f64 * 0.25 - 0.375, (i / 4) as f64 * 0.25 - 0.375);
+                        for k in 0..3 {
+                            sum[k] += a[k] / 16.0;
+                        }
+                    }
+                    c = sum;
+                }
                 *p = [c[0], c[1], c[2], if inside { 1.0 } else { 0.5 }];
             }
         }
@@ -361,20 +377,20 @@ impl Livery {
             if !facing {
                 continue;
             }
-            if self.hit(r, p, q) {
+            if self.hit(r, n, q) {
                 c = r.color;
             }
         }
         c
     }
 
-    fn hit(&self, r: &Ready, p: V, q: [f64; 2]) -> bool {
+    fn hit(&self, r: &Ready, n: V, q: [f64; 2]) -> bool {
         let l = &r.layer;
         if !l.text.is_empty() {
             // Read from the front of its side: letters run left to right.
             let along = match l.v {
                 Some(Side::S) | None => {
-                    if p.x > 0.0 {
+                    if n.x > 0.0 {
                         -(q[0] - l.at[0])
                     } else {
                         q[0] - l.at[0]
