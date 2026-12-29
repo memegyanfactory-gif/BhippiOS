@@ -100,6 +100,9 @@ pub struct Facts {
     /// The driver's eye, and the hip point of every seat.
     pub eye: Option<[f32; 3]>,
     pub seats: Vec<[f32; 3]>,
+    /// How high the water reaches, for what floats.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub waterline: Option<f64>,
     /// Places to look from that the settings name: "Bridge".
     pub views: Vec<spec::Look>,
     /// Its moving parts: node, how, the ends, what it is called.
@@ -1180,7 +1183,7 @@ fn assemble(shop: &Shop, spec: &Spec, sides: &[Sides]) -> Result<Work, String> {
             body.add(trim::behind(shop.master(p.on.as_deref())?, b).both());
         }
         for (k, name, a, b) in used {
-            if p.e.chars().nth(k) == Some('j') {
+            if matches!(p.e.chars().nth(k), Some('j' | 'f')) {
                 continue;
             }
             let c = cuts.entry(name).or_insert((a, b));
@@ -1734,6 +1737,9 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>) -> Result<Vehicle, String> {
         name: spec.name.clone(),
         category: spec.category.clone(),
         views: spec.views.clone(),
+        waterline: spec.water.or_else(|| {
+            matches!(spec.category.as_str(), "boats" | "ships").then_some(0.0)
+        }),
         moves,
         size_m: (hi - lo).f32(),
         materials: materials.len(),

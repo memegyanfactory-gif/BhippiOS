@@ -66,6 +66,8 @@ pub struct Spec {
     pub skin: BTreeMap<String, String>,
     /// Places to look from, inside and out.
     pub views: Vec<Look>,
+    /// How high the water reaches; boats and ships are drawn with it at 0.
+    pub water: Option<f64>,
     pub livery: Vec<Layer>,
     /// Size of a panel's quads.
     pub quad: f64,
@@ -330,7 +332,8 @@ pub struct Panel {
     /// `~` or `~0.013`: across the tip where its neighbours run together,
     /// there where they are that far apart.
     pub s: Vec<String>,
-    /// How each side ends: `g` gap, `j` joined to the next panel.
+    /// How each side ends: `g` gap, `j` joined to the next panel, `f` free:
+    /// rolled in like a gap, but nothing dark lies behind it (a spoiler's edge).
     pub e: String,
     pub holes: Vec<HoleSpec>,
     pub guides: Vec<String>,

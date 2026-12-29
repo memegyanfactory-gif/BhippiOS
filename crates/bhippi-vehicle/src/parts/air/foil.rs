@@ -308,7 +308,7 @@ impl<'a> Piece<'a> {
 }
 
 /// Fills a flat ring whose points run there above and back below.
-fn ladder(ring: &[V], m: Mat) -> Geo {
+pub(super) fn ladder(ring: &[V], m: Mat) -> Geo {
     let n = ring.len();
     let mut g = Geo::default();
     let (o, u) = (ring[0], (ring[n / 2] - ring[0]).unit());
@@ -698,11 +698,11 @@ fn tip_light(shape: &Shape) -> Geo {
         g.moved(|p| o + up * (mid + p.y) + r.along * p.x - back * p.z)
     };
     let mut g = Geo::default();
-    let lens = blob([high * 0.9, high, size * 0.5], 1.0, 6, Mat::Lens).shaded(60.0);
-    let bulb = blob([high * 0.55, high * 0.62, size * 0.34], 1.0, 4, Mat::NavRed).shaded(60.0);
+    let lens = blob([high * 1.8, high * 2.0, size], 2.0, 6, Mat::Lens).shaded(60.0);
+    let bulb = blob([high * 1.1, high * 1.24, size * 0.68], 2.0, 4, Mat::NavRed).shaded(60.0);
     g.add(again(put(lens, 0.06, high * 0.15)));
     g.add(again(put(bulb, 0.06, high * 0.15)));
-    let flash = blob([high * 0.45, high * 0.5, size * 0.22], 1.0, 4, Mat::FlashWhite).shaded(60.0);
+    let flash = blob([high * 0.9, high, size * 0.44], 2.0, 4, Mat::FlashWhite).shaded(60.0);
     g.add(again(put(flash, 0.55, high * 0.35)));
     g
 }

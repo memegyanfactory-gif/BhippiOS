@@ -204,9 +204,14 @@ fn pack(dir: &Path, id: &str, spec: &Spec, v: &bhippi_vehicle::Vehicle) -> Res<(
         270,
         &dir.join(format!("{id}.png")),
     )?;
+    // The page finds the lights in the model itself.
+    let mut facts = serde_json::to_value(&v.facts)?;
+    if let Some(f) = facts.as_object_mut() {
+        f.remove("lights");
+    }
     let card = serde_json::json!({
         "id": id, "name": spec.name, "kind": spec.kind, "category": spec.category, "maker": "claude", "pair": spec.pair,
-        "about": spec.about, "facts": v.facts, "file": format!("data/{id}.js"), "bytes": bytes,
+        "about": spec.about, "facts": facts, "file": format!("data/{id}.js"), "bytes": bytes,
         "paint": spec.paint, "thumb": format!("data/{id}.png"), "order": spec.order,
     });
     std::fs::write(dir.join(format!("{id}.card.json")), serde_json::to_string_pretty(&card)?)?;

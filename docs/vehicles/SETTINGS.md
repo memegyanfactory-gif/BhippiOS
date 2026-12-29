@@ -12,7 +12,7 @@ the vehicle's **left**, y up, z to the **front**, the ground (or the waterline o
    space. A further number on a point makes a corner with that radius. `loop` takes the outline several curves enclose,
    `r` rounds its corners, `in` moves each side inwards: one clean ring for a whole side window.
 4. **Panels** between four curves, with openings (`holes`), a rolled edge and a 4 mm gap to the next. Side endings `e`:
-   `g` gap, `j` joined. A side `~` ends a panel where its neighbours run together. `join: [["pillar", "side"]]` makes
+   `g` gap, `j` joined, `f` a free edge (rolled in, nothing dark behind it: the trailing edge of a spoiler). A side `~` ends a panel where its neighbours run together. `join: [["pillar", "side"]]` makes
    two panels one piece of metal. `rim: [0.012, "gloss"]` is a border inside a panel (glass in its trim).
 5. **Parts**: everything that is no panel.
 6. **Nodes**: parts that move.
@@ -123,6 +123,11 @@ where to look from:
 
 `"views": [{"n": "Bridge", "at": [0, 31.5, 40], "to": [0, 30.5, 90]}]`: eyes at a seated or standing height; the page offers
 each as a place to stand.
+
+## On the water
+
+Boats and ships are drawn with the waterline at y 0: the keel lies below it. `"water": 0.4` says something else (a car that
+swims). An open boat has an inner lining or a closed deck, so that no water shows inside.
 
 ## Numbers to keep
 

@@ -266,17 +266,44 @@ pub(crate) fn sheet(p: &[[f64; 3]], thick: f64, bulge: f64, m: Mat) -> Result<Ge
 /// A door mirror on its arm; the glass looks back.
 pub(crate) fn mirror(at: V, size: V, foot: V, slim: bool, m: Mat) -> Geo {
     let mut g = Geo::default();
-    let shell = |k: f64, cut: f64, m: Mat| -> Geo {
-        blob([size.x * k, size.y * k, size.z * 2.0 * k], 3.2, 8, m).moved(|p| {
-            // Flat behind, and drawn in towards the front.
-            let t = (p.z / size.z).clamp(-1.0, 1.0);
-            let taper = 1.0 - 0.30 * smooth(0.0, 1.0, t);
-            let z = if p.z < cut { cut + (p.z - cut) * 0.03 } else { p.z };
-            v(p.x * taper - 0.10 * size.x * smooth(0.0, 1.0, t), p.y * taper, z)
-        })
+    const POW: f64 = 3.2;
+    let bent = |p: V, cut: f64| -> V {
+        // Flat behind, and drawn in towards the front.
+        let t = (p.z / size.z).clamp(-1.0, 1.0);
+        let taper = 1.0 - 0.30 * smooth(0.0, 1.0, t);
+        let z = if p.z < cut { cut + (p.z - cut) * 0.03 } else { p.z };
+        v(p.x * taper - 0.10 * size.x * smooth(0.0, 1.0, t), p.y * taper, z)
+    };
+    let whole = |k: f64, m: Mat| -> Geo {
+        blob([size.x * k, size.y * k, size.z * 2.0 * k], POW, 12, m)
+    };
+    let shell = |k: f64, cut: f64, m: Mat| -> Geo { whole(k, m).moved(|p| bent(p, cut)) };
+    // Its surface at a height, in the direction of a point.
+    let e = |x: f64| x.abs().powf(POW);
+    let round = |dx: f64, dz: f64, y: f64| -> V {
+        let r = ((1.0 - e(y / (size.y * 0.5))) / (e(dx / (size.x * 0.5)) + e(dz / size.z)))
+            .powf(1.0 / POW);
+        v(dx * r, y, dz * r)
     };
     let cut = -size.z * 0.35;
-    g.add(shell(1.0, cut, m));
+    let mut cap = whole(1.0, m);
+    if !slim && matches!(m, Mat::Paint | Mat::Paint2) {
+        // Its lower part is black, like the arm, with an even border.
+        let level = -size.y * 0.27;
+        let mut two = vec![[false; 2]; cap.p.len()];
+        for (q, m) in cap.q.iter().zip(&mut cap.m) {
+            let low = q.iter().map(|i| cap.p[*i as usize].y).sum::<f64>() / 4.0 < level;
+            if low {
+                *m = Mat::Gloss;
+            }
+            q.iter().for_each(|i| two[*i as usize][usize::from(low)] = true);
+        }
+        for (p, _) in cap.p.iter_mut().zip(two).filter(|(_, t)| *t == [true; 2]) {
+            *p = round(p.x, p.z, level);
+        }
+    }
+    let cap = cap.moved(|p| bent(p, cut));
+    g.add(cap);
     g.add(shell(0.93, cut - 0.0015, Mat::Gloss));
     g.add(shell(0.86, cut - 0.003, Mat::Mirror));
     let mut g = g.at(at).shaded(40.0);
@@ -295,22 +322,31 @@ pub(crate) fn mirror(at: V, size: V, foot: V, slim: bool, m: Mat) -> Geo {
         .shaded(50.0),
     );
     if !slim {
-        // The indicator in its shell.
-        let p: Vec<V> = (0..=8)
-            .map(|i| {
-                let a = mix(-0.1, 1.15, i as f64 / 8.0);
-                at + v(
-                    size.x * 0.487 * a.sin() - 0.02 * size.x,
-                    -size.y * 0.06,
-                    size.z * 0.80 * a.cos(),
-                )
+        // The indicator: an even strip let into the shell, from its front
+        // round to its outer end.
+        let on = |a: f64, y: f64, out: f64| -> V {
+            let (dx, dz) = (a.sin(), a.cos());
+            bent(round(dx, dz, y), cut) + v(dx, 0.0, dz) * out
+        };
+        let (mid, half) = (-size.y * 0.115, 0.0042);
+        let strip = |half: f64, rise: f64, m: Mat, from: f64, to: f64| -> Geo {
+            grid(28, 4, m, |i, j| {
+                let s = i as f64 / 28.0;
+                let across = [-1.0, -0.72, 0.0, 0.72, 1.0][j];
+                // Its ends are drawn in to a round.
+                let end = (s.min(1.0 - s) * 28.0 / 1.5).min(1.0);
+                let round = (1.0 - (1.0 - end).powi(2)).max(0.0).sqrt();
+                let out = if j == 0 || j == 4 { -0.0015 } else { rise * round };
+                at + on(mix(from, to, s), mid + across * half * mix(0.25, 1.0, round), out)
             })
-            .collect();
-        let mut light = tube(&p, 0.004, 6, Mat::LampTurn).shaded(60.0);
-        let far = |q: V| (q.x - p[0].x) / (p[8].x - p[0].x).max(1e-6);
-        for (uv, q) in light.uv.iter_mut().zip(&light.p) {
-            *uv = [far(*q).clamp(0.0, 1.0), 0.0];
+        };
+        let frame = strip(half + 0.0016, 0.0005, Mat::Gloss, -0.02, 1.66);
+        let mut light = strip(half, 0.0016, Mat::LampTurn, 0.0, 1.64);
+        for (k, uv) in light.uv.iter_mut().enumerate() {
+            *uv = [(k % 29) as f64 / 28.0, 0.0];
         }
+        g.add(frame.facing(v(0.6, 0.0, 0.8)).shaded(60.0));
+        let light = light.facing(v(0.6, 0.0, 0.8)).shaded(60.0);
         g.add(light);
     }
     g
