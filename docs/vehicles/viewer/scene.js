@@ -368,13 +368,19 @@
     }
     static runs(glb) { const r = []; for (const q of glb.groups) for (const p of q.prims) r.push(p.first, p.count, p.mat, glb.mats[p.mat].clear ? 1 : 0); return new Uint32Array(r); }
 
-    // Where eyes are, for the view from each seat: as the card says, or found
-    // from the head rests.
+    // Where eyes are, for the view from each seat: as the file's own views say,
+    // the same ones a game engine reads; for older files as the card says, or
+    // found from the head rests.
     findSeats() {
       const f = this.entry.facts || {}, t = this.tree; let list = (f.seats || []).map((p) => p.slice(0, 3)); this.seats = []; this.dome = null; this.sitsIn = !!(f.eye || list.length || this.inRows);
       // The card may name more places to look from: a bridge, a deck.
-      const more = (f.views || this.glb.views || []).filter((v) => v.at).map((v) => ({ eye: v.at.slice(0, 3), name: v.n || v.name || 'Lookout', view: true, to: v.to ? V.sub(v.to, v.at) : null }));
+      const more = (f.views && f.views.length ? f.views : this.glb.views || []).filter((v) => v.at).map((v) => ({ eye: v.at.slice(0, 3), name: v.n || v.name || 'Lookout', view: true, to: v.to ? V.sub(v.to, v.at) : null }));
       const box = this.inBox && (this.size[2] > 6.5 || this.size[0] > 2.8) ? { lo: this.inBox.lo.map((x) => x + 0.02), hi: this.inBox.hi.map((x) => x - 0.02) } : null;
+      const told = more.filter((v) => /^(Driver|Passenger|Rear seat|Third row|Row \d+)$/.test(v.name));
+      if (told.length) {
+        const z = told.map((s) => s.eye[2]); this.sitsIn = true; this.seats = [...told.map((s) => ({ ...s, view: false })), ...more.filter((v) => !told.includes(v))];
+        this.cabin = box || { lo: [-this.size[0] / 2 + 0.16, 0.35, Math.min(...z) - 0.42], hi: [this.size[0] / 2 - 0.16, this.hi[1] - 0.02, Math.max(...z) + 0.85] }; this.roofLamp(told[0].eye); return;
+      }
       if (more.length && !f.eye && !list.length) { this.sitsIn = true; this.seats = more; const e = more[0].eye; this.cabin = box || { lo: e.map((x) => x - 1), hi: e.map((x) => x + 1) }; if (box) this.roofLamp(e); return; }
       if (!this.sitsIn) { this.seats = [{ eye: [0, this.hi[1], this.mid[2]], name: 'On top' }]; this.cabin = { lo: [0, 0, 0], hi: [0, 0, 0] }; return; }
       if (f.eye) {
