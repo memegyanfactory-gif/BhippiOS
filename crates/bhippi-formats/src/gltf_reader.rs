@@ -575,6 +575,12 @@ pub fn read(path: &Path) -> Result<Model, ReadError> {
         if alone.is_some() {
             color.transform = None;
         }
+        // How often one is laid down on the UVs as they come out of here.
+        let once = |t: Option<UvTransform>| t.map_or(Some(1.0), |t| t.only_scales());
+        let often = |info| once(color_source([1.0; 4], info).transform);
+        let rough = pbr.and_then(|p| p.get("metallicRoughnessTexture"));
+        let coat = m["extensions"]["KHR_materials_clearcoat"].get("clearcoatTexture");
+        let shows = |info: Option<&Value>| texture_image(&doc, uint(info?, "index")?);
         out.materials.push(Material {
             name: m.get("name").and_then(Value::as_str).unwrap_or("").to_string(),
             base_color: color.factor,
@@ -584,6 +590,10 @@ pub fn read(path: &Path) -> Result<Model, ReadError> {
             roughness: pbr.map_or(0.6, |p| num(p, "roughnessFactor", 1.0)),
             emissive: floats(m, "emissiveFactor", [0.0; 3]).map(|v| v * strength),
             metal_rough_texture: metal_rough,
+            metal_rough_uv: often(rough).zip(once(color.transform)).map_or(1.0, |(r, c)| r / c),
+            coat_in_red: metal_rough.is_some()
+                && shows(coat).is_some()
+                && (shows(coat), often(coat)) == (shows(rough), often(rough)),
             occlusion_texture: occlusion,
             normal_texture: normal,
             normal_scale: m.get("normalTexture").map_or(1.0, |n| num(n, "scale", 1.0)),
@@ -602,6 +612,7 @@ pub fn read(path: &Path) -> Result<Model, ReadError> {
             flake_size: num(own, "flake_size_mm", FLAKE_SIZE * 1000.0).clamp(0.05, 5.0) / 1000.0,
             surface: Surface::named(own["surface"].as_str().unwrap_or("")),
             wear_uv: if wear_uv > 0.0 { wear_uv } else { 1.0 },
+            paint: numbers(&own["paint"]),
             lamp: lamp(&own["lamp"]),
         });
         colors.push(color);

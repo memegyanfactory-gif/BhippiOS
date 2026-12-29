@@ -44,6 +44,11 @@ pub struct Material {
     pub emissive: [f32; 3],
     /// Green times roughness, blue times metallic (linear, as in glTF).
     pub metal_rough_texture: Option<usize>,
+    /// The UVs times this give the place in it.
+    pub metal_rough_uv: f32,
+    /// Its red says how much of the lacquer is left (it is glTF's
+    /// clearcoatTexture as well; any other one is not read).
+    pub coat_in_red: bool,
     /// Red: how much of the sky's light gets there (linear).
     pub occlusion_texture: Option<usize>,
     /// Tangent-space normals, green up (linear).
@@ -77,6 +82,10 @@ pub struct Material {
     /// thing (`extras.dynamic`). A surface with a kind reads its occlusion
     /// map there too.
     pub wear_uv: f32,
+    /// Linear: what the colour picture shows of clean paint
+    /// (`extras.dynamic`). The rest of it is dirt, streaks and signs, which
+    /// stay when it is painted anew.
+    pub paint: Option<[f32; 3]>,
     /// What it can do as a lamp (`extras.dynamic`). `emissive` is how it looks
     /// where nothing says which of it is on.
     pub lamp: Option<Lamp>,
@@ -149,6 +158,8 @@ impl Default for Material {
             roughness: 0.6,
             emissive: [0.0; 3],
             metal_rough_texture: None,
+            metal_rough_uv: 1.0,
+            coat_in_red: false,
             occlusion_texture: None,
             normal_texture: None,
             normal_scale: 1.0,
@@ -164,6 +175,7 @@ impl Default for Material {
             flake_size: FLAKE_SIZE,
             surface: Surface::None,
             wear_uv: 1.0,
+            paint: None,
             lamp: None,
         }
     }

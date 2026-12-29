@@ -13,9 +13,9 @@ use crate::model::{
 use crate::motion::{Move, MoveKind, Viewpoint};
 
 const MAGIC: &[u8; 4] = b"BHMD";
-const VERSION: u32 = 9;
+const VERSION: u32 = 10;
 /// Changes whenever the encoding or what readers produce changes (cache keys use it).
-pub const FORMAT_TAG: &str = "bhmd-8-moving-parts-2026-12-29";
+pub const FORMAT_TAG: &str = "bhmd-10-baked-wear-2026-12-29";
 
 type M4 = [[f32; 4]; 4];
 
@@ -244,6 +244,9 @@ pub fn encode(m: &Model) -> Vec<u8> {
         w.f32(mat.flake_size);
         w.u8(mat.surface.number());
         w.f32(mat.wear_uv);
+        w.f32(mat.metal_rough_uv);
+        w.u8(u8::from(mat.coat_in_red));
+        w.floats(mat.paint.as_slice());
         w.u8(u8::from(mat.lamp.is_some()));
         if let Some(l) = &mat.lamp {
             w.u8(l.side as u8);
@@ -472,6 +475,9 @@ pub fn decode(bytes: &[u8]) -> Result<Model, ReadError> {
             flake_size: r.f32()?,
             surface: one_of(&Surface::ALL, r.u8()?)?,
             wear_uv: r.f32()?,
+            metal_rough_uv: r.f32()?,
+            coat_in_red: r.u8()? != 0,
+            paint: r.floats::<3>()?.first().copied(),
             lamp: match r.u8()? {
                 0 => None,
                 _ => {

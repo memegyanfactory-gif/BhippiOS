@@ -855,6 +855,46 @@ mod tests {
         assert_eq!(model.meshes[0].uvs[4], [2.0, 0.25]);
     }
 
+    /// Dirt, streaks and rubbed lacquer that the pictures have already.
+    #[test]
+    fn baked_wear_reads_back() {
+        let mut scene = vehicle();
+        let paint = &mut scene.materials[0];
+        paint.base_color = [1.0; 4];
+        (paint.base_color_texture, paint.base_color_uv) = (Some(2), 0.25);
+        (paint.metal_rough_texture, paint.metal_rough_uv) = (Some(0), 0.5);
+        (paint.clearcoat_texture, paint.paint) = (Some(0), Some([0.5, 0.02, 0.03]));
+        let model = read_back("worn", write_scene(&scene).unwrap());
+        let worn = &model.materials[0];
+        assert_eq!((worn.base_color_uv, worn.metal_rough_uv), (0.25, 0.5));
+        assert_eq!((worn.coat_in_red, worn.paint), (true, Some([0.5, 0.02, 0.03])));
+        assert_eq!(model.meshes[0].uvs, quads(0).uvs, "the other maps lie as they did");
+        let clean = &model.materials[1];
+        assert_eq!((clean.metal_rough_uv, clean.coat_in_red, clean.paint), (1.0, false, None));
+        let again = crate::wire::decode(&crate::wire::encode(&model)).unwrap();
+        assert_eq!(again.materials, model.materials);
+        // Another picture is not taken for it.
+        scene.materials[0].clearcoat_texture = Some(2);
+        let model = read_back("worn coat", write_scene(&scene).unwrap());
+        assert!(!model.materials[0].coat_in_red);
+        // Both laid down more often than anything: the UVs say it for one,
+        // and the other keeps to what is left of it.
+        scene.materials[0] = SceneMaterial {
+            name: "sign".into(),
+            base_color_texture: Some(2),
+            base_color_uv: 0.25,
+            metal_rough_texture: Some(0),
+            metal_rough_uv: 0.5,
+            ..SceneMaterial::default()
+        };
+        let model = read_back("worn sign", write_scene(&scene).unwrap());
+        assert_eq!(model.meshes[0].uvs[4], [2.0, 0.25]);
+        assert_eq!(
+            (model.materials[0].base_color_uv, model.materials[0].metal_rough_uv),
+            (1.0, 2.0)
+        );
+    }
+
     /// A body that stands somewhere else, and what a later version may say.
     #[test]
     fn lights_stand_where_their_node_puts_them_and_strange_words_are_passed_over() {
