@@ -198,11 +198,12 @@ void main(){
 void main(){float e=1./uSize;float a=texture(tA,vT+vec2(e,0)).r,b=texture(tA,vT-vec2(e,0)).r,c=texture(tA,vT+vec2(0,e)).r,d=texture(tA,vT-vec2(0,e)).r;
  o=vec4(vec2(a-b,c-d)+.5,texture(tB,vT).rg);}`;
   S.peel = NOISE + `in vec2 vT;out vec4 o;
-float lat(vec2 p,float n,float z){vec2 i=floor(p),f=p-i;f=f*f*f*(f*(f*6.-15.)+10.);
- #define L(a,b) rnd(ivec3(int(mod(i.x+a,n)),int(mod(i.y+b,n)),int(z))).x
- return mix(mix(L(0.,0.),L(1.,0.),f.x),mix(L(0.,1.),L(1.,1.),f.x),f.y);}
-float h(vec2 t){return lat(t*29.,29.,1.)*.75+lat(t*67.,67.,2.)*.13;}
-void main(){float e=1./512.;o=vec4(vec2(h(vT+vec2(e,0))-h(vT-vec2(e,0)),h(vT+vec2(0,e))-h(vT-vec2(0,e)))*3.+.5,0.,1.);}`;
+float way(vec2 i,vec2 a,vec2 f,float n,float z){float t=rnd(ivec3(int(mod(i.x+a.x,n)),int(mod(i.y+a.y,n)),int(z))).x*2.*PI;return dot(vec2(cos(t),sin(t)),f-a);}
+float wave(vec2 p,float n,float z){vec2 i=floor(p),f=p-i,u=f*f*f*(f*(f*6.-15.)+10.);
+ return mix(mix(way(i,vec2(0,0),f,n,z),way(i,vec2(1,0),f,n,z),u.x),mix(way(i,vec2(0,1),f,n,z),way(i,vec2(1,1),f,n,z),u.x),u.y);}
+// Heights in the same measure for every size of wave, so slopes grow with 1/size.
+float h(vec2 t){return wave(t*45.,45.,1.)/45.*.62+wave(t*83.,83.,2.)/83.*.40+wave(t*13.,13.,3.)/13.*.42;}
+void main(){float e=.5/512.;o=vec4(vec2(h(vT+vec2(e,0))-h(vT-vec2(e,0)),h(vT+vec2(0,e))-h(vT-vec2(0,e)))/(2.*e)*.32+.5,0.,1.);}`;
 
   // ---- dents: what they do to a place and to the way it faces
   const DENT = `
@@ -292,10 +293,10 @@ vec3 lean(vec3 n,vec3 g){return normalize(n-(g-n*dot(g,n)));}
 mat3 frame(vec3 n,vec3 p,vec2 t){vec3 a=dFdx(p),b=dFdy(p);vec2 c=dFdx(t),d=dFdy(t);vec3 e=cross(b,n),f=cross(n,a),T=e*c.x+f*d.x,B=e*c.y+f*d.y;
  float k=inversesqrt(max(max(dot(T,T),dot(B,B)),1e-20));return mat3(T*k,B*k,n);}
 // One sheet of flakes: which way the one here leans, and how much of it shows.
-vec4 flakeAt(vec2 p,int sheet){ivec2 c=ivec2(floor(p));vec3 r=rnd(ivec3(c,sheet));vec2 f=p-vec2(c)-.5-(r.xy-.5)*.42;
+vec4 flakeAt(vec2 p,int sheet,float lone){ivec2 c=ivec2(floor(p));vec3 r=rnd(ivec3(c,sheet));vec2 f=p-vec2(c)-.5-(r.xy-.5)*.42;
  float s=.27+.21*r.z,e=max(fwidth(p.x)+fwidth(p.y),.02);vec3 q=rnd(ivec3(c,sheet+57));
- float a=q.x*2.*PI,t=.27*sqrt(-log(1.-q.y*.97)*.32);
- return vec4(cos(a)*t,sin(a)*t,smoothstep(s+e*.5,s-e*.5,max(abs(f.x*cos(a)+f.y*sin(a)),abs(f.y*cos(a)-f.x*sin(a)))),.45+2.4*q.z*q.z*q.z*q.z);}
+ float a=q.x*2.*PI,t=.27*sqrt(-log(1.-q.y*.97)*.32)*mix(.55,1.,lone);
+ return vec4(cos(a)*t,sin(a)*t,smoothstep(s+e*.5,s-e*.5,max(abs(f.x*cos(a)+f.y*sin(a)),abs(f.y*cos(a)-f.x*sin(a)))),mix(1.,.55+2.0*q.z*q.z*q.z,lone));}
 
 void main(){
 #ifdef ROOM
@@ -321,18 +322,30 @@ void main(){
  vec3 guide=vec3(1,0,.35);if(uM[5].w>.5)guide=texture(tGuide,setOf(uM[5].w)).rgb;
  vec4 map=surf>.5?texture(tWear,wuv):vec4(0);
  float f0=uM[4].x;vec3 emit=uM[2].rgb;if(uM[6].x>.5)emit*=texture(tEmi,setOf(uM[6].x)).rgb;
- emit*=uM[2].w>2.5?1.:uM[2].w>1.5?uMore.z:uMore.y;
+ // Lamps: 1 strips and bulbs, 2 indicators, 5 what glows inside a projector.
+ float kind=uM[2].w,on=kind==3.?1.:kind==2.?uMore.z:uMore.y;emit*=on;
  vec3 F0=mix(vec3(f0),base.rgb,metal),diff=base.rgb*(1.-metal);
+ if(kind>0.&&kind!=3.&&uMode!=1){float facing=clamp(abs(dot(n,V)),0.,1.);
+  if(kind==5.){diff=vec3(.006,.009,.014);F0=vec3(.20,.245,.32);rough=.12;metal=0.;emit*=mix(.35,1.7,facing*facing*facing);}
+  // Off: milky white, or a deep red, never brighter than its cover lets it be.
+  else{float m=max(base.r,max(base.g,base.b)),l=min(base.r,min(base.g,base.b));bool white=l>.35*m;
+   diff=white?mix(base.rgb,vec3(m),.55)*min(1.,.62/m):base.rgb*min(1.,.34/m);rough=.28;emit*=mix(.62,1.15,facing*facing);}}
  float flakes=uM[3].y,clear=0.,cover=0.;
  vec3 T=vec3(0);
- if(glass&&uMode!=1){T=mix(base.rgb*uM[4].y,vec3(1.-base.a)*mix(vec3(1),base.rgb/max(max(base.r,max(base.g,base.b)),1e-3),.35),uM[6].y);diff=uM[6].y>.5?base.rgb*base.a:vec3(0);F0=vec3(f0);metal=0.;}
+ if(glass&&uMode!=1){F0=vec3(f0);metal=0.;
+  // Coloured glass lets its own colour through and swallows the others; dark
+  // glass only takes light away.
+  if(uM[6].y>.5){float m=max(base.r,max(base.g,base.b)),a=base.a,body=smoothstep(.06,.30,m);vec3 hue=max(base.rgb/max(m,1e-3),vec3(.004));
+   T=pow(hue,vec3(a*mix(.5,2.2,body)))*(1.-a*(1.-pow(m,.4545)*body));
+   diff=base.rgb*a*mix(1.,.05,body*(1.-min(hue.r,min(hue.g,hue.b))));}
+  else{T=base.rgb*uM[4].y;diff=vec3(0);}}
  // Which way the pictures of wear are laid on.
  vec3 tw=pow(abs(n0),vec3(6.));tw/=tw.x+tw.y+tw.z;
  vec3 tp=vP*TILE;
  // Lacquer is never quite flat.
  if(coat>.0&&paint&&uCheap<.5){
   vec3 q=vP*4.;vec2 a=texture(tPeel,q.zy).xy-.5,b=texture(tPeel,q.xz).xy-.5,c=texture(tPeel,q.xy).xy-.5;
-  nc=lean(nc,(vec3(0,a.y,a.x)*tw.x+vec3(b.x,0,b.y)*tw.y+vec3(c.x,c.y,0)*tw.z)*.013);}
+  nc=lean(nc,(vec3(0,a.y,a.x)*tw.x+vec3(b.x,0,b.y)*tw.y+vec3(c.x,c.y,0)*tw.z)*.0070);}
  float occ=mix(1.,guide.r,uM[4].w);
  float wetMud=clamp(max(uMore.x,uLevel.w*.9),0.,1.);
  bool worn=surf>.5&&uMode!=1&&uCheap<.5;
@@ -393,7 +406,7 @@ void main(){
  }
  vec3 N=normalize(turn*n),Nc=normalize(turn*nc),Ng=normalize(turn*n0);
  float open_=clamp(vE.a,0.,1.);float ao=min(min(open_*1.06,1.),occ);
- if(uMode==1){diff=vec3(glass?.20:.40);F0=vec3(.04);rough=.52;coat=0.;flakes=0.;emit=vec3(0);N=normalize(turn*nDent);cover=1.;}
+ if(uMode==1){emit=vec3(0);diff=vec3(glass?.20:.40);F0=vec3(.04);rough=.52;coat=0.;flakes=0.;emit=vec3(0);N=normalize(turn*nDent);cover=1.;}
  if(uMode>=4){
   vec3 c=vec3(0);float lit=.55+.45*max(dot(Ng,normalize(vec3(.35,.8,.45))),0.);
   if(uMode==4)c=pow(normalize(turn*nDent)*.5+.5,vec3(2.2));
@@ -429,12 +442,12 @@ void main(){
   float cell=uM[3].z,px=max(length(dFdx(p)),length(dFdy(p)))/cell,lod=max(0.,log2(max(px,1e-4)*1.25)),l0=floor(lod),lt=lod-l0;
   vec3 vi=refract(-V,Nc,1./1.5),sum=vec3(0);float w=0.;
   for(int k=0;k<2;k++){
-   float l=l0+float(k),part=k==0?1.-lt:lt,much=exp2(-l*.62)*part;if(much<.02)continue;
+   float l=l0+float(k),part=k==0?1.-lt:lt,much=exp2(-l*.62)*part,lone=exp2(-l*.9);if(much<.02)continue;
    for(int j=0;j<2;j++){
-    vec4 f=flakeAt(p/(cell*exp2(l))+float(j)*vec2(.37,.71)+l*7.3,sh+int(l)*131+j*17);if(f.z<.02)continue;
+    vec4 f=flakeAt(p/(cell*exp2(l))+float(j)*vec2(.37,.71)+l*7.3,sh+int(l)*131+j*17,lone);if(f.z<.02)continue;
     vec3 nf=normalize(turn*normalize(n+ta*f.x+tb*f.y));vec3 ri=reflect(vi,nf),ro=refract(ri,-Nc,1.5);
     if(dot(ro,ro)<.5)continue;
-    vec3 c=around(vW,ro,.10);if(seen>0.)c+=uSunC*seen*pow(max(dot(ro,L),0.),420.)*14.;
+    vec3 c=around(vW,ro,mix(.30,.10,lone));if(seen>0.)c+=uSunC*seen*pow(max(dot(ro,L),0.),420.)*14.;
     float g=f.z*much*.62;sum+=c*g*f.w;w+=g;}
   }
   w=min(w,.92)*flakes;if(w>.0)lobe=mix(lobe,sum/max(w/flakes,1e-3),w);
@@ -458,8 +471,9 @@ void main(){
   // Light it gives back; what lies on it is lit like anything else.
   vec3 r=around(vW,R,rough)*F*so*(1.-cover);
   if(seen>0.&&nl>0.){float a=max(rough*rough,.003);a*=a;r+=min(uSunC*seen*nl*F*ggx(max(dot(N,H),0.),a)*smith(nv,nl,a),vec3(60.))*(1.-cover);}
-  o=vec4(r+diff*(E+uSunC*max(nl,0.)*seen)/PI,1.);return;}
- o=vec4(max(col,0.),1.);}`;
+  o=vec4(r+diff*(E+uSunC*max(nl,0.)*seen)/PI,0.);return;}
+ // Alpha: the light a place gives by itself. Only that spreads a glow.
+ o=vec4(max(col,0.),max(emit.r,max(emit.g,emit.b)));}`;
 
   // ---- the floor and what stands behind the car
   S.floorV = `uniform mat4 uVP;out vec3 vW;void main(){vec2 p=vec2(gl_VertexID==1||gl_VertexID==2||gl_VertexID==4?1.:-1.,gl_VertexID==2||gl_VertexID==4||gl_VertexID==5?1.:-1.);vW=vec3(p.x*400.,0.,p.y*400.);gl_Position=uVP*vec4(vW,1.);}`;
@@ -482,7 +496,8 @@ void main(){vec3 d=normalize(vD);vec3 c=behind(d);
 #if ENV==2
  float s=dot(d,uSun);c+=uSunC*smoothstep(.99985,.99995,s)*9.;
 #endif
- o=vec4(c,1.);}`;
+ float m=max(c.r,max(c.g,c.b));
+ o=vec4(c,m*smoothstep(1.5,5.,m));}`;
   S.floorF = NOISE + LIGHT + PLACE.replace('uniform vec4 uRoomLo,uRoomHi;', '') + BACK + `
 in vec3 vW;out vec4 o;uniform sampler2D tMirror,tDetail,tWear;uniform vec4 uGloss;uniform vec2 uView;uniform vec4 uHead[4];uniform vec4 uLevel;uniform float uFlat,uMirrorOn;uniform vec2 uRide;
 // The ground runs past while driving, blurred along the way.
@@ -531,10 +546,10 @@ void main(){
 #else
  float k=1.-exp(-pow(far/uFlat,1.6));c=mix(c,behind(normalize(vec3(d.x,.002,d.z))),k);
 #endif
- o=vec4(max(c,0.),1.);}`;
+ o=vec4(max(c,0.),0.);}`;
 
   // The car upside down, for the floor to show. Alpha keeps how high it is.
-  S.mirrorF = S.carF.replace('in vec3 vP,vNo,vW;in vec4 vU;in vec4 vE;out vec4 o;', 'in vec3 vP,vNo,vW;in vec4 vU;in vec4 vE;out vec4 o;').replace('o=vec4(max(col,0.),1.);}', 'o=vec4(max(col,0.),clamp(vW.y,0.,1.));}');
+  S.mirrorF = S.carF.replace('in vec3 vP,vNo,vW;in vec4 vU;in vec4 vE;out vec4 o;', 'in vec3 vP,vNo,vW;in vec4 vU;in vec4 vE;out vec4 o;').replace('o=vec4(max(col,0.),max(emit.r,max(emit.g,emit.b)));}', 'o=vec4(max(col,0.),clamp(vW.y,0.,1.));}');
 
   // ---- light worked out once for each vehicle: see light.js
   // Every pixel of the picture is one point of the vehicle.
@@ -612,15 +627,16 @@ void main(){vec3 d=vB/max(fwidth(vB),vec3(1e-6));float e=1e9;if((vF&1u)!=0u)e=mi
  if(k<.01)discard;o=vec4(uLine.rgb,uLine.a*k);}`;
 
   // ---- the finished picture
-  S.accF = `in vec2 vT;out vec4 o;uniform sampler2D tA;uniform float uK;uniform vec2 uUv;void main(){vec3 c=min(texture(tA,vT*uUv).rgb,vec3(4000.));o=vec4(c/(1.+max(c.r,max(c.g,c.b))),uK);}`;
+  S.accF = `in vec2 vT;out vec4 o;uniform sampler2D tA;uniform vec2 uUv;void main(){vec4 t=texture(tA,vT*uUv);vec3 c=min(t.rgb,vec3(4000.));float m=max(c.r,max(c.g,c.b));o=vec4(c/(1.+m),clamp(t.a/max(m,1e-4),0.,1.));}`;
   S.downF = `in vec2 vT;out vec4 o;uniform sampler2D tA;uniform vec2 uPx,uUv;uniform float uFirst;
-vec3 g(vec2 d){vec3 c=texture(tA,min(vT*uUv+d*uPx,uUv-uPx*.5)).rgb;if(uFirst>.5){float m=max(c.r,max(c.g,c.b));c/=max(1.-m,.0025);c*=min(1.,60./max(max(c.r,max(c.g,c.b)),1e-3));}return c;}
+// The first step takes only what places shine by themselves.
+vec3 g(vec2 d){vec4 t=texture(tA,min(vT*uUv+d*uPx,uUv-uPx*.5));vec3 c=t.rgb;if(uFirst>.5){float m=max(c.r,max(c.g,c.b));c/=max(1.-m,.0025);c*=t.a*min(1.,24./max(max(c.r,max(c.g,c.b)),1e-3));}return c;}
 void main(){vec3 a=g(vec2(-1,-1))+g(vec2(1,-1))+g(vec2(-1,1))+g(vec2(1,1)),b=g(vec2(-2,-2))+g(vec2(2,-2))+g(vec2(-2,2))+g(vec2(2,2)),c=g(vec2(0,-2))+g(vec2(-2,0))+g(vec2(2,0))+g(vec2(0,2));
  o=vec4(a*.125+b*.03125+c*.0625+g(vec2(0))*.125,1.);}`;
   S.upF = `in vec2 vT;out vec4 o;uniform sampler2D tA;uniform vec2 uPx,uUv;uniform float uK;
 vec3 g(vec2 d){return texture(tA,min(vT*uUv+d*uPx,uUv-uPx*.5)).rgb;}
 void main(){vec3 c=g(vec2(0))*4.+(g(vec2(-1,0))+g(vec2(1,0))+g(vec2(0,-1))+g(vec2(0,1)))*2.+g(vec2(-1,-1))+g(vec2(1,-1))+g(vec2(-1,1))+g(vec2(1,1));o=vec4(c/16.,uK);}`;
-  S.postF = NOISE + `in vec2 vT;out vec4 o;uniform sampler2D tA,tB;uniform vec2 uUv,uUvB,uPx;uniform float uExp,uBloom,uFlat,uSharp,uSat,uTone;uniform vec2 uAspect;
+  S.postF = NOISE + `in vec2 vT;out vec4 o;uniform sampler2D tA,tB;uniform vec2 uUv,uUvB,uPx,uLamp;uniform float uExp,uFlat,uSharp,uSat,uTone;uniform vec2 uAspect;
 vec3 lin(vec3 c){return c/max(1.-max(c.r,max(c.g,c.b)),.0025);}
 vec3 agx(vec3 c){
  c=mat3(.842479062253094,.0423282422610123,.0423756549057051,.0784335999999992,.878468636469772,.0784336,.0792237451477643,.0791661274605434,.879142973793104)*c;
@@ -633,14 +649,17 @@ vec3 agx(vec3 c){
 vec3 plain(vec3 c){float x=min(c.r,min(c.g,c.b)),o=x<.08?x-6.25*x*x:.04;c-=o;float p=max(c.r,max(c.g,c.b));if(p<.76)return c;
  float d=.24,q=1.-d*d/(p+d-.76);c*=q/p;return mix(c,vec3(q),1.-1./(.15*(p-q)+1.));}
 vec3 shown(vec3 c){c=clamp(c,0.,1.);return mix(c*12.92,1.055*pow(c,vec3(1./2.4))-.055,step(.0031308,c));}
-void main(){vec2 t=vT*uUv;vec3 m=texture(tA,t).rgb;
+void main(){vec2 t=vT*uUv;vec4 t0=texture(tA,t);vec3 m=t0.rgb;
  // A little of what small lenses lose is put back.
  if(uSharp>0.){vec3 a=texture(tA,t+vec2(uPx.x,0)).rgb,b=texture(tA,t-vec2(uPx.x,0)).rgb,c=texture(tA,t+vec2(0,uPx.y)).rgb,d=texture(tA,t-vec2(0,uPx.y)).rgb;
   vec3 lo=min(m,min(min(a,b),min(c,d))),hi=max(m,max(max(a,b),max(c,d)));m=clamp(m+(m*4.-a-b-c-d)*uSharp,lo,hi);}
  vec3 c=lin(m);
- if(uFlat<.5){vec3 b=texture(tB,vT*uUvB).rgb;c=mix(c,b,uBloom);
-  vec2 q=(vT-.5)*uAspect;c*=1.-.34*smoothstep(.25,1.1,length(q));
-  c=uTone>.5?plain(c*uExp):agx(c*uExp);}
+ if(uFlat<.5){vec2 q=(vT-.5)*uAspect;float dim=1.-.34*smoothstep(.25,1.1,length(q));c*=dim*uExp;
+  // Lamps go their own way: a deep edge, a hot core, a halo, and red stays red.
+  vec3 e=c*t0.a,b=texture(tB,vT*uUvB).rgb*uExp*dim;c-=e;c=uTone>.5?plain(c):agx(c);
+  float hi=max(e.r,max(e.g,e.b)),core=hi>1e-3?clamp(max(b.r,max(b.g,b.b))/hi,0.,1.):0.;
+  vec3 x=e*uLamp.x*mix(.55,1.6,core*core)+b*uLamp.y;x+=max(x.r,max(x.g,x.b))*vec3(.010,.013,.007);
+  c=1.-(1.-clamp(c,0.,1.))*exp(-x);}
  c=shown(c);
  vec3 r=rnd(ivec3(ivec2(gl_FragCoord.xy),1))+rnd(ivec3(ivec2(gl_FragCoord.xy),2))-1.;
  o=vec4(c+r/255.,1.);}`;

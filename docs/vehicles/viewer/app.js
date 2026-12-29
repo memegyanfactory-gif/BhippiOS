@@ -56,10 +56,10 @@
       try {
         const car = await this.load(id); if (s.id !== id || !this.slots.includes(s)) return;
         s.busy = false; s.next = { car, keepView }; this.light(s); this.tell('state'); this.wake();
-        await new Promise((ok) => { s.then = ok; if (!s.next) ok(); });
+        await new Promise((ok) => { s.heard = ok; if (!s.next) ok(); });
       } catch (e) { console.error(e); if (s.id === id) { s.busy = false; s.error = e.message; this.tell('state'); this.wake(); } }
     }
-    drop(s) { if (s.bake) { s.bake.free(); s.bake = null; } s.next = null; if (s.then) { s.then(); s.then = null; } }
+    drop(s) { if (s.bake) { s.bake.free(); s.bake = null; } s.next = null; if (s.heard) { s.heard(); s.heard = null; } }
     placeOf(key) {
       if (!this.places.has(key)) {
         this.places.set(key, new BV.Place(this.g, key));
@@ -74,12 +74,12 @@
       if (s.bake) { if (s.bake.car === car && s.bake.place === place) return; s.bake.free(); s.bake = null; }
       if (car.litBy === place.key && car.bake) this.arrive(s, car, place); else { s.bake = new BV.Bake(this.g, car, place); this.wake(); }
     }
-    lit(s) { return new Promise((ok) => { if (s.place && s.place.key === this.look.place && !s.bake && !s.next) ok(); else { s.then = ok; this.light(s); } }); }
+    lit(s) { return new Promise((ok) => { if (s.place && s.place.key === this.look.place && !s.bake && !s.next) ok(); else { s.heard = ok; this.light(s); } }); }
     arrive(s, car, place) {
       const fresh = s.car !== car, i = this.slots.indexOf(s), keep = s.next && s.next.keepView;
       s.car = car; s.place = place; s.bake = null; s.next = null; s.view.n = 0;
       if (fresh) { this.tell('car', i); if (!keep && i === this.active) this.view(this.viewName || 'front34', true); else this.settleView(); }
-      this.tell('lit', i); this.tell('state'); if (s.then) { s.then(); s.then = null; } this.wake();
+      this.tell('lit', i); this.tell('state'); if (s.heard) { s.heard(); s.heard = null; } this.wake();
     }
     setPlace(key) { if (!BV.PLACES[key]) return; this.look.place = key; for (const s of this.slots) this.light(s); this.tell('state'); this.redraw(); }
     setMode(mode) { if (!(mode in BV.MODES)) return; this.look.mode = mode; this.tell('state'); this.redraw(); }
@@ -91,11 +91,10 @@
       await Promise.all([go(a, 0), go(b, 1)]); this.view(this.viewName || 'front34', true);
     }
     async single(id) {
-      const s0 = this.slots[0], keep = id || (this.slots[this.active] && this.slots[this.active].id);
+      const keep = id || (this.slots[this.active] && this.slots[this.active].id);
       if (this.slots.length > 1) { if (this.active === 1 && this.slots[1].id === keep) this.slots.reverse(); const s = this.slots.pop(); this.drop(s); s.view.drop(); }
       this.active = 0; this.viewName = this.viewName || 'front34'; this.resize(true); this.tell('state');
       if (this.slots[0].id !== keep || !this.slots[0].car || this.slots[0].error) await this.show(keep, 0); else this.view(this.viewName, true);
-      return s0;
     }
     setActive(i) { if (i === this.active || !this.slots[i]) return; this.active = i; this.tell('state'); }
 
