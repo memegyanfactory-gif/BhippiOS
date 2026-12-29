@@ -41,13 +41,13 @@ use bhippi_formats::glb_scene::{
     SceneNode, SceneTexture, SceneView, write_scene,
 };
 
+pub use lamps::{Lamp, Lamps, lamps};
 use math::*;
 use mats::{Mat, hex};
 use mesh::Geo;
 use panel::{End, Hole, Net, crossing};
 use parts::{cabin, cycle, deck, house, lamp, sea, slab, spot, trim, wheel};
 use shop::Shop;
-pub use lamps::{Lamp, Lamps, lamps};
 pub use spec::Spec;
 use spec::{Panel, Part};
 
@@ -171,6 +171,9 @@ pub fn read_with(text: &str, fetch: family::Fetch<'_>) -> Result<Spec, String> {
     let first: String = spec.name.chars().take(1).collect();
     for w in spec.wheels.values_mut().filter(|w| w.cap.is_empty()) {
         w.cap.clone_from(&first);
+    }
+    if let Some(c) = spec.cabin.as_mut().filter(|c| c.letter.is_empty()) {
+        c.letter = first;
     }
     Ok(spec)
 }
@@ -795,7 +798,8 @@ fn shape_of(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
             pair(g, h.both)
         }
         Part::Along { parts, p, v: side, on, n, step, lin, up, both } => {
-            let places = trim::stands(shop, p, *side, on.as_deref(), [*n as f64, *step], *lin, *up)?;
+            let places =
+                trim::stands(shop, p, *side, on.as_deref(), [*n as f64, *step], *lin, *up)?;
             pair(copies(shop, spec, parts, &places, 1.0, *both, false)?, *both)
         }
         Part::Spot(l) => spot::spot(shop, l)?,
@@ -990,7 +994,10 @@ fn shape_of(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
             pair(g, *both)
         }
         Part::Air(a) => parts::air::air(shop, a)?,
-        Part::Steering { at, tilt, r, race } => cabin::steering(V::of(*at), *tilt, *r, *race),
+        Part::Steering { at, tilt, r, race } => {
+            let first: String = spec.name.chars().take(1).collect();
+            cabin::steering(V::of(*at), *tilt, *r, *race, &first)
+        }
     })
 }
 
@@ -1113,8 +1120,7 @@ impl Piece {
     /// It turns by itself or slides out of the other half of a cylinder: only
     /// its own shape shades it, and it shades nothing.
     fn spins(&self) -> bool {
-        self.aim.is_some()
-            || self.motion.as_ref().is_some_and(|m| m.kind == "spin")
+        self.aim.is_some() || self.motion.as_ref().is_some_and(|m| m.kind == "spin")
     }
     /// Other names for the parts it points at or goes by.
     fn goes_by(&mut self, name: impl Fn(&str) -> String) {
@@ -1915,8 +1921,8 @@ fn assemble(shop: &Shop, spec: &Spec, sides: &[Sides]) -> Result<Work, String> {
             Part::House(h)
                 if h.roof != "open" && h.rows.iter().any(|r| r.open || r.m == "none") =>
             {
-                let (g, inner) = house::house(h, &trim::mat)
-                    .map_err(|e| format!("part {i}: {e}"))?;
+                let (g, inner) =
+                    house::house(h, &trim::mat).map_err(|e| format!("part {i}: {e}"))?;
                 rooms.add(if h.both { inner.both() } else { inner });
                 if h.both { g.both() } else { g }
             }
@@ -2269,7 +2275,8 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>, limit: u32) -> Result<Vehicle, St
             continue;
         }
         let (mut own, mut whose) = (Vec::new(), Vec::new());
-        for (k, p) in pieces.iter().enumerate().filter(|(k, p)| homes[*k] == Some(*h) && !p.spins()) {
+        for (k, p) in pieces.iter().enumerate().filter(|(k, p)| homes[*k] == Some(*h) && !p.spins())
+        {
             bake::blockers(&p.geo, p.at, p.solid, &mut own);
             bake::owners(&p.geo, p.solid, firsts[k], &mut whose);
         }

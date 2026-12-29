@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use crate::math::*;
 use crate::mats::Mat;
 use crate::mesh::*;
+use crate::parts::classic;
 use crate::parts::soft::*;
 use crate::parts::trim::boxed;
 use crate::spec::Cabin;
@@ -80,6 +81,7 @@ pub(crate) fn door(c: &Cabin, s: f64, z: [f64; 2], first: bool, m: Mat, m2: Mat)
     let mut card = grid(nu, nv, Mat::Trim, |i, j| on(stops[i], j as f64));
     let trims = crate::parts::dash::decor(c);
     let plain = race || c.style == "work";
+    let old = c.style == "classic";
     for (q, x) in card.m.iter_mut().enumerate() {
         *x = if race {
             if q / nu < 4 { Mat::Dark } else { Mat::Carbon }
@@ -94,7 +96,9 @@ pub(crate) fn door(c: &Cabin, s: f64, z: [f64; 2], first: bool, m: Mat, m2: Mat)
                 }
                 5 | 8 | 12 | 13 => Mat::Dark,
                 6 | 7 => {
-                    if plain {
+                    if old {
+                        Mat::Chrome
+                    } else if plain {
                         Mat::Dark
                     } else {
                         Mat::Satin
@@ -102,7 +106,7 @@ pub(crate) fn door(c: &Cabin, s: f64, z: [f64; 2], first: bool, m: Mat, m2: Mat)
                 }
                 9..=11 => trims,
                 14 => {
-                    if plain {
+                    if plain || old {
                         Mat::Dark
                     } else {
                         Mat::Glow
@@ -192,17 +196,27 @@ pub(crate) fn door(c: &Cabin, s: f64, z: [f64; 2], first: bool, m: Mat, m2: Mat)
             .shaded(50.0),
         );
     }
-    // Switches on the armrest.
+    // Switches on the armrest, or a crank on the lining.
     let plate = on(0.42, 19.55);
-    let tabs = if first { 4 } else { 1 };
-    g.add(boxed(
-        plate + v(0.0, 0.0012, 0.0),
-        [0.050, 0.006, if first { 0.112 } else { 0.056 }],
-        0.0026,
-        FLAT,
-        SAME,
-        Mat::Gloss,
-    ));
+    let tabs = match first {
+        _ if old => 0,
+        true => 4,
+        false => 1,
+    };
+    if old {
+        let (at, k) = (0.40, UP.len() as f64 + 0.20);
+        let up = (on(at, k - 0.3) - on(at, k + 0.3)).unit();
+        g.add(classic::crank(&Face { at: on(at, k), right: Z * s, up }));
+    } else {
+        g.add(boxed(
+            plate + v(0.0, 0.0012, 0.0),
+            [0.050, 0.006, if first { 0.112 } else { 0.056 }],
+            0.0026,
+            FLAT,
+            SAME,
+            Mat::Gloss,
+        ));
+    }
     for i in 0..tabs {
         let (a, b) = (f64::from(i % 2) - 0.5, f64::from(i / 2));
         let at = plate
@@ -225,7 +239,7 @@ pub(crate) fn door(c: &Cabin, s: f64, z: [f64; 2], first: bool, m: Mat, m2: Mat)
     let r = if first { 0.078 } else { 0.058 };
     let k = UP.len() as f64 + 0.62;
     let at = on(0.045 + r * 1.25 / long, k);
-    if at.y - r > c.floor + 0.045 {
+    if !old && at.y - r > c.floor + 0.045 {
         let lean = (on(0.3, k + 0.8) - on(0.3, k - 0.6)).unit() * -1.0;
         g.add(speaker(&Face { at: at + inward * 0.0045, right: Z * s, up: lean }, r));
     }

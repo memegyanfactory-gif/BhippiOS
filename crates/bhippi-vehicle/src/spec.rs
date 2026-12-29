@@ -820,7 +820,7 @@ impl Default for Wheel {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Cabin {
-    /// `sport`, `lux`, `work`, `race`.
+    /// `sport`, `lux`, `work`, `race`; `classic` for old cars.
     pub style: String,
     /// The floor's height, and the seat's hip point.
     pub floor: f64,
@@ -846,6 +846,11 @@ pub struct Cabin {
     /// What its trims are made of; each style has its own.
     pub decor: Option<String>,
     pub cage: bool,
+    /// On the steering wheel; empty: the first of the vehicle's name.
+    pub letter: String,
+    /// A classic's steering wheel: `ring` with a horn ring, `three` slotted
+    /// spokes and a wooden rim, `pad`.
+    pub helm: String,
     pub right_hand: bool,
     /// It drives itself: no steering wheel, no pedals.
     pub alone: bool,
@@ -874,6 +879,8 @@ impl Default for Cabin {
             m2: "leather2".into(),
             decor: None,
             cage: false,
+            letter: String::new(),
+            helm: String::new(),
             right_hand: false,
             alone: false,
             low: false,

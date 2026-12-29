@@ -3,9 +3,11 @@
 
 use std::f64::consts::TAU;
 
+use crate::font;
 use crate::math::*;
 use crate::mats::Mat;
 use crate::mesh::*;
+use crate::parts::classic;
 use crate::parts::soft::*;
 use crate::parts::trim::{boxed, outward};
 use crate::screens;
@@ -57,13 +59,16 @@ pub(crate) fn decor(c: &Cabin) -> Mat {
         return m;
     }
     match c.style.as_str() {
-        "lux" => Mat::Wood,
+        "lux" | "classic" => Mat::Wood,
         "work" => Mat::Trim,
         _ => Mat::Carbon,
     }
 }
 
 pub(crate) fn dash(c: &Cabin, m: Mat, m2: Mat) -> Geo {
+    if c.style == "classic" {
+        return classic::dash(c, m, m2);
+    }
     let [dz, dy, dw] = c.dash;
     let at_driver = driver(c);
     let (race, work, lux) = (c.style == "race", c.style == "work", c.style == "lux");
@@ -308,14 +313,15 @@ pub(crate) fn dash(c: &Cabin, m: Mat, m2: Mat) -> Geo {
     let at = v(x, dy - down, dz - if work { 0.190 } else { 0.175 });
     let (tilt, r) = if work { (38.0, 0.215) } else { (22.0, 0.180) };
     if !c.alone {
-        g.add(wheel(at, tilt, r, c.style.as_str(), m, m2));
+        g.add(wheel(at, tilt, r, c.style.as_str(), [m, m2], &c.letter));
     }
     g
 }
 
 /// The steering wheel. In its own ways X is to the driver's right, Y up, Z
 /// to the driver.
-pub(crate) fn wheel(at: V, tilt: f64, r: f64, style: &str, m: Mat, m2: Mat) -> Geo {
+pub(crate) fn wheel(at: V, tilt: f64, r: f64, style: &str, m: [Mat; 2], letter: &str) -> Geo {
+    let [m, m2] = m;
     let mut g = Geo::default();
     let race = style == "race";
     let put = |g: Geo| g;
@@ -383,7 +389,7 @@ pub(crate) fn wheel(at: V, tilt: f64, r: f64, style: &str, m: Mat, m2: Mat) -> G
         }
     } else {
         rim(&mut g, r, m, m2);
-        spokes(&mut g, r, style, m);
+        spokes(&mut g, r, style, m, letter);
     }
     // Behind it the column's cover, its stalks, and the way into the dash.
     let shroud = [
@@ -488,7 +494,7 @@ fn rim(g: &mut Geo, r: f64, m: Mat, m2: Mat) {
     g.add(seam(&at, &up, 0.0046));
 }
 
-fn spokes(g: &mut Geo, r: f64, style: &str, m: Mat) {
+fn spokes(g: &mut Geo, r: f64, style: &str, m: Mat, letter: &str) {
     let sport = style == "sport";
     // The cushion in the middle, a seam line round it, the badge.
     let n = 36;
@@ -529,13 +535,15 @@ fn spokes(g: &mut Geo, r: f64, style: &str, m: Mat) {
         *x = Mat::Gloss;
     }
     g.add(b.facing(Z).shaded(40.0));
-    for (x, y, w, h) in [
-        (-0.0055, 0.0, 0.0030, 0.019),
-        (0.0, 0.0075, 0.012, 0.0030),
-        (0.0, -0.0075, 0.012, 0.0030),
-        (0.0060, 0.0, 0.0030, 0.014),
-    ] {
-        g.add(rbox([w, h, 0.0016], 0.0006, Mat::Chrome).at(v(x, y, 0.0242)).shaded(40.0));
+    // The vehicle's own letter in it.
+    let (ribbons, long) = font::ribbons(letter, 0.17, 0.0);
+    let h = 0.0235;
+    for l in ribbons.iter().filter(|l| l.len() > 1) {
+        let s = grid(l.len() - 1, 1, Mat::Satin, |i, j| {
+            let q = l[i][j];
+            v((q[0] - long / 2.0) * h, (q[1] - 0.5) * h, 0.0236)
+        });
+        g.add(s.facing(Z).shaded(40.0));
     }
     for s in [-1.0, 1.0] {
         // A metal frame from the middle to the rim, with keys on it.
@@ -595,6 +603,9 @@ fn spokes(g: &mut Geo, r: f64, style: &str, m: Mat) {
 
 /// The console from the dash to the armrest.
 pub(crate) fn console(c: &Cabin, m: Mat, m2: Mat) -> Geo {
+    if c.style == "classic" {
+        return classic::tunnel(c, m);
+    }
     let [dz, dy, _] = c.dash;
     let lux = c.style == "lux";
     let work = c.style == "work";

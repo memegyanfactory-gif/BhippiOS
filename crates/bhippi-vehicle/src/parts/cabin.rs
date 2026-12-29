@@ -14,9 +14,9 @@ const SAME: [f64; 2] = [1.0, 1.0];
 
 pub(crate) use crate::parts::seats::seat;
 
-pub(crate) fn steering(at: V, tilt: f64, r: f64, race: bool) -> Geo {
+pub(crate) fn steering(at: V, tilt: f64, r: f64, race: bool, letter: &str) -> Geo {
     let style = if race { "race" } else { "sport" };
-    dash::wheel(at, tilt, r, style, Mat::Leather, Mat::Leather2)
+    dash::wheel(at, tilt, r, style, [Mat::Leather, Mat::Leather2], letter)
 }
 
 /// What the seats' middles and the doors' insets are made of.
@@ -221,7 +221,10 @@ pub(crate) fn cabin(c: &Cabin, over: &dyn Fn(f64, f64) -> f64) -> Result<Geo, St
                     ));
                 }
             }
-            (_, n) => g.add(seats::bench(v(0.0, y, *z), half - 0.155, *n, c.low, m, mid)),
+            (_, n) => {
+                let kind = (c.low, k == 0 && c.rows.len() > 1);
+                g.add(seats::bench(v(0.0, y, *z), half - 0.155, *n, kind, m, mid));
+            }
         }
     }
     // Pedals, drilled, and a rest for the left foot.
@@ -234,8 +237,10 @@ pub(crate) fn cabin(c: &Cabin, over: &dyn Fn(f64, f64) -> f64) -> Result<Geo, St
             right: v(-1.0, 0.0, 0.0),
             up: turned(Y, [34.0, 0.0, 0.0]),
         };
-        g.add(f.on(rbox([w, h, 0.007], 0.003, Mat::Satin)).shaded(50.0));
-        for i in 0..8 {
+        let old = c.style == "classic";
+        let pad = if old { Mat::Rubber } else { Mat::Satin };
+        g.add(f.on(rbox([w, h, 0.007], 0.003, pad)).shaded(50.0));
+        for i in 0..if old { 0 } else { 8 } {
             let (a, b) = (f64::from(i % 2) - 0.5, (f64::from(i / 2) - 1.5) / 4.0);
             g.add(
                 lathe(&[(0.0030, 0.0056), (0.0052, 0.0050), (0.0054, 0.0005)], 10, Mat::Rubber)
@@ -310,7 +315,8 @@ pub(crate) fn cabin(c: &Cabin, over: &dyn Fn(f64, f64) -> f64) -> Result<Geo, St
             let at = v(0.0, y - 0.085, a + 0.055);
             let lean = if driver > 0.0 { -9.0 } else { 9.0 };
             let f = Face::new(at, -6.0, -lean);
-            g.add(f.on(rbox([0.232, 0.062, 0.018], 0.0085, Mat::Gloss)).shaded(50.0));
+            let shell = if c.style == "classic" { Mat::Chrome } else { Mat::Gloss };
+            g.add(f.on(rbox([0.232, 0.062, 0.018], 0.0085, shell)).shaded(50.0));
             g.add(
                 f.on(rbox([0.226, 0.056, 0.003], 0.0014, Mat::Mirror).at(v(0.0, 0.0, 0.0092)))
                     .shaded(50.0),

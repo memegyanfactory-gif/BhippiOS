@@ -172,7 +172,7 @@ fn middle(style: &str, m2: Mat) -> Mat {
 
 pub(crate) fn seat(at: V, style: &str, low: bool, m: Mat, m2: Mat) -> Geo {
     if style == "bench" {
-        return bench(at, 0.235, 1, low, m, middle("sport", m2));
+        return bench(at, 0.235, 1, (low, false), m, middle("sport", m2));
     }
     let sport = matches!(style, "sport" | "race") && !low;
     let race = style == "race";
@@ -180,7 +180,7 @@ pub(crate) fn seat(at: V, style: &str, low: bool, m: Mat, m2: Mat) -> Geo {
         0.105
     } else if sport {
         0.066
-    } else if style == "work" {
+    } else if matches!(style, "work" | "classic") {
         0.022
     } else {
         0.034
@@ -190,7 +190,8 @@ pub(crate) fn seat(at: V, style: &str, low: bool, m: Mat, m2: Mat) -> Geo {
     let back = if race { Mat::Carbon } else { Mat::Trim };
     let mut g = Geo::default();
     // Channels across the middle, four rings each.
-    let deep = if sport && !race { 0.0058 } else { 0.0 };
+    let old = style == "classic";
+    let deep = if sport && !race || old { 0.0058 } else { 0.0 };
     let channel = move |from: usize, to: usize| {
         move |j: usize| {
             if j < from || j > to {
@@ -264,7 +265,10 @@ pub(crate) fn seat(at: V, style: &str, low: bool, m: Mat, m2: Mat) -> Geo {
             (0.245, -0.098, 0.105, 0.017),
             (0.140, -0.094, 0.018, 0.050),
             (0.300, -0.128, 0.040, 0.010),
-        ] {
+        ]
+        .into_iter()
+        .skip(if old { 2 } else { 0 })
+        {
             g.add(boxed(v(x, y, z), [0.008, h, w], 0.0035, FLAT, SAME, Mat::Satin));
         }
         // The buckle for the belt, on the side of the middle.
@@ -445,7 +449,14 @@ fn harness(g: &mut Geo) {
 }
 
 /// A bench for one or more: hollows with ridges between them.
-pub(crate) fn bench(at: V, half: f64, seats: usize, low: bool, m: Mat, mid: Mat) -> Geo {
+pub(crate) fn bench(
+    at: V,
+    half: f64,
+    seats: usize,
+    (low, front): (bool, bool),
+    m: Mat,
+    mid: Mat,
+) -> Geo {
     let n = seats as f64;
     let mut top: Vec<Across> = Vec::new();
     let mut seams = Vec::new();
@@ -487,10 +498,11 @@ pub(crate) fn bench(at: V, half: f64, seats: usize, low: bool, m: Mat, mid: Mat)
     for (x, b, t, m) in side {
         top.push(Across { x, c: 0.0, b, t, g: 0.0, m });
     }
-    let below = 7;
+    let (below, first) = (7, top.len());
     for i in 0..=below {
         let x = mix(0.955, -0.955, f64::from(i) / f64::from(below));
-        top.push(Across { x, c: 0.0, b: 0.0, t: 1.0, g: 0.0, m: Mat::Trim });
+        let (t, m) = if front { (1.12 - 0.12 * x * x, m) } else { (1.0, Mat::Trim) };
+        top.push(Across { x, c: 0.0, b: 0.0, t, g: 0.0, m });
     }
     for (x, b, t, m) in side.iter().rev() {
         top.push(Across { x: -x, c: 0.0, b: *b, t: *t, g: 0.0, m: *m });
@@ -503,7 +515,7 @@ pub(crate) fn bench(at: V, half: f64, seats: usize, low: bool, m: Mat, mid: Mat)
             .map(|r| [r[0], r[1], half * mix(1.0, r[2] / 0.262, 0.10), r[3] * side, r[4]])
             .collect()
     };
-    let deep = if mid == Mat::Perf { 0.0050 } else { 0.0 };
+    let deep = if mid == Mat::Perf || low { 0.0050 } else { 0.0 };
     let channel = move |j: usize| {
         if !(8..=36).contains(&j) {
             return 0.0;
@@ -527,6 +539,9 @@ pub(crate) fn bench(at: V, half: f64, seats: usize, low: bool, m: Mat, mid: Mat)
         g.add(stitches(&rest, i, k, 0.35, [0.05, 0.88]));
     }
     g.add(base.geo);
+    if front {
+        behind(&mut g, &rest, first, m);
+    }
     g.add(rest.geo);
     for k in 0..seats {
         let x = half * (-1.0 + (2.0 * k as f64 + 1.0) / n);
@@ -549,4 +564,62 @@ pub(crate) fn bench(at: V, half: f64, seats: usize, low: bool, m: Mat, mid: Mat)
         }
     }
     g.at(at)
+}
+
+/// The back of a bench others sit behind: a seam round it, two pockets, a
+/// rail to hold on to. `first` is where its back begins across.
+fn behind(g: &mut Geo, p: &Pad, first: usize, m: Mat) {
+    let n = p.rings.len() - 1;
+    // A place on it: across from 0 to 7, up from 0 to 1, how far out.
+    let on = |u: f64, t: f64, far: f64| -> V {
+        let i = (u.max(0.0).floor() as usize).min(6);
+        let (a, b) = (first + i, first + i + 1);
+        let j = (t * n as f64).clamp(0.0, n as f64 - 0.001);
+        let r = |k: usize| p.rings[j as usize][k].lerp(p.rings[j as usize + 1][k], j.fract());
+        r(a).lerp(r(b), u - i as f64) + v(0.0, 0.25, -1.0).unit() * far
+    };
+    let up = v(0.0, 0.25, -1.0).unit();
+    let line = |q: Vec<V>, w: f64| seam(&q, &vec![up; q.len()], w);
+    for (a, b) in [([0.35, 0.10], [0.35, 0.86]), ([6.65, 0.10], [6.65, 0.86])] {
+        let q = (0..=24).map(|i| {
+            let t = f64::from(i) / 24.0;
+            on(mix(a[0], b[0], t), mix(a[1], b[1], t), 0.0004)
+        });
+        g.add(line(q.collect(), 0.0038));
+    }
+    for t in [0.10, 0.86] {
+        g.add(line(
+            (0..=40).map(|i| on(mix(0.35, 6.65, f64::from(i) / 40.0), t, 0.0004)).collect(),
+            0.0038,
+        ));
+    }
+    for (a, b) in [(0.75, 3.05), (3.95, 6.25)] {
+        let at = |i: f64, j: f64, more: f64| -> V {
+            let t = i / 14.0;
+            let full = smooth(0.0, 0.14, t) * (1.0 - smooth(0.86, 1.0, t)) * smooth(0.0, 0.24, j);
+            let sag = 0.010 * (1.0 - (2.0 * t - 1.0).powi(2)) * smooth(0.5, 1.0, j);
+            on(mix(a, b, t), mix(0.16, 0.50, j), 0.0015 + 0.024 * full * more) - Y * sag
+        };
+        let bag = grid(14, 11, m, |i, j| {
+            if j > 10 {
+                at(i as f64, 1.0, 0.55) - Y * 0.003
+            } else {
+                at(i as f64, j as f64 / 10.0, 1.0)
+            }
+        });
+        g.add(bag.looking(-Z).shaded(50.0));
+        let brim = (0..=28).map(|i| at(f64::from(i) / 2.0, 1.0, 1.0) - Y * 0.014 + up * 0.0006);
+        g.add(line(brim.collect(), 0.0038));
+    }
+    let mut rail: Vec<V> = vec![on(1.0, 0.68, -0.004)];
+    rail.extend((0..=20).map(|i| on(mix(1.06, 5.94, f64::from(i) / 20.0), 0.68, 0.034)));
+    rail.push(on(6.0, 0.68, -0.004));
+    g.add(tube(&spline(&rail, &[], false, 2), 0.0062, 12, Mat::Chrome).shaded(60.0));
+    for u in [1.02, 5.98] {
+        let foot = [(0.0, 0.0150), (0.0030, 0.0145), (0.0055, 0.0100), (0.0060, 0.0050)];
+        let c = on(u, 0.68, 0.0);
+        let (right, high) = (X, up.cross(X).unit());
+        let put = |q: V| c + up * q.x + right * q.y + high * q.z;
+        g.add(outward(lathe(&foot, 20, Mat::Chrome).moved(put)).shaded(45.0));
+    }
 }

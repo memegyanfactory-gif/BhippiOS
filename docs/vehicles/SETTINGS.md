@@ -191,7 +191,7 @@ where to look from:
 `"views": [{"n": "Bridge", "at": [0, 31.5, 40], "to": [0, 30.5, 90]}]`: eyes at a seated or standing height; the page offers
 each as a place to stand.
 
-More of `cabin`: `low` is seats without headrests (old cars), `alone` has neither steering wheel nor pedals (it drives itself), `cage` a roll cage, `right_hand` the wheel on the right.
+More of `cabin`: the style `classic` is for old cars: round dials in chrome on wood or paint (`decor`), a radio with knobs, a crank for the window, a lever on the tunnel (on the column where three sit in front) and one of three steering wheels (`helm`: `ring` with a horn ring, `three` slotted spokes, `pad`). `low` is seats without headrests (old cars), `alone` has neither steering wheel nor pedals (it drives itself), `cage` a roll cage, `right_hand` the wheel on the right, `letter` what stands on it (else the first of the name).
 
 A cabin whose body lies on a master of its own says so: `"cabin": {"on": "cab", …}`; then roof, pillars, doors and window
 openings of all panels on it are lined. Any other room gets its walls from the bodywork too, round its doors and windows:
