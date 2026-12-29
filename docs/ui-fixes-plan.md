@@ -777,6 +777,22 @@ Seen in the same chat and read from the code. Proposed; the owner chooses what i
 - [ ] **U53.6** A tool that measures the game's frames a second and what costs time. `game_perf` only says how busy the PC is: Opus called it, then had to talk to the player program itself.
 - [ ] **U53.13** When the vehicle library (`feat/vehicles`, and what Codex made for it) is finished: go through both and take what makes the engine better. Not before (owner, 2026-12-29: "let it finish first, then we will learn from it"). Vehicles (U53.3) and car paint wait for it too.
 
+#### What Claude's vehicles have and we do not (read only, 2026-12-29; nothing taken yet, Codex's part left out)
+
+| Better there | What it is | Where |
+|---|---|---|
+| Car paint | clear coat, metal flakes, orange peel, pearl | `render/paint.rs`, `paint.wgsl` |
+| Wear while playing | mud, dust, scratches, dents and water, from hits and from the ground | `render/wear.*`, `engine.wear` |
+| Lamps | strips, projectors, sweeping indicators, brake and reverse as functions | `lamps` |
+| Moving parts | wheels and doors of one model by name | model reader |
+| Touches | what hit what, how hard, sliding; also rays past the asking thing | `touches`, `raycast_past`, `box_of`: what U53's physics needs |
+| Models written out | GLB with every material setting | `glb_scene.rs` |
+| Studio light | five surroundings for looking at a model (web page only) | vehicle viewer |
+
+As good or better here: lighting, shadows, glass, reflections on the screen, skin, hair, sky, imports between scripts, HUDs that fit every window, the mended headlight beams, loading and frame rate (U57). Its branch began before those and lacks them.
+
+In step: a dry run of `main` with `feat/vehicles` (at `fde667f`) clashed in one test file, `crates/bhippi-engine/src/script/tests.rs`. Order to take them in, once it is finished: touches, paint, moving parts, lamps, wear, GLB, studio light.
+
 ### The questions behind U53 (owner, 2026-12-29: "worlds best engine … test against blender … ask yourself some important questions … any AI provider")
 
 Each is answered by a measurement, written here with its date. Nothing is called the best without one.
@@ -818,6 +834,56 @@ Drawn by our own program from strokes and shapes, no outline copied from another
 - [ ] **U56.2** (Made, not yet judged by the owner: `docs/fonts/first-samples.png`, by `scripts/font-maker/`; the pixel family is still to come.) First samples shown to the owner: a racing/HUD, a clean and a pixel family.
 - [ ] **U56.3** Every category, with weights and slants: sans, serif, slab, mono, display, racing and science fiction, pixel, handwriting, brush, blackletter, horror, fantasy, comic, stencil, western, art deco.
 - [ ] **U56.4** Checked: every letter present, no crossed outlines, readable at small sizes, a picture of each looked at.
+
+## U57 Selecting text hangs; games are heavy to open and run (owner, 2026-12-29)
+
+- [ ] **U57.1** Selecting with the mouse keeps up in the message box and in chat messages, also past the edge of the text, over gaps between paragraphs and while a game runs.
+- [ ] **U57.2** A game opens faster: models and their pictures are read several at once.
+- [ ] **U57.3** A running game costs less: time of a picture, memory, and work on the window's own thread. Numbers before and after, on the owner's game (2,534 meshes).
+
+## U58 The Game view's things in folders (owner, 2026-12-29: "it should be properly categorized in a folder and in subfolders … and if it wants to close and see anything else in the side view … he can do that")
+
+The owner's racing game has 2,643 things in one flat list: 760 `grass`, 480 `bush`, 280 `skid`, 250 `pine` and so on; only 85 have a parent.
+
+- [ ] **U58.1** The list of things is a tree of folders and subfolders, sorted by what they are without anyone doing it: for example World (terrain, plants: grass, bushes, trees; rocks; buildings), Vehicles (each car with its wheels, lights and smoke), Characters, Lights, Cameras, Sounds, Effects, HUD, Other. Many of a kind are one row with a count ("Grass 760") that opens. Works for any game from any AI, also with odd names: components decide first, then names.
+- [ ] **U58.2** Folders made by hand or by an AI win over the automatic ones, and are kept with the scene without changing how the game runs (ids, parents and places stay). Tools let every AI make them.
+- [ ] **U58.3** Folders open and close; what was open is remembered for each game. Open all, close all, search that shows matches inside their folders, and picking something in the view opens its folder and scrolls to it.
+- [ ] **U58.4** The side view can be closed, opened again, made wider, and switched to something else (things, properties, files, sounds, console) with icon buttons and tooltips.
+- [ ] **U58.5** The game's files (models, pictures, sounds, scripts, scenes) are in folders by kind the same way.
+- [ ] **U58.6** Stays quick with 10,000 things: only rows on screen are laid out. Test with a large scene, a screenshot looked at, the owner's game tried.
+
+## U59 A model looks as good in Bhippi as in the vehicle page (owner, 2026-12-29: "the preview and everything is really nice. See what are we missing. If we can implement something, then we should do that")
+
+Read at `6c8df46` of `feat/vehicles` (`docs/vehicles/viewer/`, `SHADING.md`), nothing changed there. Its library goes into the engine when it is done (U53.13); this is what does not need the library and serves every model.
+
+What the page does that Bhippi's 3D viewer and the engine do not:
+
+| | The vehicle page | Bhippi now |
+|---|---|---|
+| Surroundings | five rooms made by code (dark and light studio, low sun, grey sky, wet street at night); the model is mirrored by a room with walls, near by, not by a picture far away | viewer: three light pictures, never shown; plain background, shine off at first |
+| Floor | light and shadow of the model on it, a soft mirror of the model | a dark disc under the model |
+| Light in corners | worked out by rays at each point, twice off itself | viewer: none |
+| Glow | bright things bleed light, with stars round lamps; tone comes last | the engine turns light into screen colours in each surface's own shader: nothing over white is left to glow |
+| Stillness | the picture gets finer while nothing moves | four samples, always |
+| Looking | where each seat's eyes are; parts that open; day and night lamps | orbit only |
+
+- [ ] **U59.1** The engine keeps light over white until the picture is whole (a float target), then glow and tone. Games look the same with glow at 0; cost measured on the owner's game and kept under 1 ms at 1920×1080.
+- [ ] **U59.2** The 3D viewer has studio rooms: a dark and a light one first, then low sun, grey sky, night, and open air with a real sky, clouds and puddles (their `c3ecfa9`, with a lens that has depth, grain and brightness in stops). The model stands on a floor with its shadow and a soft mirror image. One icon button changes the room.
+- [ ] **U59.3** Corners are darker in the viewer, and the picture gets finer while nothing moves, then costs nothing.
+- [ ] **U59.4** Every AI can take a picture of a model in these rooms, and use the same rooms as a game's surroundings.
+- [ ] **U59.6** The dark studio is what one sees first, wherever a model is chosen: Files, the Game view's files, the Library, and models an AI shows in a chat (owner, 2026-12-29: "if a user selects a model, it should be previewed like this … it should be fast also"). Fast is measured: a first picture within 300 ms for a model of 200,000 triangles and within 1 s for one of 2 million, turning at 60 pictures a second, nothing drawn while it stands still. Large pictures of a model follow after its shape.
+- [ ] **U59.7** From one model to the next without a wait (owner, 2026-12-29: "I tried one model and then clicked on the next one. It took some time … It opens very quickly. Any model"). It is the viewer Bhippi has that gets better, not a new one. Measured first: reading, pictures, sending to the graphics card, first frame. One viewer stays ready with its card and light; the last few models are kept, the neighbours in the folder are read ahead when the PC is idle; the shape comes first. The window never stands still, with any size of model.
+- [ ] **U59.5** Waits for the library: car paint, wear, lamps and their rays, parts that open, views from the seats.
+
+## U60 Materials that are ready to use (owner, 2026-12-29: "if their reflection material system is far better than us, then implement it … it doesn't need to like create new things because we have everything … So we can cut the token cost")
+
+An AI names a material and changes only what it wants. Compared at `6c8df46`: their car paint is better than ours (clear coat, flakes, pearl, orange peel) and there is nothing like their wear here; mirrors in the room, glass and rough metal are as good here. So paint and wear come in, the rest stays.
+
+- [ ] **U60.1** Paint, wear, moving parts and touches come in from `feat/vehicles` (`2cd6af2` and what mends it since). Everything else draws as before (golden pictures unchanged); cost on the owner's game measured.
+- [ ] **U60.2** A set of materials in the app, by name and in groups: car paint (solid, metallic, pearl, matt), metals (steel, brushed, chrome, gold, copper, rust, cast), glass (clear, tinted, frosted), rubber, plastic (gloss, matt, soft), leather, cloth, wood (oak, pine, walnut, planks), stone, brick, concrete, asphalt, tiles, ground (grass, sand, mud, snow, gravel), water, ice, skin, glowing. Real values, not guesses, each with where they come from.
+- [ ] **U60.3** Each can be changed a little without making a new one: colour, roughness, size of the pattern, wear. A scene writes only what differs.
+- [ ] **U60.4** One way for every provider to find one by words, with a picture of it on a ball and on a flat piece, and to use it in one call. Tokens for "a wet asphalt road and a red metallic car" measured before and after.
+- [ ] **U60.5** Seen in the Library by people too, in the same groups. Pictures of the whole set looked at, in the rooms of U59.
 
 ## U40 The git panel is slow and crooked (owner, 2026-12-27: "it took like 3 to 4 seconds to open … when I close the panel the full app runs smooth")
 

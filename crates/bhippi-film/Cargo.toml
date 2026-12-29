@@ -8,6 +8,8 @@ publish.workspace = true
 
 [dependencies]
 bhippi-geom.workspace = true
+# Fonts by name that this PC does not have (U55).
+bhippi-fonts.workspace = true
 # Pictures beyond the usual ones: the reader of Files and the 3D viewer.
 bhippi-formats.workspace = true
 # Whether this run is a silent one.

@@ -51,6 +51,7 @@ half = { version = "2.7", features = ["bytemuck"] }
 gpu-test-turns = []
 
 [dev-dependencies]
+tempfile = "3"
 # This crate's own integration tests take GPU turns too.
 bhippi-engine = { path = ".", features = ["gpu-test-turns"] }
 # Golden images: perceptual comparison (G1.15).

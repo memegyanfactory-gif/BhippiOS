@@ -1,5 +1,5 @@
-//! HUD text (engine plan G2.12): one font (Inter, SIL OFL 1.1, embedded),
-//! shaped and rasterised on the CPU with `swash` (MIT/Apache-2.0, the
+//! HUD text (engine plan G2.12): Inter (SIL OFL 1.1, embedded) and the fonts
+//! a project brings along ([`crate::hud::Face`]), shaped and rasterised on the CPU with `swash` (MIT/Apache-2.0, the
 //! shaper and scaler parley itself uses), glyphs packed into an alpha
 //! atlas that the renderer draws as textured quads.
 //!
@@ -10,13 +10,15 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
-use swash::FontRef;
 use swash::scale::{Render, ScaleContext, Source};
 use swash::shape::ShapeContext;
 use swash::zeno::Format;
+use swash::{CacheKey, FontRef, NormalizedCoord};
 
-use crate::hud::TextMeasure;
+use crate::hud::{Face, PLAIN_WEIGHT, TextMeasure};
 
 /// Inter Regular (rsms/inter, SIL Open Font License 1.1; the licence is
 /// `assets/fonts/Inter-LICENSE.txt` beside it).
@@ -36,6 +38,8 @@ pub struct LaidGlyph {
 pub struct Laid {
     /// Width and height in pixels (whole numbers).
     pub size: [f32; 2],
+    /// The font's number in the engine that laid it out.
+    pub cut: u16,
     pub glyphs: Vec<LaidGlyph>,
 }
 
@@ -50,11 +54,42 @@ pub struct GlyphBitmap {
     pub alpha: Vec<u8>,
 }
 
-/// Shapes, measures and rasterises text in one font.
+/// A font at one weight.
+struct Cut {
+    data: Arc<Vec<u8>>,
+    offset: u32,
+    /// The font's own number in swash's caches.
+    key: CacheKey,
+    weight: f32,
+    /// The same for metrics.
+    coords: Vec<NormalizedCoord>,
+}
+
+impl Cut {
+    fn of(data: Vec<u8>, weight: u16) -> Option<Self> {
+        let font = FontRef::from_index(&data, 0)?;
+        let (offset, key, weight) = (font.offset, font.key, f32::from(weight));
+        let coords = font.variations().normalized_coords([("wght", weight)]).collect();
+        Some(Self { data: Arc::new(data), offset, key, weight, coords })
+    }
+
+    fn font(&self) -> FontRef<'_> {
+        FontRef { data: &self.data, offset: self.offset, key: self.key }
+    }
+}
+
+/// Shapes, measures and rasterises text: in Inter, and in the fonts of a
+/// project.
 pub struct TextEngine {
-    data: Vec<u8>,
+    project: Option<PathBuf>,
+    /// The first is the plain one.
+    cuts: RefCell<Vec<Cut>>,
+    /// Which cut a font of the project is at a weight.
+    known: RefCell<HashMap<(String, u16), u16>>,
     shape: RefCell<ShapeContext>,
     scale: RefCell<ScaleContext>,
+    /// Fonts that could not be read, each once.
+    errors: RefCell<Vec<String>>,
 }
 
 impl Default for TextEngine {
@@ -63,34 +98,110 @@ impl Default for TextEngine {
     }
 }
 
+/// The font files of a family's folder, or the file itself.
+fn font_files(path: &Path) -> Vec<PathBuf> {
+    let is_font = |p: &PathBuf| {
+        p.extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("ttf") || e.eq_ignore_ascii_case("otf"))
+    };
+    if !path.is_dir() {
+        return vec![path.to_path_buf()];
+    }
+    let mut all: Vec<PathBuf> = std::fs::read_dir(path)
+        .map(|d| d.flatten().map(|e| e.path()).filter(is_font).collect())
+        .unwrap_or_default();
+    all.sort();
+    all
+}
+
+/// Reads a font of the project, from a folder the file nearest to a weight.
+fn read_font(project: &Path, font: &str, weight: u16) -> Result<Vec<u8>, String> {
+    let safe = Path::new(font).components().all(|c| matches!(c, Component::Normal(_)));
+    if !safe || font.is_empty() {
+        return Err(format!("the font \"{font}\" is not a path inside the project"));
+    }
+    let mut best: Option<((bool, u16), Vec<u8>)> = None;
+    for file in font_files(&project.join(font)) {
+        let Ok(data) = std::fs::read(&file) else { continue };
+        let Some(f) = FontRef::from_index(&data, 0) else { continue };
+        let own = f.attributes();
+        let free = f.variations().any(|v| v.tag() == swash::tag_from_str_lossy("wght"));
+        let far = if free { 0 } else { own.weight().0.abs_diff(weight) };
+        let rank = (own.style() != swash::Style::Normal, far);
+        if best.as_ref().is_none_or(|b| rank < b.0) {
+            best = Some((rank, data));
+        }
+    }
+    best.map(|b| b.1).ok_or_else(|| {
+        format!("no font at \"{font}\"; font_find with `save` puts one into the project")
+    })
+}
+
 impl TextEngine {
     /// An engine for a font file's first face; `None` when it is not a font.
     pub fn from_font(data: Vec<u8>) -> Option<Self> {
-        FontRef::from_index(&data, 0)?;
         Some(Self {
-            data,
+            project: None,
+            cuts: RefCell::new(vec![Cut::of(data, PLAIN_WEIGHT)?]),
+            known: RefCell::default(),
             shape: RefCell::new(ShapeContext::new()),
             scale: RefCell::new(ScaleContext::new()),
+            errors: RefCell::default(),
         })
     }
 
-    fn font(&self) -> FontRef<'_> {
-        FontRef::from_index(&self.data, 0).expect("checked in from_font")
+    /// The plain font, and those in the project's folder.
+    pub fn of_project(project: &Path) -> Self {
+        Self { project: Some(project.to_path_buf()), ..Self::default() }
     }
 
-    /// (ascent, line height) in whole pixels at `size`.
-    fn line_metrics(&self, size: f32) -> (i32, i32) {
-        let m = self.font().metrics(&[]).scale(size);
-        let ascent = m.ascent.ceil() as i32;
-        let height = (m.ascent + m.descent + m.leading).ceil().max(1.0) as i32;
-        (ascent, height)
+    /// Fonts that could not be read since the last call; the plain one shows
+    /// in their place.
+    pub fn take_errors(&self) -> Vec<String> {
+        std::mem::take(&mut self.errors.borrow_mut())
+    }
+
+    /// The number of a font at a weight, read the first time.
+    fn cut(&self, face: Face) -> u16 {
+        let (Some(font), Some(project)) = (face.font, self.project.as_deref()) else { return 0 };
+        let key = (font.to_string(), face.weight);
+        if let Some(i) = self.known.borrow().get(&key) {
+            return *i;
+        }
+        let read = read_font(project, font, face.weight).and_then(|data| {
+            Cut::of(data, face.weight).ok_or_else(|| format!("\"{font}\" is not a font"))
+        });
+        let i = match read {
+            Ok(cut) => {
+                let mut cuts = self.cuts.borrow_mut();
+                cuts.push(cut);
+                (cuts.len() - 1) as u16
+            }
+            Err(e) => {
+                self.errors.borrow_mut().push(e);
+                0
+            }
+        };
+        self.known.borrow_mut().insert(key, i);
+        i
     }
 
     /// Lays out `text` (lines split at `\n`) at `size` pixels per em.
     pub fn lay_out(&self, text: &str, size: f32) -> Laid {
+        self.lay_out_in(Face::PLAIN, text, size)
+    }
+
+    /// The same in a font of the project.
+    pub fn lay_out_in(&self, face: Face, text: &str, size: f32) -> Laid {
         let size = size.max(1.0);
-        let (ascent, line_h) = self.line_metrics(size);
-        let font = self.font();
+        let number = self.cut(face);
+        let cuts = self.cuts.borrow();
+        let cut = &cuts[number as usize];
+        let font = cut.font();
+        // Ascent and line height in whole pixels.
+        let m = font.metrics(&cut.coords).scale(size);
+        let ascent = m.ascent.ceil() as i32;
+        let line_h = (m.ascent + m.descent + m.leading).ceil().max(1.0) as i32;
         let mut glyphs = Vec::new();
         let mut widest = 0.0f32;
         let lines: Vec<&str> = text.split('\n').collect();
@@ -99,7 +210,8 @@ impl TextEngine {
             let line = line.trim_end_matches('\r');
             let baseline = row as i32 * line_h + ascent;
             let mut pen = 0.0f32;
-            let mut shaper = ctx.builder(font).size(size).build();
+            let mut shaper =
+                ctx.builder(font).size(size).variations([("wght", cut.weight)]).build();
             shaper.add_str(line);
             shaper.shape_with(|cluster| {
                 for g in cluster.glyphs {
@@ -113,13 +225,25 @@ impl TextEngine {
             });
             widest = widest.max(pen);
         }
-        Laid { size: [widest.ceil(), (lines.len() as i32 * line_h) as f32], glyphs }
+        let size = [widest.ceil(), (lines.len() as i32 * line_h) as f32];
+        Laid { size, cut: number, glyphs }
     }
 
     /// The coverage image of `glyph` at `size`; `None` for empty glyphs (spaces).
     pub fn rasterise(&self, glyph: u16, size: f32) -> Option<GlyphBitmap> {
+        self.rasterise_in(0, glyph, size)
+    }
+
+    fn rasterise_in(&self, cut: u16, glyph: u16, size: f32) -> Option<GlyphBitmap> {
+        let cuts = self.cuts.borrow();
+        let cut = cuts.get(cut as usize)?;
         let mut ctx = self.scale.borrow_mut();
-        let mut scaler = ctx.builder(self.font()).size(size.max(1.0)).hint(false).build();
+        let mut scaler = ctx
+            .builder(cut.font())
+            .size(size.max(1.0))
+            .hint(false)
+            .variations([("wght", cut.weight)])
+            .build();
         let image =
             Render::new(&[Source::Outline]).format(Format::Alpha).render(&mut scaler, glyph)?;
         let p = image.placement;
@@ -137,6 +261,9 @@ impl TextMeasure for TextEngine {
     fn measure(&self, text: &str, font_size: f32) -> [f32; 2] {
         self.lay_out(text, font_size).size
     }
+    fn measure_in(&self, face: Face, text: &str, font_size: f32) -> [f32; 2] {
+        self.lay_out_in(face, text, font_size).size
+    }
 }
 
 /// Where a glyph sits in the atlas.
@@ -152,8 +279,8 @@ pub struct AtlasGlyph {
 pub struct GlyphAtlas {
     size: u32,
     alpha: Vec<u8>,
-    /// (glyph, size in 1/64 px) → its place, or `None` for empty glyphs.
-    entries: HashMap<(u16, u32), Option<AtlasGlyph>>,
+    /// (font, glyph, size in 1/64 px) → its place, or `None` for empty glyphs.
+    entries: HashMap<(u16, u16, u32), Option<AtlasGlyph>>,
     shelf_x: u32,
     shelf_y: u32,
     shelf_h: u32,
@@ -201,14 +328,15 @@ impl GlyphAtlas {
     pub fn get(
         &mut self,
         engine: &TextEngine,
+        cut: u16,
         glyph: u16,
         size: f32,
     ) -> Result<Option<AtlasGlyph>, ()> {
-        let key = (glyph, (size * 64.0).round() as u32);
+        let key = (cut, glyph, (size * 64.0).round() as u32);
         if let Some(found) = self.entries.get(&key) {
             return Ok(*found);
         }
-        let Some(bmp) = engine.rasterise(glyph, size) else {
+        let Some(bmp) = engine.rasterise_in(cut, glyph, size) else {
             self.entries.insert(key, None);
             return Ok(None);
         };
@@ -308,17 +436,47 @@ mod tests {
     }
 
     #[test]
+    fn a_font_of_the_project_is_used_and_a_wrong_one_is_told_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let family = dir.path().join("assets/fonts/apex");
+        std::fs::create_dir_all(&family).unwrap();
+        // Drawn by scripts/font-maker.
+        let apex = include_bytes!("../tests/fonts/bhippi-apex-bold.ttf");
+        std::fs::write(family.join("apex-bold.ttf"), apex).unwrap();
+        let t = TextEngine::of_project(dir.path());
+        let face = |font| Face { font: Some(font), weight: 400 };
+        let width = |face: Face, s: &str| t.measure_in(face, s, 40.0)[0];
+        let folder = face("assets/fonts/apex");
+        assert_ne!(width(folder, "SPEED"), width(Face::PLAIN, "SPEED"));
+        assert_eq!(width(folder, "iM"), width(face("assets/fonts/apex/apex-bold.ttf"), "iM"));
+        assert_eq!(t.take_errors(), Vec::<String>::new());
+        // The same letter in both fonts has two places in the atlas.
+        let mut atlas = GlyphAtlas::new(256);
+        for f in [Face::PLAIN, folder] {
+            let laid = t.lay_out_in(f, "M", 24.0);
+            atlas.get(&t, laid.cut, laid.glyphs[0].glyph, 24.0).unwrap();
+        }
+        assert_eq!(atlas.len(), 2);
+        // Not there, or outside the project: the plain font, told once.
+        for wrong in ["assets/fonts/none", "../secret.ttf"] {
+            assert_eq!(width(face(wrong), "iM"), width(Face::PLAIN, "iM"));
+            assert_eq!(width(face(wrong), "iM"), width(Face::PLAIN, "iM"));
+            assert_eq!(t.take_errors().len(), 1, "{wrong}");
+        }
+    }
+
+    #[test]
     fn the_atlas_packs_each_glyph_once_and_reports_full() {
         let t = TextEngine::default();
         let mut atlas = GlyphAtlas::new(128);
         assert!(atlas.take_dirty());
         let laid = t.lay_out("Hi H", 24.0);
-        let h = atlas.get(&t, laid.glyphs[0].glyph, 24.0).unwrap().unwrap();
+        let h = atlas.get(&t, 0, laid.glyphs[0].glyph, 24.0).unwrap().unwrap();
         assert!(atlas.take_dirty(), "a new glyph changes the atlas");
-        let i = atlas.get(&t, laid.glyphs[1].glyph, 24.0).unwrap().unwrap();
-        assert_eq!(atlas.get(&t, laid.glyphs[2].glyph, 24.0).unwrap(), None, "space");
+        let i = atlas.get(&t, 0, laid.glyphs[1].glyph, 24.0).unwrap().unwrap();
+        assert_eq!(atlas.get(&t, 0, laid.glyphs[2].glyph, 24.0).unwrap(), None, "space");
         atlas.take_dirty();
-        assert_eq!(atlas.get(&t, laid.glyphs[3].glyph, 24.0).unwrap(), Some(h), "cached");
+        assert_eq!(atlas.get(&t, 0, laid.glyphs[3].glyph, 24.0).unwrap(), Some(h), "cached");
         assert!(!atlas.take_dirty(), "a cached glyph changes nothing");
         assert_eq!(atlas.len(), 3);
         // No overlap, and the pixels are the glyph's own.
@@ -334,10 +492,10 @@ mod tests {
         // Fill a small atlas until it says it is full, then clear it.
         let mut small = GlyphAtlas::new(64);
         let many = t.lay_out("ABCDEFGHIJKLMNOPQRSTUVWXYZ", 30.0);
-        let full = many.glyphs.iter().any(|g| small.get(&t, g.glyph, 30.0).is_err());
+        let full = many.glyphs.iter().any(|g| small.get(&t, 0, g.glyph, 30.0).is_err());
         assert!(full, "26 big letters do not fit in 64×64");
         small.clear();
         assert!(small.is_empty());
-        assert!(small.get(&t, many.glyphs[0].glyph, 30.0).is_ok());
+        assert!(small.get(&t, 0, many.glyphs[0].glyph, 30.0).is_ok());
     }
 }

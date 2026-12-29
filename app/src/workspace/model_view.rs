@@ -16,8 +16,8 @@
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Instant;
 
 use bhippi_engine::{GIZMO_SIZE, View, Viewer, built_in_environment, hdri};
 use bhippi_formats::Stats;
@@ -145,6 +145,47 @@ fn prepare(
         has_bones: model.bones.iter().any(|b| b.joint),
     })
 }
+
+type Shared = Arc<Mutex<Viewer>>;
+
+/// The renderer of the model that was closed last, ready for the next: from
+/// one model to another nothing has to start again.
+static SPARE: Mutex<Option<Shared>> = Mutex::new(None);
+
+fn spare() -> Option<Shared> {
+    SPARE.lock().unwrap_or_else(PoisonError::into_inner).take()
+}
+
+fn keep(viewer: Shared) {
+    *SPARE.lock().unwrap_or_else(PoisonError::into_inner) = Some(viewer);
+}
+
+impl Drop for ModelView {
+    fn drop(&mut self) {
+        // One that failed may have lost its graphics card.
+        let (Some(viewer), Load::Ready) = (self.viewer.take(), &self.load) else { return };
+        let light = self.light;
+        if light == 0 {
+            keep(viewer.clone());
+        }
+        // Its model goes, unless the next one has come first; a light of its
+        // own takes a moment to change back.
+        std::thread::spawn(move || {
+            let Ok(mut v) = viewer.lock() else { return };
+            if light != 0 {
+                let Ok(env) = built_in_environment(hdri::BUILT_IN[0].0) else { return };
+                v.set_environment(&env);
+                keep(viewer.clone());
+            }
+            let waits = SPARE.lock().unwrap_or_else(PoisonError::into_inner);
+            if waits.as_ref().is_some_and(|s| Arc::ptr_eq(s, &viewer)) {
+                drop(waits);
+                v.set_model(&bhippi_formats::Model::default());
+            }
+        });
+    }
+}
+
 impl ModelView {
     pub fn new(path: PathBuf, cx: &mut Context<Self>) -> Self {
         // Read in a worker process held to the load limit; a big file's
@@ -162,13 +203,18 @@ impl ModelView {
             });
         })
         .detach();
-        // The renderer starts while the file is read (it takes a moment).
-        let gpu = cx.background_spawn(async move {
-            let mut viewer = Viewer::new()?;
-            viewer.set_environment(&built_in_environment(hdri::BUILT_IN[0].0)?);
-            Ok::<_, String>(viewer)
-        });
         cx.spawn(async move |this, cx| {
+            // By now the model that was shown before is gone, and its
+            // renderer is ready for this one. Without one it starts while
+            // the file is read: that takes much longer than most files.
+            let gpu = cx.background_executor().spawn(async move {
+                if let Some(viewer) = spare() {
+                    return Ok(viewer);
+                }
+                let mut viewer = Viewer::new()?;
+                viewer.set_environment(&built_in_environment(hdri::BUILT_IN[0].0)?);
+                Ok::<_, String>(Arc::new(Mutex::new(viewer)))
+            });
             let mut gpu = Some(gpu);
             while let Ok(msg) = rx.recv().await {
                 let (model, finished) = match msg {
@@ -186,8 +232,7 @@ impl ModelView {
                 // The first model goes into the renderer started above.
                 if let Some(task) = gpu.take() {
                     match task.await {
-                        Ok(v) => {
-                            let shared = Arc::new(Mutex::new(v));
+                        Ok(shared) => {
                             this.update(cx, |this, _| this.viewer = Some(shared)).ok();
                         }
                         Err(e) => {
@@ -392,9 +437,8 @@ impl ModelView {
         self.ticking = true;
         self.last_tick = Instant::now();
         cx.spawn(async move |this, cx| {
-            loop {
-                let cap = crate::prefs::engine_frame_cap().max(1);
-                cx.background_executor().timer(Duration::from_secs_f32(1.0 / cap as f32)).await;
+            let beats = crate::beat::beats(|| crate::prefs::engine_frame_cap() as f32);
+            while beats.recv().await.is_ok() {
                 let go_on = this.update(cx, |this, cx| this.tick(cx)).unwrap_or(false);
                 if !go_on {
                     break;

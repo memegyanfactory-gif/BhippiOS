@@ -27,6 +27,7 @@ members = [
     "crates/bhippi-texture",
     "crates/bhippi-character",
     "crates/bhippi-draw",
+    "crates/bhippi-fonts",
     "crates/bhippi-video",
     "crates/bhippi-film",
     "crates/bhippi-frames",
@@ -73,6 +74,7 @@ bhippi-formats = { path = "crates/bhippi-formats" }
 bhippi-geom = { path = "crates/bhippi-geom" }
 bhippi-character = { path = "crates/bhippi-character" }
 bhippi-draw = { path = "crates/bhippi-draw" }
+bhippi-fonts = { path = "crates/bhippi-fonts" }
 bhippi-video = { path = "crates/bhippi-video" }
 bhippi-film = { path = "crates/bhippi-film" }
 bhippi-frames = { path = "crates/bhippi-frames" }

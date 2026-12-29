@@ -136,7 +136,7 @@ impl Runtime {
             particles: Particles::new(seed),
             hud,
             clicks: Vec::new(),
-            text: TextEngine::default(),
+            text: TextEngine::of_project(project),
             ui_text_seen: HashMap::new(),
             rigs: Rigs::new(project),
             project: project.to_path_buf(),
@@ -189,6 +189,7 @@ impl Runtime {
             self.sim.step(1);
             self.audio.update(&mut self.sim.world);
             logs.append(&mut self.audio.errors);
+            logs.extend(self.text.take_errors());
             if i == 0 {
                 let frame = self.sim.frame;
                 seen.extend(new_input.iter().map(|(a, v)| (a.clone(), *v, frame)));

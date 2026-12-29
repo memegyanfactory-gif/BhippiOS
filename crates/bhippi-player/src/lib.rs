@@ -544,6 +544,29 @@ impl Player {
     }
 }
 
+/// The next command, or `None` once the game's next step is due.
+///
+/// Waiting on the channel with a time limit takes 15.6 ms on Windows however
+/// short the limit is, which halved the pictures a second; a sleep is exact.
+fn next_while_playing<T>(
+    rx: &mpsc::Receiver<T>,
+    due: Instant,
+) -> Result<Option<T>, mpsc::RecvError> {
+    loop {
+        match rx.try_recv() {
+            Ok(v) => return Ok(Some(v)),
+            Err(mpsc::TryRecvError::Disconnected) => return Err(mpsc::RecvError),
+            Err(mpsc::TryRecvError::Empty) => {}
+        }
+        let left = due.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Ok(None);
+        }
+        // Keys wait no longer than this.
+        std::thread::sleep(left.min(Duration::from_millis(2)));
+    }
+}
+
 /// How long nothing may move before the full picture is drawn.
 const REST: Duration = Duration::from_millis(120);
 
@@ -837,10 +860,10 @@ pub fn run(args: Vec<String>) {
         let next = if pending.is_some() {
             pending.take()
         } else if playing {
-            match rx.recv_timeout(Duration::from_millis(4)) {
-                Ok(v) => Some(v),
-                Err(mpsc::RecvTimeoutError::Timeout) => None,
-                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+            let due = player.game.as_ref().map_or(Duration::ZERO, |g| g.rt.sim.clock.until_next());
+            match next_while_playing(&rx, last + due) {
+                Ok(v) => v,
+                Err(_) => return,
             }
         } else if let Some(since) = player.rough {
             match rx.recv_timeout(REST.saturating_sub(since.elapsed())) {
@@ -904,5 +927,31 @@ pub fn run(args: Vec<String>) {
         // Stopped editors block on recv() until the next command. Publish
         // the result of this command before waiting for another one.
         player.draw();
+    }
+}
+
+#[cfg(test)]
+mod waiting_tests {
+    use super::*;
+
+    #[test]
+    fn a_step_starts_when_it_is_due_and_commands_do_not_wait_for_it() {
+        let (tx, rx) = mpsc::channel();
+        // The best of many: other programs may take the core for a while.
+        let late = (0..30)
+            .map(|_| {
+                let due = Instant::now() + Duration::from_millis(5);
+                assert_eq!(next_while_playing(&rx, due), Ok(None));
+                assert!(Instant::now() >= due);
+                due.elapsed()
+            })
+            .min()
+            .unwrap();
+        assert!(late < Duration::from_millis(4), "{late:?} after it was due");
+        tx.send(1).unwrap();
+        let far = Instant::now() + Duration::from_secs(60);
+        assert_eq!(next_while_playing(&rx, far), Ok(Some(1)));
+        drop(tx);
+        assert_eq!(next_while_playing(&rx, far), Err(mpsc::RecvError));
     }
 }

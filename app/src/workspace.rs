@@ -1225,7 +1225,7 @@ impl Workspace {
         self.refresh_pane_headers(cx);
     }
 
-    fn focused_chat_id(&self) -> Option<String> {
+    pub(crate) fn focused_chat_id(&self) -> Option<String> {
         self.panes.get(self.focused).map(|p| p.chat_id.clone())
     }
 

@@ -544,6 +544,12 @@ impl TextInput {
         self.after_move(cx);
     }
 
+    /// The perf run: what a drag of the mouse does.
+    pub(crate) fn perf_select(&mut self, to: usize, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus_handle);
+        self.select_to(to, cx);
+    }
+
     fn select_to(&mut self, offset: usize, cx: &mut Context<Self>) {
         let offset = movement::clamp(&self.content, offset);
         if self.selection_reversed {
@@ -859,6 +865,7 @@ impl TextInput {
             return;
         }
         self.is_selecting = true;
+        cx.notify();
         if event.modifiers.shift {
             self.select_to(offset, cx);
         } else {
@@ -1041,9 +1048,34 @@ impl TextInput {
         self.is_selecting = false;
     }
 
-    fn on_mouse_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if self.is_selecting {
-            self.select_to(self.index_for_mouse_position(event.position), cx);
+    /// While the mouse is down the selection follows it anywhere in the
+    /// window: a hand never stays on a line as thin as a word. Called from
+    /// the element's paint.
+    fn follow_mouse(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.is_selecting {
+            return;
+        }
+        let input = cx.weak_entity();
+        window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+            if phase != gpui::DispatchPhase::Capture {
+                return;
+            }
+            let _ = input.update(cx, |this, cx| this.drag_to(event, cx));
+        });
+    }
+
+    fn drag_to(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        if !self.is_selecting {
+            return;
+        }
+        // Let go where nobody saw it, such as outside the window.
+        if event.pressed_button != Some(MouseButton::Left) {
+            self.is_selecting = false;
+            return;
+        }
+        let to = self.index_for_mouse_position(event.position);
+        if to != self.cursor_offset() {
+            self.select_to(to, cx);
         }
     }
 
@@ -1268,7 +1300,6 @@ impl Render for TextInput {
             .on_mouse_down(MouseButton::Right, cx.listener(Self::on_right_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
-            .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_scroll_wheel(cx.listener(Self::on_scroll_wheel))
             .child(TextElement::new(cx.entity(), &theme, self.disabled, self.ink))
             .children(menu)

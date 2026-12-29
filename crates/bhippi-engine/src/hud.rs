@@ -49,6 +49,23 @@ pub fn register(registry: &mut crate::world::Registry) {
 /// Measures text in points: (width, height) for `text` at `font_size`.
 pub trait TextMeasure {
     fn measure(&self, text: &str, font_size: f32) -> [f32; 2];
+    /// The same in a font of the project; without fonts, as if in the plain one.
+    fn measure_in(&self, _face: Face, text: &str, font_size: f32) -> [f32; 2] {
+        self.measure(text, font_size)
+    }
+}
+
+/// Which font a text is in: one of the project's or, without, the plain one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Face<'a> {
+    pub font: Option<&'a str>,
+    pub weight: u16,
+}
+
+pub const PLAIN_WEIGHT: u16 = 400;
+
+impl Face<'_> {
+    pub const PLAIN: Face<'static> = Face { font: None, weight: PLAIN_WEIGHT };
 }
 
 /// A stand-in measure without fonts: 0.55 em per character, 1.25 em lines.
@@ -76,12 +93,21 @@ pub struct Placed {
     pub text: Option<String>,
     pub image: Option<String>,
     pub font_size: f32,
+    #[serde(default)]
+    pub font: Option<String>,
+    pub font_weight: u16,
     pub color: [f32; 4],
     pub on_click: Option<String>,
     /// The pointer is over it (buttons show a hover state).
     pub hovered: bool,
     /// Held down (buttons show a pressed state).
     pub pressed: bool,
+}
+
+impl Placed {
+    pub fn face(&self) -> Face<'_> {
+        Face { font: self.font.as_deref(), weight: self.font_weight }
+    }
 }
 
 /// A loaded HUD and what scripts changed on it.
@@ -95,10 +121,12 @@ pub struct Hud {
 
 fn content_size(node: &UiNode, text: Option<&str>, measure: &dyn TextMeasure) -> [f32; 2] {
     let fs = node.font_size.unwrap_or(DEFAULT_FONT_SIZE);
+    let weight = node.font_weight.unwrap_or(PLAIN_WEIGHT);
+    let face = Face { font: node.font.as_deref(), weight };
     match (node.kind, text) {
-        (UiKind::Text, Some(t)) => measure.measure(t, fs),
+        (UiKind::Text, Some(t)) => measure.measure_in(face, t, fs),
         (UiKind::Button, Some(t)) => {
-            let [w, h] = measure.measure(t, fs);
+            let [w, h] = measure.measure_in(face, t, fs);
             [w + 2.0 * BUTTON_PADDING[0], h + 2.0 * BUTTON_PADDING[1]]
         }
         (UiKind::Button, None) => [2.0 * BUTTON_PADDING[0], 2.0 * BUTTON_PADDING[1]],
@@ -319,6 +347,8 @@ impl Hud {
             text,
             image: node.image.clone(),
             font_size: node.font_size.unwrap_or(DEFAULT_FONT_SIZE),
+            font: node.font.clone(),
+            font_weight: node.font_weight.unwrap_or(PLAIN_WEIGHT),
             color: node.color.unwrap_or(default_color),
             on_click: node.on_click.clone(),
             hovered,

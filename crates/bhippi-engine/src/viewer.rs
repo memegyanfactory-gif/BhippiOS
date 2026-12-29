@@ -908,7 +908,22 @@ impl Viewer {
         self.posed = vec![None; model.meshes.len()];
         self.bounds_cache.set(None);
         self.bone_worlds = pose::bone_worlds(model, None, 0.0);
-        self.model = Some(model.clone());
+        // All but its pictures: the card has those, and they are most of it.
+        self.model = Some(Model {
+            meshes: model.meshes.clone(),
+            materials: model.materials.clone(),
+            textures: Vec::new(),
+            bones: model.bones.clone(),
+            clips: model.clips.clone(),
+            morph_channels: model.morph_channels.clone(),
+            root: model.root,
+            joint_count: model.joint_count,
+            source_faces: model.source_faces,
+            source_quads: model.source_quads,
+            pending_textures: Vec::new(),
+            warnings: Vec::new(),
+            stats: model.stats.clone(),
+        });
         // Blend shapes with a weight at rest are applied on the first draw.
         let rest_shapes = model.morph_channels.iter().any(|c| c.weight != 0.0);
         self.applied_pose = (!rest_shapes).then_some(None);
@@ -1460,16 +1475,30 @@ pub(crate) fn upload_mipped(
     while let Some((w, h, data)) = levels.last().filter(|(w, h, _)| *w > 1 || *h > 1) {
         let (nw, nh) = ((*w / 2).max(1), (*h / 2).max(1));
         let mut next = vec![0u8; (nw * nh * 4) as usize];
-        for y in 0..nh {
-            for x in 0..nw {
+        let wide = *w as usize * 4;
+        for (y, out) in next.chunks_exact_mut(nw as usize * 4).enumerate() {
+            // The two rows above each other; the last one twice where there is no other.
+            let row = |y: usize| &data[y.min(*h as usize - 1) * wide..][..wide];
+            let (top, low) = (row(y * 2), row(y * 2 + 1));
+            if *w == 1 {
                 for c in 0..4 {
-                    let mut sum = 0u32;
-                    for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-                        let sx = (x * 2 + dx).min(w - 1);
-                        let sy = (y * 2 + dy).min(h - 1);
-                        sum += u32::from(data[((sy * w + sx) * 4 + c) as usize]);
-                    }
-                    next[((y * nw + x) * 4 + c) as usize] = (sum / 4) as u8;
+                    out[c] = ((u32::from(top[c]) + u32::from(low[c])) / 2) as u8;
+                }
+                continue;
+            }
+            for ((to, a), b) in out
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .zip(top.as_chunks::<8>().0)
+                .zip(low.as_chunks::<8>().0)
+            {
+                for c in 0..4 {
+                    let sum = u32::from(a[c])
+                        + u32::from(a[c + 4])
+                        + u32::from(b[c])
+                        + u32::from(b[c + 4]);
+                    to[c] = (sum / 4) as u8;
                 }
             }
         }

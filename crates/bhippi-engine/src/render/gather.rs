@@ -74,6 +74,8 @@ impl GameRenderer {
             let mut meshes: Vec<(Entity, MeshRenderer)> =
                 world.query::<MeshRenderer>().map(|(e, m)| (e, m.clone())).collect();
             meshes.sort_by_key(|(e, _)| world.stable_id(*e));
+            let shown = meshes.iter().filter(|(_, m)| m.visible);
+            self.load_models(shown.filter_map(|(_, m)| m.model.as_deref()));
             for (e, mr) in meshes {
                 if !mr.visible {
                     continue;

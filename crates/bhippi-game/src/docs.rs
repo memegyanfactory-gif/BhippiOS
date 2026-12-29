@@ -18,7 +18,8 @@ prefabs/*.prefab.json     reusable entity trees: one root, plain entities. A sce
 scripts/*.ts              TypeScript behaviours: export onStart(state) / onUpdate(state, dt). They import each other
                           (import { lap } from \"./track\"), .js libraries and .json data; an imported file is shared
 ui/hud.ui.json            the HUD: anchored panels, text, images, buttons; with \"screen\": [1920, 1080] it is laid out
-                          for that size and fits every window; scripts use engine.ui.setText(id, text),
+                          for that size and fits every window; \"font\": \"assets/fonts/<family>\" and \"font_weight\" set
+                          a text's font (font_find finds one and puts it there); scripts use engine.ui.setText(id, text),
                           engine.ui.setVisible(id, bool), engine.ui.clicked(id); a button's on_click
                           \"scripts/<file>.ts#<fn>\" calls that export with the script's state
 materials/*.material.json surface looks

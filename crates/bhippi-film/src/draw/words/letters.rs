@@ -86,6 +86,8 @@ struct Fonts {
     open: HashMap<(ID, u16), Option<Arc<Font>>>,
     /// Which font has a letter that the wanted one does not have.
     instead: HashMap<(char, bool), Option<ID>>,
+    /// Families out of the font library, by the name they were asked for.
+    library: HashMap<Arc<str>, Vec<ID>>,
     lines: HashMap<(Arc<str>, Hand), (Arc<Line>, u64)>,
     now: u64,
 }
@@ -97,6 +99,7 @@ static FONTS: LazyLock<Mutex<Fonts>> = LazyLock::new(|| {
         all,
         open: HashMap::new(),
         instead: HashMap::new(),
+        library: HashMap::new(),
         lines: HashMap::new(),
         now: 0,
     })
@@ -230,11 +233,34 @@ impl Fonts {
     }
 
     fn usual(&mut self, hand: &Hand) -> Option<Arc<Font>> {
-        let mut names: Vec<&str> = hand.font.as_deref().into_iter().collect();
-        names.extend(if hand.mono { MONO } else { USUAL });
-        let id =
-            self.named(&names, hand.weight).or_else(|| self.all.faces().next().map(|f| f.id))?;
+        let wanted = hand.font.as_ref().and_then(|name| {
+            self.named(&[&**name], hand.weight).or_else(|| self.library_font(name, hand.weight))
+        });
+        let names = if hand.mono { MONO } else { USUAL };
+        let id = wanted
+            .or_else(|| self.named(names, hand.weight))
+            .or_else(|| self.all.faces().next().map(|f| f.id))?;
         self.font(id, hand.weight)
+    }
+
+    /// A family that this PC does not have, out of the font library.
+    fn library_font(&mut self, name: &Arc<str>, weight: u16) -> Option<ID> {
+        if !self.library.contains_key(name) {
+            let taken = bhippi_fonts::Pack::own()
+                .and_then(|pack| pack.take(pack.family(name)?).ok())
+                .map_or(Vec::new(), |t| t.files);
+            let mut ids = Vec::new();
+            for (_, data) in taken {
+                ids.extend(self.all.load_font_source(fontdb::Source::Binary(Arc::new(data))));
+            }
+            self.library.insert(name.clone(), ids);
+        }
+        let ids = self.library.get(name)?;
+        let far = |id: &ID| {
+            let face = self.all.face(*id);
+            face.map(|f| (f.style != fontdb::Style::Normal, f.weight.0.abs_diff(weight)))
+        };
+        ids.iter().copied().min_by_key(far)
     }
 
     fn named(&self, names: &[&str], weight: u16) -> Option<ID> {
@@ -457,6 +483,18 @@ mod tests {
         let l = line("Hello", &Hand { font: Some("No Such Font 77".into()), ..hand() });
         assert_eq!(l.wide, line("Hello", &hand()).wide);
         assert!(names().len() > 3);
+    }
+
+    #[test]
+    #[ignore = "needs the font library: BHIPPI_FONTS names it"]
+    fn a_font_of_the_library_is_taken_by_name() {
+        let own = |font: &str, weight| {
+            line("LAP 2/3", &Hand { font: Some(font.into()), weight, ..hand() }).wide
+        };
+        let usual = line("LAP 2/3", &hand()).wide;
+        assert_ne!(own("Press Start 2P", 400), usual);
+        assert_eq!(own("press start 2p", 400), own("Press Start 2P", 400));
+        assert_ne!(own("Orbitron", 400), own("Orbitron", 900), "its weights too");
     }
 
     /// Letters of the whole world: every one is found in some font.

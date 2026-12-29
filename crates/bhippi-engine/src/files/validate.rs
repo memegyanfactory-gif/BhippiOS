@@ -206,6 +206,11 @@ fn is_document(path: &str) -> bool {
         || (ending.is_empty() && known.iter().any(|k| stem.starts_with(k)))
 }
 
+fn is_font(path: &str) -> bool {
+    let path = path.to_ascii_lowercase();
+    path.ends_with(".ttf") || path.ends_with(".otf")
+}
+
 /// Lowercase letters and digits in hyphen-separated words.
 fn good_name(stem: &str) -> bool {
     !stem.is_empty()
@@ -430,6 +435,12 @@ pub fn validate_project(root: &Path, registry: &Registry, migrations: &Migration
                     if let Some(img) = node["image"].as_str() {
                         refer(&format!("{pointer}/image"), img, "image");
                     }
+                    if let Some(font) = node["font"].as_str() {
+                        // A family's folder stands for the files in it.
+                        let folder = format!("{}/", font.trim_end_matches('/'));
+                        let first = files.iter().find(|f| f.starts_with(&folder) && is_font(f));
+                        refer(&format!("{pointer}/font"), first.map_or(font, |f| f), "font");
+                    }
                     if let Some(click) = node["on_click"].as_str() {
                         refer(&format!("{pointer}/on_click"), click, "script");
                     }
@@ -473,7 +484,12 @@ pub fn validate_project(root: &Path, registry: &Registry, migrations: &Migration
         if made.is_some_and(|stem| all.contains(format!("{stem}.glb").as_str())) {
             continue;
         }
-        if !mentioned.contains(path.as_str()) && !is_document(path) {
+        // A font is used by its file or by the folder of its family.
+        let family = path.rsplit_once('/').map_or("", |(folder, _)| folder);
+        let by_folder = is_font(path)
+            && family.matches('/').count() > 1
+            && mentioned.contains(&format!("\"{family}"));
+        if !mentioned.contains(path.as_str()) && !is_document(path) && !by_folder {
             errors.push(
                 EngineError::new(
                     "unused_asset",

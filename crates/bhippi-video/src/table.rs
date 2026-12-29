@@ -306,7 +306,13 @@ pub const SAYS: &[SayInfo] = &[
         one_of: &[],
         about: "The colour of its line or plate",
     },
-    SayInfo { say: Say::Font, name: "font", on: TEXT, one_of: &[], about: "A font of this PC" },
+    SayInfo {
+        say: Say::Font,
+        name: "font",
+        on: TEXT,
+        one_of: &[],
+        about: "A font of this PC or of font_find",
+    },
     SayInfo {
         say: Say::Align,
         name: "align",
