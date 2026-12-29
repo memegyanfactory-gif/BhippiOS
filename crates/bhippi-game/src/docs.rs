@@ -533,10 +533,61 @@ Model mode (the cube button) edits a model as the command list model_run uses: t
 lines of <name>.model.txt, so read that file before you run more commands on the model.
 ";
 
+/// Topic `vehicles`. Its scene and its script are run by a test.
+const VEHICLES: &str = r#"# Vehicles that get muddy, wet, scratched and dented
+
+library_search { query: "vehicle" } lists the cars and trucks that come with Bhippi. Any .glb made the same
+way works as well: metres, the front towards +Z, the left side at +X, the tyres on y = 0.
+- Parts go by name: body; wheel_fl, wheel_fr, wheel_rl, wheel_rr (more axles: wheel_ml, wheel_r2l, ...),
+  each with its middle at the hub and the axle along X; hub_fl and so on steer with their wheel but do not
+  roll (the brake caliper).
+- Each material says in its extras what it is: { "bhippi": { "surface": "paint", "flakes": 0.7,
+  "flake_size_mm": 0.35, "wear_uv": 1 } }. surface is paint, metal, plastic, glass, rubber or none (no wear
+  on it). Clear coat, glass and lamps are the usual glTF extensions.
+
+`wear` on the entity with the model is for all of it, child entities too. With a rigid-body and a collider
+it goes on by itself: hard hits leave dents and scratches where they land, and `ground` on what it drives
+over (kind mud, dust, snow, water or clean; that entity has a collider) makes it dirty, wet or clean by
+the metres driven. from_hits, from_ground and dents switch that off.
+```scene
+{ "version": 1, "entities": [
+  { "id": 1, "name": "car", "components": {
+    "transform": {}, "mesh": { "model": "assets/models/sedan.glb" },
+    "wear": { "mud": 0.2, "dust": 0.3, "scratches": 0.1, "water": 0 } } },
+  { "id": 2, "name": "mud hole", "components": {
+    "transform": {}, "mesh": { "primitive": "plane" }, "ground": { "kind": "mud" },
+    "collider": { "shape": { "type": "box", "half_extents": [4, 0.1, 4] } } } } ] }
+```
+A script sets the levels (0 to 1), leaves marks at places in the world (metres; radius and strength may be
+left out) and turns the wheels: steering is about Y (left is +), rolling about X.
+```script
+export function onStart() {
+  const car = engine.find("car")!, wear = engine.wear;
+  wear.set(car, { mud: 0.8, water: 0.4 });              // wear.levels(car) reads them
+  wear.splash(car, [0.9, 0.5, 1.4], 0.3);               // mud; a fifth argument "dust" throws dust
+  wear.scratch(car, [0.9, 0.8, 0.5], [0.9, 0.7, 1.5]);
+  wear.dent(car, [0.9, 0.8, 0.9], 0.35, 0.8);
+  wear.wash(car, [0.9, 0.5, 1.4], 0.3);                 // wash(car): mud and dust off all of it
+}                                                       // repair(car): as new
+export function onUpdate(state: any, dt: number) {
+  const steer = 0.3, speed = 8, tyre = 0.34;            // radians, metres a second, metres
+  state.way = (state.way ?? 0) + speed * dt;
+  const a = steer / 2, b = state.way / tyre / 2;
+  const [sy, cy, sx, cx] = [Math.sin(a), Math.cos(a), Math.sin(b), Math.cos(b)];
+  const front = { rotation: [cy * sx, sy * cx, -sy * sx, cy * cx] };
+  const rear = { rotation: [sx, 0, 0, cx] }, hub = { rotation: [0, sy, 0, cy] };
+  engine.set(engine.find("car")!, "parts", { moved: { wheel_fl: front, wheel_fr: front,
+    hub_fl: hub, hub_fr: hub, wheel_rl: rear, wheel_rr: rear } });
+}
+```
+- `parts` opens doors and lids too, when the file has them as parts of their own.
+- Dents and turned parts change the picture; colliders keep their shape. Marks are not saved in scenes.
+- Wear that does not show: no material of the model says what surface it is. The console tells it once."#;
+
 const INDEX: &str = "\
 engine_docs topics: editor (how the user looks, selects and moves things, with every key), components (every component), <component name> (its JSON schema), files,
 scripts (the script API as TypeScript), plan (the plan.json schema), scene, ui, game (file schemas),
-tests (acceptance tests), recipes, animation (characters that move), modelling and texturing (3D assets with model_run and paint_run), drawing and drawing_commands (2D art with draw_run), library (ready assets and packs), characters (people with hair, faces, clothes and movement), graphs (node graphs), nodes (every node type), <node type>. Read the schema before writing a component; errors name the field and the fix.";
+tests (acceptance tests), recipes, animation (characters that move), modelling and texturing (3D assets with model_run and paint_run), drawing and drawing_commands (2D art with draw_run), library (ready assets and packs), characters (people with hair, faces, clothes and movement), vehicles (cars and trucks that get muddy, scratched and dented), graphs (node graphs), nodes (every node type), <node type>. Read the schema before writing a component; errors name the field and the fix.";
 
 fn generator() -> SchemaGenerator {
     SchemaGenerator::new(SchemaSettings::draft2020_12())
@@ -673,6 +724,7 @@ pub fn topic(name: &str) -> String {
             out
         }
         "library" => LIBRARY.to_string(),
+        "vehicles" | "vehicle" | "cars" | "car" => VEHICLES.to_string(),
         "characters" | "character" => crate::character_tools::guide(),
         "character-shapes" => crate::character_tools::shapes_guide(),
         "drawing" | "draw" => {
@@ -726,6 +778,7 @@ pub fn topic(name: &str) -> String {
                 "modelling",
                 "texturing",
                 "library",
+                "vehicles",
                 "characters",
                 "character-shapes",
                 "drawing",
@@ -833,6 +886,37 @@ mod tests {
             assert!(api.contains(call), "{call}");
         }
         assert!(topic("animation").contains("\"looping\""), "its schema comes along");
+    }
+
+    /// The vehicles topic's scene loads, and its script passes the checker
+    /// and does what it says.
+    #[test]
+    fn the_vehicles_example_runs() {
+        use bhippi_engine::script::{ScriptHost, transpile::transpile};
+        use bhippi_engine::{anim::Parts, wear::Wear};
+        let registry = bhippi_engine::registry();
+        let scene = example(VEHICLES, "scene").join("\n");
+        let mut w = bhippi_engine::world::load_scene(&scene, &registry, "s").unwrap();
+        let script = example(VEHICLES, "script").join("\n");
+        let mut host = ScriptHost::new(1).unwrap();
+        host.load("scripts/car.ts", &transpile("scripts/car.ts", &script).unwrap()).unwrap();
+        for _ in 0..2 {
+            host.update(&mut w, &registry, &Default::default(), 1.0 / 60.0).unwrap();
+        }
+        let (_, wear) = w.query::<Wear>().next().unwrap();
+        assert_eq!(wear.levels(), [0.8, 0.3, 0.1, 0.4]);
+        let (_, parts) = w.query::<Parts>().next().unwrap();
+        let [x, y, z, _] = parts.moved["wheel_fl"].rotation;
+        assert!(x > 0.0 && y > 0.1 && z < 0.0 && parts.moved.len() == 6, "{parts:?}");
+        assert!(INDEX.contains("vehicles (") && topic("vehicls").contains("\"vehicles\""));
+
+        let Some(tsc) = crate::typecheck::find_tsc() else { return };
+        let dir = std::env::temp_dir().join(format!("bhippi-vehicles-doc-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("scripts")).unwrap();
+        std::fs::write(dir.join("scripts/car.ts"), script).unwrap();
+        let errors = crate::typecheck::check(&dir, &registry, Some(&tsc)).unwrap();
+        std::fs::remove_dir_all(dir).ok();
+        assert!(errors.is_empty(), "{errors:?}");
     }
 
     #[test]
