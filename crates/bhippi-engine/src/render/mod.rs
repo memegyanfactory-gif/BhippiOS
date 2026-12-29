@@ -19,6 +19,7 @@ mod editor;
 pub mod film;
 mod gather;
 mod geometry;
+mod lamps;
 pub mod math;
 mod outline;
 mod paint;
@@ -31,6 +32,7 @@ mod studio;
 pub mod views;
 mod wear;
 use gather::{Draw, Group, Scene};
+use lamps::Source;
 pub use selection::{Selection, Shot};
 
 use std::collections::{HashMap, HashSet};
@@ -172,6 +174,8 @@ struct ObjectU {
     coat: [f32; 4],
     worn: [f32; 4],
     core: [u32; 4],
+    /// The light of what flashes in it, and what `paint::ROUND` tells of.
+    lamp: [f32; 4],
 }
 
 #[repr(C)]
@@ -254,6 +258,8 @@ struct GpuMaterial {
     maps: wgpu::BindGroup,
     /// Lacquer, flakes and what wears it; none for a plain material.
     finish: Option<paint::Finish>,
+    /// What it can do as a lamp.
+    lamp: Option<bhippi_formats::Lamp>,
     /// The maps themselves, for a material that wears: an entity's wear map
     /// goes with them.
     views: Option<[wgpu::TextureView; 5]>,
@@ -333,6 +339,22 @@ fn maps_group(
     })
 }
 
+/// How much light the sun and the sky give level ground.
+fn ground_light(world: &World, sky: &Sky, env: &Environment) -> f32 {
+    let bright = |c: [f32; 3]| math::dot(c, [0.2126, 0.7152, 0.0722]);
+    let suns = world.query::<Light>().filter(|(_, l)| l.kind == LightKind::Directional);
+    let sun = suns.min_by_key(|(e, _)| world.stable_id(*e)).map_or(0.0, |(e, l)| {
+        let m = world.world_matrix(e);
+        let up = math::normalize([m[2][0], m[2][1], m[2][2]])[1];
+        bright(l.color) * l.intensity * up.max(0.0)
+    });
+    let overhead = |k: usize| 0.5 * (math::linear(sky.horizon[k]) + math::linear(sky.top[k]));
+    match env.mode {
+        EnvironmentMode::None => sun,
+        _ => sun + bright([0, 1, 2].map(overhead)) * sky.ambient,
+    }
+}
+
 /// How shadows are drawn: a little behind what casts them.
 fn shadow_depth() -> wgpu::DepthStencilState {
     wgpu::DepthStencilState {
@@ -351,6 +373,8 @@ struct GpuModel {
     materials: Vec<GpuMaterial>,
     /// Around all its parts.
     bounds: views::Bounds,
+    /// The lights its lamps can throw.
+    rays: Vec<lamps::Ray>,
 }
 
 struct Image {
@@ -1159,7 +1183,8 @@ impl GameRenderer {
             let s = shapes::build(p);
             let part = r.new_part(&s.positions, &s.normals, &s.uvs, &s.indices, None);
             let bounds = part.bounds;
-            let model = GpuModel { rig: None, parts: vec![part], materials: vec![], bounds };
+            let (parts, rays) = (vec![part], Vec::new());
+            let model = GpuModel { rig: None, parts, materials: vec![], bounds, rays };
             r.shapes.insert(p, model);
         }
         Ok(r)
@@ -1388,12 +1413,20 @@ impl GameRenderer {
                             [&self.nothing, detail.unwrap_or(&self.nothing)],
                         ),
                         finish,
+                        lamp: mat.lamp,
                         views: finish.is_some_and(|f| f.wears()).then_some(views),
                     }
                 };
                 let materials = m.materials.iter().zip(finishes).map(&mut material).collect();
                 let still = m.bones.is_empty() && m.morph_channels.is_empty();
                 let rig = (!still).then(|| crate::anim::Rig::of(&m));
+                let drawn = m.meshes.iter().filter(|mesh| !mesh.indices.is_empty());
+                let bounds = drawn
+                    .flat_map(|mesh| &mesh.positions)
+                    .fold(None, |b, p| views::join(b, [*p, *p]))
+                    .unwrap_or_default();
+                // It looks at the lamps' meshes, which go to the parts.
+                let rays = lamps::rays(&m, bounds);
                 let parts: Vec<Part> = std::mem::take(&mut m.meshes)
                     .into_iter()
                     .filter(|mesh| !mesh.indices.is_empty())
@@ -1412,8 +1445,7 @@ impl GameRenderer {
                         part
                     })
                     .collect();
-                let bounds = parts.iter().fold(None, |b, p| views::join(b, p.bounds));
-                Some(GpuModel { rig, parts, materials, bounds: bounds.unwrap_or_default() })
+                Some(GpuModel { rig, parts, materials, bounds, rays })
             }
             Err(e) => {
                 self.report(format!("model {file}: {e}"));
@@ -1697,6 +1729,14 @@ impl GameRenderer {
         let sky = world.query::<Sky>().next().map(|(_, s)| s.clone()).unwrap_or_default();
         let env = world.query::<Environment>().next().map(|(_, e)| e.clone()).unwrap_or_default();
         let atmosphere = env.show_sky && env.atmosphere && env.mode == EnvironmentMode::Live;
+        let thrown = if two_d.is_none() && lit {
+            let dark = lamps::darkness(ground_light(world, &sky, &env));
+            // A flat view has nothing behind it.
+            let ahead = if flat { [0.0; 3] } else { look.eye.forward };
+            self.lamp_light(world, look.eye.pos, ahead, dark)
+        } else {
+            Vec::new()
+        };
         let baked = env.baked.clone().filter(|_| env.mode == EnvironmentMode::Baked);
         if let Some(file) = &baked {
             self.load_grid(file);
@@ -1710,29 +1750,40 @@ impl GameRenderer {
         let mut spot_count = 0usize;
         let mut count = 0usize;
         if two_d.is_none() && lit {
-            let mut found: Vec<(Entity, Light)> =
-                world.query::<Light>().map(|(e, l)| (e, l.clone())).collect();
-            found.sort_by_key(|(e, _)| world.stable_id(*e));
+            let mut own: Vec<(Entity, &Light)> = world.query::<Light>().collect();
+            own.sort_by_key(|(e, _)| world.stable_id(*e));
+            let mut found: Vec<Source> = own
+                .into_iter()
+                .map(|(e, l)| {
+                    let (m, id) = (world.world_matrix(e), world.stable_id(e).map(|i| i.0));
+                    Source {
+                        light: l.clone(),
+                        at: [m[3][0], m[3][1], m[3][2]],
+                        ahead: math::normalize([-m[2][0], -m[2][1], -m[2][2]]),
+                        kind: if l.kind == LightKind::Spot { lamps::SPOT } else { lamps::POINT },
+                        baked: l.kind != LightKind::Directional
+                            && !l.live
+                            && grid.is_some_and(|g| id.is_some_and(|i| g.lights.contains(&i))),
+                    }
+                })
+                .collect();
+            // What vehicles throw goes where the scene leaves room.
+            let own = |s: &&Source| s.light.kind != LightKind::Directional && !s.baked;
+            let room = MAX_LIGHTS.saturating_sub(found.iter().filter(own).count());
+            found.extend(thrown.into_iter().take(room).filter(|s| s.light.intensity > 0.0));
             let casts = |l: &Light| l.shadows && !flat && look.colour && l.range > 0.;
             // The spots still to come keep their place in the atlas.
             let mut spots_left =
-                found.iter().filter(|(_, l)| l.kind == LightKind::Spot && casts(l)).count();
-            for (e, l) in found {
+                found.iter().filter(|s| s.light.kind == LightKind::Spot && casts(&s.light)).count();
+            for Source { light: l, at: pos, ahead: fwd, kind, baked } in found {
                 let shadowed = casts(&l);
                 if l.kind == LightKind::Spot && shadowed {
                     spots_left -= 1;
                 }
                 // Lamps in the baked light are not drawn twice.
-                let id = world.stable_id(e).map(|i| i.0);
-                if l.kind != LightKind::Directional
-                    && !l.live
-                    && grid.is_some_and(|g| id.is_some_and(|i| g.lights.contains(&i)))
-                {
+                if baked {
                     continue;
                 }
-                let m = world.world_matrix(e);
-                let pos = [m[3][0], m[3][1], m[3][2]];
-                let fwd = math::normalize([-m[2][0], -m[2][1], -m[2][2]]);
                 let rgb = l.color.map(|c| c * l.intensity);
                 match l.kind {
                     LightKind::Directional if sun.is_none() => {
@@ -1746,12 +1797,7 @@ impl GameRenderer {
                     _ if count < MAX_LIGHTS => {
                         lights[count] = GpuLight {
                             pos_range: [pos[0], pos[1], pos[2], l.range],
-                            color: [
-                                rgb[0],
-                                rgb[1],
-                                rgb[2],
-                                if l.kind == LightKind::Spot { 1.0 } else { 0.0 },
-                            ],
+                            color: [rgb[0], rgb[1], rgb[2], kind],
                             dir_outer: [fwd[0], fwd[1], fwd[2], l.outer_angle.to_radians().cos()],
                             inner: [l.inner_angle.to_radians().cos(), 0.0, 0.0, l.radius()],
                         };

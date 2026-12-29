@@ -28,6 +28,13 @@ pub(super) const HAS_DENTS: u32 = 2;
 pub(super) const TURNS: u32 = 4;
 const HAS_GUIDE: u32 = 8;
 
+/// `ObjectU::lamp[3]`, read by `shining` in paint.wgsl: of what is no lamp,
+/// of a lamp of which nothing flashes, and before the round of one that does.
+/// Between them lies up to where a signal is lit.
+pub(super) const NO_LAMP: f32 = -2.0;
+pub(super) const NO_SIGNAL: f32 = -1.0;
+pub(super) const ROUND: f32 = 4.0;
+
 /// What a material has beyond a plain one.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Finish {
@@ -44,7 +51,8 @@ pub(super) struct Finish {
 impl Finish {
     /// None for a plain material: it is drawn as ever.
     pub fn of(m: &bhippi_formats::Material) -> Option<Self> {
-        if m.clearcoat <= 0.0 && m.flakes <= 0.0 && m.surface == Surface::None {
+        let plain = m.clearcoat <= 0.0 && m.flakes <= 0.0 && m.surface == Surface::None;
+        if plain && m.lamp.is_none() {
             return None;
         }
         let ior = m.ior.max(1.0);

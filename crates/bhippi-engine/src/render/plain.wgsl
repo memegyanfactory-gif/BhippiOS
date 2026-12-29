@@ -3,6 +3,8 @@ struct Paint { none: f32 }
 
 fn finished(in: MeshOut, s: Place) -> Place { return s; }
 
+fn shining(steady: vec3<f32>, lamp: vec4<f32>, uv: vec2<f32>) -> vec3<f32> { return steady; }
+
 fn answer(s: Place, l: vec3<f32>, radiance: vec3<f32>, wide: f32) -> vec3<f32> {
     return shade(s.n, s.v, l, radiance, s.albedo, s.metallic, s.rough);
 }

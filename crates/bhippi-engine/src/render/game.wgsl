@@ -8,7 +8,7 @@ const PI: f32 = 3.14159265;
 
 struct GpuLight {
     pos_range: vec4<f32>,  // xyz position, w range
-    color: vec4<f32>,      // rgb × intensity, w kind (0 point, 1 spot)
+    color: vec4<f32>,      // rgb × intensity, w kind: 0 a point, 1 a spot, else a lamp's (2 dipped beam, 3 full beam, 4 a glow; render/lamps.rs)
     dir_outer: vec4<f32>,  // xyz direction the spot points, w cos(outer)
     inner: vec4<f32>,      // cos(inner), first tile + 1 or zero (a bulb has six), cone width at unit depth, emitter radius
 }
@@ -46,6 +46,7 @@ struct Object {
     coat: vec4<f32>,        // the lacquer over it and its roughness, the metal flakes in it and the size of one in metres
     worn: vec4<f32>,        // its UVs times x are its place in the wear map; y what it is and z what it has (dents.wgsl); w how much lacquer mirrors head on
     core: vec4<u32>,        // six half floats: the middle of its model and how far its core reaches; four bytes: mud, dust, scratches, water
+    lamp: vec4<f32>,        // the light of what flashes in it, and which part of that is lit (`shining` in paint.wgsl)
 }
 
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -160,7 +161,7 @@ fn shafts(ray: vec3<f32>, far_t: f32) -> vec3<f32> {
     var result = vec3<f32>(0.0);
     for (var i = 0u; i < min(frame.light_count.x, MAX_LIGHTS); i++) {
         let li = frame.lights[i];
-        if li.color.w < 0.5 { continue; }
+        if li.color.w < 0.5 || li.color.w > 3.5 { continue; }
         let axis = normalize(li.dir_outer.xyz);
         let offset = li.pos_range.xyz - frame.camera_pos.xyz;
         let k = dot(ray, axis);
@@ -174,7 +175,9 @@ fn shafts(ray: vec3<f32>, far_t: f32) -> vec3<f32> {
         let r = (delta - axis * z) / width;
         let s = max(0.0, 1.0-dot(r,r));
         let h = width * sqrt(s/sin2);
-        let chord = max(0.0, min(far_t,t+h)-max(0.0,t-h));
+        var chord = max(0.0, min(far_t,t+h)-max(0.0,t-h));
+        // Headlamps are far brighter than the lights of a scene, for the road.
+        if li.color.w > 1.5 { chord *= 0.00015; }
         let fade = 1.0-z/li.pos_range.w;
         result += li.color.rgb * (0.055*chord*s*s*fade*fade/(1.0+0.35*z*z));
     }
@@ -621,7 +624,7 @@ fn point_at(in: MeshOut, front: bool) -> Place {
     s.occlusion = textureSample(occlusion_tex, base_sampler, in.uv).r;
     s.soft = object.soft.rgb;
     s.reached = pow(vec3<f32>(s.occlusion), 1.0 / (1.0 + s.soft * 1.4));
-    s.glow = object.emissive.rgb * textureSample(emissive_tex, base_sampler, in.uv).rgb;
+    s.glow = shining(object.emissive.rgb, object.lamp, in.uv) * textureSample(emissive_tex, base_sampler, in.uv).rgb;
     s.metallic = object.material.x * mr.b;
     s.rough = clamp(object.material.y * mr.g, 0.04, 1.0);
     s.along = down_uv(s.n, in.world, in.uv);
@@ -665,6 +668,27 @@ fn hair_shine(s: Place, l: vec3<f32>, radiance: vec3<f32>) -> vec3<f32> {
     return (vec3<f32>(first) + s.albedo * second) * radiance * facing * s.strands * s.occlusion;
 }
 
+// The tangent of `DROP` in render/lamps.rs: straight ahead lies so far above
+// the middle of a beam's cone.
+const DROP: f32 = 0.1405;
+
+// How a headlamp spreads its light: most of it far down the road, so that it
+// is lit evenly. The dipped beam ends in a flat edge just below straight
+// ahead, with a little light above it for signs.
+fn beam(li: GpuLight, ray: vec3<f32>) -> f32 {
+    let axis = normalize(li.dir_outer.xyz);
+    let beside = cross(axis, vec3<f32>(0.0, 1.0, 0.0));
+    let side = beside / max(length(beside), 1e-4);
+    let along = max(dot(ray, axis), 0.05);
+    let across = dot(ray, side) / along;
+    let rise = dot(ray, cross(side, axis)) / along - DROP;
+    let low = 1.0 / ((1.0 + 2200.0 * rise * rise) * (1.0 + 5.0 * across * across));
+    if li.color.w > 2.5 {
+        return 0.4 * low + 0.6 / (1.0 + 900.0 * rise * rise + 60.0 * across * across);
+    }
+    return mix(low, 0.012, smoothstep(-0.012, -0.003, rise));
+}
+
 // The sun and the lamps.
 fn direct(s: Place, world: vec3<f32>) -> vec3<f32> {
     var c = vec3<f32>(0.0);
@@ -683,26 +707,39 @@ fn direct(s: Place, world: vec3<f32>) -> vec3<f32> {
         // Inverse square, windowed to reach zero at the range.
         let w = clamp(1.0 - pow(dist / li.pos_range.w, 4.0), 0.0, 1.0);
         var att = w * w / max(dist * dist, 0.01);
+        var towards = l;
+        var faces = dot(s.n, l) > 0.0;
         if li.color.w > 0.5 {
             let cd = dot(-l, normalize(li.dir_outer.xyz));
             att *= smoothstep(li.dir_outer.w, li.inner.x, cd);
         }
+        if li.color.w > 1.5 && li.color.w < 3.5 {
+            // A beam only grazes the road, and all that stands in it is far
+            // brighter. The picture has no exposure that gets used to that:
+            // the light falls as if from a little higher up.
+            att *= beam(li, -l) * smoothstep(-0.03, 0.0, dot(s.on.plane, l));
+            towards = normalize(l + vec3<f32>(0.0, 0.25, 0.0));
+            faces = true;
+        }
         var lit = 1.0;
-        if li.inner.y > 0.0 && att > 0.0 && dot(s.n, l) > 0.0 {
+        if li.inner.y > 0.0 && att > 0.0 && faces {
             lit = lamp_shadow(world, s.n, li, s.on);
         }
-        c += answer(s, l, li.color.rgb * att * lit, li.inner.w / max(dist, 1e-4));
+        c += answer(s, towards, li.color.rgb * att * lit, li.inner.w / max(dist, 1e-4));
         if s.soft.r > 0.0 && att > 0.0 { c += bleed(s.n, l, li.color.rgb * att, s.albedo, s.soft, lit); }
         if s.strands > 0.0 && att > 0.0 { c += hair_shine(s, l, li.color.rgb * att * lit); }
     }
     return c;
 }
 
+// ACES-like filmic curve (the frame is sRGB). `uncurve` in render/screen.rs undoes it.
+fn curve(x: vec3<f32>) -> vec3<f32> {
+    return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
 // Light as the picture shows it.
 fn developed(c: vec3<f32>, world: vec3<f32>, v: vec3<f32>) -> vec3<f32> {
-    // ACES-like filmic curve (the frame is sRGB). `uncurve` in render/screen.rs undoes it.
-    let x = c;
-    let mapped = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3<f32>(0.0), vec3<f32>(1.0));
+    let mapped = curve(c);
     if frame.sky_ground.w > 0.5 {
         // The sky bypasses the filmic curve. Blend in the same linear
         // display space, and leave nearby props and the grid crisp.

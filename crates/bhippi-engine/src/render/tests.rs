@@ -5,6 +5,7 @@ use super::*;
 use crate::twod::Grid;
 use crate::world::{Name, Transform};
 
+mod lamps;
 mod worn;
 
 fn project(tag: &str) -> PathBuf {

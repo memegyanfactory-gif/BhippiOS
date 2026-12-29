@@ -11,6 +11,7 @@ struct Object {
     coat: vec4<f32>,
     worn: vec4<f32>,
     core: vec4<u32>,
+    lamp: vec4<f32>,
 }
 
 struct MeshIn {

@@ -187,6 +187,38 @@ fn over_pane(s: Place, world: vec3<f32>, pane: vec4<f32>) -> vec4<f32> {
     return vec4<f32>((c * much + pane.rgb * pane.a * (1.0 - much)) / a, a);
 }
 
+// ---- lamps ----------------------------------------------------------------
+
+// `Object::lamp.w` above this: a lamp; from zero on its signal runs.
+const NO_LAMP: f32 = -1.5;
+// The soft edge of the lit part of an indicator. `EDGE` in lamps.rs.
+const EDGE: f32 = 0.03;
+
+// The picture's curve takes each colour by itself, which turns bright amber
+// yellow. A lamp mostly keeps its hue, however bright it is.
+fn kept(light: vec3<f32>) -> vec3<f32> {
+    let most = max(light.r, max(light.g, light.b));
+    if most <= 0.0 { return light; }
+    return uncurve(mix(curve(light), light / most * curve(vec3<f32>(most)), 0.85));
+}
+
+// What a surface gives of its own. While a signal runs, U is the way along
+// its strip, lit up to `lamp.w`; what lies below zero never flashes. From 4
+// on `lamp.w` is that of an emergency light, so far into the round of
+// `BLINKS` in lamps.rs in which U is its place; from 6 on it stays lit.
+fn shining(steady: vec3<f32>, lamp: vec4<f32>, uv: vec2<f32>) -> vec3<f32> {
+    // Between a pixel's samples U may leave its triangle by so much.
+    let slack = fwidth(uv.x);
+    if lamp.w < NO_LAMP { return steady; }
+    if lamp.w > 3.5 {
+        let since = fract(lamp.w - uv.x + 0.0001);
+        let lit = lamp.w > 5.5 || since < 0.1 || (since >= 0.16 && since < 0.26);
+        return kept(select(steady, max(steady, lamp.rgb), lit));
+    }
+    if lamp.w < 0.0 || uv.x < -slack { return kept(steady); }
+    return kept(lamp.rgb * (1.0 - smoothstep(lamp.w - EDGE, lamp.w, uv.x)));
+}
+
 // ---- flakes ---------------------------------------------------------------
 
 // Three random numbers for a cell (Jarzynski and Olano 2020, pcg3d).

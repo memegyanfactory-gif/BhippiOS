@@ -1,0 +1,303 @@
+//! What the lamps of vehicles light up (`crate::lamps`): two beams each, and
+//! soft glows by the lamps that flash with the signal. They come after the
+//! scene's own lights, for the nearest vehicles first and beams before glows,
+//! as many as there is room for.
+use bhippi_formats::{LampFunction, LampLight, LampShape, LampSide, Model};
+
+use super::views::Bounds;
+use super::{GameRenderer, Light, LightKind, M4, MeshRenderer, V3, math};
+use crate::anim::{self, Parts};
+use crate::lamps::{self, Lamps, Shown};
+use crate::world::World;
+
+/// A light and where it stands: one of the scene, or one a lamp throws.
+pub(super) struct Source {
+    pub light: Light,
+    pub at: V3,
+    pub ahead: V3,
+    /// `GpuLight::color[3]`.
+    pub kind: f32,
+    /// The baked light has it already.
+    pub baked: bool,
+}
+
+// `GpuLight::color[3]`. The last three are spots as well: the two beams of a
+// headlamp, and what any other lamp throws around it.
+pub(super) const POINT: f32 = 0.0;
+pub(super) const SPOT: f32 = 1.0;
+const DIPPED: f32 = 2.0;
+const FULL: f32 = 3.0;
+const GLOW: f32 = 4.0;
+
+/// How far the middle of a beam's cone points below where the lamp does, in
+/// degrees, so that it holds the road from the bumper on. `DROP` in game.wgsl.
+const DROP: f32 = 8.0;
+/// The same for a glow, which leaves the vehicle's own body dark.
+const GLOW_DROP: f32 = 30.0;
+/// Vehicles whose beams cast shadows: each takes two pictures from the lamps.
+const CAST: usize = 2;
+/// Below this a light is not worth its time.
+const FAINT: f32 = 0.02;
+
+/// A light that the lamps of a model can throw, in the model's coordinates.
+pub(super) struct Ray {
+    function: LampFunction,
+    side: LampSide,
+    /// Outside of the model, so that it does not stand in its own light.
+    at: V3,
+    dir: V3,
+    node: Option<usize>,
+    /// The most of it is 1.
+    hue: V3,
+    /// Half the width of the largest lamp of it, in metres.
+    size: f32,
+    /// Of an emergency light: its place in the round.
+    place: f32,
+}
+
+/// The middle of some places.
+fn middle(of: impl Iterator<Item = V3>) -> V3 {
+    let (sum, n) = of.fold(([0.0; 3], 0.0f32), |(s, n), p| (math::add(s, p), n + 1.0));
+    math::scale(sum, 1.0 / n.max(1.0))
+}
+
+/// The rays of a model: a beam for each headlamp, and for the rest one in
+/// the middle of all places that shine together.
+pub(super) fn rays(model: &Model, bounds: Bounds) -> Vec<Ray> {
+    use LampFunction::{Beam, Brake, Engine, Flash, Fog, High, Reverse, Tail, Turn};
+    let lights = &model.lights;
+    let mut out = Vec::new();
+    let side_of = |l: &LampLight| {
+        if l.points[0][0] >= 0.0 { LampSide::Left } else { LampSide::Right }
+    };
+    let mut ray = |function, side, clear: f32, of: &[&LampLight]| {
+        let Some(first) = of.first() else { return };
+        let at = middle(of.iter().flat_map(|l| l.points.iter().copied()));
+        let looks = middle(of.iter().map(|l| l.dir));
+        // Headlamps shine straight ahead, wherever the glass over them looks,
+        // and hardly to their side.
+        let dir = math::normalize(match function {
+            Beam | High => [0.03 * at[0].signum(), 0.0, looks[2].signum()],
+            _ => looks,
+        });
+        out.push(Ray {
+            function,
+            side,
+            at: outside(at, dir, bounds, clear),
+            dir,
+            node: first.node,
+            hue: hue(model, function, side),
+            size: of.iter().map(|l| l.radius).fold(0.0, f32::max),
+            place: 0.0,
+        });
+    };
+    for side in [LampSide::Left, LampSide::Right] {
+        for f in [Beam, High] {
+            let of = |beam: bool| -> Vec<&LampLight> {
+                let fits = |l: &&LampLight| {
+                    l.function == f && side_of(l) == side && (l.shape == LampShape::Beam) == beam
+                };
+                lights.iter().filter(fits).collect()
+            };
+            // What throws its light ahead counts, not what shines beside it.
+            let thrown = of(true);
+            ray(f, side, 0.05, &if thrown.is_empty() { of(false) } else { thrown });
+        }
+        for way in [1.0, -1.0] {
+            let fits =
+                |l: &&LampLight| l.function == Turn && side_of(l) == side && l.dir[2] * way > 0.3;
+            ray(Turn, side, 0.18, &lights.iter().filter(fits).collect::<Vec<_>>());
+        }
+        let fits = |l: &&LampLight| l.function == Engine && side_of(l) == side;
+        ray(Engine, side, 0.1, &lights.iter().filter(fits).collect::<Vec<_>>());
+    }
+    for f in [Tail, Brake, Reverse, Fog] {
+        let ahead = f == Fog;
+        let fits = |l: &&LampLight| l.function == f && (l.dir[2] > 0.0) == ahead;
+        ray(f, LampSide::Both, 0.25, &lights.iter().filter(fits).collect::<Vec<_>>());
+    }
+    // Emergency lights shine all around: one ray ahead and one back for all
+    // that have the same place in the round.
+    let mut rounds: Vec<(f32, V3, Vec<&LampLight>)> = Vec::new();
+    for l in lights.iter().filter(|l| l.function == Flash) {
+        let (place, hue) = blinks(model, l.points[0]);
+        match rounds.iter_mut().find(|(p, ..)| (*p - place).abs() < 0.05) {
+            Some((.., of)) => of.push(l),
+            None => rounds.push((place, hue, vec![l])),
+        }
+    }
+    for (place, hue, of) in rounds {
+        let at = middle(of.iter().flat_map(|l| l.points.iter().copied()));
+        out.extend([1.0, -1.0].map(|way| Ray {
+            function: Flash,
+            side: LampSide::Both,
+            at: outside(at, [0.0, 0.0, way], bounds, 0.25),
+            dir: [0.0, 0.0, way],
+            node: of[0].node,
+            hue,
+            size: of[0].radius,
+            place,
+        }));
+    }
+    out
+}
+
+/// The place in the round and the colour of the emergency light there: those
+/// of the nearest corner of such a lamp.
+fn blinks(model: &Model, at: V3) -> (f32, V3) {
+    let mut nearest = (f32::MAX, 0.0, [1.0; 3]);
+    for mesh in &model.meshes {
+        let lamp = mesh.material.and_then(|m| model.materials.get(m)?.lamp);
+        let Some(light) = lamp.and_then(|l| l.gives(LampFunction::Flash)) else { continue };
+        for (p, uv) in mesh.positions.iter().zip(&mesh.uvs) {
+            let off = math::sub(*p, at);
+            let far = math::dot(off, off);
+            if far < nearest.0 {
+                nearest = (far, uv[0], tint(light));
+            }
+        }
+    }
+    (nearest.1, nearest.2)
+}
+
+/// A colour of which the most is 1.
+fn tint(light: V3) -> V3 {
+    let most = light.into_iter().fold(0.0, f32::max);
+    if most > 0.0 { light.map(|v| v / most) } else { [1.0; 3] }
+}
+
+/// From a place in a model along `dir` to `clear` metres before its box.
+fn outside(at: V3, dir: V3, [lo, hi]: Bounds, clear: f32) -> V3 {
+    let way = (0..3)
+        .filter(|k| dir[*k].abs() > 1e-3)
+        .map(|k| ((if dir[k] > 0.0 { hi[k] } else { lo[k] }) - at[k]) / dir[k])
+        .fold(f32::MAX, f32::min);
+    // A lamp stands near the edge; a box much larger is something else's.
+    math::add(at, math::scale(dir, way.clamp(0.0, 4.0) + clear))
+}
+
+/// The colour of a function: that of the brightest lamp which has it there.
+fn hue(model: &Model, function: LampFunction, side: LampSide) -> V3 {
+    let there = |s: LampSide| s == side || s == LampSide::Both || side == LampSide::Both;
+    let most = |c: V3| c.into_iter().fold(0.0, f32::max);
+    let lamps = model.materials.iter().filter_map(|m| m.lamp).filter(|l| there(l.side));
+    let lights = lamps.filter_map(|l| l.gives(function));
+    tint(lights.max_by(|a, b| most(*a).total_cmp(&most(*b))).unwrap_or_default())
+}
+
+/// How much of a lamp's light shows beside what the sun and the sky give the
+/// ground: all of it at night, next to nothing by day. The lights of a scene
+/// are set by eye, so there is no exposure to do this.
+pub(super) fn darkness(ground: f32) -> f32 {
+    1.0 / (1.0 + (ground.max(0.0) / 0.3).powi(3))
+}
+
+impl GameRenderer {
+    /// The lights of all lamps that shine, the most important first.
+    /// `dark` is what `darkness` gives.
+    pub(super) fn lamp_light(
+        &mut self,
+        world: &World,
+        eye: V3,
+        ahead: V3,
+        dark: f32,
+    ) -> Vec<Source> {
+        if dark < FAINT || world.query::<Lamps>().next().is_none() {
+            return Vec::new();
+        }
+        let mut shining = Vec::new();
+        for (e, mesh) in world.query::<MeshRenderer>() {
+            let shown = lamps::shown(world, e).filter(|s| s.real_lights && mesh.visible);
+            if let Some((shown, file)) = shown.zip(mesh.model.clone()) {
+                let m = world.world_matrix(e);
+                let far = math::sub([m[3][0], m[3][1], m[3][2]], eye);
+                shining.push((math::dot(far, far), world.stable_id(e), e, m, shown, file));
+            }
+        }
+        shining.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        let (mut beams, mut glows, mut casting) = (Vec::new(), Vec::new(), 0);
+        for (_, _, e, m, shown, file) in shining {
+            self.load_model(&file);
+            let Some(Some(model)) = self.models.get(&file) else { continue };
+            let parts = world.get::<Parts>(e).zip(model.rig.as_ref());
+            let moved = parts.map_or_else(Vec::new, |(p, rig)| anim::moved(rig, p));
+            let before = beams.len();
+            for ray in &model.rays {
+                let Some((light, kind)) = ray.throws(&shown, &model.rays, dark) else { continue };
+                let by = ray.node.and_then(|n| *moved.get(n)?);
+                let m = by.map_or(m, |by| math::mul(&m, &by));
+                let at = math::point(&m, ray.at);
+                // Behind the camera, and too far off to be seen from it.
+                if math::dot(math::sub(at, eye), ahead) < -light.range {
+                    continue;
+                }
+                let ahead = ray.points(&m, kind);
+                let source = Source { light, at, ahead, kind, baked: false };
+                if kind == GLOW { glows.push(source) } else { beams.push(source) }
+            }
+            if beams.len() > before {
+                casting += 1;
+                beams[before..].iter_mut().for_each(|b| b.light.shadows = casting <= CAST);
+            }
+        }
+        beams.append(&mut glows);
+        beams
+    }
+}
+
+impl Ray {
+    /// Which way it shines in the world: a little to the ground.
+    fn points(&self, m: &M4, kind: f32) -> V3 {
+        let way = |v: V3| math::sub(math::point(m, v), math::point(m, [0.0; 3]));
+        let (ahead, up) = (math::normalize(way(self.dir)), math::normalize(way([0.0, 1.0, 0.0])));
+        let drop = if kind == GLOW { GLOW_DROP } else { DROP };
+        let (sin, cos) = drop.to_radians().sin_cos();
+        math::normalize(math::sub(math::scale(ahead, cos), math::scale(up, sin)))
+    }
+
+    /// The light it gives now and its kind; none when it is off.
+    fn throws(&self, shown: &Shown, all: &[Ray], dark: f32) -> Option<(Light, f32)> {
+        use LampFunction::{Beam, Brake, Day, Engine, Flash, Fog, High, Reverse, Tail, Turn};
+        let much = dark
+            * match self.function {
+                Flash => f32::from(u8::from(shown.flashes(self.place)?)),
+                f => shown.much(f, self.side),
+            };
+        let full = shown.much(High, self.side) > 0.0;
+        // One beam for each headlamp. The full beam is that of the lamp made
+        // for it, or else the dipped one shines further.
+        let own = all.iter().any(|r| r.function == High && r.side == self.side);
+        let (kind, bright, range) = match self.function {
+            Beam if full && own => return None,
+            Beam if full => (FULL, 9500.0, 160.0),
+            High => (FULL, 9500.0, 160.0),
+            Beam => (DIPPED, 4500.0, 80.0),
+            Turn => (GLOW, 3.0, 6.0),
+            // Brake lamps outshine the tail lamps next to them.
+            Tail if shown.much(Brake, self.side) > 0.2 => return None,
+            Tail => (GLOW, 0.35, 4.0),
+            Brake => (GLOW, 1.8, 6.0),
+            Reverse => (GLOW, 3.0, 7.0),
+            Fog => (GLOW, 3.0, 7.0),
+            Flash => (GLOW, 5.0, 12.0),
+            Engine => (GLOW, 3.0 + 40.0 * self.size, 6.0 + 20.0 * self.size),
+            Day => return None,
+        };
+        let (inner_angle, outer_angle) = if kind == GLOW { (30.0, 88.0) } else { (22.0, 36.0) };
+        let light = Light {
+            kind: LightKind::Spot,
+            color: self.hue,
+            intensity: bright * much,
+            range,
+            inner_angle,
+            outer_angle,
+            shadows: false,
+            size: Some(0.05),
+            live: true,
+        };
+        // What flashes keeps its place among the lights while it is dark, so
+        // that others do not flash in its stead.
+        let runs = self.function == Flash || (self.function == Turn && shown.signals(self.side));
+        (much > FAINT || runs).then_some((light, kind))
+    }
+}

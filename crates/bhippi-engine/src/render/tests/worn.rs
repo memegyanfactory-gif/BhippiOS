@@ -8,7 +8,7 @@ use crate::wear::{self, Mark, MarkKind, Wear};
 
 /// A box standing on y = 0 whose sides are grids of quads, each with its own
 /// place in the one square of UVs.
-fn block([x, y, z]: V3, across: u32, material: usize) -> SceneMesh {
+pub(super) fn block([x, y, z]: V3, across: u32, material: usize) -> SceneMesh {
     let mut m = SceneMesh { name: "block".into(), material, ..Default::default() };
     // Outward, along U, along V (down in the picture).
     let sides: [[V3; 3]; 6] = [
@@ -75,27 +75,27 @@ fn block_file(dir: &Path, name: &str, size: V3, across: u32, material: SceneMate
     save(dir, name, vec![node], vec![material]);
 }
 
-fn model(w: &mut World, file: &str, at: V3) -> Entity {
+pub(super) fn model(w: &mut World, file: &str, at: V3) -> Entity {
     let e = put(w, file, Transform { translation: at, ..Default::default() });
     w.insert(e, MeshRenderer { model: Some(file.into()), primitive: None, ..Default::default() });
     e
 }
 
 /// Daylight from the front and above.
-fn daylight(w: &mut World) {
+pub(super) fn daylight(w: &mut World) {
     let sun = put(w, "sun", Transform { rotation: rotation_x(-40.), ..Default::default() });
     w.insert(sun, Light { kind: LightKind::Directional, intensity: 2.5, ..Default::default() });
     w.insert(sun, Sky::default());
 }
 
-fn picture(r: &mut GameRenderer, w: &World, (x, y): (u32, u32)) -> Frame {
+pub(super) fn picture(r: &mut GameRenderer, w: &World, (x, y): (u32, u32)) -> Frame {
     let f = r.render(w, &[], &[], x, y).unwrap();
     assert!(r.errors.is_empty(), "{:?}", r.errors);
     f
 }
 
 /// How much two pictures differ on average, 0 to 255.
-fn apart(a: &Frame, b: &Frame) -> f32 {
+pub(super) fn apart(a: &Frame, b: &Frame) -> f32 {
     let sum: u32 = a.bgra.iter().zip(&b.bgra).map(|(a, b)| u32::from(a.abs_diff(*b))).sum();
     sum as f32 / a.bgra.len() as f32
 }
@@ -402,11 +402,9 @@ fn named_parts_of_a_model_turn_about_their_own_middle() {
     // near its front end.
     let mut plank = block([0.1, 0.1, 0.9], 2, 1);
     plank.positions.iter_mut().for_each(|p| p[1] -= 0.05);
-    let node = |name: &str, parent, translation, meshes| SceneNode {
-        name: name.into(),
-        parent,
-        translation,
-        meshes,
+    let node = |name: &str, parent, translation, meshes| {
+        let place = SceneNode { name: name.into(), parent, translation, ..Default::default() };
+        SceneNode { meshes, ..place }
     };
     let nodes = vec![
         node("body", None, [0.; 3], vec![block([0.4, 0.4, 2.], 2, 0)]),

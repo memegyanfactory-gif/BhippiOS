@@ -7,6 +7,7 @@ use super::{
     objects_group, paint, palette_buffer, posing, round, screen, vertex_buffer,
 };
 use crate::anim::{self, Parts};
+use crate::lamps::{self, Lamps};
 use crate::wear::{self, Marks, Wear};
 use crate::world::{Entity, StableId, World};
 
@@ -78,11 +79,14 @@ impl GameRenderer {
         let mut bones: Vec<M4> = Vec::new();
         self.frames += 1;
         let any_wear = !two_d && world.query::<Wear>().next().is_some();
+        let any_lamps = !two_d && world.query::<Lamps>().next().is_some();
         // The entities with marks on them, and their models.
         let mut worn: Vec<(Entity, String)> = Vec::new();
         // Painted things that are still, and that bones bend.
         let mut painted = [false; 2];
         let mut plain: Vec<String> = Vec::new();
+        // Models that cannot show what their entity asks for.
+        let mut dark: Vec<String> = Vec::new();
         let mut wrong: Vec<String> = Vec::new();
         if !two_d {
             let mut meshes: Vec<(Entity, MeshRenderer)> =
@@ -124,6 +128,11 @@ impl GameRenderer {
                         plain.push(file.clone());
                     } else if marks.is_some() {
                         worn.push((e, file.clone()));
+                    }
+                    // What its lamps show: its own, or those of the whole.
+                    let shown = if any_lamps { lamps::shown(world, e) } else { None };
+                    if world.has::<Lamps>(e) && !model.materials.iter().any(|m| m.lamp.is_some()) {
+                        dark.push(file.clone());
                     }
                     let core = paint::core(model.bounds, levels);
                     // The meshes stand in metres already (`Model::root` is
@@ -202,11 +211,24 @@ impl GameRenderer {
                             screen::glass(mat.transmission, mat.ior, part.bounds, &m)
                         });
                         let finish = mat.and_then(|m| m.finish);
+                        // Without `lamps` it glows as its file says.
+                        let lamp = mat.and_then(|m| m.lamp);
+                        let glow = match lamp.zip(shown) {
+                            Some((l, s)) => s.steady(&l),
+                            None => mat.map_or([0.0; 3], |m| m.emissive),
+                        };
+                        let flashes = lamp.zip(shown).and_then(|(l, s)| {
+                            let blinks = || s.flash(&l).map(|(c, t)| (c, paint::ROUND + t));
+                            s.signal(&l).or_else(blinks)
+                        });
+                        let none = if lamp.is_some() { paint::NO_SIGNAL } else { paint::NO_LAMP };
+                        let ([r, g, b], lit) = flashes.unwrap_or(([0.0; 3], none));
                         painted[usize::from(skin.is_some())] |= finish.is_some();
                         let marked = marks.is_some() && finish.is_some_and(|f| f.wears());
                         let has = if part.wheel { has | paint::TURNS } else { has };
                         ids.push(world.stable_id(e));
                         object_data.push(ObjectU {
+                            lamp: [r, g, b, lit],
                             coat: finish.map_or([0.0; 4], |f| f.coat),
                             worn: finish
                                 .map_or([0.0; 4], |f| f.worn(if f.wears() { has } else { 0 })),
@@ -220,9 +242,7 @@ impl GameRenderer {
                                 if textured { 1.0 } else { 0.0 },
                                 mat.map_or(0.0, |m| m.bump),
                             ],
-                            emissive: mat.map_or([0.0; 4], |m| {
-                                [m.emissive[0], m.emissive[1], m.emissive[2], -m.strands]
-                            }),
+                            emissive: [glow[0], glow[1], glow[2], mat.map_or(0.0, |m| -m.strands)],
                             skin: [first, object_data.len() as u32 + 1, clear, thick],
                             soft: mat
                                 .map_or([0.0; 4], |m| [m.soft[0], m.soft[1], m.soft[2], m.cutoff]),
@@ -268,6 +288,7 @@ impl GameRenderer {
                         coat: [0.0; 4],
                         worn: [0.0; 4],
                         core: [0; 4],
+                        lamp: [0.0, 0.0, 0.0, paint::NO_LAMP],
                     });
                     let group = *shape_groups.entry(p).or_insert_with(|| {
                         groups.push(Group {
@@ -309,6 +330,12 @@ impl GameRenderer {
             self.report(format!(
                 "model {file}: wear does not show on it, because none of its materials say what \
                  surface they are."
+            ));
+        }
+        for file in dark {
+            self.report(format!(
+                "model {file}: `lamps` does not show on it, because none of its materials say \
+                 what lamp they are."
             ));
         }
         wrong.into_iter().for_each(|line| self.report(line));

@@ -738,11 +738,22 @@ impl Scene {
                     })
                 };
                 let first = s.looks.len();
+                let shown = crate::lamps::shown(world, e);
                 for mat in &model.materials {
+                    // A lamp gives what is on now. An indicator does so all
+                    // along its strip; it has no place in light that stays.
+                    let glow = match mat.lamp.zip(shown) {
+                        Some((l, s)) => match s.signal(&l) {
+                            Some((light, _)) if film => light,
+                            Some(_) => [0.0; 3],
+                            None => s.steady(&l),
+                        },
+                        None => mat.emissive,
+                    };
                     s.looks.push(Look {
                         interface,
                         color: [0, 1, 2].map(|c| mat.base_color[c] * tint[c]),
-                        glow: mat.emissive,
+                        glow,
                         roughness: mat.roughness,
                         metallic: mat.metallic,
                         rough_map: picture(mat.metal_rough_texture),
