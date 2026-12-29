@@ -1,7 +1,7 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 127 pieces now.
+stands in `FLEET.md`. 135 pieces now.
 
 ## Race and sports cars (`sports`): 7
 
@@ -90,12 +90,18 @@ stands in `FLEET.md`. 127 pieces now.
 
 ## Tanks and army (`army`): 0
 
-## Planes (`planes`): 2
+## Planes (`planes`): 8
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
 | prop-trainer | Ostrel T2 | Single propeller plane | 179,574 | 11.3 m |
 | airliner | Halden 180 | Twin-engine airliner, cabin and cockpit | 426,216 | 37.8 m |
+| prop-warbird | Brannoc V | Fighter of the 1940s | 129,130 | 11.1 m |
+| prop-biplane | Meadowlark 31 | Biplane of the 1930s, two open cockpits | 110,393 | 9.4 m |
+| prop-glider | Aerie 18 | Glider for one, 18 metres | 48,917 | 17.6 m |
+| drone-patrol | Vesper 4 | Long-range drone | 88,143 | 16.3 m |
+| prop-duster | Locust 800 | Crop duster | 161,618 | 17.4 m |
+| prop-aerobatic | Zephyr 330 | Aerobatic plane | 64,492 | 7.8 m |
 
 ## Fighter jets (`jets`): 2
 
@@ -115,7 +121,7 @@ stands in `FLEET.md`. 127 pieces now.
 
 ## Flying cars (`flying`): 0
 
-## Boats and jet skis (`boats`): 26
+## Boats and jet skis (`boats`): 28
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -145,6 +151,8 @@ stands in `FLEET.md`. 127 pieces now.
 | boat-gondola | Colomba | Gondola | 62,714 | 11.3 m |
 | jetski-stand | Sprat 800 R | Stand-up jet ski | 31,871 | 2.5 m |
 | jetski-wake | Mako Wake 230 | Tow jet ski | 60,373 | 3.7 m |
+| sail-catamaran | Pelican 46 | Sailing catamaran | 174,640 | 23.2 m |
+| yacht-super | Aurelian 74 | Superyacht | 634,285 | 75.8 m |
 
 ## Ships and warships (`ships`): 32
 
