@@ -59,8 +59,8 @@ vec3 place(vec3 d){
  vec3 p=roomHit(vec3(0,1,0),d);vec3 c=vec3(0);
  if(p.y>uRoomHi.y-.01){
   float x=clamp((p.x+2.3)/5.2,0.,1.);vec2 off=max(abs(p.xz-vec2(.35,.35))-vec2(2.6,4.9),0.);
-  c+=vec3(1.,.985,.962)*panel(p.xz,vec2(.35,.35),vec2(2.6,4.9),.30,.30)*(3.4+9.5*x*x);
-  c+=vec3(.93,.965,1.)*panel(p.xz,vec2(0.,-8.3),vec2(3.4,.42),.16,.35)*7.5;
+  c+=vec3(1.,.985,.962)*panel(p.xz,vec2(.35,.35),vec2(2.6,4.9),.18,.30)*(3.4+9.5*x*x);
+  c+=vec3(.93,.965,1.)*panel(p.xz,vec2(0.,-8.3),vec2(3.4,.42),.09,.35)*7.5;
   // What the bank spills on the white ceiling round it.
   c+=vec3(1.,.985,.97)*.50*exp(-length(off)*.80)+vec3(.012);
  }else if(p.y<uRoomLo.y+.01)return uFloorL;
@@ -69,10 +69,10 @@ vec3 place(vec3 d){
   // The curve between floor and wall catches the light of the bank.
   c+=mix(uFloorL*.80,vec3(.0095,.0102,.0120),smoothstep(-.1,2.2,h));
   if(abs(p.x)>uRoomHi.x-.01){
-   if(p.x>0.)c+=vec3(1.,.985,.965)*panel(vec2(p.z,h),vec2(.6,3.0),vec2(5.8,2.15),.40,.30)*3.9*smoothstep(.85,3.9,h);
-   else c+=vec3(.94,.97,1.)*panel(vec2(p.z,h),vec2(-.4,3.15),vec2(5.6,.34),.14,.35)*5.5;
-  }else if(p.z>0.)c+=vec3(1.,.985,.965)*panel(vec2(p.x,h),vec2(1.4,2.3),vec2(3.1,1.05),.30,.38)*3.0*smoothstep(.9,2.9,h);
-  else c+=vec3(.93,.965,1.)*panel(vec2(abs(p.x),h),vec2(4.3,2.3),vec2(.42,1.5),.14,.35)*5.5;
+   if(p.x>0.)c+=vec3(1.,.985,.965)*panel(vec2(p.z,h),vec2(.6,3.0),vec2(5.8,2.15),.26,.30)*3.9*smoothstep(.85,3.9,h);
+   else c+=vec3(.94,.97,1.)*panel(vec2(p.z,h),vec2(-.4,3.15),vec2(5.6,.34),.08,.35)*5.5;
+  }else if(p.z>0.)c+=vec3(1.,.985,.965)*panel(vec2(p.x,h),vec2(1.4,2.3),vec2(3.1,1.05),.18,.38)*3.0*smoothstep(.9,2.9,h);
+  else c+=vec3(.93,.965,1.)*panel(vec2(abs(p.x),h),vec2(4.3,2.3),vec2(.42,1.5),.08,.35)*5.5;
  }
  return c;}
 #elif ENV==1
@@ -484,7 +484,7 @@ void skin(out vec4 base,out float metal,out float rough,out float coat){
 in vec3 vP,vNo,vW,vM,vR;in vec4 vU;in vec4 vE;out vec4 o;
 uniform mat4 uAnim;` + SKIN + `
 uniform sampler2D tNor,tGuide,tEmi,tWear,tDetail,tSlope,tPeel;
-uniform vec4 uLevel,uMore,uPearl,uDome,uHouse,uLock,uInner;uniform vec3 uPane,uFill[2],uCabLo,uCabHi;uniform int uMode;uniform float uSoft,uCheap,uPass,uIn,uShow;
+uniform vec4 uLevel,uMore,uPearl,uDome,uHouse,uLock,uInner,uAxle;uniform vec3 uPane,uFill[2],uCabLo,uCabHi;uniform int uMode;uniform float uSoft,uCheap,uPass,uIn,uShow;
 const float TILE=1./.62;
 vec4 tri(sampler2D t,vec3 p,vec3 w){vec4 c=vec4(0);if(w.x>.02)c+=texture(t,p.zy,-1.)*w.x;if(w.y>.02)c+=texture(t,p.xz,-1.)*w.y;if(w.z>.02)c+=texture(t,p.xy,-1.)*w.z;return c;}
 // Slopes as told by the three pictures, back in the car's own directions.
@@ -494,6 +494,9 @@ vec3 slope(vec4 x,vec4 y,vec4 z,vec3 w,bool drops){
 vec3 lean(vec3 n,vec3 g){return normalize(n-(g-n*dot(g,n)));}
 mat3 frame(vec3 n,vec3 p,vec2 t){vec3 a=dFdx(p),b=dFdy(p);vec2 c=dFdx(t),d=dFdy(t);vec3 e=cross(b,n),f=cross(n,a),T=e*c.x+f*d.x,B=e*c.y+f*d.y;
  float k=inversesqrt(max(max(dot(T,T),dot(B,B)),1e-20));return mat3(T*k,B*k,n);}
+// Turned steel has fine grooves round its axle: across them (t) light is
+// thrown far to both sides, along them hardly.
+float ggxA(vec3 H,vec3 N,vec3 t,float at,float ab){float x=dot(H,t)/at,y=dot(H,cross(N,t))/ab,z=dot(H,N),d=x*x+y*y+z*z;return 1./(PI*at*ab*d*d);}
 // What the cabin shows in the direction R: its own walls, and through the
 // windows a little of what is outside.
 vec3 within(vec3 R,vec3 E,vec3 M,float r,float open_){
@@ -540,6 +543,9 @@ void main(){
  // back three parts in a hundred.
  bool in_=uIn>.5||(uInner.w>.5&&!glass&&(!gl_FrontFacing||(all(greaterThan(vP,uCabLo))&&all(lessThan(vP,uCabHi)))));
  if(in_)diff=sqrt(diff*diff+vec3(.027*.027)*(1.-metal));
+ // So do rubber and black plastic out here, and rubber wears a bloom that
+ // shows from the side.
+ else if(rubber||plastic){float k=rubber?.024:.018;diff=sqrt(diff*diff+vec3(k*k)*(1.-metal));if(rubber&&uMode!=1)diff+=.055*pow(1.-clamp(abs(dot(turn*n,V)),0.,1.),4.);}
  if(kind>0.&&kind!=3.&&kind!=6.&&uMode!=1){float facing=clamp(abs(dot(n,V)),0.,1.);
   if(kind==5.){diff=vec3(.006,.009,.014);F0=vec3(.20,.245,.32);rough=.12;metal=0.;emit*=mix(.35,1.7,facing*facing*facing);}
   // Off: milky white, or a deep red, never brighter than its cover lets it be.
@@ -551,7 +557,9 @@ void main(){
   // Coloured glass lets its own colour through and swallows the others; dark
   // glass only takes light away.
   if(uM[6].y>.5){float m=max(base.r,max(base.g,base.b)),a=base.a,body=smoothstep(.06,.30,m);vec3 hue=max(base.rgb/max(m,1e-3),vec3(.004));
-   T=pow(hue,vec3(a*mix(.13,2.2,body)))*(1.-a*(1.-pow(m,.4545)*body));
+   T=pow(hue,vec3(a*mix(.70,2.2,body)))*(1.-a*(1.-pow(m,.4545)*body));
+   // Seen from the side the way through it is longer.
+   {float c=abs(dot(turn*n,V));T=pow(max(T,vec3(1e-4)),vec3(1./sqrt(1.-(1.-c*c)*.433)));}
    diff=base.rgb*a*mix(1.,.05,body*(1.-min(hue.r,min(hue.g,hue.b))))*mix(.05,1.,smoothstep(.45,.95,a));}
   else{T=base.rgb*uM[4].y;diff=vec3(0);}}
  // Which way the pictures of wear are laid on.
@@ -659,6 +667,10 @@ void main(){
  vec3 R=reflect(-V,N);vec2 ab=dfg(nv,rough);vec3 spec=F0*ab.x+ab.y;
  vec3 lobe=in_?within(R,E,M,rough,open_):around(vW,normalize(mix(R,N,rough*rough*.5)),rough);if(in_)so=1.;
  vec3 H=normalize(L+V);
+ bool turned=uAxle.w>.5&&abs(n0.x)>.7&&cover<.5&&uMode==0;vec3 across=vec3(1,0,0);
+ // It looks out between the spokes: more light gets there than the corners tell.
+ if(turned){so=max(so,.60);vec3 r=vP-uAxle.xyz;r.x=0.;across=turn*normalize(r+vec3(0,1e-5,0));across=normalize(across-N*dot(across,N));
+  if(uCheap<.5){lobe=vec3(0);float j=fract(ign(gl_FragCoord.xy)+uSeed*.61803399);for(int i=0;i<6;i++){float u=((float(i)+j)/6.*2.-1.)*.985,s=.20*u/sqrt(1.-u*u);vec3 q=reflect(-V,normalize(N+across*s));q=dot(q,N)<.02?normalize(q+N*(.02-dot(q,N))):q;lobe+=around(vW,q,.17);}lobe/=6.;}}
  // Flakes: small mirrors under the lacquer, each leaning its own way.
  if(flakes>.01&&paint&&uCheap<.5){
   vec3 an=abs(n0);vec2 p=an.x>an.y&&an.x>an.z?vP.zy:an.y>an.z?vP.xz:vP.xy;int sh=an.x>an.y&&an.x>an.z?11:an.y>an.z?23:37;
@@ -681,7 +693,7 @@ void main(){
  if(uPearl.w>.0&&paint){float k=pow(1.-nv,1.6);spec=mix(spec,spec*.35+uPearl.rgb*dot(spec,vec3(.4)),k*uPearl.w*(1.-cover));}
  col+=lobe*spec*so*(1.+F0*(1./max(ab.x+ab.y,.2)-1.)*.6);
  if(seen>0.&&nl>0.){float a=rough*rough;a*=a;float nh=max(dot(N,H),0.),vh=max(dot(V,H),0.);
-  col+=uSunC*seen*nl*(F0+(1.-F0)*pow(1.-vh,5.))*ggx(nh,max(a,2e-4))*smith(nv,nl,a);}
+  col+=uSunC*seen*nl*(F0+(1.-F0)*pow(1.-vh,5.))*(turned?ggxA(H,N,across,.20,.03):ggx(nh,max(a,2e-4)))*smith(nv,nl,a);}
  col+=emit;
  if(coat>.001){
   float through=(1.-cf)*(1.-.09*coat);col*=through;
@@ -819,7 +831,13 @@ void main(){vec3 d=normalize(vD);vec3 c=behind(d,uEye,uGround,uBig);
  o=vec4(c,ENV==2?max(m-uSunC.r*2.,0.)*.02:0.);
 #endif
 }`;
-  S.floorF = NOISE + LIGHT + S.THROWN + BACK + TURF + `
+  // Right where a tyre meets the ground a thin line stays dark: its shoulder
+  // hangs over it, and before and behind it the gap is narrow.
+  const STANDS = `uniform vec4 uTyre[12],uTyreD[12];
+float stands(vec2 p){float k=1.;for(int i=0;i<12;i++){vec4 a=uTyre[i],d=uTyreD[i];if(a.w<=0.)break;vec2 q=p-a.xy;float u=max(abs(dot(q,d.xy))-a.w,0.),v=max(abs(q.x*d.y-q.y*d.x)-a.z,0.),h=u*u/(2.*d.z);
+  k*=1.-.88*exp(-v*v/(d.w*d.w*(1.+h/d.w*3.)))*exp(-h/(d.w*.8));}return k;}
+`;
+  S.floorF = NOISE + LIGHT + S.THROWN + BACK + TURF + STANDS + `
 in vec3 vW;out vec4 o;uniform sampler2D tMirror,tDetail,tShineF,tShineG;uniform vec4 uGloss;uniform vec2 uView;uniform vec4 uHead[4],uHeadD[4];uniform float uFlat,uMirrorOn,uPool,uSpill;uniform vec2 uRide,uUvM;
 #ifdef WATER
 uniform sampler2D tWaves;uniform mat4 uVP;uniform vec3 uBoxLo,uBoxHi;uniform float uPix,uTide;
@@ -860,7 +878,7 @@ vec4 way(sampler2D t,vec2 p,float k,vec2 off){vec2 a=dFdx(p)*k,b=dFdy(p)*k,r=vec
 // A painted line: how much of a pixel it covers.
 float line(float x,float half_){float k=max(fwidth(x),.004);return clamp((half_-abs(x))/k+.5,0.,1.)*min(1.,2.*half_/k);}
 void main(){
- vec3 V=normalize(uEye-vW);float far=length(vW.xz)/uBig,grain=1./max(1.,uBig*.4);vec4 e=floorAt(vW.xz,0.);
+ vec3 V=normalize(uEye-vW);float far=length(vW.xz)/uBig,grain=1./max(1.,uBig*.4);vec4 e=floorAt(vW.xz,0.);e.rgb*=stands(vW.xz);
  float seen=sunSeen(vW,vec3(0,1,0)),lit=e.g/max(uFloorE0.g,1e-4);
  // An old runway: stones in tar, laid in strips, mended here and there.
  vec2 p=vW.xz;vec4 m=way(tMacro,p,grain/26.,vec2(0)),s;
@@ -917,7 +935,7 @@ void main(){
  o=vec4(max(c,0.),0.);}
 #else
 void main(){
- vec3 V=normalize(uEye-vW);float far=length(vW.xz)/uBig;vec4 e=floorAt(vW.xz,0.);
+ vec3 V=normalize(uEye-vW);float far=length(vW.xz)/uBig;vec4 e=floorAt(vW.xz,0.);e.rgb*=stands(vW.xz);
  float seen=sunSeen(vW,vec3(0,1,0));
  vec3 alb=uFloorA;
  float g=texture(tDetail,vW.xz/uBig*.9).g,g2=texture(tDetail,vW.xz/uBig*.11).r;alb*=.96+.05*g2+.03*(g-.5);

@@ -225,7 +225,7 @@
         u.set([on(m.tBase), on(m.tMR), on(m.tNor), on(m.tGuide)], 20); u.set([on(m.tEmi), m.blend ? 1 : 0, 0, m.tBase ? m.tBase.scale : 1], 24);
         // How often each picture lies on it, whether one of them holds the lacquer too, and the clean paint.
         const size = (t) => (t ? t.scale : 1); u.set([size(m.tMR), size(m.tNor), size(m.tEmi), m.tCoat && m.tMR && m.tCoat.image === m.tMR.image ? 1 : 0, ...(m.paint || [0, 0, 0]), 0], 32);
-        return { ...m, u, lit, red: lit && m.emit[0] > (m.emit[1] + m.emit[2]) * 2 && !amber, amber, screen, tex: { tBase: pic(m.tBase, true), tMR: pic(m.tMR), tNor: pic(m.tNor), tGuide: pic(m.tGuide), tEmi: pic(m.tEmi, true) } };
+        return { turned: /disc|rotor/.test(name) && m.surface === SURFACE.metal, ...m, u, lit, red: lit && m.emit[0] > (m.emit[1] + m.emit[2]) * 2 && !amber, amber, screen, tex: { tBase: pic(m.tBase, true), tMR: pic(m.tMR), tNor: pic(m.tNor), tGuide: pic(m.tGuide), tEmi: pic(m.tEmi, true) } };
       });
       // Places and directions as pictures: the light is worked out point by point.
       this.rows = Math.ceil(glb.count / 1024); this.lay(glb.pos, glb.nor);
@@ -276,6 +276,12 @@
         const h = this.house, lock = 34 * RAD, c = Math.cos(lock); let in_ = false;
         for (const p of list) { if (!p.inside || in_) continue; for (let i = p.first; i < p.first + p.count; i += 3) { const o = glb.idx[i] * 3, dx = Math.abs(glb.pos[o]) - h.at[0], dy = glb.pos[o + 1] - h.at[1], dz = Math.abs(glb.pos[o + 2] - h.at[2]), a = dx * c + dz * Math.sin(lock), b = dz * c - dx * Math.sin(lock); if (dy * dy + b * b < h.r * h.r && a > h.a && a < h.b + 0.15) { in_ = true; break; } } }
         this.tight = in_;
+      }
+      // The tyres: where they stand, how wide they are.
+      this.tyres = []; for (const q of this.groups) {
+        const by = q.move && q.move.by === 'wheel' ? q.move : null; if (!(q.wheel && !q.hub) && !by) continue; const at = by ? by.at : q.at, ax = by ? by.axis : [1, 0, 0]; let a = 1e9, b = -1e9, r = 0;
+        for (const p of q.prims) if (this.mats[p.mat].surface === SURFACE.rubber) for (let i = p.first; i < p.first + p.count; i += 2) { const o = glb.idx[i] * 3, d = [glb.pos[o] - at[0], glb.pos[o + 1] - at[1], glb.pos[o + 2] - at[2]], x = V.dot(d, ax); if (x < a) a = x; if (x > b) b = x; r = Math.max(r, Math.sqrt(Math.max(0, V.dot(d, d) - x * x))); }
+        if (r > 0.02) this.tyres.push({ q, ax, at: V.add(at, V.mul(ax, (a + b) / 2)), half: (b - a) / 2, r });
       }
       this.steer = 0; this.spin = 0; this.sway = null; this.own = []; this.dentTex = g.texture({ w: 64, h: 2, format: 'RGBA32F', nearest: true }); this.dentN = 0;
       this.paint = null; this.clearWear();
@@ -333,7 +339,7 @@
     static through(m) {
       if (!m.clear) return [0, 0, 0]; const [r, g, b, a] = m.base; if (!m.blend) return [r, g, b].map((c) => c * m.trans * 0.95);
       const x = Math.max(r, g, b), t = Math.max(0, Math.min(1, (x - 0.06) / 0.24)), body = t * t * (3 - 2 * t);
-      return [r, g, b].map((c) => Math.pow(Math.max(c / Math.max(x, 1e-3), 0.004), a * (0.13 + 2.07 * body)) * (1 - a * (1 - Math.pow(x, 0.4545) * body)) * 0.95);
+      return [r, g, b].map((c) => Math.pow(Math.max(c / Math.max(x, 1e-3), 0.004), a * (0.70 + 1.5 * body)) * (1 - a * (1 - Math.pow(x, 0.4545) * body)) * 0.95);
     }
     // The tree for rays, with a short table of the materials at its end.
     setTree(tree) {
@@ -441,6 +447,13 @@
     recoat(how) {
       const g = this.g, gl = g.gl; if (how !== (this.how || 0)) { this.how = how; let px = this.tint; if (how) { px = px.slice(); const lin = Array.from({ length: 256 }, (_, i) => BV.toLinear(i / 255)), back = Uint8Array.from({ length: 1025 }, (_, i) => Math.round(BV.toShown(i / 1024) * 255)), was = this.mats.map((m) => (m.paint || [1, 1, 1]).map((x) => Math.max(x, 0.002))); for (let o = 0; o < px.length; o += 4) { const i = px[o + 3]; if (!this.coats.has(i)) continue; const w = was[i]; px[o] = px[o + 1] = px[o + 2] = how === 1 ? 255 : back[Math.round(Math.min(1, lin[px[o]] / w[0], lin[px[o + 1]] / w[1], lin[px[o + 2]] / w[2]) * 1024)]; } } gl.activeTexture(g.spare); gl.bindTexture(gl.TEXTURE_2D, this.tAlb); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 1024, this.rows, gl.RGBA, gl.UNSIGNED_BYTE, px); }
       this.coatN++; if (!this.tTree) return; this.table(); const t = this.tree, at = t.mats * 4; gl.activeTexture(g.spare); gl.bindTexture(gl.TEXTURE_2D, this.tTree); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, t.mats / 2048, 2048, 1, gl.RGBA, gl.FLOAT, t.data.subarray(at, at + 8192)); this.stillOld = true;
+    }
+
+    // The tyres that stand on the ground now, for the dark line where they do.
+    stands() {
+      const a = new Float32Array(48), b = new Float32Array(48); let n = 0;
+      for (const t of this.tyres) { if (n > 11) break; const c = M.at(t.q.anim, t.at), x = M.dir(t.q.anim, t.ax), l = Math.hypot(x[0], x[2]); if (c[1] - t.r - this.ground > 0.03 || l < 0.5) continue; const lip = Math.min(0.016, t.half * 0.45); a.set([c[0], c[2], t.half - lip, Math.sqrt(2 * t.r * 0.006)], n * 4); b.set([-x[2] / l, x[0] / l, t.r, lip], n * 4); n++; }
+      return { uTyre: a, uTyreD: b };
     }
 
     // ---- wheels, and all else that moves
@@ -611,7 +624,7 @@
   }
 
   // ---- one picture of one vehicle
-  const NONE = new Float32Array(36);
+  const NONE = new Float32Array(36), NOWHERE = [0, 0, 0, 0];
   const MODES = (BV.MODES = { full: 0, clay: 1, wire: 0, claywire: 1, normals: 4, uv: 5, sky: 6, edges: 7, mud: 8, wear: 9, zebra: 10 });
   class View {
     constructor(g, shared) { this.g = g; this.shared = shared; this.w = this.h = 0; this.n = this.m = 0; this.fm = [0, 0, 0, 0]; this.scale = 1; this.part = 0; this.blinks = false; }
@@ -666,7 +679,7 @@
         const by = room && q.inside ? room : prog; if (by !== now) { now = by; group = null; g.use(now); }
         if (q.group !== group) { group = q.group; g.put(now, { uAnim: group.anim }); }
         for (const k in m.tex) if (m.tex[k]) g.bind(k, m.tex[k]);
-        g.put(now, { uM: m.u, uSoft: car.dentN && (m.surface === 1 || m.surface === 2 || m.surface === 3) && !group.wheel ? 1 : 0, uPearl: car.pearl && car.coats.has(q.mat) ? car.pearl : [0, 0, 0, 0], uIn: q.inside ? 1 : 0, uTraced: q.lamp && mode === 0 && !this.low ? 1 : 0, uShineK: clear ? 0.1 : 1 });
+        g.put(now, { uM: m.u, uSoft: car.dentN && (m.surface === 1 || m.surface === 2 || m.surface === 3) && !group.wheel ? 1 : 0, uPearl: car.pearl && car.coats.has(q.mat) ? car.pearl : [0, 0, 0, 0], uIn: q.inside ? 1 : 0, uTraced: q.lamp && mode === 0 && !this.low ? 1 : 0, uShineK: clear ? 0.1 : 1, uAxle: m.turned && (group.wheel || group.move) ? [...group.at, 1] : NOWHERE });
         if (clear) { gl.enable(gl.CULL_FACE); for (const side of [gl.FRONT, gl.BACK]) { gl.cullFace(side); gl.drawElements(gl.TRIANGLES, q.count, gl.UNSIGNED_INT, q.first * 4); } gl.cullFace(gl.BACK); } else {
           if (m.twoSided) gl.disable(gl.CULL_FACE); else { gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK); }
           gl.drawElements(gl.TRIANGLES, q.count, gl.UNSIGNED_INT, q.first * 4);
@@ -722,7 +735,7 @@
           if (car.water) { g.bind('tWaves', this.shared.waves); gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.ONE, gl.SRC_ALPHA, gl.ZERO, gl.ONE); gl.depthMask(true); }
           if (mirror) g.bind('tMirror', this.mir); else g.bind('tMirror', g.black);
           g.bind('tShineF', car.floorS[0]); g.bind('tShineG', car.floorS[1]); if (road) { g.bind('tStones', road.stones); g.bind('tMacro', road.macro); }
-          g.use(g.program(S.floorV, S.floorF, { ...place.defs, ...sea }), { ...values, uView: [1 / this.w, 1 / this.h], ...car.thrown(place), ...(blink ? { uHead: NONE.subarray(0, 16) } : null), uMirrorOn: mirror ? 1 : 0, uRide: [car.slide, car.pace || 0] }); gl.bindVertexArray(g.empty); gl.drawArrays(gl.TRIANGLES, 0, 6); if (car.water) { gl.depthMask(false); gl.disable(gl.BLEND); }
+          g.use(g.program(S.floorV, S.floorF, { ...place.defs, ...sea }), { ...values, uView: [1 / this.w, 1 / this.h], ...car.thrown(place), ...(blink ? { uHead: NONE.subarray(0, 16) } : null), uMirrorOn: mirror ? 1 : 0, ...car.stands(), uRide: [car.slide, car.pace || 0] }); gl.bindVertexArray(g.empty); gl.drawArrays(gl.TRIANGLES, 0, 6); if (car.water) { gl.depthMask(false); gl.disable(gl.BLEND); }
         }
       }
       if (mode !== 1) {
