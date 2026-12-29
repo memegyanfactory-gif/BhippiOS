@@ -1,7 +1,7 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 187 pieces now.
+stands in `FLEET.md`. 188 pieces now.
 
 ## Race and sports cars (`sports`): 7
 
@@ -170,7 +170,7 @@ stands in `FLEET.md`. 187 pieces now.
 
 ## Flying cars (`flying`): 0
 
-## Boats and jet skis (`boats`): 37
+## Boats and jet skis (`boats`): 38
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -211,6 +211,7 @@ stands in `FLEET.md`. 187 pieces now.
 | boat-longship | Wave Serpent | Longship | 300,499 | 23.5 m |
 | sail-junk | Red Lantern | Junk | 189,645 | 24.4 m |
 | sail-galleon | Stella Maris | Galleon | 289,558 | 50.0 m |
+| boat-submersible | Nerite 3 | Submersible | 146,007 | 5.4 m |
 
 ## Ships and warships (`ships`): 32
 
