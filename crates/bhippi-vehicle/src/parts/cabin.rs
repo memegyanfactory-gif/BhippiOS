@@ -7,7 +7,7 @@ use crate::mesh::*;
 use crate::parts::soft::*;
 use crate::parts::trim::{boxed, mat};
 use crate::parts::{dash, doors, seats};
-use crate::spec::Cabin;
+use crate::spec::{Cabin, Look};
 
 const FLAT: [f64; 3] = [0.0; 3];
 const SAME: [f64; 2] = [1.0, 1.0];
@@ -516,4 +516,69 @@ pub(crate) fn places(c: &Cabin) -> ([f32; 3], Vec<[f32; 3]>) {
         }
     }
     (eye.f32(), seats)
+}
+
+/// Places to look from, one for each row and side that shows something else:
+/// the driver's eyes over the wheel, the passenger's, one seat of every row
+/// behind. All look ahead, a little down and to the middle. `over` tells the
+/// height of the roof's lining at x and z.
+pub(crate) fn views(c: &Cabin, over: &dyn Fn(f64, f64) -> f64) -> Vec<Look> {
+    let (eye, seats) = places(c);
+    let look = |n: &str, at: V, turn: f64| -> Look {
+        let side = if at.x.abs() < 0.0625 { 0.0 } else { at.x.signum() };
+        let (yaw, down) = ((side * turn).to_radians(), 9f64.to_radians());
+        let to = at + v(-yaw.sin() * down.cos(), -down.sin(), yaw.cos() * down.cos()) * 2.0;
+        let round = |p: V| [p.x, p.y, p.z].map(|x| (x * 1e4).round() / 1e4);
+        Look { n: n.into(), at: round(at), to: round(to) }
+    };
+    let eye = V::of(eye.map(f64::from));
+    let mut out = vec![look("Driver", eye, 7.0)];
+    // On the other side from the driver there is more to see.
+    let away = -if eye.x == 0.0 { 1.0 } else { eye.x.signum() };
+    let mut first = 0;
+    for (k, (_, n)) in c.rows.iter().enumerate() {
+        let row = seats[first..first + n].iter().map(|p| V::of(p.map(f64::from)));
+        first += n;
+        let Some(p) = row.max_by(|a, b| (a.x * away).total_cmp(&(b.x * away))) else { continue };
+        let mut at = p + v(0.0, 0.64, -0.10);
+        if c.roof > 0.0 {
+            at.y = at.y.min(over(at.x, at.z) - 0.10);
+        }
+        match k {
+            0 if *n > 1 => out.push(look("Passenger", at, 7.0)),
+            0 => {}
+            1 => out.push(look("Rear seat", at, 15.0)),
+            2 => out.push(look("Third row", at, 15.0)),
+            k => out.push(look(&format!("Row {}", k + 1), at, 15.0)),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_row_has_a_place_to_look_from_under_the_roof() {
+        let rows = vec![(-0.1, 2), (-1.0, 3), (-1.7, 2)];
+        let c = Cabin { rows, roof: 1.3, ..Cabin::default() };
+        // A roof that falls away over the last row.
+        let over = |_: f64, z: f64| if z < -1.5 { 0.98 } else { 1.3 };
+        let all = views(&c, &over);
+        let names: Vec<&str> = all.iter().map(|w| w.n.as_str()).collect();
+        assert_eq!(names, ["Driver", "Passenger", "Rear seat", "Third row"]);
+        assert!(all[0].at[0] > 0.0 && all[1..].iter().all(|w| w.at[0] < 0.0));
+        for w in &all {
+            assert!(w.at[1] < over(0.0, w.at[2]) - 0.09, "{} looks through the roof", w.n);
+            // Ahead, a little down and to the middle.
+            assert!(w.to[2] > w.at[2] + 1.5 && w.to[1] < w.at[1], "{}", w.n);
+            assert!(w.to[0].abs() < w.at[0].abs(), "{}", w.n);
+        }
+        // The wheel on the right; one seat alone has no passenger.
+        let right = views(&Cabin { right_hand: true, ..c }, &over);
+        assert!(right[0].at[0] < 0.0 && right[1].at[0] > 0.0);
+        let one = views(&Cabin { rows: vec![(-0.1, 1)], ..Cabin::default() }, &over);
+        assert_eq!(one.len(), 1);
+    }
 }

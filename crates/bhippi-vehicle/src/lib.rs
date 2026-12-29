@@ -1186,17 +1186,22 @@ fn room(shop: &Shop, spec: &Spec, sides: &[Sides], l: &spec::Lined) -> Result<Ge
     Ok(g)
 }
 
-/// The cabin, its roof and pillars lined along the bodywork.
-fn inside(shop: &Shop, spec: &Spec, sides: &[Sides], c: &spec::Cabin) -> Result<Geo, String> {
+/// How high the roof's lining is at x and z.
+fn roof_over<'a>(shop: &'a Shop, c: &'a spec::Cabin) -> impl Fn(f64, f64) -> f64 + 'a {
     let skin = shop.master(c.on.as_deref()).ok();
-    let over = |x: f64, z: f64| -> f64 {
+    move |x, z| {
         let seen = skin.map(|s| s.seen(spec::Side::T, x, z).0);
         seen.filter(|p| {
             (p.x - x).abs() < 0.03 && (p.z - z).abs() < 0.03 && (p.y - c.roof).abs() < 0.22
         })
         .map_or(c.roof, |p| p.y - LINED)
-    };
-    let mut g = cabin::cabin(c, &over)?;
+    }
+}
+
+/// The cabin, its roof and pillars lined along the bodywork.
+fn inside(shop: &Shop, spec: &Spec, sides: &[Sides], c: &spec::Cabin) -> Result<Geo, String> {
+    let skin = shop.master(c.on.as_deref()).ok();
+    let mut g = cabin::cabin(c, &roof_over(shop, c))?;
     if c.roof <= 0.0 {
         return Ok(g);
     }
@@ -1600,14 +1605,20 @@ pub fn make_at(spec: &Spec, most: u32) -> Result<Vehicle, String> {
     made.scene.lights = (made.facts.lights.iter())
         .map(|l| SceneLight { kind: l.kind, group: l.group, p: l.p.clone(), r: l.r, dir: l.dir })
         .collect();
-    made.scene.views = (spec.views.iter())
-        .map(|w| SceneView { name: w.n.clone(), at: V::of(w.at).f32(), to: V::of(w.to).f32() })
-        .collect();
     if let Some(c) = &spec.cabin {
         let (eye, seats) = cabin::places(c);
         made.facts.eye = Some(eye);
         made.facts.seats = seats;
+        // Its seats first, then the places the settings name; a place there
+        // with a seat's name is meant instead of the seat.
+        let mut views = cabin::views(c, &roof_over(&shop, c));
+        views.retain(|w| !spec.views.iter().any(|own| own.n == w.n));
+        views.append(&mut made.facts.views);
+        made.facts.views = views;
     }
+    made.scene.views = (made.facts.views.iter())
+        .map(|w| SceneView { name: w.n.clone(), at: V::of(w.at).f32(), to: V::of(w.to).f32() })
+        .collect();
     Ok(made)
 }
 
