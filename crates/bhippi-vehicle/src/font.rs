@@ -53,10 +53,10 @@ fn strokes(c: char) -> &'static str {
 fn width(c: char) -> f64 {
     match c.to_ascii_uppercase() {
         ' ' => 0.45,
-        'I' | '.' => 0.42,
-        '1' => 0.62,
-        'M' | 'W' => 0.92,
-        _ => 0.84,
+        'I' | '.' => 0.48,
+        '1' => 0.70,
+        'M' | 'W' => 1.04,
+        _ => 0.93,
     }
 }
 
@@ -79,7 +79,7 @@ pub(crate) fn lines(text: &str, lean: f64) -> (Vec<Vec<[f64; 2]>>, f64) {
         }
         x += width(c);
     }
-    (out, (x - 0.18).max(0.0))
+    (out, (x - 0.27).max(0.0))
 }
 
 /// The strokes as ribbons of quads, `w` wide (in heights), with mitred bends.
