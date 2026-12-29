@@ -45,7 +45,7 @@ the vehicle's **left**, y up, z to the **front**, the ground (or the waterline o
 
 | `i` | For |
 |---|---|
-| `wheel` | a round tyre on its wheel, the hub at `at`: `r`, `w`, `rim` (radius), `rim_w`, `crown` (how round it is across), `tread` `sport` `cruiser` `city` `knob` `trail` `slick` `bicycle`; `style` `cast` (`n` spokes, split in pairs by `fork` degrees, `lean`), `wire` (`n` wires, `cross`), `disc` |
+| `wheel` | a round tyre on its wheel, the hub at `at`: `r`, `w`, `rim` (radius), `rim_w`, `crown` (how round it is across), `tread` `sport` `cruiser` `city` `knob` `trail` `slick` `bicycle`; `style` `cast` (`n` spokes, split in pairs by `fork` degrees, `lean`), `wire` (`n` wires, `cross`), `disc`, `ring` (tyre and rim alone, no hub: for hubless wheels and one-wheelers; the rim shows its inner side) |
 | `disc` `caliper` `sprocket` `chain` | brake discs with real holes, a caliper at `turn` degrees from the front over the top, teeth, links. `chain`: `a` and `b` are `[z, y, teeth]`; a belt or gears of a bicycle go over `jockey` wheels |
 | `frame` `beam` `fork` `shock` | welded tubes (`tubes: [{"p": …, "r": …}]`), beams with a width and height at each point, forks `usd` and `tele` with clamps and stem, springs round a damper |
 | `cylinder` `cover` `pipe` `can` `radiator` `bolts` `crank` `mech` | engine and gears: finned cylinders, covers with screws, exhausts with clamps, silencers (`tip` `round` `slash` `twin`), coolers, rows of screws, bicycle cranks and gear mechanisms |

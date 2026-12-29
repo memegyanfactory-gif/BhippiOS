@@ -431,12 +431,18 @@ fn wires(w: &Wheel, b: f64) -> Result<Geo, String> {
 }
 
 pub(super) fn wheel(w: &Wheel) -> Result<Geo, String> {
-    if w.r <= w.rim || w.rim <= w.hub[0] {
+    let bare = w.style == "ring";
+    if w.r <= w.rim || (!bare && w.rim <= w.hub[0]) {
         return Err("a wheel needs r > rim > its hub".into());
     }
     let b = if w.rim_w > 0.0 { w.rim_w } else { w.w * 0.72 } / 2.0;
     let mut g = tire(w, &Tire::new(w, b))?;
     let mut r = rim(w, b)?;
+    if bare {
+        // Tyre and rim alone: a wheel that runs without a hub.
+        g.add(r.shaded(36.0));
+        return Ok(g.at(V::of(w.at)));
+    }
     let hub_m = mat(&w.hub_m)?;
     let (rh, h, ax) = (w.hub[0], w.hub[1], w.axle);
     match w.style.as_str() {
@@ -491,7 +497,7 @@ pub(super) fn wheel(w: &Wheel) -> Result<Geo, String> {
             q.extend(p.iter().rev().skip(1).map(|(x, r)| (-x, *r)));
             r.add(lathe(&q, 40, hub_m));
         }
-        other => return Err(format!("no wheel {other}; there are: cast, wire, disc")),
+        other => return Err(format!("no wheel {other}; there are: cast, wire, disc, ring")),
     }
     // Its bearings' seals, and the axle through it.
     let e = rh * if w.style == "wire" { 0.40 } else { 0.57 };
