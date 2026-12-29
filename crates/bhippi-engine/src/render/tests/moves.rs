@@ -1,8 +1,8 @@
 //! Parts of vehicles that move, and places to look from
 //! (docs/vehicles/CONTRACT.md), in the game's picture.
 use bhippi_formats::glb_scene::{
-    Scene as File, SceneLamp, SceneMaterial, SceneMesh, SceneMotion, SceneNode, SceneView,
-    write_scene,
+    Scene as File, SceneLamp, SceneLight, SceneMaterial, SceneMesh, SceneMotion, SceneNode,
+    SceneView, write_scene,
 };
 
 use super::lamps::{called, night};
@@ -52,7 +52,16 @@ fn tank(dir: &Path) {
         node("turret_gun", Some(1), [0., 0.1, 0.3], gun, Some(slide)),
     ];
     let views = vec![SceneView { name: "Driver".into(), at: [0., 0.6, 0.], to: [-1., 0.6, 0.] }];
-    let file = File { name: "tank".into(), nodes, materials, views, ..Default::default() };
+    // The body lists the lights of every part, where they are at rest.
+    let lights = vec![SceneLight {
+        kind: "spot",
+        group: "flash",
+        p: vec![[0., 0.5, 1.9]],
+        r: 0.05,
+        dir: [0., 0., 1.],
+    }];
+    let file =
+        File { name: "tank".into(), nodes, materials, lights, views, ..Default::default() };
     std::fs::write(dir.join("tank.glb"), write_scene(&file).unwrap()).unwrap();
 }
 
@@ -103,12 +112,14 @@ fn a_turret_turns_with_all_that_is_on_it() {
     let f = picture(&mut r, &w, size);
     assert_eq!(called(px(&f, 60, 60)), "red");
 
-    // Its lamp's light starts at the muzzle, wherever that is.
+    // Its lamp shines ahead from the muzzle, wherever that is, and back from
+    // behind the vehicle: along +X and not along +Z, as the turret stands.
     w.insert(tank, Lamps { flash: true, ..Default::default() });
     lamps::step(&mut w, 1. / 60.);
     let light = r.lamp_light(&w, [0., 5., 0.], [0., -1., 0.], 1.);
     let blue: Vec<V3> = light.iter().filter(|s| s.light.color[2] > 0.5).map(|s| s.at).collect();
-    assert!(!blue.is_empty() && blue.iter().all(|p| p[0] > 1.7 && p[2].abs() < 0.2), "{blue:?}");
+    assert!(blue.iter().any(|p| p[0] > 1.9) && blue.iter().any(|p| p[0] < -1.0), "{blue:?}");
+    assert!(blue.iter().all(|p| p[2].abs() < 0.01), "{blue:?}");
 
     // From the driver's place one sees what is to the right, and does so
     // wherever the vehicle goes.

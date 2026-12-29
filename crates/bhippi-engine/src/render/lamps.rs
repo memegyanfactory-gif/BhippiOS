@@ -86,7 +86,7 @@ pub(super) fn rays(model: &Model, bounds: Bounds) -> Vec<Ray> {
             side,
             at: outside(at, dir, bounds, clear),
             dir,
-            node: first.node,
+            node: part(model, first).map_or(first.node, |p| p.node),
             hue: hue(model, function, side),
             size: of.iter().map(|l| l.radius).fold(0.0, f32::max),
             place: 0.0,
@@ -118,23 +118,26 @@ pub(super) fn rays(model: &Model, bounds: Bounds) -> Vec<Ray> {
         ray(f, LampSide::Both, 0.25, &lights.iter().filter(fits).collect::<Vec<_>>());
     }
     // Emergency lights shine all around: one ray ahead and one back for all
-    // that have the same place in the round.
-    let mut rounds: Vec<(f32, V3, Vec<&LampLight>)> = Vec::new();
+    // on the same part that have the same place in the round.
+    let mut rounds: Vec<Round> = Vec::new();
     for l in lights.iter().filter(|l| l.function == Flash) {
-        let (place, hue) = blinks(model, l.points[0]);
-        match rounds.iter_mut().find(|(p, ..)| (*p - place).abs() < 0.05) {
-            Some((.., of)) => of.push(l),
-            None => rounds.push((place, hue, vec![l])),
+        let on = part(model, l);
+        let (node, place, hue) =
+            on.map_or((l.node, 0.0, [1.0; 3]), |p| (p.node, p.place, tint(p.light)));
+        let same = |r: &&mut Round| r.node == node && (r.place - place).abs() < 0.05;
+        match rounds.iter_mut().find(same) {
+            Some(round) => round.of.push(l),
+            None => rounds.push(Round { node, place, hue, of: vec![l] }),
         }
     }
-    for (place, hue, of) in rounds {
+    for Round { node, place, hue, of } in rounds {
         let at = middle(of.iter().flat_map(|l| l.points.iter().copied()));
         out.extend([1.0, -1.0].map(|way| Ray {
             function: Flash,
             side: LampSide::Both,
             at: outside(at, [0.0, 0.0, way], bounds, 0.25),
             dir: [0.0, 0.0, way],
-            node: of[0].node,
+            node,
             hue,
             size: of[0].radius,
             place,
@@ -143,22 +146,40 @@ pub(super) fn rays(model: &Model, bounds: Bounds) -> Vec<Ray> {
     out
 }
 
-/// The place in the round and the colour of the emergency light there: those
-/// of the nearest corner of such a lamp.
-fn blinks(model: &Model, at: V3) -> (f32, V3) {
-    let mut nearest = (f32::MAX, 0.0, [1.0; 3]);
+/// Emergency lights that flash at the same time.
+struct Round<'a> {
+    node: Option<usize>,
+    place: f32,
+    hue: V3,
+    of: Vec<&'a LampLight>,
+}
+
+/// The lamp a listed light comes from.
+struct Part {
+    /// What it is on: a turret, a landing gear, the body.
+    node: Option<usize>,
+    /// Of an emergency light: its place in the round.
+    place: f32,
+    light: V3,
+}
+
+/// A file lists the lights of the whole vehicle in one place, so the lamp of
+/// one is that with its function whose corner is nearest.
+fn part(model: &Model, of: &LampLight) -> Option<Part> {
+    let mut nearest = (f32::MAX, None);
     for mesh in &model.meshes {
         let lamp = mesh.material.and_then(|m| model.materials.get(m)?.lamp);
-        let Some(light) = lamp.and_then(|l| l.gives(LampFunction::Flash)) else { continue };
-        for (p, uv) in mesh.positions.iter().zip(&mesh.uvs) {
-            let off = math::sub(*p, at);
+        let Some(light) = lamp.and_then(|l| l.gives(of.function)) else { continue };
+        for (k, p) in mesh.positions.iter().enumerate() {
+            let off = math::sub(*p, of.points[0]);
             let far = math::dot(off, off);
             if far < nearest.0 {
-                nearest = (far, uv[0], tint(light));
+                let place = mesh.uvs.get(k).map_or(0.0, |uv| uv[0]);
+                nearest = (far, Some(Part { node: mesh.node, place, light }));
             }
         }
     }
-    (nearest.1, nearest.2)
+    nearest.1
 }
 
 /// A colour of which the most is 1.

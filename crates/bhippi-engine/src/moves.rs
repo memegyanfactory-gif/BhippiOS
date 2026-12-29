@@ -187,8 +187,7 @@ pub(crate) fn movers(model: &Model) -> Vec<Mover> {
         } else if !spins && says(node, |w| w.starts_with("steer") || w.starts_with("rudder")) {
             // The blade of a rudder is behind its hinge: it goes to the left
             // by turning to the right.
-            let blade = if says(node, |w| w.starts_with("rudder")) { -1.0 } else { 1.0 };
-            let way = if m.axis[1] < 0.0 { -blade } else { blade };
+            let way = if says(node, |w| w.starts_with("rudder")) { -1.0 } else { 1.0 };
             By::Steering { side: 0.0, base: 0.0, way }
         } else {
             By::Nothing
@@ -1044,21 +1043,20 @@ mod tests {
         assert_eq!(w.get::<Running>(e).unwrap().at[2].now, -left);
         assert!(change(&mut w, e, |m| m.steer = 95.0).is_err());
         // A rudder goes as far as it can, its blade to the side one steers to,
-        // however its axis points; the fork of a bike turns with the wheel.
+        // and so do both of a pair; the fork of a bike turns with the wheel.
         let (mut w, mut rigs, e) = put(&plane(), Moves { steer: 50.0, ..Moves::default() });
         step(&mut w, &mut rigs, DT);
         assert_eq!(value(&w, e, "Rudder"), -30.0);
-        let down = [0.0, -1.0, 0.0];
         let both = [
             (0, MoveKind::Turn, Y, [-35.0, 35.0], "Rudder left"),
-            (1, MoveKind::Turn, down, [-35.0, 35.0], "Rudder right"),
+            (1, MoveKind::Turn, Y, [-35.0, 35.0], "Rudder right"),
             (2, MoveKind::Turn, Y, [-40.0, 40.0], "Handlebars"),
         ];
         let nodes = [("rudder_l", None, [0.0; 3]), ("rudder_r", None, [0.0; 3])];
         let nodes = [nodes[0], nodes[1], ("steer", None, [0.0; 3])];
         let at =
             standing(&Rig::of(&model(&nodes, &both)), &Moves { steer: 20.0, ..Moves::default() });
-        assert_eq!([at[0].now, at[1].now, at[2].now], [-20.0, 20.0, 20.0]);
+        assert_eq!([at[0].now, at[1].now, at[2].now], [-20.0, -20.0, 20.0]);
     }
 
     #[test]
