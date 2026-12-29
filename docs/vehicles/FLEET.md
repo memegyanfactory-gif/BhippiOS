@@ -2,11 +2,10 @@
 
 STATUS: WORKING
 
-NEXT (29 December, 21:37, stopped by the usage limit): tool `vehicles-088543b0`. On the page: 16 of ours and Codex's three.
-Open on the first 15: `gt-coupe` and `sedan-lux` still to finish and pack again (old lettering, no wear; the street helper stopped
-at its turn limit in the middle of them), `semi` and `truck-6x6` not on the page yet, Codex's three still carry the old key in their
-files. Then the carrier: its generator is
-only begun; walls now take single openings (`rows` with `at` places, `m: "none"` for a hole without a pane).
+NEXT (30 December, 00:15): the first fifteen are finished and on the page; everything that is on the page, with its numbers,
+stands in `PIECES.md` (written by `python docs/vehicles/viewer/pieces.py`; run it after packing). Five lanes work side by side:
+ships and boats; two-wheelers, cars and vans; trucks, army and machines; planes, jets and helicopters; space and flying cars.
+At the end every car is packed once more with the newest maker, then all checks run.
 
 The owner's order of 29 December 2026: finish the first 15 cars completely, then tanks, planes, fighter jets, rockets,
 spaceships, UFOs, flying cars, pickups, garbage trucks, minivans, scooters, bikes, jet skis, boats, cruise ships and 3 to
@@ -108,17 +107,17 @@ Named in the order they were asked for. Each is a base that later pieces are bui
 | speedboat | Open speedboat | boats | |
 | yacht | Motor yacht with cabins | boats | |
 | cruise-ship | Cruise ship | ships | |
-| battleship-heavy | The heaviest battleship: triple turrets, helipad aft | ships | |
-| carrier | Aircraft carrier: deck, island, lifts, helipads | ships | |
-| destroyer | Destroyer with helipad and hangar | ships | |
-| frigate | Frigate with helipad | ships | |
+| battleship-heavy | The heaviest battleship: triple turrets, helipad aft | ships || [x] Sovereign: looked at from all sides, on deck and on its bridge; packed, numbers in `PIECES.md` |
+| carrier | Aircraft carrier: deck, island, lifts, helipads | ships || [x] Meridian: looked at from all sides, on deck and on its bridge; packed, numbers in `PIECES.md` |
+| destroyer | Destroyer with helipad and hangar | ships || [x] Halberd: looked at from all sides, on deck and on its bridge; packed, numbers in `PIECES.md` |
+| frigate | Frigate with helipad | ships || [x] Kestrel: looked at from all sides, on deck and on its bridge; packed, numbers in `PIECES.md` |
 | helicopter-attack | Attack helicopter | helicopters | [x] Tarrok A4: 251,800 quads, 0 mm uneven, looked at from all sides, open and inside |
 | helicopter-rescue | Rescue helicopter with cabin and winch | helicopters | |
 
 ## Wave 3: the families, up to 300 to 400 pieces
 
 A base gets relatives through `from` in the settings file: they share what is the same and differ in body, purpose and
-fittings, never only in colour. Counted with waves 1 and 2.
+fittings, never only in colour. Counted with waves 1 and 2. A piece of this list is done when it stands in `PIECES.md`.
 
 - **sports (32)**: roadster, targa, spider, track-day car, Le Mans prototype, touring car, stock car, rally-raid car,
   drift coupe, time-attack car, dragster, land-speed car, hill-climb car, electric hypercar, grand tourer of the 1960s,

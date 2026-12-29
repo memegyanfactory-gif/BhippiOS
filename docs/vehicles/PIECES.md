@@ -1,0 +1,115 @@
+# Every piece on the page
+
+Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
+stands in `FLEET.md`. 51 pieces now.
+
+## Race and sports cars (`sports`): 7
+
+| Id | Name | What | Quads | Longest side |
+|---|---|---|---|---|
+| supercar | Vyra R | Mid-engine supercar | 226,587 | 4.5 m |
+| hypercar | Halcyon LMX | Le Mans hypercar | 203,299 | 5.0 m |
+| gt-coupe | Marlowe GT | Grand tourer coupe | 234,337 | 4.7 m |
+| race-gt | Torrent Cup | GT race car | 226,306 | 4.6 m |
+| formula | Monoposto One | Formula single-seater | 126,886 | 5.2 m |
+| muscle | Ironside V8 | Muscle car | 233,895 | 4.8 m |
+| hatch-rally | Pepper Rally | Rally hatchback | 241,922 | 4.2 m |
+
+## Sedans and everyday cars (`cars`): 1
+
+| Id | Name | What | Quads | Longest side |
+|---|---|---|---|---|
+| sedan-lux | Regent L | Luxury sedan | 268,075 | 5.4 m |
+
+## SUVs and off-roaders (`offroad`): 3
+
+| Id | Name | What | Quads | Longest side |
+|---|---|---|---|---|
+| suv-lux | Altara | Luxury SUV | 289,216 | 4.9 m |
+| suv-box | Bastion | Boxy off-road SUV | 270,371 | 4.9 m |
+| offroad-4x4 | Burro 4x4 | Open 4x4 | 213,351 | 4.1 m |
+
+## Trucks, vans and buses (`trucks`): 3
+
+| Id | Name | What | Quads | Longest side |
+|---|---|---|---|---|
+| pickup | Boulder HD | Lifted pickup truck | 294,305 | 6.2 m |
+| semi | Longhaul 18 | Semi tractor | 381,469 | 8.0 m |
+| truck-6x6 | Goliath 6x6 | Expedition truck | 445,214 | 9.1 m |
+
+## Bikes and scooters (`bikes`): 2
+
+| Id | Name | What | Quads | Longest side |
+|---|---|---|---|---|
+| bike-super | Vireo RR | Superbike | 198,503 | 2.0 m |
+| bike-cruiser | Sundown 1700 | Cruiser | 197,525 | 2.4 m |
+
+## Tanks and army (`army`): 0
+
+## Planes (`planes`): 1
+
+| Id | Name | What | Quads | Longest side |
+|---|---|---|---|---|
+| prop-trainer | Ostrel T2 | Single propeller plane | 179,574 | 11.3 m |
+
+## Fighter jets (`jets`): 1
+
+| Id | Name | What | Quads | Longest side |
+|---|---|---|---|---|
+| jet-delta | Corvane D | Single-engine delta fighter with canards | 216,821 | 15.0 m |
+
+## Helicopters (`helicopters`): 1
+
+| Id | Name | What | Quads | Longest side |
+|---|---|---|---|---|
+| helicopter-attack | Tarrok A4 | Attack helicopter | 251,618 | 14.1 m |
+
+## Rockets, spaceships and UFOs (`space`): 0
+
+## Flying cars (`flying`): 0
+
+## Boats and jet skis (`boats`): 0
+
+## Ships and warships (`ships`): 28
+
+| Id | Name | What | Quads | Longest side |
+|---|---|---|---|---|
+| battleship-heavy | Sovereign | Heavy battleship | 393,095 | 271.5 m |
+| battleship-colossus | Colossus | Heaviest battleship | 558,102 | 323.2 m |
+| battleship-fast | Resolute | Fast battleship | 371,533 | 255.6 m |
+| battleship-1916 | Warden | Battleship of 1916 | 292,930 | 193.6 m |
+| battleship-missile | Leviathan | Missile battleship | 491,478 | 289.2 m |
+| carrier | Meridian | Aircraft carrier | 467,084 | 316.0 m |
+| destroyer | Halberd | Guided-missile destroyer | 258,564 | 157.2 m |
+| frigate | Kestrel | Frigate | 214,880 | 139.2 m |
+| cruiser-missile | Paladin | Missile cruiser | 285,331 | 177.2 m |
+| destroyer-stealth | Umbra | Stealth destroyer | 143,845 | 185.2 m |
+| corvette | Skua | Corvette | 125,443 | 79.2 m |
+| patrol-cutter | Guardian | Coast guard cutter | 180,554 | 105.5 m |
+| minehunter | Dragonet | Minehunter | 120,870 | 57.2 m |
+| carrier-heli | Albatross | Helicopter carrier | 319,427 | 216.3 m |
+| ship-landing | Rampart | Landing ship | 273,728 | 184.7 m |
+| sub-attack | Moray | Attack submarine | 113,357 | 109.2 m |
+| sub-missile | Abyssal | Missile submarine | 147,681 | 171.7 m |
+| sub-1943 | Silverfin | Submarine of the 1940s | 100,972 | 95.2 m |
+| ship-container | Halcyon Trader | Container ship | 429,406 | 297.6 m |
+| ship-tanker | Borealis Crown | Oil tanker | 321,985 | 276.8 m |
+| ship-bulk | Ironcrest | Bulk carrier | 281,129 | 192.0 m |
+| ship-gas | Arctic Halo | Gas carrier | 344,995 | 292.1 m |
+| ferry | Linden Star | Car ferry | 612,131 | 187.0 m |
+| ship-cars | Blue Quarter | Car carrier | 751,623 | 201.7 m |
+| ship-heavy | Atlas Bearer | Heavy lift ship | 265,960 | 218.0 m |
+| icebreaker | Polar Vigil | Icebreaker | 226,807 | 127.6 m |
+| ship-research | Tethys Explorer | Research ship | 173,941 | 92.9 m |
+| ship-hospital | Haven | Hospital ship | 330,160 | 219.6 m |
+
+## Work machines (`machines`): 0
+
+## ? (`?`): 4
+
+| Id | Name | What | Quads | Longest side |
+|---|---|---|---|---|
+| codex-race-gt | GT race car | GT race car | 131,702 | 5.0 m |
+| sedan-sport | Nocturne S | Sports sedan | 236,781 | 4.7 m |
+| codex-sedan-sport | Sports sedan | Sports sedan | 117,425 | 5.0 m |
+| codex-suv | Luxury SUV | Luxury SUV | 135,002 | 5.0 m |
