@@ -127,7 +127,7 @@
     {"t":"grille", "c":"tmesh", "dir":[0,0,-1], "style":"hex", "size":0.022, "w":0.004, "d":0.010, "back":0.02, "m":"gloss"},
     {"t":"grille", "c":"bvent", "dir":[0.2,0,-1], "style":"slats", "size":0.036, "w":0.006, "d":0.035, "back":0.02, "m":"carbon"},
     {"t":"strip", "c":"belt", "from":0.02, "to":0.93, "w":0.012, "h":0.007, "m":"gloss"},
-    {"t":"mirror", "at":[0.975,0.900,0.62], "size":[0.175,0.092,0.09], "foot":[0.80,0.795,0.62], "slim":true},
+    {"t":"mirror", "at":[0.975,0.900,0.62], "size":[0.175,0.092,0.09], "foot":[0.795,0.783,0.62], "slim":true},
     {"t":"handle", "at":[-0.23,0.765], "style":"flush", "m":"paint"},
     {"t":"wiper", "foot":[0.30,1.12], "tip":[-0.22,0.72], "blade":0.62},
 
