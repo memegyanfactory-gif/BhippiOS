@@ -47,9 +47,21 @@ pub(crate) struct Net<'a> {
     pub lift: f64,
     /// Lines across from the left side to the right that rows must follow.
     pub guides: Vec<Line>,
+    /// Where a side has a corner, 0 to 1 along it: a point of the net
+    /// comes to lie there.
+    pub turns: [Vec<f64>; 4],
 }
 
-const LEFT: u8 = 8;
+/// How an opening lies in its panel.
+#[derive(Clone, Copy, PartialEq)]
+enum Cross {
+    /// All of it inside.
+    Hole,
+    /// It runs out over this side.
+    Side(usize),
+    /// It takes away the corner between this side and the one before it.
+    Corner(usize),
+}
 
 struct Work {
     nu: usize,
@@ -148,6 +160,30 @@ fn back_from(side: usize, nu: f64, nv: f64, a: [f64; 2]) -> [f64; 2] {
     }
 }
 
+/// Shifts even steps `at` along a side so that one falls on each corner.
+fn hitting(at: &[f64], turns: &[f64], back: bool) -> Vec<f64> {
+    let mut stops = vec![(0usize, 0.0)];
+    let mut turns: Vec<f64> = turns.iter().map(|t| if back { 1.0 - t } else { *t }).collect();
+    turns.sort_by(f64::total_cmp);
+    let n = at.len() - 1;
+    for t in turns {
+        let last = stops[stops.len() - 1].0;
+        let near = (last + 1..n).min_by(|a, b| (at[*a] - t).abs().total_cmp(&(at[*b] - t).abs()));
+        if let Some(k) = near {
+            stops.push((k, t));
+        }
+    }
+    stops.push((n, 1.0));
+    let mut out = vec![0.0; n + 1];
+    for w in stops.windows(2) {
+        let ((a, s), (b, t)) = (w[0], w[1]);
+        for i in a..=b {
+            out[i] = mix(s, t, (at[i] - at[a]) / (at[b] - at[a]).max(1e-12));
+        }
+    }
+    out
+}
+
 /// Evenly spread places along `length`, with a first and last step of `rim`.
 fn spread(length: f64, n: usize, rim: Option<f64>) -> Vec<f64> {
     match rim {
@@ -190,6 +226,9 @@ impl Net<'_> {
             Line::new(l.p)
         };
         let right = self.sides[1].clone();
+        let xs: Vec<f64> = su.iter().map(|s| s / lu.max(1e-9)).collect();
+        let low = hitting(&xs, &self.turns[0], false);
+        let high = hitting(&xs, &self.turns[2], true);
         let mut grid: Vec<V> = Vec::new();
         let mut sv: Vec<f64> = vec![0.0];
         let many = bands.len();
@@ -201,28 +240,52 @@ impl Net<'_> {
             let l = left.part(left.nearest(b.get(0.0)).0, left.nearest(t.get(0.0)).0);
             let r = right.part(right.nearest(b.get(1.0)).0, right.nearest(t.get(1.0)).0);
             let height = (l.length() + r.length()) / 2.0;
-            let n = if many > 1 {
-                let n = ((height / self.size).round() as usize).max(1);
-                nv += n;
-                n
+            let rows = if many > 1 {
+                // A tight row on each side of a guide holds the crease.
+                let near = 0.007f64.min(height * 0.2);
+                let (a, z) =
+                    (if k > 0 { near } else { 0.0 }, if k + 1 < many { near } else { 0.0 });
+                let n = (((height - a - z) / self.size).round() as usize).max(1);
+                let mut rows = vec![0.0];
+                rows.extend(
+                    (usize::from(a == 0.0)..=n).map(|i| a + (height - a - z) * i as f64 / n as f64),
+                );
+                if z > 0.0 {
+                    rows.push(height);
+                }
+                nv += rows.len() - 1;
+                rows
             } else {
-                nv
+                spread(height, nv, self.rim.map(|r| r.0))
             };
-            let rows = spread(height, n, if many > 1 { None } else { self.rim.map(|r| r.0) });
+            let n = rows.len() - 1;
             let (c00, c10, c01, c11) = (b.get(0.0), b.get(1.0), t.get(0.0), t.get(1.0));
+            let ys: Vec<f64> = rows
+                .iter()
+                .enumerate()
+                .map(|(j, h)| if height > 1e-9 { h / height } else { j as f64 / n as f64 })
+                .collect();
+            let none = Vec::new();
+            let one = many == 1;
+            let to_right = hitting(&ys, if one { &self.turns[1] } else { &none }, false);
+            let to_left = hitting(&ys, if one { &self.turns[3] } else { &none }, true);
             for (j, h) in rows.iter().enumerate() {
                 if k > 0 && j == 0 {
                     continue;
                 }
-                let y = if height > 1e-9 { h / height } else { j as f64 / n as f64 };
-                for s in &su {
-                    let x = s / lu.max(1e-9);
-                    let p =
-                        b.get(x) * (1.0 - y) + t.get(x) * y + l.get(y) * (1.0 - x) + r.get(y) * x
-                            - (c00 * ((1.0 - x) * (1.0 - y))
-                                + c10 * (x * (1.0 - y))
-                                + c01 * ((1.0 - x) * y)
-                                + c11 * (x * y));
+                let y = ys[j];
+                for (i, x) in xs.iter().enumerate() {
+                    let x = *x;
+                    let at_low = if k == 0 { low[i] } else { x };
+                    let at_high = if k + 1 == many { high[i] } else { x };
+                    let p = b.get(at_low) * (1.0 - y)
+                        + t.get(at_high) * y
+                        + l.get(to_left[j]) * (1.0 - x)
+                        + r.get(to_right[j]) * x
+                        - (c00 * ((1.0 - x) * (1.0 - y))
+                            + c10 * (x * (1.0 - y))
+                            + c01 * ((1.0 - x) * y)
+                            + c11 * (x * y));
                     grid.push(p);
                 }
                 if j > 0 {
@@ -290,64 +353,104 @@ impl Net<'_> {
     ) -> Result<(), String> {
         let (nu, nv) = (w.nu as f64, w.nv as f64);
         let dense = Line::new(h.line.clone()).even(180);
-        let uv: Vec<[f64; 2]> = dense.iter().map(|p| w.locate(*p)).collect();
+        let mut line: Vec<([f64; 2], V)> = dense.iter().map(|p| (w.locate(*p), *p)).collect();
         let closed = (h.line[0] - h.line[h.line.len() - 1]).len() < 1e-6;
-        // Does it run into a border?
-        let mut touch = None;
-        let mut reach = 0.35;
-        for side in 0..4 {
-            let low = uv.iter().map(|a| seen_from(side, nu, nv, *a)[1]).fold(f64::MAX, f64::min);
-            if low < reach {
-                reach = low;
-                touch = Some(side);
-            }
+        if closed {
+            line.pop();
         }
-        let side = touch.unwrap_or(0);
-        let (na, nd) = if side % 2 == 0 { (nu, nv) } else { (nv, nu) };
-        let mut line: Vec<([f64; 2], V)> =
-            uv.iter().zip(&dense).map(|(a, p)| (seen_from(side, nu, nv, *a), *p)).collect();
-        if touch.is_some() {
-            if closed {
-                // Only the part inside counts: from where it comes in to
-                // where it goes out.
-                line.pop();
-                let n = line.len();
-                let start = (0..n)
-                    .find(|i| line[*i].0[1] <= 0.02 && line[(*i + 1) % n].0[1] > 0.02)
-                    .ok_or("an opening does not cross the border it touches")?;
-                let mut part = Vec::new();
-                for k in 0..n {
-                    let q = line[(start + k) % n];
-                    let next = line[(start + k + 1) % n];
-                    if k > 0 && q.0[1] <= 0.02 {
-                        break;
-                    }
-                    if k == 0 {
-                        let t = (0.0 - q.0[1]) / (next.0[1] - q.0[1]).max(1e-9);
-                        let a = mix(q.0[0], next.0[0], t.clamp(0.0, 1.0));
-                        part.push(([a, 0.0], q.1.lerp(next.1, t.clamp(0.0, 1.0))));
-                    } else {
-                        part.push(q);
-                        if next.0[1] <= 0.02 {
-                            let t = (q.0[1] / (q.0[1] - next.0[1]).max(1e-9)).clamp(0.0, 1.0);
-                            part.push(([mix(q.0[0], next.0[0], t), 0.0], q.1.lerp(next.1, t)));
-                        }
+        // The part of it that lies within the panel, and the borders it
+        // comes in and goes out by.
+        let within =
+            |a: [f64; 2]| a[0] > 0.03 && a[1] > 0.03 && a[0] < nu - 0.03 && a[1] < nv - 0.03;
+        let mut cross = Cross::Hole;
+        if !line.iter().all(|a| within(a.0)) {
+            let n = line.len();
+            let mut best = (0, 0);
+            let mut from = None;
+            let turns = if closed { 2 * n } else { n };
+            for i in 0..=turns {
+                if i < turns && within(line[i % n].0) {
+                    from.get_or_insert(i);
+                } else if let Some(f) = from.take()
+                    && i - f > best.1
+                {
+                    best = (f, i - f);
+                }
+            }
+            let (first, count) = (best.0, best.1.min(n));
+            if count < 3 {
+                return Err("an opening lies outside its panel".into());
+            }
+            // From a point inside to the next, which is not.
+            let leave = |a: ([f64; 2], V), b: ([f64; 2], V)| -> (usize, ([f64; 2], V)) {
+                let (p, q) = (a.0, b.0);
+                let room = [
+                    (p[1], p[1] - q[1]),
+                    (nu - p[0], q[0] - p[0]),
+                    (nv - p[1], q[1] - p[1]),
+                    (p[0], p[0] - q[0]),
+                ];
+                let mut found = (0, f64::MAX);
+                for (side, (room, step)) in room.iter().enumerate() {
+                    if *step > 1e-9 && room / step < found.1 {
+                        found = (side, room / step);
                     }
                 }
-                line = part;
+                let t = found.1.min(1.0);
+                let mut at = [mix(p[0], q[0], t), mix(p[1], q[1], t)];
+                match found.0 {
+                    0 => at[1] = 0.0,
+                    1 => at[0] = nu,
+                    2 => at[1] = nv,
+                    _ => at[0] = 0.0,
+                }
+                (found.0, (at, a.1.lerp(b.1, t)))
+            };
+            let get = |i: usize| line[(i + n) % n];
+            let (last, before) = (first + count - 1, (first + n - 1) % n);
+            let (come, start) = if closed || first > 0 {
+                leave(get(first), get(before))
             } else {
-                let n = line.len();
-                line[0].0[1] = 0.0;
-                line[n - 1].0[1] = 0.0;
-            }
+                leave(get(1), get(0))
+            };
+            let (go, end) = if closed || last + 1 < n {
+                leave(get(last), get(last + 1))
+            } else {
+                leave(get(n - 2), get(n - 1))
+            };
+            let mut part = vec![start];
+            part.extend((first..=last).map(get));
+            part.push(end);
+            line = part;
+            cross = if come == go {
+                Cross::Side(come)
+            } else if (come + 1) % 4 == go {
+                Cross::Corner(go)
+            } else if (go + 1) % 4 == come {
+                line.reverse();
+                Cross::Corner(come)
+            } else {
+                return Err("an opening cuts its panel in two".into());
+            };
+        }
+        let side = match cross {
+            Cross::Hole => 0,
+            Cross::Side(s) | Cross::Corner(s) => s,
+        };
+        let touch = cross != Cross::Hole;
+        let at_corner = matches!(cross, Cross::Corner(_));
+        let (na, nd) = if side % 2 == 0 { (nu, nv) } else { (nv, nu) };
+        for a in &mut line {
+            a.0 = seen_from(side, nu, nv, a.0);
+        }
+        if touch {
             if line.len() < 4 {
                 return Err("an opening is too small for its panel".into());
             }
-            if line[0].0[0] > line[line.len() - 1].0[0] {
+            if !at_corner && line[0].0[0] > line[line.len() - 1].0[0] {
                 line.reverse();
             }
         } else {
-            line.pop();
             // Clockwise, as the loop round the hole goes.
             let turn: f64 = (0..line.len())
                 .map(|i| {
@@ -367,31 +470,34 @@ impl Net<'_> {
             }
         }
         let room = 0.8;
-        let i0 = (lo[0] - room).floor().clamp(0.0, na) as usize;
+        let i0 = if at_corner { 0 } else { (lo[0] - room).floor().clamp(0.0, na) as usize };
         let i1 = (hi[0] + room).ceil().clamp(0.0, na) as usize;
-        let j0 = if touch.is_some() { 0 } else { (lo[1] - room).floor().clamp(0.0, nd) as usize };
+        let j0 = if touch { 0 } else { (lo[1] - room).floor().clamp(0.0, nd) as usize };
         let j1 = (hi[1] + room).ceil().clamp(0.0, nd) as usize;
         if i1 < i0 + 1 || j1 < j0 + 1 {
             return Err("an opening is too small for its panel".into());
         }
         // The cells' border, clockwise from the lower left.
         let mut ring: Vec<[usize; 2]> = Vec::new();
-        ring.extend((j0..j1).map(|j| [i0, j]));
+        if !at_corner {
+            ring.extend((j0..j1).map(|j| [i0, j]));
+        }
         let c1 = ring.len();
         ring.extend((i0..i1).map(|i| [i, j1]));
         let c2 = ring.len();
         ring.extend((j0 + 1..=j1).rev().map(|j| [i1, j]));
         let c3 = ring.len();
-        if touch.is_some() {
+        if touch {
             ring.push([i1, 0]);
         } else {
             ring.extend((i0 + 1..=i1).rev().map(|i| [i, j0]));
         }
         // Which place of the outline belongs to each corner.
-        let mid =
-            [(lo[0] + hi[0]) / 2.0, if touch.is_some() { 0.0 } else { (lo[1] + hi[1]) / 2.0 }];
-        let half =
-            [(hi[0] - lo[0]) / 2.0, if touch.is_some() { hi[1] } else { (hi[1] - lo[1]) / 2.0 }];
+        let mid = [
+            if at_corner { 0.0 } else { (lo[0] + hi[0]) / 2.0 },
+            if touch { 0.0 } else { (lo[1] + hi[1]) / 2.0 },
+        ];
+        let half = [hi[0] - mid[0], hi[1] - mid[1]].map(|h| h.max(1e-6));
         let n = line.len();
         let angle = |a: [f64; 2]| ((a[1] - mid[1]) / half[1]).atan2((a[0] - mid[0]) / half[0]);
         let corner = |want: f64| -> usize {
@@ -403,7 +509,7 @@ impl Net<'_> {
             // A real corner close by is better.
             let step = (n / 60).max(1);
             let bend = |i: usize| -> f64 {
-                if touch.is_some() && (i < step || i + step >= n) {
+                if touch && (i < step || i + step >= n) {
                     return 0.0;
                 }
                 let (a, b, c) = (line[(i + n - step) % n].1, line[i].1, line[(i + step) % n].1);
@@ -416,7 +522,9 @@ impl Net<'_> {
         };
         use std::f64::consts::FRAC_PI_4;
         let q3 = FRAC_PI_4 * 3.0;
-        let marks: Vec<(usize, usize)> = if touch.is_some() {
+        let marks: Vec<(usize, usize)> = if at_corner {
+            vec![(0, 0), (c2, corner(FRAC_PI_4)), (ring.len() - 1, n - 1)]
+        } else if touch {
             vec![(0, 0), (c1, corner(q3)), (c2, corner(FRAC_PI_4)), (ring.len() - 1, n - 1)]
         } else {
             let first = corner(-q3);
@@ -435,8 +543,7 @@ impl Net<'_> {
         let place = |t: f64| -> ([f64; 2], V) {
             let i = t.floor() as usize;
             let f = t - i as f64;
-            let (a, b) =
-                (line[i % n], line[if touch.is_some() { (i + 1).min(n - 1) } else { (i + 1) % n }]);
+            let (a, b) = (line[i % n], line[if touch { (i + 1).min(n - 1) } else { (i + 1) % n }]);
             ([mix(a.0[0], b.0[0], f), mix(a.0[1], b.0[1], f)], a.1.lerp(b.1, f))
         };
         let mut goal: Vec<([f64; 2], V)> = Vec::with_capacity(ring.len());
@@ -446,14 +553,22 @@ impl Net<'_> {
                 goal.push(place(mix(m[0].1 as f64, m[1].1 as f64, f)));
             }
         }
-        if touch.is_some() {
+        if touch {
             goal.push(line[n - 1]);
         }
         // Remove the cells.
         for j in j0..j1 {
             for i in i0..i1 {
                 let c = back_from(side, nu, nv, [i as f64 + 0.5, j as f64 + 0.5]);
-                dead[c[1].floor() as usize * w.nu + c[0].floor() as usize] = true;
+                let cell = &mut dead[c[1].floor() as usize * w.nu + c[0].floor() as usize];
+                if *cell {
+                    let q = line[0].1;
+                    return Err(format!(
+                        "two openings lie too close together near x {:.2} y {:.2} z {:.2}: move them apart or make `q` smaller",
+                        q.x, q.y, q.z
+                    ));
+                }
+                *cell = true;
             }
         }
         let grid_id = |w: &Work, a: [usize; 2]| -> u32 {
@@ -491,9 +606,15 @@ impl Net<'_> {
                     mix(goal[k].0[0], ring[k][0] as f64, f),
                     mix(goal[k].0[1], ring[k][1] as f64, f),
                 ];
-                let on_border = touch.is_some() && (k == 0 || k == m - 1);
+                let on_border = touch && (k == 0 || k == m - 1);
                 w.at.push(back_from(side, nu, nv, a));
-                w.on.push(if on_border { 1 << side } else { 0 });
+                w.on.push(if on_border && k == 0 && at_corner {
+                    1 << ((side + 3) % 4)
+                } else if on_border {
+                    1 << side
+                } else {
+                    0
+                });
                 w.hole.push(if l == 0 { number } else { 0 });
                 let new = base + (l * m + k) as u32;
                 if l == 0 {
@@ -506,7 +627,7 @@ impl Net<'_> {
         let vert = |l: usize, k: usize| -> u32 {
             if l == loops { grid_id(w, ring[k % m]) } else { base + (l * m + k % m) as u32 }
         };
-        let spans = if touch.is_some() { m - 1 } else { m };
+        let spans = if touch { m - 1 } else { m };
         let mut quads = Vec::new();
         for l in 0..loops {
             for k in 0..spans {
@@ -887,6 +1008,3 @@ pub(crate) fn crossing(a: &Line, b: &Line) -> (f64, f64, f64) {
     }
     best
 }
-
-#[allow(dead_code)]
-pub(crate) const MIDDLE_BIT: u8 = LEFT;

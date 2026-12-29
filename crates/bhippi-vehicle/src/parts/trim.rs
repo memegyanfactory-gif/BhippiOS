@@ -493,3 +493,70 @@ pub(crate) fn floor(y: f64, ends: [f64; 2], x: f64, wells: &[(f64, f64)], fins: 
     }
     g
 }
+
+/// The inside of a wheel arch, from the body's skin inwards, with the
+/// suspension that is seen in it. Left side.
+pub(crate) fn well(shop: &Shop, a: &crate::spec::Axle, floor: f64) -> Result<Geo, String> {
+    let body = shop.master(None)?;
+    let (cy, r) = (a.r + a.arch_up, a.arch + 0.010);
+    let inner = (a.x - a.w * if a.dual { 1.45 } else { 0.62 } - 0.05).max(0.25);
+    // From the floor in front, over the top, to the floor behind.
+    let low = ((floor - cy) / r).clamp(-0.95, 0.4).asin();
+    let e = 2.0 / a.square.max(0.5);
+    let n = 28;
+    let at = |i: usize| -> (f64, f64) {
+        let t = mix(low, std::f64::consts::PI - low, i as f64 / n as f64);
+        let (s, c) = t.sin_cos();
+        let bend = |x: f64| x.signum() * x.abs().powf(e);
+        (a.z + r * bend(c), cy + r * if s > 0.0 { bend(s) } else { s })
+    };
+    let mut g = Geo::default();
+    let shell = grid(n, 4, Mat::Dark, |i, j| {
+        let (z, y) = at(i);
+        let skin = body.seen(Side::S, z, y.max(floor + 0.03)).0.x - 0.022;
+        v(mix(skin, inner, j as f64 / 4.0), y, z)
+    });
+    // Its hollow side is seen.
+    let f = shell.face_normal(shell.q[shell.q.len() / 2]);
+    g.add(if f.y < 0.0 { shell } else { shell.flipped() });
+    let wall = grid(n, 3, Mat::Dark, |i, j| {
+        let (z, y) = at(i);
+        let k = j as f64 / 3.0;
+        v(inner, mix(y, mix(floor, y, 0.12), k), mix(z, a.z, k * 0.6))
+    });
+    let f = wall.face_normal(wall.q[0]);
+    g.add(if f.x > 0.0 { wall } else { wall.flipped() });
+    let mut g = g.shaded(30.0);
+    // A lower arm, a rod, and a damper inside its spring.
+    let hub = v(a.x - a.w * 0.52, a.r, a.z);
+    let foot = v((inner - 0.10).max(0.18), floor + 0.05, a.z);
+    for dz in [-0.13, 0.13] {
+        let p = [
+            foot + v(0.0, 0.0, dz * 1.5),
+            foot.lerp(hub, 0.55) + v(0.0, -0.05, dz * 0.7),
+            hub + v(0.0, -0.11, 0.0),
+        ];
+        g.add(tube(&spline(&p, &[], false, 4), 0.014, 8, Mat::Steel).shaded(50.0));
+    }
+    let top = v(inner + 0.02, (cy + r * 0.86).min(cy + r - 0.03), a.z - 0.03);
+    let low = hub + v(-0.02, -0.07, -0.03);
+    let along = (top - low).unit();
+    let put = |t: f64| low.lerp(top, t);
+    g.add(tube(&[put(0.0), put(0.5)], 0.024, 12, Mat::Dark).shaded(50.0));
+    g.add(tube(&[put(0.45), put(1.0)], 0.011, 10, Mat::Chrome).shaded(50.0));
+    let (u, w) = {
+        let u = along.cross(Z).unit();
+        (u, along.cross(u))
+    };
+    let turns = 5.5;
+    let steps = 66;
+    let coil: Vec<V> = (0..=steps)
+        .map(|i| {
+            let t = i as f64 / steps as f64;
+            let (s, c) = (t * turns * std::f64::consts::TAU).sin_cos();
+            put(mix(0.38, 0.97, t)) + u * (c * 0.047) + w * (s * 0.047)
+        })
+        .collect();
+    g.add(tube(&coil, 0.0065, 6, Mat::Caliper).shaded(60.0));
+    Ok(g)
+}

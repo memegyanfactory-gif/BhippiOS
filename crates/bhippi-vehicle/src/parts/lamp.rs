@@ -70,6 +70,7 @@ pub(crate) fn lamp(shop: &Shop, l: &LampShape<'_>) -> Result<Geo, String> {
         roll: [0.003, 0.010],
         lift: 0.0,
         guides: Vec::new(),
+        turns: Default::default(),
     };
     let mut g = cover.build()?;
     // The housing: walls leading back from the outline, and a rear wall.

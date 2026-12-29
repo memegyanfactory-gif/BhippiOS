@@ -1313,7 +1313,9 @@ dependencies = [
 name = "bhippi-vehicle"
 version = "0.1.47"
 dependencies = [
+ "base64 0.22.1",
  "bhippi-formats",
+ "flate2",
  "image",
  "serde",
  "serde_json",

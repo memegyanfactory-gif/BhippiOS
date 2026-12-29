@@ -28,18 +28,28 @@ impl Shop {
     pub fn new(spec: &Spec) -> Result<Shop, String> {
         let arches = arches(spec);
         let mut masters = HashMap::new();
+        let mut press = spec.press.clone();
+        for f in &mut press {
+            let Some(name) = &f.c else { continue };
+            let c = spec
+                .curves
+                .get(name)
+                .ok_or_else(|| format!("a pressing names the curve {name}, which is not there"))?;
+            f.v = c
+                .v
+                .ok_or_else(|| format!("the pressing's curve {name} must be drawn from a side"))?;
+            f.p = c.p.iter().filter(|a| a.len() > 1).map(|a| [a[0], a[1]]).collect();
+        }
         for (name, m) in &spec.masters {
             let on = |p: &&Press| p.on == *name;
-            let plain: Vec<&Press> =
-                spec.press.iter().filter(on).filter(|p| p.only.is_none()).collect();
+            let plain: Vec<&Press> = press.iter().filter(on).filter(|p| p.only.is_none()).collect();
             masters.insert(name.clone(), Master::new(m, &plain, &arches)?);
             let mut only: Vec<&String> =
-                spec.press.iter().filter(on).filter_map(|p| p.only.as_ref()).collect();
+                press.iter().filter(on).filter_map(|p| p.only.as_ref()).collect();
             only.sort();
             only.dedup();
             for o in only {
-                let own: Vec<&Press> = spec
-                    .press
+                let own: Vec<&Press> = press
                     .iter()
                     .filter(on)
                     .filter(|p| p.only.as_ref().is_none_or(|x| x == o))

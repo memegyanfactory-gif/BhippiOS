@@ -10,6 +10,7 @@
 mod atlas;
 mod bake;
 mod font;
+pub mod look;
 mod maps;
 mod master;
 mod math;
@@ -77,14 +78,29 @@ pub fn read(text: &str) -> Result<Spec, String> {
     Ok(spec)
 }
 
-/// The bare master surface as a mesh, to look at the shape by itself.
-pub fn shape(spec: &Spec, master: &str) -> Result<Vec<u8>, String> {
+/// The bare master surface, to look at the shape by itself.
+pub fn shape(spec: &Spec, master: &str) -> Result<Vehicle, String> {
     let shop = Shop::new(spec)?;
     let (p, n, t) = shop.master(Some(master))?.shown();
+    let (mut lo, mut hi) = (V::of([1e9; 3]), V::of([-1e9; 3]));
+    for q in &p {
+        lo = v(lo.x.min(q.x), lo.y.min(q.y), lo.z.min(q.z));
+        hi = v(hi.x.max(q.x), hi.y.max(q.y), hi.z.max(q.z));
+    }
+    let mut paint = mats::base(Mat::Paint);
+    tint(spec, Mat::Paint, &mut paint)?;
+    let facts = Facts {
+        name: spec.name.clone(),
+        triangles: t.len(),
+        quads: t.len() / 2,
+        quad_share: 1.0,
+        size_m: (hi - lo).f32(),
+        ..Facts::default()
+    };
     let scene = Scene {
         name: format!("{} shape", spec.name),
         textures: Vec::new(),
-        materials: vec![mats::base(Mat::Paint)],
+        materials: vec![paint],
         nodes: vec![SceneNode {
             name: "body".into(),
             parent: None,
@@ -99,20 +115,44 @@ pub fn shape(spec: &Spec, master: &str) -> Result<Vec<u8>, String> {
             }],
         }],
     };
-    write_scene(&scene)
+    Ok(Vehicle { scene, facts })
 }
 
-/// A panel's side as it is asked for.
+/// A panel's side as it is asked for: one curve, or several, each from
+/// where it meets the one before to where it meets the next.
 enum Edge<'a> {
-    Drawn(&'a str, &'a shop::Drawn),
+    Drawn(Vec<(&'a str, &'a shop::Drawn)>),
     Middle,
     Straight,
 }
 
-/// The four sides of a panel, cut where their curves meet, and the part of
-/// each curve that was used.
-#[allow(clippy::type_complexity)]
-fn sides(shop: &Shop, p: &Panel) -> Result<([Line; 4], Vec<(String, f64, f64)>), String> {
+/// The four sides of a panel, cut where their curves meet.
+struct Sides {
+    lines: [Line; 4],
+    /// Where a side turns from one curve to the next, 0 to 1 along it.
+    turns: [Vec<f64>; 4],
+    /// The part of each curve that was used, and by which side.
+    used: Vec<(usize, String, f64, f64)>,
+}
+
+fn meet(a: (&str, &shop::Drawn), b: (&str, &shop::Drawn)) -> Result<(f64, f64, V), String> {
+    let (s, t, off) = crossing(&a.1.line, &b.1.line);
+    let q = a.1.line.along(s);
+    if off > 0.03 {
+        return Err(format!(
+            "the curves {} and {} do not meet: they pass {:.0} mm apart near x {:.3} y {:.3} z {:.3}",
+            a.0,
+            b.0,
+            off * 1000.0,
+            q.x,
+            q.y,
+            q.z
+        ));
+    }
+    Ok((s, t, q.lerp(b.1.line.along(t), 0.5)))
+}
+
+fn sides(shop: &Shop, p: &Panel) -> Result<Sides, String> {
     if p.s.len() != 4 {
         return Err("a panel has four sides".into());
     }
@@ -122,98 +162,109 @@ fn sides(shop: &Shop, p: &Panel) -> Result<([Line; 4], Vec<(String, f64, f64)>),
         e.push(match s.as_str() {
             "@c" => Edge::Middle,
             "-" => Edge::Straight,
-            name => Edge::Drawn(name, shop.line(name)?),
+            names => Edge::Drawn(
+                names.split('+').map(|n| Ok((n, shop.line(n)?))).collect::<Result<_, String>>()?,
+            ),
         });
     }
-    // Where each drawn side starts and ends along its curve.
+    // Where each side starts and ends along its first and last curve.
     let mut start = [None::<f64>; 4];
     let mut end = [None::<f64>; 4];
     let mut corner = [None::<V>; 4];
     for k in 0..4 {
         let j = (k + 1) % 4;
         match (&e[k], &e[j]) {
-            (Edge::Drawn(an, a), Edge::Drawn(bn, b)) => {
-                let (s, t, off) = crossing(&a.line, &b.line);
-                if off > 0.03 {
-                    let q = a.line.along(s);
-                    return Err(format!(
-                        "the curves {an} and {bn} do not meet: they pass {:.0} mm apart near x {:.2} y {:.2} z {:.2}",
-                        off * 1000.0,
-                        q.x,
-                        q.y,
-                        q.z
-                    ));
-                }
+            (Edge::Drawn(a), Edge::Drawn(b)) => {
+                let (s, t, at) = meet(a[a.len() - 1], b[0])?;
                 end[k] = Some(s);
                 start[j] = Some(t);
-                corner[k] = Some(a.line.along(s).lerp(b.line.along(t), 0.5));
+                corner[k] = Some(at);
             }
-            (Edge::Drawn(_, a), Edge::Middle) => {
-                let s = middle_end(&a.line);
+            (Edge::Drawn(a), Edge::Middle) => {
+                let l = &a[a.len() - 1].1.line;
+                let s = middle_end(l);
                 end[k] = Some(s);
-                corner[k] = Some(v(0.0, a.line.along(s).y, a.line.along(s).z));
+                corner[k] = Some(v(0.0, l.along(s).y, l.along(s).z));
             }
-            (Edge::Middle, Edge::Drawn(_, b)) => {
-                let s = middle_end(&b.line);
+            (Edge::Middle, Edge::Drawn(b)) => {
+                let l = &b[0].1.line;
+                let s = middle_end(l);
                 start[j] = Some(s);
-                corner[k] = Some(v(0.0, b.line.along(s).y, b.line.along(s).z));
+                corner[k] = Some(v(0.0, l.along(s).y, l.along(s).z));
             }
             _ => {}
         }
     }
     // Straight sides start where their neighbours end, away from the
     // corner that is known.
+    let other = |l: &Line, s: Option<f64>, open: f64| {
+        s.map_or(open, |s| if s < l.length() / 2.0 { l.length() } else { 0.0 })
+    };
     for k in 0..4 {
         if !matches!(e[k], Edge::Straight) {
             continue;
         }
         let (before, after) = ((k + 3) % 4, (k + 1) % 4);
-        if let Edge::Drawn(_, a) = &e[before] {
-            let s = start[before].map_or(a.line.length(), |s| {
-                if s < a.line.length() / 2.0 { a.line.length() } else { 0.0 }
-            });
+        if let Edge::Drawn(a) = &e[before] {
+            let l = &a[a.len() - 1].1.line;
+            let s = if a.len() == 1 { other(l, start[before], l.length()) } else { l.length() };
             end[before] = Some(s);
-            corner[before] = Some(a.line.along(s));
+            corner[before] = Some(l.along(s));
         }
-        if let Edge::Drawn(_, b) = &e[after] {
-            let s = end[after]
-                .map_or(0.0, |s| if s < b.line.length() / 2.0 { b.line.length() } else { 0.0 });
+        if let Edge::Drawn(b) = &e[after] {
+            let l = &b[0].1.line;
+            let s = if b.len() == 1 { other(l, end[after], 0.0) } else { 0.0 };
             start[after] = Some(s);
-            corner[k] = Some(b.line.along(s));
+            corner[k] = Some(l.along(s));
         }
     }
     let mut used = Vec::new();
+    let mut turns: [Vec<f64>; 4] = Default::default();
     let mut out: Vec<Line> = Vec::new();
     for k in 0..4 {
-        let (a, b) = (corner[(k + 3) % 4], corner[k]);
-        let (Some(a), Some(b)) = (a, b) else {
+        let (Some(a), Some(b)) = (corner[(k + 3) % 4], corner[k]) else {
             return Err(format!("the corners of side {k} could not be found"));
         };
-        let line = match &e[k] {
-            Edge::Drawn(name, d) => {
-                let (s, t) = (start[k].unwrap_or(0.0), end[k].unwrap_or(d.line.length()));
-                let mut l = d.line.part(s, t);
-                if d.closed && (s - t).abs() > d.line.length() / 2.0 {
-                    // The shorter way round.
-                    let (lo, hi) = (s.min(t), s.max(t));
-                    let mut p = d.line.part(hi, d.line.length()).p;
-                    p.pop();
-                    p.extend(d.line.part(0.0, lo).p);
-                    if s < t {
-                        p.reverse();
+        let mut p3: Vec<V> = Vec::new();
+        let mut marks: Vec<usize> = Vec::new();
+        match &e[k] {
+            Edge::Drawn(list) => {
+                let mut from = start[k].unwrap_or(0.0);
+                for (i, (name, d)) in list.iter().enumerate() {
+                    let (to, next, at) = match list.get(i + 1) {
+                        Some(n) => {
+                            let (s, t, at) = meet((name, d), *n)?;
+                            (s, t, Some(at))
+                        }
+                        None => (end[k].unwrap_or(d.line.length()), 0.0, None),
+                    };
+                    let mut l = d.line.part(from, to).p;
+                    if d.closed && (from - to).abs() > d.line.length() / 2.0 {
+                        // The shorter way round.
+                        let (lo, hi) = (from.min(to), from.max(to));
+                        l = d.line.part(hi, d.line.length()).p;
+                        l.pop();
+                        l.extend(d.line.part(0.0, lo).p);
+                        if from < to {
+                            l.reverse();
+                        }
+                    } else {
+                        used.push((k, (*name).to_string(), from.min(to), from.max(to)));
                     }
-                    l = Line::new(p);
-                } else {
-                    used.push((name.to_string(), s.min(t), s.max(t)));
+                    if let (Some(at), Some(q)) = (at, l.last_mut()) {
+                        *q = at;
+                    }
+                    if i > 0 {
+                        marks.push(p3.len() - 1);
+                        l.remove(0);
+                    }
+                    p3.extend(l);
+                    from = next;
                 }
-                let n = l.p.len() - 1;
-                l.p[0] = a;
-                l.p[n] = b;
-                Line::new(l.p)
             }
             straight => {
                 let steps = 32;
-                let mut p: Vec<V> = (0..=steps)
+                p3 = (0..=steps)
                     .map(|i| {
                         let mut q = on.snap(a.lerp(b, i as f64 / steps as f64)).0;
                         if matches!(straight, Edge::Middle) {
@@ -222,27 +273,31 @@ fn sides(shop: &Shop, p: &Panel) -> Result<([Line; 4], Vec<(String, f64, f64)>),
                         q
                     })
                     .collect();
-                p[0] = a;
-                p[steps] = b;
-                Line::new(p)
             }
-        };
+        }
+        let n = p3.len() - 1;
+        p3[0] = a;
+        p3[n] = b;
+        let line = Line::new(p3);
         if line.length() < 1e-4 {
             return Err(format!("side {k} ({}) has no length", p.s[k]));
         }
+        turns[k] = marks.iter().map(|i| line.at[*i] / line.length()).collect();
         out.push(line);
     }
-    let sides: [Line; 4] = out.try_into().map_err(|_| "a panel has four sides")?;
-    Ok((sides, used))
+    let lines: [Line; 4] = out.try_into().map_err(|_| "a panel has four sides")?;
+    Ok(Sides { lines, turns, used })
 }
 
 fn middle_end(l: &Line) -> f64 {
     if l.p[0].x.abs() <= l.p[l.p.len() - 1].x.abs() { 0.0 } else { l.length() }
 }
 
-fn panel(shop: &Shop, spec: &Spec, p: &Panel) -> Result<(Geo, Vec<(String, f64, f64)>), String> {
+type Used = Vec<(usize, String, f64, f64)>;
+
+fn panel(shop: &Shop, spec: &Spec, p: &Panel) -> Result<(Geo, Used), String> {
     let on = shop.master(p.on.as_deref())?;
-    let (sides, used) = sides(shop, p)?;
+    let Sides { lines: sides, turns, used } = sides(shop, p)?;
     let mut ends = [End::Gap; 4];
     for (k, c) in p.e.chars().enumerate().take(4) {
         if c == 'j' {
@@ -283,16 +338,17 @@ fn panel(shop: &Shop, spec: &Spec, p: &Panel) -> Result<(Geo, Vec<(String, f64, 
         sides,
         ends,
         holes,
-        size: p.q.unwrap_or(if spec.quad > 0.0 { spec.quad } else { 0.028 }),
+        size: p.q.unwrap_or(if spec.quad > 0.0 { spec.quad } else { 0.026 }),
         rim: match &p.rim {
             Some((w, m)) => Some((*w, trim::mat(m)?)),
             None => None,
         },
         mat: trim::mat(if p.m.is_empty() { "paint" } else { &p.m })?,
-        gap: p.gap.unwrap_or(if spec.gap > 0.0 { spec.gap } else { 0.0045 }),
+        gap: p.gap.unwrap_or(if spec.gap > 0.0 { spec.gap } else { 0.004 }),
         roll: p.roll.unwrap_or([0.0032, 0.020]),
         lift: p.lift,
         guides,
+        turns,
     };
     let g = net.build()?;
     Ok((if middle { g } else { g.both() }, used))
@@ -357,7 +413,7 @@ fn part(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
                     house: m(house)?,
                     items,
                     on: on.as_deref(),
-                    quad: spec.quad.clamp(0.018, 0.026),
+                    quad: if spec.quad > 0.0 { spec.quad.clamp(0.018, 0.026) } else { 0.022 },
                 },
             )?;
             // The cover of a lamp across the middle is whole already.
@@ -478,7 +534,11 @@ fn part(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
         Part::Floor { y, ends, x, fins } => {
             let wells: Vec<(f64, f64)> =
                 spec.axles.iter().filter(|a| !a.open).map(|a| (a.z, a.arch)).collect();
-            trim::floor(*y, *ends, *x, &wells, *fins)
+            let mut g = trim::floor(*y, *ends, *x, &wells, *fins);
+            for a in spec.axles.iter().filter(|a| !a.open) {
+                g.add(trim::well(shop, a, *y)?.both());
+            }
+            g
         }
         Part::Seat { at, style, m: k, m2, both } => {
             pair(cabin::seat(V::of(*at), style, m(k)?, m(m2)?), *both)
@@ -506,7 +566,7 @@ pub fn make(spec: &Spec) -> Result<Vehicle, String> {
     for p in &spec.panels {
         let (g, used) = panel(&shop, spec, p).map_err(|e| format!("panel {}: {e}", p.n))?;
         body.add(g);
-        for (k, (name, a, b)) in used.into_iter().enumerate() {
+        for (k, name, a, b) in used {
             if p.e.chars().nth(k) == Some('j') {
                 continue;
             }

@@ -17,6 +17,10 @@ pub(crate) struct Master {
     n: Vec<V>,
     tri: Vec<[u32; 3]>,
     tree: Tree,
+    /// Worked into the smooth surface wherever it is asked for a place, so
+    /// that a crease is as fine as the panels' own points.
+    press: Vec<Ready>,
+    arches: Vec<ArchAt>,
 }
 
 /// Where an arch is: its middle (z, y) and radius, seen from the side.
@@ -38,17 +42,8 @@ impl Master {
             cage = cage.refined();
         }
         let mut m = Master::of(cage);
-        if !press.is_empty() {
-            let ready: Vec<Ready> = press.iter().map(|f| Ready::new(f)).collect();
-            let moved: Vec<V> =
-                m.p.iter()
-                    .zip(&m.n)
-                    .map(|(p, n)| ready.iter().fold(*p, |q, f| f.pressed(*p, *n, q, arches)))
-                    .collect();
-            m.p = moved;
-            m.normals();
-            m.tree = tree_of(&m.p, &m.tri);
-        }
+        m.press = press.iter().map(|f| Ready::new(f)).collect();
+        m.arches = arches.to_vec();
         Ok(m)
     }
 
@@ -58,7 +53,14 @@ impl Master {
             tri.push([q[0], q[1], q[2]]);
             tri.push([q[0], q[2], q[3]]);
         }
-        let mut m = Master { tree: tree_of(&cage.p, &tri), n: Vec::new(), p: cage.p, tri };
+        let mut m = Master {
+            tree: tree_of(&cage.p, &tri),
+            n: Vec::new(),
+            p: cage.p,
+            tri,
+            press: Vec::new(),
+            arches: Vec::new(),
+        };
         m.normals();
         m
     }
@@ -79,7 +81,21 @@ impl Master {
         let t = self.tri[tri as usize].map(|i| i as usize);
         let p = self.p[t[0]] * w[0] + self.p[t[1]] * w[1] + self.p[t[2]] * w[2];
         let n = self.n[t[0]] * w[0] + self.n[t[1]] * w[1] + self.n[t[2]] * w[2];
-        (p, n.unit())
+        self.place(p, n.unit())
+    }
+
+    /// A place of the smooth surface with the pressings worked in.
+    fn place(&self, p: V, n: V) -> (V, V) {
+        if self.press.is_empty() {
+            return (p, n);
+        }
+        let get = |q: V| self.press.iter().fold(q, |now, f| f.pressed(q, n, now, &self.arches));
+        let u = if n.x.abs() < 0.9 { X.cross(n).unit() } else { Y.cross(n).unit() };
+        let w = n.cross(u);
+        const STEP: f64 = 0.0022;
+        let du = get(p + u * STEP) - get(p - u * STEP);
+        let dw = get(p + w * STEP) - get(p - w * STEP);
+        (get(p), du.cross(dw).unit())
     }
 
     /// The nearest place on the surface, and which way it faces.
@@ -89,30 +105,46 @@ impl Master {
 
     /// What is seen from a side at two of its coordinates.
     pub fn seen(&self, side: Side, a: f64, b: f64) -> (V, V) {
-        let (o, d, near) = match side {
-            Side::S => (v(6.0, b, a), v(-1.0, 0.0, 0.0), v(0.85, b, a)),
-            Side::T => (v(a, 9.0, b), v(0.0, -1.0, 0.0), v(a, 1.2, b)),
-            Side::F => (v(a, b, 9.0), v(0.0, 0.0, -1.0), v(a, b, 2.2)),
-            Side::R => (v(a, b, -9.0), v(0.0, 0.0, 1.0), v(a, b, -2.2)),
+        let look = |a: f64, b: f64| {
+            let (o, d, near) = match side {
+                Side::S => (v(6.0, b, a), v(-1.0, 0.0, 0.0), v(0.85, b, a)),
+                Side::T => (v(a, 9.0, b), v(0.0, -1.0, 0.0), v(a, 1.2, b)),
+                Side::F => (v(a, b, 9.0), v(0.0, 0.0, -1.0), v(a, b, 2.2)),
+                Side::R => (v(a, b, -9.0), v(0.0, 0.0, 1.0), v(a, b, -2.2)),
+            };
+            match self.tree.ray(o, d, 30.0) {
+                Some(h) => (self.at(h.tri, h.w), true),
+                None => (self.snap(near), false),
+            }
         };
-        match self.tree.ray(o, d, 30.0) {
-            Some(h) => self.at(h.tri, h.w),
-            None => self.snap(near),
+        let (mut found, hit) = look(a, b);
+        if hit && !self.press.is_empty() {
+            // A pressing moves the place sideways a little: aim again.
+            for _ in 0..2 {
+                let q = found.0;
+                let (x, y) = match side {
+                    Side::S => (q.z, q.y),
+                    Side::T => (q.x, q.z),
+                    Side::F | Side::R => (q.x, q.y),
+                };
+                if (x - a).abs().max((y - b).abs()) < 1e-4 {
+                    break;
+                }
+                let (next, hit) = look(2.0 * a - x, 2.0 * b - y);
+                if !hit {
+                    break;
+                }
+                found = next;
+            }
         }
-    }
-
-    pub fn bounds(&self) -> (V, V) {
-        let (mut lo, mut hi) = (V::of([1e9; 3]), V::of([-1e9; 3]));
-        for p in &self.p {
-            lo = v(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z));
-            hi = v(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z));
-        }
-        (lo, hi)
+        found
     }
 
     /// The bare surface, for looking at the shape by itself.
     pub fn shown(&self) -> (Vec<V>, Vec<V>, Vec<[u32; 3]>) {
-        (self.p.clone(), self.n.clone(), self.tri.clone())
+        let all: Vec<(V, V)> =
+            self.p.iter().zip(&self.n).map(|(p, n)| self.place(*p, *n)).collect();
+        (all.iter().map(|a| a.0).collect(), all.iter().map(|a| a.1).collect(), self.tri.clone())
     }
 }
 
@@ -356,15 +388,15 @@ fn fall(t: f64) -> f64 {
 }
 
 /// A pressing with its line and reach worked out once.
-struct Ready<'a> {
-    f: &'a Press,
+struct Ready {
+    f: Press,
     line: Line,
     lo: [f64; 2],
     hi: [f64; 2],
 }
 
-impl<'a> Ready<'a> {
-    fn new(f: &'a Press) -> Self {
+impl Ready {
+    fn new(f: &Press) -> Self {
         let line = if f.p.len() > 1 {
             let p: Vec<V> = f.p.iter().map(|a| v(a[0], a[1], 0.0)).collect();
             Line::new(spline(&p, &[], false, 10))
@@ -379,13 +411,13 @@ impl<'a> Ready<'a> {
                 hi[k] = hi[k].max(q[k] + reach);
             }
         }
-        Self { f, line, lo, hi }
+        Self { f: f.clone(), line, lo, hi }
     }
 
     /// Where a point goes when this is worked in. `p` and `n` are the place
     /// on the plain surface; `now` is where it has got to.
     fn pressed(&self, p: V, n: V, now: V, arches: &[ArchAt]) -> V {
-        let f = self.f;
+        let f = &self.f;
         let left = v(p.x.abs(), p.y, p.z);
         let ln = v(if p.x < 0.0 { -n.x } else { n.x }, n.y, n.z);
         if let Some(k) = f.arch {

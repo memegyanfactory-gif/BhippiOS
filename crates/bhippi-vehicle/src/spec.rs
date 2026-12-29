@@ -27,7 +27,13 @@ pub struct Spec {
     pub format: String,
     pub version: u32,
     pub name: String,
+    /// What sort of vehicle: "Sports sedan".
+    pub kind: String,
     pub about: String,
+    /// Its place in a list, and a word it shares with a car made to the
+    /// same wish.
+    pub order: i64,
+    pub pair: Option<String>,
     pub paint: Paint,
     /// The second colour: roof, stripes, cab.
     pub paint2: Option<Paint>,
@@ -97,7 +103,7 @@ pub struct Section {
     pub s: Vec<Vec<f64>>,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Body {
     /// Half the outline from above, [x, z], front middle to rear middle.
@@ -116,6 +122,21 @@ pub struct Body {
     pub fit: f64,
 }
 
+impl Default for Body {
+    fn default() -> Self {
+        Self {
+            plan: Vec::new(),
+            corners: [[0.0; 2]; 2],
+            front: Vec::new(),
+            rear: Vec::new(),
+            rows: Vec::new(),
+            top: Vec::new(),
+            crown: 2.0,
+            fit: 0.8,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct LoftSection {
@@ -125,7 +146,7 @@ pub struct LoftSection {
     pub sharp: f64,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Loft {
     pub sections: Vec<LoftSection>,
@@ -134,13 +155,21 @@ pub struct Loft {
     pub fit: f64,
 }
 
+impl Default for Loft {
+    fn default() -> Self {
+        Self { sections: Vec::new(), sharp: Vec::new(), fit: 0.8 }
+    }
+}
+
 /// A shape worked into a master surface.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Press {
     pub v: Side,
-    /// A line; the shape falls off to both sides of it.
+    /// A line; the shape falls off to both sides of it. `c` takes a curve
+    /// that is drawn from a side, so that panels can follow it as a guide.
     pub p: Vec<P2>,
+    pub c: Option<String>,
     /// Or an area, with soft borders `w[0]` wide.
     pub area: Vec<P2>,
     /// Or a flare round an axle's arch.
@@ -165,6 +194,7 @@ impl Default for Press {
         Self {
             v: Side::S,
             p: Vec::new(),
+            c: None,
             area: Vec::new(),
             arch: None,
             w: [0.1, 0.1],
