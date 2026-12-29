@@ -405,7 +405,7 @@ fn part(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
         Part::Sheet { p, thick, bulge, m: k, both } => {
             pair(trim::sheet(p, *thick, *bulge, m(k)?)?, *both)
         }
-        Part::Lamp { c, dir, depth, cover, house, items, on, both } => {
+        Part::Lamp { c, dir, depth, cover, house, items, shell, on, both } => {
             let g = lamp::lamp(
                 shop,
                 &lamp::LampShape {
@@ -417,6 +417,7 @@ fn part(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
                     items,
                     on: on.as_deref(),
                     quad: if spec.quad > 0.0 { spec.quad.clamp(0.018, 0.026) } else { 0.022 },
+                    shell: *shell,
                 },
             )?;
             // One that runs across the middle has both its halves.
@@ -505,7 +506,28 @@ fn part(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
             g
         }
         Part::Exhaust { at, r, l, wide, rot, m: k, both } => {
-            pair(trim::exhaust(V::of(*at), *r, *l, *wide, *rot, m(k)?), *both)
+            let mut at = V::of(*at);
+            let mut skin = None;
+            // A tip that points back stands out of the bodywork it goes
+            // through, never flush with it.
+            if rot.iter().all(|a| a.abs() < 12.0)
+                && let Ok(body) = shop.master(None)
+            {
+                let mut far: Option<f64> = None;
+                for i in 0..16 {
+                    let a = f64::from(i) / 16.0 * std::f64::consts::TAU;
+                    let (x, y) = (at.x + r * wide * 1.3 * a.cos(), at.y + r * 1.3 * a.sin());
+                    let q = body.seen(spec::Side::R, x, y).0;
+                    if (q.x - x).abs() < 0.012 && (q.y - y).abs() < 0.012 {
+                        far = Some(far.map_or(q.z, |f: f64| f.min(q.z)));
+                    }
+                }
+                if let Some(z) = far.filter(|z| (at.z - z).abs() < 0.16) {
+                    at.z = at.z.min(z - 0.034);
+                    skin = Some(z - at.z);
+                }
+            }
+            pair(trim::exhaust(at, *r, *l, *wide, *rot, m(k)?, skin), *both)
         }
         Part::Plate { at, rot, text, size, both } => {
             pair(trim::plate(V::of(*at), *rot, text, *size), *both)
@@ -623,10 +645,10 @@ pub fn make(spec: &Spec) -> Result<Vehicle, String> {
             }
         }
     }
-    let count = std::env::var_os("COUNT").is_some();
+    let count_parts = std::env::var_os("COUNT").is_some();
     for (i, p) in spec.parts.iter().enumerate() {
         let g = part(&shop, spec, p).map_err(|e| format!("part {i}: {e}"))?;
-        if count {
+        if count_parts {
             println!("part {i}: {} quads, {}", g.q.len(), format!("{p:?}").chars().take(70).collect::<String>());
         }
         body.add(g);
@@ -677,15 +699,30 @@ pub fn make(spec: &Spec) -> Result<Vehicle, String> {
         } else {
             format!("m{k}")
         };
-        // The calipers stay with the body.
-        let c = wheel::caliper(a, &w, 1.0);
-        if !c.p.is_empty() {
-            pieces[0].geo.add(c.at(v(a.x, a.r, a.z)));
-            let c = wheel::caliper(a, &w, -1.0).at(v(a.x, a.r, a.z));
-            pieces[0].geo.add(c.mirrored());
+        // What steers and springs with the wheel but does not turn with it.
+        let hub = wheel::caliper(a, &w, 1.0);
+        if !hub.p.is_empty() {
+            let first = pieces.len();
+            pieces.push(Piece {
+                name: format!("hub_{name}l"),
+                at: v(a.x, a.r, a.z),
+                geo: hub,
+                inside: false,
+                as_piece: None,
+            });
+            pieces.push(Piece {
+                name: format!("hub_{name}r"),
+                at: v(-a.x, a.r, a.z),
+                geo: wheel::caliper(a, &w, -1.0).mirrored(),
+                inside: false,
+                as_piece: Some(first),
+            });
         }
         let left = wheel::wheel(a, &w, 1.0);
         let right = wheel::wheel(a, &w, -1.0).mirrored();
+        if count_parts {
+            println!("wheel {name}: {} quads", left.q.len());
+        }
         let first = pieces.len();
         pieces.push(Piece {
             name: format!("wheel_{name}l"),
@@ -771,7 +808,7 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>) -> Result<Vehicle, String> {
             continue;
         }
         let g = &p.geo;
-        let light = if p.name == "body" {
+        let light = if p.name == "body" || p.name.starts_with("hub_") {
             bake::sky(g, p.at, &all, 40, 0.9)
         } else {
             // A wheel turns: only its own shape shades it.
@@ -792,7 +829,7 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>) -> Result<Vehicle, String> {
                 }
                 let uv = ids.map(|i| place.uv(g.uv[i]));
                 let value = ids.map(|i| {
-                    let mud = if p.name == "body" {
+                    let mud = if !p.name.starts_with("wheel_") {
                         bake::mud_at(g.p[i] + p.at, g.n[i], &wheels, (lo.z, hi.z))
                     } else {
                         0.85

@@ -52,6 +52,8 @@ mats! {
     PlateText = "plate_text",
     Wood = "wood",
     Hot = "hot",
+    Beam = "beam",
+    Ruby = "ruby",
 }
 
 impl Mat {
@@ -74,6 +76,8 @@ impl Mat {
                 | Mat::LedAmber
                 | Mat::Bulb
                 | Mat::Reflector
+                | Mat::Beam
+                | Mat::Ruby
         )
     }
 }
@@ -155,11 +159,32 @@ pub(crate) fn base(m: Mat) -> SceneMaterial {
         Mat::Frit => coat(flat(m, [0.004, 0.004, 0.005], 0.0, 0.25, "glass"), 1.0, 0.02),
         Mat::Mirror => flat(m, [0.93, 0.94, 0.95], 1.0, 0.02, "glass"),
         Mat::Lens => glass([0.9, 0.93, 0.95], 0.06, 1.586),
-        Mat::LensRed => glass([0.42, 0.004, 0.006], 0.72, 1.586),
-        Mat::LensAmber => glass([0.75, 0.16, 0.01], 0.6, 1.586),
+        Mat::LensRed => glass([0.55, 0.012, 0.016], 0.42, 1.586),
+        Mat::LensAmber => glass([0.85, 0.26, 0.02], 0.45, 1.586),
         Mat::LedWhite => light([1.0, 0.97, 0.92], 6.0),
-        Mat::LedRed => light([1.0, 0.02, 0.012], 4.0),
-        Mat::LedAmber => light([1.0, 0.32, 0.02], 2.5),
+        Mat::LedRed => {
+            let mut s = light([1.0, 0.02, 0.012], 4.0);
+            s.base_color = [0.36, 0.006, 0.008, 1.0];
+            s
+        }
+        Mat::LedAmber => {
+            let mut s = light([1.0, 0.32, 0.02], 2.5);
+            s.base_color = [0.72, 0.30, 0.05, 1.0];
+            s
+        }
+        // The bowl behind a projector's lens: silver, full of light when lit.
+        Mat::Beam => SceneMaterial {
+            name: m.name().into(),
+            base_color: [0.86, 0.89, 0.93, 1.0],
+            metallic: 1.0,
+            roughness: 0.14,
+            emissive: [0.86, 0.94, 1.0],
+            emissive_strength: 5.0,
+            surface: "none",
+            ..SceneMaterial::default()
+        },
+        // The ribbed red body inside a tail lamp.
+        Mat::Ruby => coat(flat(m, [0.20, 0.003, 0.005], 0.0, 0.28, "none"), 1.0, 0.06),
         Mat::Bulb => light([1.0, 0.93, 0.82], 3.0),
         Mat::Reflector => flat(m, [0.91, 0.92, 0.92], 1.0, 0.09, "none"),
         Mat::Disc => flat(m, [0.40, 0.39, 0.38], 1.0, 0.34, "metal"),

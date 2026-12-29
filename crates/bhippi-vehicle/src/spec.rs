@@ -237,6 +237,9 @@ pub struct Panel {
     /// Width of a border, and its material.
     pub rim: Option<(f64, String)>,
     pub lift: f64,
+    /// What its other side is made of, where that can be seen: open tubs,
+    /// load beds, separate wings.
+    pub back: Option<String>,
     pub on: Option<String>,
     pub gap: Option<f64>,
     pub roll: Option<P2>,
@@ -336,6 +339,9 @@ pub struct Wheel {
     pub arms: Vec<Arm>,
     /// How far the hub lies behind the rim's face.
     pub dish: f64,
+    /// How far the arms' outer ends lie behind it: a deep dish, with a broad
+    /// lip in the lip's own material.
+    pub step: f64,
     pub hub: f64,
     pub nuts: usize,
     /// One central nut, as on race cars.
@@ -359,6 +365,7 @@ impl Default for Wheel {
             n: 5,
             arms: vec![Arm::default()],
             dish: 0.045,
+            step: 0.0,
             hub: 0.075,
             nuts: 5,
             lock: false,
@@ -592,6 +599,9 @@ pub enum Part {
         house: String,
         #[serde(default)]
         items: Vec<Item>,
+        /// It stands free in a wider opening: it gets walls outside too.
+        #[serde(default)]
+        shell: bool,
         #[serde(default)]
         on: Option<String>,
         #[serde(default = "yes")]
@@ -601,7 +611,7 @@ pub enum Part {
         c: String,
         #[serde(default = "front")]
         dir: P3,
-        /// hex, slats, bars, mesh, cells
+        /// hex, slats, bars, mesh, cells, none, frame (nothing but its frame)
         #[serde(default = "hex")]
         style: String,
         /// Size of a cell, or distance between bars.

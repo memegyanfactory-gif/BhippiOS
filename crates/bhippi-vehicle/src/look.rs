@@ -310,7 +310,7 @@ impl Studio {
             let mirror =
                 if depth < 2 { self.trace(q, r, style, depth + 2, px) } else { soft(r, 0.05) };
             out = out * (1.0 - f) + mirror * f;
-        } else if m.rough < 0.12 && m.metal > 0.5 && depth < 2 {
+        } else if m.rough < 0.12 && m.metal > 0.5 && depth < 5 {
             let mirror = self.trace(q, r, style, depth + 2, px);
             out = v(mirror.x * color.x, mirror.y * color.y, mirror.z * color.z);
         }
@@ -331,7 +331,9 @@ impl Studio {
             let a = (i as f64 + 0.5) / RAYS as f64;
             let (r, b) = (a.sqrt(), i as f64 * 2.399_963 + turn);
             let d = u * (r * b.cos()) + w * (r * b.sin()) + n * (1.0 - a).sqrt();
-            if !self.tree.blocked(p, d, 3.0) {
+            // Light comes in through glass and lenses.
+            let solid = |k: u32| !self.mats[self.tris[k as usize].mat as usize].clear;
+            if !self.tree.blocked_by(p, d, 3.0, &solid) {
                 let c = soft(d, 0.6);
                 sum += c * if d.y < 0.0 { 0.6 } else { 1.0 };
             }

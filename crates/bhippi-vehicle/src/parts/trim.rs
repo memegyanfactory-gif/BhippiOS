@@ -398,7 +398,15 @@ pub(crate) fn wing(w: &WingShape, m: Mat) -> Geo {
 }
 
 /// A pipe's end, open at the back, dark inside.
-pub(crate) fn exhaust(at: V, r: f64, l: f64, wide: f64, rot: [f64; 3], m: Mat) -> Geo {
+pub(crate) fn exhaust(
+    at: V,
+    r: f64,
+    l: f64,
+    wide: f64,
+    rot: [f64; 3],
+    m: Mat,
+    skin: Option<f64>,
+) -> Geo {
     let shape = |g: Geo| {
         g.moved(|p| {
             // The lathe's X axis points to the rear.
@@ -406,17 +414,51 @@ pub(crate) fn exhaust(at: V, r: f64, l: f64, wide: f64, rot: [f64; 3], m: Mat) -
             turned(q, rot) + at
         })
     };
+    // Two walls of polished steel with a rolled lip between them.
+    let k = (r / 0.045).min(1.2);
     let outer = [
-        (-l, r * 0.93),
-        (-l * 0.3, r * 0.98),
-        (-0.004, r),
-        (0.0, r - 0.0015),
-        (0.0, r - 0.004),
-        (-0.004, r - 0.0055),
+        (-l, r * 0.90),
+        (-l * 0.45, r * 0.955),
+        (-0.016 * k, r * 0.992),
+        (-0.008 * k, r + 0.0006),
+        (-0.003 * k, r),
+        (0.0, r - 0.0022 * k),
+        (0.0006, r - 0.0045 * k),
+        (-0.0012 * k, r - 0.0070 * k),
+        (-0.006 * k, r - 0.0086 * k),
+        (-0.030 * k, r - 0.0098 * k),
+        (-0.034 * k, r - 0.0125 * k),
+        (-0.033 * k, r - 0.0150 * k),
     ];
-    let mut g = shape(lathe(&outer, 28, m));
-    let inner = [(-0.004, r - 0.0055), (-l * 0.8, r * 0.86), (-l * 0.8, 0.0005)];
-    g.add(shape(lathe(&inner, 28, Mat::Dark)));
+    let mut g = shape(lathe(&outer, 44, m));
+    // Inside, the pipe itself: blue from heat, then soot.
+    let pipe = [
+        (-0.033 * k, r - 0.0150 * k),
+        (-0.036 * k, r - 0.0165 * k),
+        (-0.070 * k, r - 0.0180 * k),
+    ];
+    g.add(shape(lathe(&pipe, 44, Mat::Hot)));
+    let bore = [
+        (-0.070 * k, r - 0.0180 * k),
+        (-(l * 0.9).max(0.13), r * 0.52),
+        (-(l * 0.9).max(0.13) - 0.002, 0.0005),
+    ];
+    g.add(shape(lathe(&bore, 32, Mat::Dark)));
+    // Where it comes out of the bodywork, a collar with a dark gap.
+    if let Some(far) = skin {
+        let o = r * 1.0 + 0.012 * k;
+        let collar = [
+            (-far - 0.05, o + 0.0055),
+            (-far + 0.0035, o + 0.0060),
+            (-far + 0.0065, o + 0.0045),
+            (-far + 0.0070, o + 0.0020),
+            (-far + 0.0050, o),
+            (-far - 0.0010, o - 0.0010),
+        ];
+        g.add(shape(lathe(&collar, 44, Mat::Gloss)));
+        let gap = [(-far - 0.0010, o - 0.0010), (-far - 0.0012, r * 0.93)];
+        g.add(shape(lathe(&gap, 44, Mat::Dark)));
+    }
     g.shaded(40.0)
 }
 
@@ -624,31 +666,51 @@ pub(crate) fn well(shop: &Shop, a: &crate::spec::Axle, floor: f64) -> Result<Geo
         let bend = |x: f64| x.signum() * x.abs().powf(e);
         (a.z + r * bend(c), cy + r * bend(s.max(0.0)))
     };
+    // Nowhere through a skin that is lower than the arch, nor through the
+    // backing of its shut lines.
+    let under = |p: V| {
+        let mut low = p.y;
+        for dx in [-0.03, 0.0, 0.03] {
+            let (q, k) = body.seen(Side::T, p.x + dx, p.z);
+            if k.y > 0.25 {
+                low = low.min(q.y - 0.032);
+            }
+        }
+        v(p.x, low, p.z)
+    };
     let mut g = Geo::default();
-    let shell = grid(n, 4, Mat::Dark, |i, j| {
+    let place = |i: usize, j: usize| {
         let (z, y) = at(i);
         // From behind the skin's rolled edge.
         let (p, k) = body.seen(Side::S, z, y.max(floor + 0.03));
         let lip = p - k * 0.024;
-        let t = j as f64 / 4.0;
-        v(
+        let t = j as f64 / 8.0;
+        let q = v(
             mix(lip.x, inner, t),
             mix(lip.y.min(y), y, (t * 4.0).min(1.0)),
             mix(lip.z, z, (t * 4.0).min(1.0)),
-        )
-    });
-    // Both its sides are seen: from the wheel and from below.
-    let hollow = shell.face_normal(shell.q[shell.q.len() / 2]).y < 0.0;
-    let shell = if hollow { shell } else { shell.flipped() };
-    g.add(shell.clone().flipped().moved(|p| {
+        );
+        if j == 0 { q } else { under(q) }
+    };
+    let shell = grid(n, 8, Mat::Dark, place);
+    // Both its sides are seen: from the wheel and from below. They meet at
+    // the edges, so that nobody looks in between.
+    let other = grid(n, 8, Mat::Dark, |i, j| {
+        let p = place(i, j);
+        if i == 0 || i == n || j == 0 {
+            return p;
+        }
         let k = 1.0 + 0.003 / r;
         v(p.x, if p.y > cy { cy + (p.y - cy) * k } else { p.y }, a.z + (p.z - a.z) * k)
-    }));
+    });
+    let hollow = shell.face_normal(shell.q[shell.q.len() / 2]).y < 0.0;
+    let (shell, other) = if hollow { (shell, other.flipped()) } else { (shell.flipped(), other) };
+    g.add(other);
     g.add(shell);
     let wall = grid(n, 3, Mat::Dark, |i, j| {
         let (z, y) = at(i);
         let k = j as f64 / 3.0;
-        v(inner, mix(y, mix(floor, y, 0.12), k), mix(z, a.z, k * 0.6))
+        under(v(inner, mix(y, floor, k), mix(z, a.z, k * 0.6)))
     });
     let wall = wall.facing(X);
     g.add(wall.clone().flipped().moved(|p| p - X * 0.003));

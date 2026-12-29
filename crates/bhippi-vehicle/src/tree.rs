@@ -127,10 +127,17 @@ impl Tree {
 
     /// Whether anything is within `far` along a ray.
     pub fn blocked(&self, o: V, d: V, far: f64) -> bool {
+        self.blocked_by(o, d, far, &|_| true)
+    }
+
+    /// The same, where only some triangles hold light back.
+    pub fn blocked_by(&self, o: V, d: V, far: f64, solid: &dyn Fn(u32) -> bool) -> bool {
         self.walk(
             o,
             d,
-            &mut |k, _| meets(o, d, &self.tri[k as usize]).is_some_and(|(t, _)| t < far),
+            &mut |k, _| {
+                solid(k) && meets(o, d, &self.tri[k as usize]).is_some_and(|(t, _)| t < far)
+            },
             far,
         )
     }

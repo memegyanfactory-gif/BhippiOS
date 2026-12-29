@@ -266,6 +266,7 @@ fn rim(w: &Wheel, t: &Tire, disc: f64) -> Geo {
     let mut g = Geo::default();
     let r = t.rim;
     let xo = t.half * 0.82;
+    let step = w.step.clamp(0.0, t.half);
     // Lip and barrel, seen from outside.
     let outer = [
         (xo - 0.012, r + 0.010),
@@ -274,22 +275,22 @@ fn rim(w: &Wheel, t: &Tire, disc: f64) -> Geo {
         (xo + 0.002, r - 0.002),
         (xo - 0.003, r - 0.007),
         (xo - 0.016, r - 0.011),
-        (xo - 0.030, r - 0.017),
+        (xo - 0.030 - step, r - 0.017 - step * 0.08),
     ];
     let n = 72;
     g.add(lathe(&outer, n, lip));
     let barrel = [
-        (xo - 0.030, r - 0.017),
-        (xo - 0.06, r - 0.022),
-        (0.0, r - 0.028),
+        (xo - 0.030 - step, r - 0.017 - step * 0.08),
+        (xo - 0.06 - step, r - 0.022 - step * 0.08),
+        ((-step).min(xo - 0.08 - step).max(-xo * 0.6), r - 0.028),
         (-xo * 0.7, r - 0.022),
         (-xo, r - 0.010),
         (-xo - 0.002, r + 0.008),
         (-xo + 0.01, r + 0.010),
     ];
     g.add(lathe(&barrel, n, side));
-    let deep = xo - 0.012;
-    let (r0, r1) = (w.hub * 0.55, r - 0.013);
+    let deep = xo - 0.012 - step;
+    let (r0, r1) = (w.hub * 0.55, r - 0.013 - step * 0.08);
     let front = |r: f64| -> f64 {
         let s = ((r - r0) / (r1 - r0)).clamp(0.0, 1.0);
         deep - w.dish * (1.0 - s).powf(1.7)
@@ -357,6 +358,16 @@ fn rim(w: &Wheel, t: &Tire, disc: f64) -> Geo {
                 let q = s.q[1];
                 let out = s.face_normal(q).x > 0.0;
                 g.add(if out { s } else { s.flipped() });
+                // An arm that begins or stops on its way is closed there.
+                for (ring, way, open) in
+                    [(&rings[0], -1.0, arm.from > 0.01), (&rings[steps], 1.0, arm.to < 0.99)]
+                {
+                    if open {
+                        let end = grid(3, 1, side, |i, j| ring[if j == 0 { i } else { 7 - i }]);
+                        let mid = (ring[1] + ring[2]) * 0.5;
+                        g.add(end.facing(v(0.0, mid.y, mid.z) * way));
+                    }
+                }
             }
         }
         // The hub the spokes meet in.
@@ -435,7 +446,7 @@ fn disc_quads(r: f64, n: usize, m: Mat) -> Geo {
 }
 
 fn disc_x(t: &Tire, w: &Wheel) -> f64 {
-    (t.half * 0.82 - w.dish - 0.085).max(-t.half * 0.4)
+    (t.half * 0.82 - w.dish - w.step - 0.085).max(-t.half * 0.4)
 }
 
 fn brake_disc(r: f64, x: f64) -> Geo {
@@ -478,8 +489,8 @@ fn brake_disc(r: f64, x: f64) -> Geo {
     g
 }
 
-/// The caliper, for the body: it does not turn.
-/// The brake caliper, modelled on the left; for the right side `way` is -1,
+/// The brake caliper, for the hub: it steers but does not spin. Modelled on
+/// the left; for the right side `way` is -1,
 /// so that its letters read well once it is mirrored.
 pub(crate) fn caliper(a: &Axle, w: &Wheel, way: f64) -> Geo {
     if a.disc <= 0.0 {

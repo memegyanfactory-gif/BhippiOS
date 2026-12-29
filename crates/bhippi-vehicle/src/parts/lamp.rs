@@ -43,6 +43,8 @@ pub(crate) struct LampShape<'a> {
     pub on: Option<&'a str>,
     /// Size of the cover's quads.
     pub quad: f64,
+    /// It stands free in a wider opening: its walls are seen from outside too.
+    pub shell: bool,
 }
 
 pub(crate) fn lamp(shop: &Shop, l: &LampShape<'_>) -> Result<Geo, String> {
@@ -51,6 +53,7 @@ pub(crate) fn lamp(shop: &Shop, l: &LampShape<'_>) -> Result<Geo, String> {
     let aim = Aim::new(l.dir);
     let sides = quarters(d, on, aim.dir)?;
     let cloth = Cloth::new(&sides, on);
+    let clear = matches!(l.cover, Mat::Lens | Mat::LensRed | Mat::LensAmber);
     let mut ends = [End::Gap; 4];
     let mut middle = None;
     if !d.closed {
@@ -64,7 +67,8 @@ pub(crate) fn lamp(shop: &Shop, l: &LampShape<'_>) -> Result<Geo, String> {
         ends,
         holes: Vec::new(),
         size: l.quad,
-        rim: None,
+        // A lamp's cover is printed black along its edge.
+        rim: if clear && cloth.size[1] > 0.045 { Some((0.0055, Mat::Frit)) } else { None },
         mat: l.cover,
         gap: 0.003,
         roll: [0.003, 0.010],
@@ -95,20 +99,59 @@ pub(crate) fn lamp(shop: &Shop, l: &LampShape<'_>) -> Result<Geo, String> {
         if middle.is_some() && p.x.abs() < 1e-6 { v(0.0, q.y, q.z) } else { q }
     };
     let mut house = Geo::default();
+    // A place this far in from the outline, in metres.
+    let inner = |a: [f64; 2], far: f64| -> [f64; 2] {
+        let k = |t: f64, size: f64, lo: bool, hi: bool| {
+            let d = (far / size.max(1e-6)).min(0.3);
+            mix(if lo { d } else { 0.0 }, if hi { 1.0 - d } else { 1.0 }, t)
+        };
+        [
+            k(a[0], cloth.size[0], middle != Some(3), middle != Some(1)),
+            k(a[1], cloth.size[1], middle != Some(0), middle != Some(2)),
+        ]
+    };
+    // A black lip along the cover, then steps down to the rear wall. Small
+    // lamps have smaller steps.
+    let k = (cloth.size[1] / 0.09).clamp(0.25, 1.0);
+    let deep = l.depth;
+    let red = l.cover == Mat::LensRed;
+    let (wall, line) = if clear {
+        (if red { Mat::Ruby } else { l.house }, if red { Mat::Ruby } else { Mat::Satin })
+    } else {
+        (l.house, l.house)
+    };
+    let steps = [
+        (0.0, 0.004, Mat::Gloss),
+        (0.006 * k, 0.006, Mat::Gloss),
+        (0.0075 * k, 0.010, l.house),
+        (0.0085 * k, mix(0.010, deep, 0.34), line),
+        (0.0125 * k, mix(0.011, deep, 0.35), l.house),
+        (0.0135 * k, mix(0.011, deep, 0.70), wall),
+        (0.0180 * k, mix(0.012, deep, 0.72), wall),
+        (0.0190 * k, deep, wall),
+    ];
     for s in 0..4 {
         if middle == Some(s) {
             continue;
         }
-        let n = if s % 2 == 0 { 22 } else { 10 };
-        let wall = grid(n, 4, l.house, |i, j| {
+        let n = if s % 2 == 0 { 26 } else { 10 };
+        let mut side = grid(n, steps.len() - 1, l.house, |i, j| {
             let a = border(s, i as f64 / n as f64);
-            let (p, k) = cloth.at(a[0], a[1]);
-            back(p - k * 0.004, l.depth * [0.0, 0.1, 0.35, 0.7, 1.0][j])
+            let (far, d, _) = steps[j];
+            let (p, m) = cloth.at(inner(a, far)[0], inner(a, far)[1]);
+            back(p - m * 0.004, d.min(deep))
         });
-        house.add(wall);
+        for (q, m) in side.m.iter_mut().enumerate() {
+            *m = steps[q / n].2;
+        }
+        house.add(side);
     }
-    house.add(grid(22, 10, l.house, |i, j| {
-        back(cloth.at(i as f64 / 22.0, j as f64 / 10.0).0, l.depth)
+    // The rear wall is fluted: it glitters as a real one does.
+    let flutes = ((cloth.size[0] / 0.0065).round() as usize).clamp(8, 90) * 2;
+    house.add(grid(flutes, 6, wall, |i, j| {
+        let a = inner([i as f64 / flutes as f64, j as f64 / 6.0], 0.0190 * k);
+        let rib = if clear && i % 2 == 1 { 0.0022 } else { 0.0 };
+        back(cloth.at(a[0], a[1]).0, deep - rib)
     }));
     // Seen from the front, all of it faces the cover.
     let eye = c + aim.dir * (l.depth * 4.0);
@@ -134,6 +177,24 @@ pub(crate) fn lamp(shop: &Shop, l: &LampShape<'_>) -> Result<Geo, String> {
         turned.add(if looks < 0.0 { one.clone().flipped() } else { one.clone() });
     }
     g.add(turned.shaded(40.0));
+    if l.shell {
+        for s in (0..4).filter(|s| middle != Some(*s)) {
+            let n = if s % 2 == 0 { 22 } else { 10 };
+            let wall = grid(n, 2, l.house, |i, j| {
+                let a = border(s, i as f64 / n as f64);
+                let d = l.depth * [0.02, 0.45, 1.0][j];
+                let p = back(cloth.at(a[0], a[1]).0, d);
+                p + (p - (c - aim.dir * d)).unit() * 0.003
+            });
+            let out: f64 = (wall.q.iter())
+                .map(|q| {
+                    let p = wall.p[q[0] as usize] - c;
+                    wall.face_normal(*q).dot(p - aim.dir * p.dot(aim.dir))
+                })
+                .sum();
+            g.add(if out < 0.0 { wall.flipped() } else { wall }.shaded(40.0));
+        }
+    }
     let place = |a: [f64; 2], d: f64| back(cloth.at(a[0], a[1]).0, d);
     for it in l.items {
         g.add(item(it, &aim, &place)?);
@@ -153,34 +214,56 @@ fn item(it: &Item, aim: &Aim, place: &dyn Fn([f64; 2], f64) -> V) -> Result<Geo,
             let at = place(it.at, it.d);
             let r = it.r;
             let put = |g: Geo| g.moved(|p| aim.lathe(at, p));
-            let shroud = [
-                (-r * 0.9, r * 1.20),
-                (r * 0.18, r * 1.20),
-                (r * 0.24, r * 1.16),
-                (r * 0.22, r * 1.07),
-                (r * 0.02, r * 1.01),
-                (-r * 0.25, r * 0.97),
+            // A black bucket that steps down to the lens.
+            let mut bucket = vec![
+                (-it.d.max(r * 0.8), r * 1.34),
+                (r * 0.10, r * 1.36),
+                (r * 0.15, r * 1.33),
+                (r * 0.14, r * 1.285),
             ];
-            g.add(put(lathe(&shroud, 32, m)));
-            // The lens: a thick glass dome with a light behind it.
-            let dome: Vec<(f64, f64)> = (0..=6)
+            for k in 0..3 {
+                let (x, q) = (r * (0.10 - 0.07 * k as f64), r * (1.275 - 0.052 * k as f64));
+                bucket.push((x, q));
+                bucket.push((x - r * 0.055, q - r * 0.010));
+            }
+            bucket.push((-r * 0.12, r * 1.10));
+            g.add(put(lathe(&bucket, 40, Mat::Gloss)));
+            // Its bright ring.
+            let ring = [
+                (-r * 0.14, r * 1.125),
+                (r * 0.00, r * 1.12),
+                (r * 0.05, r * 1.085),
+                (r * 0.055, r * 1.035),
+                (r * 0.02, r * 0.995),
+                (-r * 0.06, r * 0.985),
+            ];
+            g.add(put(lathe(&ring, 40, m)));
+            // The lens: a thick glass dome, a silver bowl behind it.
+            let dome: Vec<(f64, f64)> = (0..=7)
                 .map(|i| {
-                    let a = i as f64 / 6.0 * 1.15;
+                    let a = i as f64 / 7.0 * 1.2;
                     (
-                        r * (0.42 * (a.cos() - 1.15f64.cos()) / (1.0 - 1.15f64.cos()) - 0.10),
-                        (r * a.sin() / 1.15f64.sin()).max(0.0004),
+                        r * (0.46 * (a.cos() - 1.2f64.cos()) / (1.0 - 1.2f64.cos()) - 0.04),
+                        (r * 0.99 * a.sin() / 1.2f64.sin()).max(0.0004),
                     )
                 })
                 .collect();
-            g.add(put(lathe(&dome, 32, Mat::Lens).flipped()));
-            let bowl = [
-                (-r * 0.08, r * 0.97),
-                (-r * 0.40, r * 0.72),
-                (-r * 0.55, r * 0.30),
-                (-r * 0.55, 0.0005),
-            ];
-            g.add(put(lathe(&bowl, 24, Mat::Reflector)));
-            let bulb = [(-r * 0.30, 0.0005), (-r * 0.31, r * 0.22), (-r * 0.5, r * 0.26)];
+            g.add(put(lathe(&dome, 40, Mat::Lens).flipped()));
+            let bowl: Vec<(f64, f64)> = (0..=7)
+                .map(|i| {
+                    let t = 1.0 - i as f64 / 7.0;
+                    (-r * (0.06 + 0.66 * (1.0 - t * t)), (r * 0.975 * t).max(0.0005))
+                })
+                .collect();
+            g.add(put(lathe(&bowl, 32, Mat::Beam)));
+            // The shutter that cuts the beam off, and the light itself.
+            let shutter = grid(12, 2, Mat::Dark, |i, j| {
+                let a = -std::f64::consts::PI * i as f64 / 12.0;
+                let q = r * mix(0.62, 0.90, j as f64 / 2.0);
+                v(-r * 0.20, q * a.cos(), q * a.sin())
+            });
+            g.add(put(shutter.facing(X)));
+            let bulb = [(-r * 0.46, 0.0005), (-r * 0.47, r * 0.15), (-r * 0.66, r * 0.19)];
             g.add(put(lathe(&bulb, 16, Mat::LedWhite).flipped()));
         }
         "bulb" => {
@@ -196,8 +279,8 @@ fn item(it: &Item, aim: &Aim, place: &dyn Fn([f64; 2], f64) -> V) -> Result<Geo,
                 })
                 .collect();
             g.add(put(lathe(&bowl, 40, Mat::Reflector)));
-            g.add(put(blob([r * 0.34, r * 0.24, r * 0.24], 2.0, 4, m).at(v(-r * 0.30, 0.0, 0.0))));
-            // A cap in front of the bulb, on three legs.
+            g.add(put(blob([r * 0.46, r * 0.50, r * 0.50], 2.0, 4, m).at(v(-r * 0.36, 0.0, 0.0))));
+            // A cap in front of the bulb.
             let cap = [(-r * 0.06, 0.0005), (-r * 0.07, r * 0.13), (-r * 0.14, r * 0.16)];
             g.add(put(lathe(&cap, 20, Mat::Chrome).flipped()));
         }
@@ -218,9 +301,38 @@ fn item(it: &Item, aim: &Aim, place: &dyn Fn([f64; 2], f64) -> V) -> Result<Geo,
             if p.len() < 2 {
                 return Err("a light strip needs two points or more in `p`".into());
             }
-            let line = Line::new(spline(&p, &[], false, 10)).even((p.len() - 1) * 7);
-            let ups = vec![aim.dir; line.len()];
-            g.add(sweep(&line, Some(&ups), &bar_section(it.w, it.size[1].min(0.012), 0.003), m));
+            let line = Line::new(spline(&p, &[], false, 10));
+            let high = it.size[1].min(0.012);
+            // A guide of clear plastic, ribbed so that it lets its light out.
+            let n = ((line.length() / 0.0052).round() as usize).clamp(8, 160);
+            let pts = line.even(n);
+            let half = it.w / 2.0;
+            let rings: Vec<Vec<V>> = pts
+                .iter()
+                .enumerate()
+                .map(|(i, q)| {
+                    let t = (pts[(i + 1).min(n)] - pts[i.saturating_sub(1)]).unit();
+                    let side = aim.dir.cross(t).unit();
+                    let up = t.cross(side).unit();
+                    let k = if i % 2 == 0 || it.i == "bar" { 1.0 } else { 0.90 };
+                    let k = if i == 0 || i == n { 0.75 } else { k };
+                    [(1.0, 0.0), (1.0, 0.45), (0.72, 0.86), (0.28, 1.0)]
+                        .iter()
+                        .map(|(x, y)| (*x, *y))
+                        .chain([(-0.28, 1.0), (-0.72, 0.86), (-1.0, 0.45), (-1.0, 0.0)])
+                        .map(|(x, y)| *q + side * (x * half * k) + up * (y * high * k))
+                        .collect()
+                })
+                .collect();
+            g.add(outward(loft(&rings, [true, true], m)));
+            // The bright tray it lies in.
+            if it.w > 0.0045 {
+                let tray = if matches!(m, Mat::LedRed) { Mat::Ruby } else { Mat::Satin };
+                let path = line.even((n / 4).max(4));
+                let ups = vec![aim.dir; path.len()];
+                let path: Vec<V> = path.iter().map(|q| *q - aim.dir * 0.0065).collect();
+                g.add(sweep(&path, Some(&ups), &bar_section(it.w + 0.006, 0.006, 0.0015), tray));
+            }
         }
         "cells" => {
             let (a, b) = match it.p.as_slice() {
@@ -231,10 +343,38 @@ fn item(it: &Item, aim: &Aim, place: &dyn Fn([f64; 2], f64) -> V) -> Result<Geo,
                 let t = if it.n > 1 { k as f64 / (it.n - 1) as f64 } else { 0.5 };
                 let at = place([mix(a[0], b[0], t), mix(a[1], b[1], t)], it.d);
                 let [w, h] = it.size;
-                let shell = rbox([w, h, 0.02], 0.003, Mat::Gloss);
-                g.add(shell.moved(|p| aim.face(at, p)));
-                let light = rbox([w * 0.78, h * 0.72, 0.006], 0.002, m);
-                g.add(light.moved(|p| aim.face(at, p + v(0.0, 0.0, 0.009))));
+                // A small silver cup with straight sides, the light at its
+                // foot, a clear lid over it.
+                let shell = rbox([w, h, 0.016], 0.002, Mat::Gloss);
+                g.add(shell.moved(|p| aim.face(at, p - Z * 0.0085)));
+                let deep = (w.min(h) * 0.45).min(0.012);
+                let cup = [
+                    (0.98, 0.0),
+                    (0.99, 0.0024),
+                    (0.90, 0.0026),
+                    (0.86, 0.0010),
+                    (0.60, 0.0012 - deep * 0.4),
+                    (0.58, -deep * 0.55),
+                ];
+                let rings: Vec<Vec<V>> = cup
+                    .iter()
+                    .map(|(s, z)| {
+                        let ring = bar_section(w * s, h * s, w.min(h) * 0.16 * s);
+                        ring.iter()
+                            .map(|q| aim.face(at, v(q[0], q[1] - h * s / 2.0, z + 0.0005)))
+                            .collect()
+                    })
+                    .collect();
+                let mut walls = loft(&rings, [false, false], Mat::Reflector);
+                for m in walls.m.iter_mut().take(24) {
+                    *m = Mat::Satin;
+                }
+                g.add(walls.facing(aim.dir));
+                let light = rbox([w * 0.60, h * 0.60, 0.002], 0.0008, m);
+                let foot = deep * 0.55 - 0.0012;
+                g.add(light.moved(|p| aim.face(at, p - Z * foot)));
+                let lid = rbox([w * 0.88, h * 0.88, 0.0024], 0.0010, Mat::Lens);
+                g.add(lid.moved(|p| aim.face(at, p + Z * 0.0022)));
             }
         }
         "block" => {
@@ -370,18 +510,20 @@ pub(crate) fn grille(shop: &Shop, s: &GrilleShape<'_>) -> Result<Geo, String> {
                 }
             }
         }
-        "none" => {}
+        "none" | "frame" => {}
         other => {
             return Err(format!(
-                "a grille has no style {other}; there are: slats, bars, hex, mesh, cells, none"
+                "a grille has no style {other}; there are: slats, bars, hex, mesh, cells, none, frame"
             ));
         }
     }
-    // Walls round it, so that nobody looks past it into the body.
+    // Walls round it, so that nobody looks past it into the body; a frame by
+    // itself has none.
+    let walls = s.style != "frame";
     let deep = s.back + s.d + 0.05;
     let c = place(0.5, 0.5, deep);
     for (k, side) in sides.iter().enumerate() {
-        if side.p.iter().all(|p| p.x.abs() < 1e-6) {
+        if !walls || side.p.iter().all(|p| p.x.abs() < 1e-6) {
             continue;
         }
         let n = if k % 2 == 0 { 24 } else { 12 };
@@ -394,8 +536,10 @@ pub(crate) fn grille(shop: &Shop, s: &GrilleShape<'_>) -> Result<Geo, String> {
         g.add(if f.dot(c - at) >= 0.0 { wall } else { wall.flipped() });
     }
     // Dark behind it.
-    let b = grid(12, 6, Mat::Dark, |i, j| place(i as f64 / 12.0, j as f64 / 6.0, deep));
-    g.add(if b.face_normal(b.q[0]).dot(aim.dir) >= 0.0 { b } else { b.flipped() });
+    if walls {
+        let b = grid(12, 6, Mat::Dark, |i, j| place(i as f64 / 12.0, j as f64 / 6.0, deep));
+        g.add(if b.face_normal(b.q[0]).dot(aim.dir) >= 0.0 { b } else { b.flipped() });
+    }
     if s.frame > 0.0 {
         let n = (d.line.length() / 0.025).ceil() as usize;
         let pts = d.line.even(n.clamp(12, 200));
