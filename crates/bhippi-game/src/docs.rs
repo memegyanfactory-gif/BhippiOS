@@ -295,6 +295,8 @@ const DRAWING: &str = "\
 
 hero.draw.txt is a list of commands; draw_run edits it and writes hero.png beside it (the frames or
 tiles in one sheet), hero.sheet.json (grid and clips) and, for vector pictures, hero.svg.
+The list is plain text, one command a line, # for notes: long ones are quicker written and changed as
+a file with your own tools; then call draw_run with `file` alone.
 The answer's `use` holds the sprite, sprite-animation or tilemap component for a scene.
 
 x runs right, y runs down, from [0, 0] at the top left corner. Frames and cells count from 0.
@@ -352,7 +354,7 @@ its borders to the middle, where they can be drawn over.
 Smooth and exact: kind=vector (shapes, sharp at any size) or kind=paint (pixels with soft edges, for
 paintings and photos). circle, arc, curve (goes through every point), path and text land where you
 say. Read places off the picture instead of guessing: the answer has rulers; `area` enlarges a part,
-`grid` draws lines. After another picture: `reference file=…` shows it under the drawing and never
+`grid` draws lines, `frames` shows several beside each other. After another picture: `reference file=…` shows it under the drawing and never
 gets into the result; the answer then tells how many pixels the outlines are off, for each layer. For
 the exact outline of a thing in a picture, picture_trace gives a `path` to use here.
 
@@ -377,11 +379,65 @@ frame_add count=11 copy=0
 poses layer=arm turns=[0, -30, -34, 0]
 poses layer=forearm turns=[0, -20, 35, -20, 35, 0]
 part layer=head joint=[128, 100] on=body
-pose layer=head turn=-5 frame=5
+poses layer=head turns=[0, -5, 0]
 clip name=wave from=0 to=11 fps=12
 ```
 `export` writes a picture at any `scale`, or each frame as its own .png, such as poses for a picture
 maker. Two layers for a cel look: the flat colour, and a shadow with layer_set blend=multiply.
+
+A figure that lives. `inside` keeps a layer within others and moves it with them: an iris in an eye, a
+tongue in a mouth. `widths` makes a pen line that swells and thins out. `shadow` throws the outline of
+layers onto another one. `morph` turns a layer's shapes into those of a second layer, drawn with the
+same commands and other numbers. `copy` with `mirror` is the other eye, its movement too; a shape with
+`mirror` is both halves of a collar. `swing` comes last: hair, tails and ear-rings follow late and
+spring back. What does the same takes one line: layer=[eye, lash]. A layer with nothing on it can be a
+part that carries others: hang eyes, nose and mouth on it, and the whole face looks up. Movements at
+uneven times: frames=[0, 9, 11, 12] says where each value goes; the way between them is smooth:
+```face
+canvas size=[256, 256] kind=vector
+layer_add name=face
+path d=\"M 60 120 C 58 172 78 214 128 222 C 178 214 198 172 196 120 C 194 48 62 48 60 120 Z\" color=#ffe9dc to=#ffd9c4 stroke=#5a3434 width=3
+layer_add name=eye
+path d=\"M 142 138 C 146 108 178 104 188 130 C 186 160 152 162 142 138 Z\" color=#ffffff
+layer_add name=eye_shut
+path d=\"M 144 146 C 152 132 176 130 187 146 C 176 133 152 135 144 146 Z\" color=#ffffff
+layer_add name=iris inside=eye
+ellipse center=[165, 136] radius=[13, 19] color=#6b3a1e to=#d08a48
+ellipse center=[165, 137] radius=[6, 9] color=#1e0d08
+circle center=[160, 127] radius=5 color=#ffffff
+layer_add name=lash
+path d=\"M 139 141 C 146 105 178 102 193 126\" stroke=#1a1216 widths=[1, 5, 6, 1.5]
+layer_add name=lash_shut
+path d=\"M 141 148 C 152 130 176 128 193 149\" stroke=#1a1216 widths=[1, 5, 5, 1.5]
+layer_add name=mouth
+path d=\"M 104 180 C 116 188 140 188 152 180 C 140 190 116 190 104 180 Z\" color=#7c2431 stroke=#4a1d26 width=2.5
+layer_add name=mouth_open
+path d=\"M 100 174 C 114 180 142 180 156 174 C 156 220 100 220 100 174 Z\" color=#7c2431 stroke=#4a1d26 width=2.5
+layer_add name=tongue inside=mouth
+ellipse center=[128, 211] radius=[17, 10] color=#e66b73
+layer_add name=fringe
+path d=\"M 54 134 C 44 40 212 40 202 134 C 198 112 188 98 176 90 C 172 104 162 114 148 120 C 150 108 148 98 142 90 C 128 112 104 122 84 122 C 90 112 92 104 90 96 C 74 104 60 118 54 134 Z\" color=#3b4a7a to=#28335a stroke=#141a33 width=3
+path d=\"M 78 82 C 104 64 150 64 178 82 C 150 74 104 74 78 82 Z\" color=#7f92cf inside=true
+shadow name=shade of=fringe color=#eeb09a by=[3, 9] inside=face under=eye
+part layer=face joint=[128, 222]
+part layer=eye joint=[165, 134] on=face
+part layer=lash joint=[165, 134] on=face
+part layer=mouth joint=[128, 182] on=face
+part layer=fringe joint=[128, 60] tip=[128, 122] on=face
+frame_add count=11 copy=0
+morph layer=[eye, lash] to=[eye_shut, lash_shut] amounts=[0, 1, 1, 0] frames=[0, 3, 8, 11]
+morph layer=mouth to=mouth_open amounts=[0, 1, 0.1, 1, 0.1, 0.7, 0]
+layer_add name=eye_2 copy=eye mirror=true under=fringe
+layer_add name=iris_2 copy=iris mirror=true inside=eye_2 under=fringe
+layer_add name=lash_2 copy=lash mirror=true under=fringe
+poses layer=face by=[0, 0, 0, -8, 0, 2, 0, -8, 0, 2, 0, -5, 0, 0]
+swing layers=fringe speed=4
+clip name=laugh from=0 to=11 fps=12
+```
+A film: canvas size=[1280, 720] kind=vector, up to 2880 frames, `clip … fps=24`; `export` to a .mp4 with
+`sound` and `sound_at` writes it with its sound. For a voice, sound_look with `fps` gives `mouth.open`, one
+number for every frame: morph … amounts=[…] from=12 step=1 when it begins in frame 12.
+A lock of hair with an outline that ends at its root: path … Z stroke=… widths=[0, 2, 3, 2, 0, 0].
 
 Icons and HUD art as smooth shapes, sharp at any size:
 ```icon
@@ -400,9 +456,22 @@ Messages and fixes:
 - empty_frame, still_clip: a frame was added and not drawn; frame_add copy=0, then change it.
 - pixel_only: the canvas is kind=vector; fill, speckle, outline and pixels need kind=pixel.
 - loose_joint: a joint lies beside its part or beside what it hangs on, so it comes off; move it.
+- cannot_change: a layer and the one it becomes need the same commands, and paths the same letters.
+- outside: nothing shows, as it lies beside what it is `inside` of; move it.
+- one_pose: a part with one pose stands in it in every frame; say where it begins too:
+  pose layer=… turn=0 by=[0, 0] frame=0. What a pose leaves out stays as it is in that frame.
+- nothing_moves: `swing` follows what the parts hang on; pose that first.
 
-Commands (parameters in round brackets may be left out; drawing commands marked * also take layer,
-frame and every=true for all frames):
+Every setting of these commands is in engine_docs topic `drawing_commands`:
+";
+
+/// Topic `drawing_commands`: on its own, as an answer may only be so long.
+const DRAWING_COMMANDS: &str = "\
+# Commands of a drawing
+
+One a line: name key=value key=value. Parameters in round brackets may be left out; commands marked *
+also take layer, frame and every=true for all frames. How they work together: topic `drawing`.
+
 ";
 
 /// Topic `library`.
@@ -467,7 +536,7 @@ lines of <name>.model.txt, so read that file before you run more commands on the
 const INDEX: &str = "\
 engine_docs topics: editor (how the user looks, selects and moves things, with every key), components (every component), <component name> (its JSON schema), files,
 scripts (the script API as TypeScript), plan (the plan.json schema), scene, ui, game (file schemas),
-tests (acceptance tests), recipes, animation (characters that move), modelling and texturing (3D assets with model_run and paint_run), drawing (2D art with draw_run), library (ready assets and packs), characters (people with hair, faces, clothes and movement), graphs (node graphs), nodes (every node type), <node type>. Read the schema before writing a component; errors name the field and the fix.";
+tests (acceptance tests), recipes, animation (characters that move), modelling and texturing (3D assets with model_run and paint_run), drawing and drawing_commands (2D art with draw_run), library (ready assets and packs), characters (people with hair, faces, clothes and movement), graphs (node graphs), nodes (every node type), <node type>. Read the schema before writing a component; errors name the field and the fix.";
 
 fn generator() -> SchemaGenerator {
     SchemaGenerator::new(SchemaSettings::draft2020_12())
@@ -607,7 +676,11 @@ pub fn topic(name: &str) -> String {
         "characters" | "character" => crate::character_tools::guide(),
         "character-shapes" => crate::character_tools::shapes_guide(),
         "drawing" | "draw" => {
-            let mut out = DRAWING.to_string();
+            let names: Vec<&str> = bhippi_draw::COMMANDS.iter().map(|c| c.name).collect();
+            format!("{DRAWING}{}.\n", names.join(", "))
+        }
+        "drawing_commands" | "drawing-commands" => {
+            let mut out = DRAWING_COMMANDS.to_string();
             for c in bhippi_draw::COMMANDS {
                 out.push_str(&format!(
                     "- {}{}: {}\n",
@@ -656,6 +729,7 @@ pub fn topic(name: &str) -> String {
                 "characters",
                 "character-shapes",
                 "drawing",
+                "drawing_commands",
             ]);
             known.extend(bhippi_graph::specs().iter().map(|s| s.kind));
             let near = bhippi_engine::world::did_you_mean(other, known.iter().copied());
@@ -715,6 +789,21 @@ mod tests {
             assert!(t.contains(&format!("\n- {}: ", c.name)), "{}", c.name);
         }
         assert!(topic("texturng").contains("Did you mean \"texturing\""));
+    }
+
+    /// What is longer than 16,000 letters reaches an agent in pieces
+    /// (`bhippi-mcp`, `spill`), so the drawing reference comes in two topics.
+    #[test]
+    fn the_drawing_reference_is_whole_in_two_answers() {
+        let (how, all) = (topic("drawing"), topic("drawing_commands"));
+        assert!(how.len() < 16_000 && all.len() < 16_000, "{} {}", how.len(), all.len());
+        assert!(how.contains("topic `drawing_commands`") && INDEX.contains("drawing_commands"));
+        for c in bhippi_draw::COMMANDS {
+            assert!(how.contains(c.name), "{}", c.name);
+            let line = [format!("\n- {}: ", c.name), format!("\n- {}*: ", c.name)];
+            assert!(line.iter().any(|l| all.contains(l)), "{}", c.name);
+        }
+        assert!(topic("drawing_command").contains("Did you mean \"drawing_commands\""));
     }
 
     /// The tests topic's example has what a test needs, and names real calls.

@@ -6,15 +6,18 @@ use std::path::PathBuf;
 use std::process::{Child, Stdio};
 use std::time::{Duration, Instant};
 
-use bhippi_draw::Pic;
 use bhippi_draw::pic::{Blend, over};
+use bhippi_draw::{DrawDoc, Pic};
+use rayon::prelude::*;
+use serde_json::{Value, json};
 
 use crate::clip::{Frames, ONLY_VIDEO, Stopped, ffmpeg, is_video};
+use crate::decode;
 use crate::files::{bring, frame, store};
 use crate::geo::{P, pieces};
 use crate::point::Pose;
 use crate::written::corners_to;
-use crate::{Place, Problem};
+use crate::{Place, Problem, short, threads};
 
 /// The kinds of film that are written.
 pub const FILMS: [&str; 2] = [".mp4", ".mov"];
@@ -53,13 +56,20 @@ impl Drop for Running {
 }
 
 /// What a film is made with: its size, pictures a second, the number of its
-/// first frame, and a film whose sound goes along with where that begins and
-/// how long it lasts.
+/// first frame, and what is heard.
 struct With {
     size: [usize; 2],
     fps: f64,
     first: usize,
-    sound: Option<(PathBuf, f64, f64)>,
+    sound: Option<Heard>,
+}
+
+enum Heard {
+    /// The sound of a film that goes along: where that begins and how long
+    /// it lasts.
+    Of(PathBuf, f64, f64),
+    /// Samples as long as the film, so many a second.
+    Samples(Vec<[f32; 2]>, u32),
 }
 
 impl Film {
@@ -73,7 +83,8 @@ impl Film {
     ) -> Result<Self, Problem> {
         let fps = of.fps.unwrap_or(24.0);
         let sound = is_video(source).then(|| place.read(source)).transpose()?;
-        let sound = sound.map(|s| (s, (of.first - 1) as f64 / fps, of.count as f64 / fps));
+        let at = (of.first - 1) as f64 / fps;
+        let sound = sound.map(|s| Heard::Of(s, at, of.count as f64 / fps));
         Self::start(place, name, replace, With { size: of.size, fps, first: of.first, sound })
     }
 
@@ -126,17 +137,33 @@ impl Film {
             "-i",
             "pipe:0",
         ]);
-        if let Some((sound, from, long)) = &of.sound {
-            cmd.args(ONLY_VIDEO);
-            cmd.args(["-ss", &format!("{from:.6}"), "-t", &format!("{long:.6}")]);
-            cmd.arg("-i")
-                .arg(sound)
-                .args(["-map", "0:v:0", "-map", "1:a:0?", "-c:a", "aac", "-b:a", "256k"]);
+        match &of.sound {
+            Some(Heard::Of(sound, from, long)) => {
+                cmd.args(ONLY_VIDEO);
+                cmd.args(["-ss", &format!("{from:.6}"), "-t", &format!("{long:.6}")]);
+                cmd.arg("-i").arg(sound);
+            }
+            Some(Heard::Samples(samples, rate)) => {
+                std::fs::write(dir.path().join("under.wav"), wav(samples, *rate))
+                    .map_err(|e| Problem::new("write_failed", e.to_string(), ""))?;
+                cmd.args(["-i", "under.wav"]);
+            }
+            None => {}
         }
-        // Films need even sides; a missing row or column is doubled.
+        if of.sound.is_some() {
+            cmd.args(["-map", "0:v:0", "-map", "1:a:0?", "-c:a", "aac", "-b:a", "256k"]);
+            if matches!(of.sound, Some(Heard::Samples(..))) {
+                // What every player and every video page takes.
+                cmd.args(["-ar", "48000"]);
+            }
+        }
+        // Films need even sides; a missing row or column is doubled. Players
+        // take a film without a word about its colours for BT.709 and show
+        // others a little wrong, so it is that and says so.
         cmd.args([
             "-vf",
-            "pad=ceil(iw/2)*2:ceil(ih/2)*2",
+            "pad=ceil(iw/2)*2:ceil(ih/2)*2,scale=out_color_matrix=bt709:out_range=tv,\
+             format=yuv420p,setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709",
             "-c:v",
             "libx264",
             "-preset",
@@ -216,6 +243,99 @@ impl Film {
         bring(&dir.path().join(file), &to)?;
         Ok(self.place.named(&to))
     }
+}
+
+/// Samples, left and right, as a WAV file of 32 bit numbers.
+fn wav(samples: &[[f32; 2]], rate: u32) -> Vec<u8> {
+    let long = (samples.len() * 8) as u32;
+    let mut out = b"RIFF".to_vec();
+    out.extend((36 + long).to_le_bytes());
+    out.extend(b"WAVEfmt \x10\0\0\0\x03\0\x02\0");
+    out.extend(rate.to_le_bytes());
+    out.extend((rate * 8).to_le_bytes());
+    out.extend(b"\x08\0\x20\0data");
+    out.extend(long.to_le_bytes());
+    out.extend(samples.iter().flatten().flat_map(|v| v.to_le_bytes()));
+    out
+}
+
+/// A sound as it is heard in a film this many seconds long, when it begins
+/// `at` a second of it; before 0, its beginning is left out.
+fn under(place: &Place, name: &str, at: f64, long: f64) -> Result<(Heard, Value), Problem> {
+    let mut sound = decode::open(&place.read(name)?, 0.0, None)?;
+    let rate = sound.reader.rate;
+    let place_of = |t: f64| (t * f64::from(rate)).round() as i64;
+    let (first, all) = (place_of(at), place_of(long).max(1));
+    let mut samples = vec![[0f32; 2]; all as usize];
+    let mut n = 0i64;
+    sound.each(0.0, None, |f| {
+        if let Some(s) = usize::try_from(first + n).ok().and_then(|i| samples.get_mut(i)) {
+            *s = [f[0], f[f.len().min(2) - 1]];
+        }
+        n += 1;
+    });
+    let last = first + n;
+    if n == 0 || last <= 0 || first >= all {
+        return Err(Problem::new(
+            "bad_value",
+            format!(
+                "Nothing of {name} is heard: it is {} s long and begins at {at} s of a film of {} s.",
+                short(n as f64 / f64::from(rate), 2),
+                short(long, 2)
+            ),
+            "Give the second of the film at which it begins; below 0 leaves out its beginning.",
+        ));
+    }
+    let seconds = |n: i64| short(n as f64 / f64::from(rate), 3);
+    let mut facts =
+        json!({ "file": name, "from": seconds(first.max(0)), "to": seconds(last.min(all)) });
+    if last > all {
+        // Cut off, it would click.
+        let fade = (rate as usize / 50).clamp(1, samples.len());
+        for (i, s) in samples.iter_mut().rev().take(fade).enumerate() {
+            *s = s.map(|v| v * i as f32 / fade as f32);
+        }
+        facts["left_out_at_the_end"] = seconds(last - all);
+    }
+    Ok((Heard::Samples(samples, rate), facts))
+}
+
+/// All frames of a drawing as a film, with a sound that begins at a second of
+/// it. A film has no empty places: they become white. The file, and what it
+/// holds.
+pub fn of_drawing(
+    doc: &DrawDoc,
+    place: &Place,
+    name: &str,
+    replace: bool,
+    scale: f32,
+    sound: Option<(&str, f64)>,
+) -> Result<(String, Value), Problem> {
+    let fps = doc.clips().first().map_or(24.0, |c| f64::from(c.fps));
+    let long = doc.frames() as f64 / fps;
+    let heard = sound.map(|(name, at)| under(place, name, at, long)).transpose()?;
+    let size = doc.size().map(|s| ((s as f32 * scale).round() as usize).max(1));
+    let (sound, said) = heard.unzip();
+    let mut film = Film::start(place, name, replace, With { size, fps, first: 1, sound })?;
+    let whole = |f: &usize| {
+        let mut p = doc.frame(*f, scale);
+        p.px.iter_mut().for_each(|c| *c = over([255; 4], *c, 1.0, Blend::Normal));
+        p
+    };
+    let numbers: Vec<usize> = (0..doc.frames()).collect();
+    for some in numbers.chunks(threads().current_num_threads() * 2) {
+        let pics: Vec<Pic> = threads().install(|| some.par_iter().map(whole).collect());
+        pics.iter().try_for_each(|p| film.add(p))?;
+    }
+    let file = film.done()?;
+    let mut facts = json!({
+        "file": file, "size": size, "frames": doc.frames(), "fps": short(fps, 3),
+        "seconds": short(long, 3),
+    });
+    if let Some(s) = said {
+        facts["sound"] = s;
+    }
+    Ok((file, facts))
 }
 
 /// A picture and its halves, to be laid down small without flicker.

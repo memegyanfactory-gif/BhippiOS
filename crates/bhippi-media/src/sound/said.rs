@@ -221,15 +221,34 @@ pub fn pitch(l: &Pitch, from: f64) -> Value {
     })
 }
 
-/// The syllables of a voice: when each is loudest, and how loud; for a mouth
-/// that has to go with it.
+/// The syllables of a voice: when each is loudest, from when to when it
+/// lasts, and how loud it is; for a mouth that has to go with it.
 pub fn syllables(all: &[Hill], from: f64) -> Value {
     const MOST: usize = 150;
     if all.len() > MOST {
         return format!("{}: a shorter part says when each one is", all.len()).into();
     }
-    let one = |h: &Hill| json!([short(from + h.at, 2), short(-h.under, 0)]);
-    json!({ "count": all.len(), "second_and_db": all.iter().map(one).collect::<Vec<_>>() })
+    let at = |t: f64| short(from + t, 2);
+    let one = |h: &Hill| json!([at(h.at), at(h.from), at(h.to), short(-h.under, 0)]);
+    json!({
+        "count": all.len(),
+        "each": "loudest at, from, to (seconds), dB under the loudest one",
+        "all": all.iter().map(one).collect::<Vec<_>>(),
+    })
+}
+
+/// How far a mouth is open in every frame of a film.
+pub fn mouth(open: &[f64], fps: f64) -> Value {
+    const MOST: usize = 1500;
+    if open.len() > MOST {
+        return format!("{} frames: ask for a shorter part, or fewer frames a second", open.len())
+            .into();
+    }
+    json!({
+        "fps": short(fps, 3),
+        "about": "one number a frame, the first at `from`: 0 shut, 1 wide",
+        "open": open.iter().map(|v| short(*v, 2)).collect::<Vec<_>>(),
+    })
 }
 
 /// The key; both when two of them fit as well.

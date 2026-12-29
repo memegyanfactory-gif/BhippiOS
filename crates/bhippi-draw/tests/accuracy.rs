@@ -425,6 +425,25 @@ fn a_part_has_one_drawing_and_keeps_its_place_in_the_body() {
     assert_eq!(seen, [true, false, false, true, true]);
 }
 
+/// A part that is only told where it ends up does not get there.
+#[test]
+fn a_single_pose_at_the_end_is_reported() {
+    let mut d = doc("canvas size=[60, 20] kind=vector\nlayer_add name=ball\n\
+                     circle center=[10, 10] radius=5 color=#c33\npart layer=ball joint=[10, 10]\n\
+                     frame_add count=9 copy=0\npose layer=ball by=[40, 0] frame=9");
+    let stands = |d: &DrawDoc| d.frame(0, 1.0).get(10, 10).is_some_and(|c| c[3] == 255);
+    // A pose that says nothing holds the part where it is.
+    for step in ["pose layer=ball frame=9", "pose layer=ball frame=0"] {
+        d.run(step).unwrap();
+        let (_, problems) = sheet::facts(&d);
+        assert!(problems.iter().any(|p| p.starts_with("one_pose: `ball`")), "{problems:?}");
+        assert!(!stands(&d));
+    }
+    d.run("pose layer=ball turn=0 by=[0, 0] frame=0").unwrap();
+    assert_eq!(sheet::facts(&d).1, Vec::<String>::new());
+    assert!(stands(&d));
+}
+
 /// The answer says so when a joint lies beside the arm or the body.
 #[test]
 fn a_joint_beside_its_drawing_is_reported() {
@@ -439,6 +458,15 @@ fn a_joint_beside_its_drawing_is_reported() {
         "{problems:?}"
     );
     assert_eq!(facts["parts"]["standing"][0]["on"], "upper");
+    // Beside its drawing is right where nothing comes off: a head turns about
+    // the neck, a lash about the middle of the eye.
+    let face = doc("canvas size=[400, 400] kind=vector\nlayer_add name=body\n\
+                    rect at=[100, 300] size=[200, 100] color=#246\nlayer_add name=head\n\
+                    circle center=[200, 150] radius=90 color=#fc9\nlayer_add name=lash\n\
+                    arc center=[240, 140] radius=30 start=200 end=340 stroke=#000 width=4\n\
+                    part layer=body joint=[200, 400]\npart layer=head joint=[200, 270] on=body\n\
+                    part layer=lash joint=[240, 140] on=head");
+    assert_eq!(sheet::facts(&face).1, Vec::<String>::new());
     let svg = {
         let mut d = doc(&arm("vector"));
         d.run("pose layer=upper turn=90 frame=0").unwrap();

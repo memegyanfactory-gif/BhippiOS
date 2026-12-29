@@ -2,6 +2,7 @@
 
 mod choose;
 mod depth;
+mod films;
 mod hair;
 mod motion;
 mod pictures;

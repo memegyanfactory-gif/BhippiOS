@@ -11,12 +11,16 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 use bhippi_geom::text::Font;
+use std::borrow::Cow;
+use std::sync::Arc;
+
 use tiny_skia::{
-    Color, FillRule, GradientStop, LineCap, LineJoin, LinearGradient, Paint, Path, PathBuilder,
-    PathSegment, Pixmap, Point, Shader, SpreadMode, Stroke, Transform,
+    BlendMode, Color, FillRule, GradientStop, LineCap, LineJoin, LinearGradient, Paint, Path,
+    PathBuilder, PathSegment, Pixmap, Point, Shader, SpreadMode, Stroke, Transform,
 };
 
 use crate::args::{error, hex_of};
+use crate::pen;
 use crate::pic::{Colour, Pic};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -25,6 +29,11 @@ pub struct Shape {
     pub fill: Option<Fill>,
     /// Colour and width.
     pub stroke: Option<(Colour, f32)>,
+    /// The widths of a pen line from its start to its end, in widths of the
+    /// stroke.
+    pub pen: Option<Arc<[f32]>>,
+    /// Seen only on what is painted under it in its layer.
+    pub inside: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -42,7 +51,7 @@ impl Fill {
         Self { color, to: None, ends: None }
     }
 
-    fn ends(&self, path: &Path) -> Option<(Point, Point)> {
+    pub(crate) fn ends(&self, path: &Path) -> Option<(Point, Point)> {
         let (_, angle) = self.to?;
         let p = |v: [f32; 2]| Point::from_xy(v[0], v[1]);
         Some(self.ends.map_or_else(|| ends(path, angle), |[a, b]| (p(a), p(b))))
@@ -116,8 +125,13 @@ pub fn flat(path: &Path, scale: f32) -> Path {
 
 /// A path as rows of points, each with whether it comes back to its start.
 pub fn rows(path: &Path) -> Vec<(Vec<[f32; 2]>, bool)> {
+    rows_at(path, 1.0)
+}
+
+/// The same, as fine as it needs to be when it is drawn at `scale`.
+pub fn rows_at(path: &Path, scale: f32) -> Vec<(Vec<[f32; 2]>, bool)> {
     let mut out: Vec<(Vec<[f32; 2]>, bool)> = Vec::new();
-    for s in flat(path, 1.0).segments() {
+    for s in flat(path, scale).segments() {
         match s {
             PathSegment::MoveTo(p) => out.push((vec![[p.x, p.y]], false)),
             PathSegment::Close => out.iter_mut().last().into_iter().for_each(|r| r.1 = true),
@@ -143,7 +157,7 @@ fn round(width: f32) -> Stroke {
 
 /// Draws a shape with soft edges on a picture; the colour `none` rubs out.
 pub fn brush(p: &mut Pic, shape: &Shape) {
-    let one = |fill, stroke| Shape { path: shape.path.clone(), fill, stroke };
+    let one = |fill, stroke| Shape { fill, stroke, inside: false, ..shape.clone() };
     let ink = [0, 0, 0, 255];
     let fill = shape.fill.map(|f| {
         let rubs = f.color[3] == 0 && f.to.is_none_or(|(c, _)| c[3] == 0);
@@ -163,7 +177,8 @@ pub fn brush(p: &mut Pic, shape: &Shape) {
         let size = [(end[0] - at[0]) as usize, (end[1] - at[1]) as usize];
         let drawn = draw_on([&one].into_iter(), at, size, 1.0, true);
         if !rubs {
-            p.lay(&drawn, at, 1.0, crate::pic::Blend::Normal);
+            let lay = if shape.inside { Pic::lay_inside } else { Pic::lay };
+            lay(p, &drawn, at, 1.0, crate::pic::Blend::Normal);
             continue;
         }
         for (i, d) in drawn.px.iter().enumerate().filter(|(_, d)| d[3] > 0) {
@@ -308,10 +323,33 @@ pub fn inside(path: &Path, at: [i32; 2], [w, h]: [usize; 2]) -> Vec<bool> {
 }
 
 impl Shape {
+    pub fn new(path: Path, fill: Option<Fill>, stroke: Option<(Colour, f32)>) -> Self {
+        Self { path, fill, stroke, pen: None, inside: false }
+    }
+
+    /// The widths of its pen line, in pixels.
+    pub fn widths(&self) -> Option<Vec<f32>> {
+        let (_, width) = self.stroke?;
+        self.pen.as_ref().map(|p| p.iter().map(|w| w * width).collect())
+    }
+
+    /// The widest place of its line.
+    pub fn widest(&self) -> f32 {
+        let all = self.widths();
+        let one = self.stroke.map_or(0.0, |(_, w)| w);
+        all.map_or(one, |w| w.into_iter().fold(0.0, f32::max))
+    }
+
+    /// The path to be filled where its line changes its width.
+    fn inked(&self, scale: f32) -> Option<Path> {
+        pen::ink(&self.path, &self.widths()?, scale)
+    }
+
     /// Draws it, `scale` times its size, on a picture whose top left corner
     /// is the pixel `at` of the whole one.
     pub fn draw(&self, to: &mut Pixmap, at: [i32; 2], scale: f32, smooth: bool) {
         let t = Transform::from_row(scale, 0.0, 0.0, scale, -at[0] as f32, -at[1] as f32);
+        let blend_mode = if self.inside { BlendMode::SourceAtop } else { BlendMode::SourceOver };
         if let Some(f) = self.fill {
             let shader =
                 f.to.and_then(|(c, _)| {
@@ -323,17 +361,19 @@ impl Shape {
                     LinearGradient::new(a, b, stops, SpreadMode::Pad, Transform::identity())
                 })
                 .unwrap_or(Shader::SolidColor(colour(f.color)));
-            let paint = Paint { shader, anti_alias: smooth, ..Paint::default() };
+            let paint = Paint { shader, anti_alias: smooth, blend_mode, ..Paint::default() };
             to.fill_path(&flat(&self.path, scale), &paint, FillRule::Winding, t, None);
         }
         if let Some((c, width)) = self.stroke {
             let paint = Paint {
                 shader: Shader::SolidColor(colour(c)),
                 anti_alias: smooth,
+                blend_mode,
                 ..Paint::default()
             };
+            let thick = || (width * scale > 1.0).then(|| band(&self.path, width, scale)).flatten();
             // A line thinner than a pixel is drawn as a paler one.
-            match (width * scale > 1.0).then(|| band(&self.path, width, scale)).flatten() {
+            match if self.pen.is_some() { self.inked(scale) } else { thick() } {
                 Some(b) => to.fill_path(&b, &paint, FillRule::Winding, t, None),
                 None => to.stroke_path(&flat(&self.path, scale), &paint, &round(width), t, None),
             }
@@ -352,13 +392,13 @@ impl Shape {
         let times = (t.sx * t.sy - t.kx * t.ky).abs().sqrt();
         let times = if (times - 1.0).abs() < 1e-4 { 1.0 } else { times };
         let stroke = self.stroke.map(|(c, w)| (c, w * times));
-        Some(Shape { path: self.path.clone().transform(t)?, fill, stroke })
+        Some(Shape { path: self.path.clone().transform(t)?, fill, stroke, ..self.clone() })
     }
 
     /// The pixels it can touch when drawn at `scale`: left, top, right, bottom.
     pub fn reach(&self, scale: f32) -> [f32; 4] {
         let b = self.path.bounds();
-        let more = self.stroke.map_or(0.0, |(_, w)| w / 2.0) * scale + 2.0;
+        let more = self.widest() / 2.0 * scale + 2.0;
         [
             b.left() * scale - more,
             b.top() * scale - more,
@@ -415,12 +455,25 @@ impl Shape {
                 format!("fill=\"url(#{id})\"")
             }
         };
-        out.push_str(&format!("<path d=\"{}\" {fill}", data(&self.path)));
-        if let Some((c, w)) = self.stroke {
-            out.push_str(&format!(
+        let line = self.inked(4.0).map_or(Cow::Borrowed(&self.path), Cow::Owned);
+        let pen = matches!(line, Cow::Owned(_));
+        if self.fill.is_some() || !pen {
+            out.push_str(&format!("<path d=\"{}\" {fill}", data(&self.path)));
+        }
+        match self.stroke {
+            // What a pen line covers is an inside of its own.
+            Some((c, _)) if pen => {
+                if self.fill.is_some() {
+                    out.push_str("/>\n");
+                }
+                let ink = paint(c).replace("{}", "fill");
+                out.push_str(&format!("<path d=\"{}\" fill=\"{ink}\"", data(&line)));
+            }
+            Some((c, w)) => out.push_str(&format!(
                 " stroke=\"{}\" stroke-width=\"{w}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"",
                 paint(c).replace("{}", "stroke")
-            ));
+            )),
+            None => {}
         }
         out.push_str("/>\n");
         out

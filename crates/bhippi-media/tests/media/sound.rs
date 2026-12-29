@@ -9,13 +9,13 @@ use serde_json::{Value, json};
 
 const RATE: u32 = 44_100;
 
-struct Dir(tempfile::TempDir);
+pub(super) struct Dir(pub(super) tempfile::TempDir);
 
 impl Dir {
-    fn new(name: &str) -> Self {
+    pub(super) fn new(name: &str) -> Self {
         Self(super::stage::folder(name))
     }
-    fn put(&self, name: &str, v: &[[f32; 2]]) {
+    pub(super) fn put(&self, name: &str, v: &[[f32; 2]]) {
         let mut out = b"RIFF\0\0\0\0WAVEfmt \x10\0\0\0\x01\0\x02\0".to_vec();
         out.extend(RATE.to_le_bytes());
         out.extend((RATE * 4).to_le_bytes());
@@ -32,7 +32,7 @@ impl Dir {
         let place = Place { look_only, ..Place::new(self.0.path()) };
         call("sound_look", args, &place).unwrap()
     }
-    fn look(&self, args: Value) -> Answer {
+    pub(super) fn look(&self, args: Value) -> Answer {
         self.ask(&args, false).unwrap_or_else(|e| panic!("{e}"))
     }
 }
@@ -158,7 +158,7 @@ fn voice(seconds: f64, hz: impl Fn(f64) -> f64) -> Vec<f32> {
         .collect()
 }
 
-fn both(v: &[f32]) -> Vec<[f32; 2]> {
+pub(super) fn both(v: &[f32]) -> Vec<[f32; 2]> {
     v.iter().map(|v| [*v; 2]).collect()
 }
 
@@ -469,7 +469,7 @@ fn what_has_no_beat_gets_no_tempo() {
 
 /// A laugh: each "ha" is a breath, then a voice that falls off. `at` is where
 /// each one is loudest.
-fn laugh(seconds: f64, at: &[f64], hz: f64, high: f32) -> Vec<f32> {
+pub(super) fn laugh(seconds: f64, at: &[f64], hz: f64, high: f32) -> Vec<f32> {
     let mut v = voice(seconds, |_| hz);
     let air = noise(v.len(), 1.0, 77);
     for (i, s) in v.iter_mut().enumerate() {
@@ -557,17 +557,84 @@ fn many_takes_lie_on_one_sheet_with_their_numbers() {
     assert_eq!(d.look(json!({ "file": "takes/*.wav", "view": "wave" })).facts["takes"][2], all[2]);
     assert!(d.look(json!({ "file": "takes/a.wav" })).facts.get("takes").is_none());
 
-    // Of one voice alone: when each syllable is loudest, for its mouth.
+    // Of one voice alone: when each syllable is loudest, begins and ends.
     let a = d.look(json!({ "file": "takes/b.wav", "view": "pitch" }));
     let said = &a.facts["syllables"];
     assert_eq!(said["count"], 5);
-    for (v, want) in said["second_and_db"].as_array().unwrap().iter().zip(&known[1].2) {
+    for (v, want) in said["all"].as_array().unwrap().iter().zip(&known[1].2) {
         near(&v[0], *want, 0.03);
-        near(&v[1], 0.0, 2.0);
+        near(&v[1], want - 0.02, 0.03);
+        near(&v[2], want + 0.07, 0.03);
+        near(&v[3], 0.0, 2.0);
+    }
+    assert!(!a.facts.contains_key("mouth"));
+}
+
+/// A mouth goes with a voice: wide where a syllable is loudest, shut between
+/// two of them, whatever the frame rate and the part of the sound.
+#[test]
+fn a_mouth_opens_on_every_syllable() {
+    let d = Dir::new("mouth");
+    let at: Vec<f64> = (0..8).map(|i| 0.35 + f64::from(i) * 0.17).collect();
+    d.put("laugh.wav", &both(&laugh(2.0, &at, 240.0, 1.0)));
+    let mouth = |args: Value| -> Vec<f64> {
+        let a = d.look(args);
+        a.facts["mouth"]["open"].as_array().unwrap().iter().map(number).collect()
+    };
+    for fps in [24.0, 12.0, 30.0, 60.0] {
+        let all = mouth(json!({ "file": "laugh.wav", "view": "pitch", "fps": fps }));
+        assert_eq!(all.len(), (2.0 * fps) as usize, "{all:?}");
+        let frame = |t: f64| (t * fps) as usize;
+        for (k, t) in at.iter().enumerate() {
+            let near = |f: usize| all[f.saturating_sub(1)..(f + 2).min(all.len())].to_vec();
+            let widest = near(frame(*t)).into_iter().fold(0.0, f64::max);
+            assert!(widest > 0.85, "{fps} a second, syllable {k}: {all:?}");
+            if let Some(next) = at.get(k + 1).filter(|_| fps > 12.0) {
+                let shut = all[frame(*t)..=frame(*next)].iter().copied().fold(1.0, f64::min);
+                assert!(shut < 0.12, "{fps} a second, after {k}: {all:?}");
+            }
+        }
+        // Nothing before the first one and after the last one.
+        assert!(all[..frame(0.25)].iter().chain(&all[frame(1.75)..]).all(|v| *v == 0.0));
+    }
+    // A part counts its frames from its own beginning; every view tells them.
+    let whole = mouth(json!({ "file": "laugh.wav", "fps": 24 }));
+    let part =
+        mouth(json!({ "file": "laugh.wav", "from": 0.5, "to": 1.5, "view": "wave", "fps": 24 }));
+    assert_eq!(part.len(), 24);
+    let off =
+        part[2..22].iter().zip(&whole[14..34]).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max);
+    assert!(off < 0.35, "{part:?}\n{whole:?}");
+    // A long vowel that only fades keeps it open, less and less.
+    let v = voice(1.5, |_| 200.0);
+    let fades: Vec<f32> = v
+        .iter()
+        .enumerate()
+        .map(|(i, s)| {
+            let t = i as f32 / RATE as f32 - 0.2;
+            if (0.0..1.0).contains(&t) { s * 10f32.powf(-t * 0.6) } else { 0.0 }
+        })
+        .collect();
+    d.put("fades.wav", &both(&fades));
+    let all = mouth(json!({ "file": "fades.wav", "fps": 24 }));
+    let sung = &all[6..27];
+    assert!(sung.windows(2).all(|w| w[1] <= w[0] + 0.02), "{all:?}");
+    assert!(sung[0] > 0.9 && (0.1..0.6).contains(&sung[20]), "{all:?}");
+    let wrong = |args: Value| d.ask(&args, false).unwrap_err();
+    assert_eq!(wrong(json!({ "file": "laugh.wav", "fps": 0 })).code, "bad_value");
+}
+
+#[test]
+fn a_sheet_of_takes_takes_no_settings_of_one_sound() {
+    let d = Dir::new("mistakes");
+    std::fs::create_dir_all(d.0.path().join("takes")).unwrap();
+    for name in ["a", "b"] {
+        d.put(&format!("takes/{name}.wav"), &both(&laugh(1.0, &[0.3, 0.5], 200.0, 1.0)));
     }
 
     let wrong = |args: Value| d.ask(&args, false).unwrap_err();
     assert_eq!(wrong(json!({ "file": "takes", "with": "takes/a.wav" })).code, "bad_value");
+    assert_eq!(wrong(json!({ "file": "takes", "fps": 24 })).code, "bad_value");
     assert_eq!(wrong(json!({ "file": "takes", "view": "music" })).code, "bad_value");
     assert_eq!(wrong(json!({ "file": "takes/x*.wav" })).code, "no_file");
     for i in 0..25 {

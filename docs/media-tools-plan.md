@@ -151,6 +151,8 @@ that no agent has to write it again:
 | Many takes of a voice on one sheet, the same seconds for all, with pitch, range, loudness and where the voice begins and ends, to choose one (`pick.py`) | 27 Dec | `sound_look` with several files (M42) |
 | Where a clip flickers though nothing moves there: a heat map over all its frames, the worst places enlarged, one number to get under (`flick.py`) | 27 Dec | `motion_look`, view `flicker` (M39) |
 | How far away each place is, guessed from one picture, for lens blur, haze and flicker taken out along the camera's way (`prep.py`, `steady.py`, `air.py`) | 27 Dec | `depth_map` (M41); **flicker taken out is missing → M31** |
+| A drawing program of its own for one figure: shapes shown only inside others, pen lines, a mouth and eyes that change shape, hair on springs, its shadow on the face (`rig.py`, 27 KB; in Bhippi, M44) | 28 Dec | `draw_run` (M45) |
+| Where each "ha" begins and ends, how far a mouth is open in every frame, and whether it goes with the sound in the end (M44) | 28 Dec | `sound_look` with `fps`, `motion_look` view `lips` (M45) |
 
 The largest single tools it wrote, all general: a ground that stands perfectly
 still behind whatever moves, in equal colours (`lock.py`, `tone.py`) → **M31**;
@@ -286,6 +288,9 @@ First set (this build):
       2026-12-26), one by one: a bar under each frame for how loud the voice is
       at that moment, to check lips; picture, mask in green and result side by
       side, frame by frame; one part of the picture over up to 100 frames.
+      Done on 2026-12-28 for a mouth: `motion_look`, view `lips`, up to 96 frames
+      with their bars (`films::a_mouth_is_held_against_the_voice_of_its_film`).
+      Open: picture, mask and result side by side.
 - [ ] **M26** `roto`: cutting a thing out of moving pictures as in Nuke
       (owner, 2026-12-26). A closed shape for each part (head, hair, arm,
       clothes) with key frames; between the keys it follows the picture; soft
@@ -372,11 +377,70 @@ First set (this build):
       practice pieces of M28 with and without it; kept only where the numbers get
       better. Single hairs are too fine for a depth map and stay with the strand
       finder.
-- [ ] **M44** A whole job done in Bhippi by a provider's agent with these tools,
+- [x] **M44** A whole job done in Bhippi by a provider's agent with these tools,
       as Claude did it in its own app: several takes of a laugh, the one that
       fits chosen by its syllables, a mouth that opens on each of them, the clip
       checked for flicker. What the agent stumbles over is mended. Needs the
-      owner's yes: it runs on their account.
+      owner's yes: it runs on their account. (Yes given on 2026-12-28.)
+      Evidence (2026-12-28): the job done twice in a real chat of Bhippi by
+      Claude Code, before and after the mending, with the ignored test
+      `job_live::a_whole_job_in_a_chat` (§5, "A whole job in Bhippi").
+- [x] **M45** What the agent of M44 had to build for itself, because our tools
+      lacked it. It wrote a drawing program of its own (27 KB of Python) for the
+      laughing boy, "because the drawing tool can't clip shadows inside shapes".
+  - [x] `draw_run`: layers that show only inside others (an iris, a shadow on a
+        sleeve), and shapes painted only on what their layer already shows.
+        (`alive::a_layer_shows_only_inside_others_and_leaves_their_rim_alone`,
+        `a_shape_is_painted_only_on_what_its_layer_shows`)
+  - [x] `draw_run`: shadows, the outline of other layers in one colour that goes
+        wherever they go (hair on a face), hard or soft.
+        (`alive::a_shadow_goes_wherever_what_throws_it_goes`)
+  - [x] `draw_run`: pen lines whose width changes from start to end.
+        (`alive::a_pen_line_is_as_wide_as_it_is_told`)
+  - [x] `draw_run`: a drawing that becomes another one by numbers (a mouth, an
+        eye), parts that bend, and hair or cloth that swings after what it hangs
+        on; a mirrored copy of a layer for the other eye.
+        (`alive::a_mouth_opens_by_numbers`,
+        `a_part_bends_little_at_its_root_and_fully_at_its_tip`,
+        `what_hangs_swings_after_and_comes_to_rest`,
+        `the_other_eye_is_a_mirrored_copy`)
+  - [x] `draw_run`: the frames written as a film with sound, and long clips
+        without a sheet of a thousand megapixels.
+        (`films::a_drawing_becomes_a_film_with_its_sound`,
+        `draw_tools::tests::a_drawing_becomes_a_film_with_sound`)
+  - [x] `sound_look`: where every syllable begins and ends, and how far a mouth
+        is open in every frame of a film.
+        (`sound::a_mouth_opens_on_every_syllable`)
+  - [x] A whole path is understood by `draw_run` as it is by the other tools.
+        (`agent::tests::a_whole_path_inside_the_project_is_understood`)
+
+  Seen in the first try as well, and mended: answers of `draw_run` are a line
+  for each thing instead of a page, a mistake names the line of the list it is
+  in, notes in a list are kept, a .png of someone else is not written over, a
+  part with a single pose or a joint beside its drawing is named.
+
+  What it still wrote a script for in the second try, now built in as well:
+  - [x] The drawing reference came cut in two, as an answer holds 16,000
+        letters: how to draw is topic `drawing`, every setting
+        `drawing_commands`. (`docs::tests::the_drawing_reference_is_whole_in_two_answers`)
+  - [x] One place of several frames beside each other: `frames` with `area`.
+        (`drawing::tests::some_frames_are_shown_beside_each_other`)
+  - [x] The other half of a jacket: `mirror` on a shape, about any line.
+        (`alive::a_shape_is_drawn_with_its_other_half`,
+        `a_copy_is_mirrored_about_any_line_with_all_it_becomes`)
+  - [x] Keys at uneven times (`frames`), the same movement for several layers in
+        one line, an empty layer that carries a whole face.
+        (`alive::keys_lie_where_they_are_said_and_several_parts_move_alike`)
+  - [x] Hair left and right that opens when the head drops: `flare`.
+        (`alive::hair_beside_the_head_opens_when_the_head_drops`)
+  - [x] Whether the mouth in the finished film goes with its sound, syllable by
+        syllable: `motion_look`, view `lips`; when the head moves, something on
+        the face is followed (`track`). Tried on 14 spoken shots of a finished
+        anime (§5, "Mouth against voice"); on filmed mouths `[unverified]`.
+        (`films::a_mouth_is_held_against_the_voice_of_its_film`, `lips::tests`)
+  - [x] Films in the colours players expect. Ours carried no word about them, and
+        HD players showed them up to 15 of 255 steps off, now 2.
+        (`films::a_drawing_becomes_a_film_with_its_sound`)
 - [ ] **M33** Perspective in `picture_measure`: horizon and vanishing point from
       lines that are parallel in the room, and how tall a person is at any spot
       on the ground.
@@ -624,6 +688,10 @@ To see and measure:
 - [x] Many takes on one sheet with the same seconds; the syllables of each,
   their rhythm, pitch, loudness, and what is heard before and after them
   (`sound::many_takes_lie_on_one_sheet_with_their_numbers`, §5)
+- [x] How far a mouth is open in every frame for a voice, and in a finished film
+  whether it comes with the sound, early or late, in ms
+  (`sound::a_mouth_opens_on_every_syllable`,
+  `films::a_mouth_is_held_against_the_voice_of_its_film`, §5)
 - [ ] The words of a voice with their times (M38)
 - [ ] Width and phase for each band; hissing "s" and popping "p" sounds; the size
   of a voice (formants)
@@ -649,11 +717,30 @@ To make and mend:
 
 - [x] True circles, arcs, smooth curves, stars, rounded boxes, turned by any
   angle (`bhippi-draw/tests/accuracy.rs`)
-- [ ] Lines of any width, tapering, dashed, with round or square ends
-- [ ] Colours that run, soft shadows, glow, blur
-- [ ] Shapes joined, cut out of each other, clipped
+- [x] Lines of any width, swelling and thinning out as from a pen
+  (`alive::a_pen_line_is_as_wide_as_it_is_told`)
+- [ ] Dashed lines, square ends
+- [x] Colours that run; shadows of layers, hard or soft
+  (`alive::a_shadow_goes_wherever_what_throws_it_goes`)
+- [ ] Glow, blur
+- [x] Layers shown only inside others, shapes only on what is there
+  (`alive::a_layer_shows_only_inside_others_and_leaves_their_rim_alone`,
+  `alive::a_shape_is_painted_only_on_what_its_layer_shows`)
+- [ ] Shapes joined and cut out of each other
+- [x] Shapes that become others by numbers, parts that bend, hair that swings by
+  itself (`alive::a_mouth_opens_by_numbers`,
+  `alive::a_part_bends_little_at_its_root_and_fully_at_its_tip`,
+  `alive::what_hangs_swings_after_and_comes_to_rest`)
+- [x] Keys at any frame, the way between them smooth and never past a key
+  (`alive::keys_lie_where_they_are_said_and_several_parts_move_alike`)
+- [ ] Held drawings, on twos and threes; keys that ease in, ease out or hold
+- [ ] A camera over the drawing: pan, zoom, turn, shake; nearer layers move more
 - [ ] Words in fonts, also along a curve
-- [ ] Layers with blends; order; copies, mirrored and in rows and rings
+- [x] Layers with blends, order, copies, mirrored copies
+  (`alive::the_other_eye_is_a_mirrored_copy`)
+- [ ] Copies in rows and rings
+- [x] A film with its sound out of a drawing
+  (`films::a_drawing_becomes_a_film_with_its_sound`)
 - [x] Parts with joints, reaching for a place, poses and what lies between them
   (the same file)
 - [ ] The frame before and after shown through
@@ -751,6 +838,55 @@ that begins, and its middle of frequencies was said to be 523 Hz. Now the place
 between two steps is worked out exactly, from the looks that lie wholly in the
 sound; what ends does not begin; and the middle is that of the usual moment,
 which an edge does not pull away.
+
+### A whole job in Bhippi (M44, 2026-12-28)
+
+An AI (Claude Code, model Opus, middle effort) got this in a real chat of
+Bhippi: six recordings of a laugh; choose the one that fits a boy of about 16
+who laughs hard, draw him in anime style and make the film with the laugh, the
+mouth open on every "ha". The same words both times; the second time it was told
+nothing of what had been mended in between.
+
+| | First try | Second try |
+|---|---|---|
+| Until it was done | about 23 min | 10 min 21 s |
+| Until the first film | 930 s | 545 s |
+| Tokens it wrote | 84,816 | 39,081 |
+| Drawn with | a program it wrote itself (27 KB of Python), "because the drawing tool can't clip shadows inside shapes" | `draw_run` alone: 268 lines, 50 layers, 15 that change shape |
+| Our tools it called by itself | 6 kinds; `draw_run` given up | 5 kinds; `draw_run` 10 times |
+| Its choice among the recordings | by measured syllables | by measured syllables, all six |
+| Syllables on which the mouth opens (`motion_look`, view `lips`) | 8 of 8 | 8 of 8 |
+| Mouth against sound, on average | 2 ms before | 9 ms before |
+| By eye | fair: hair like a helmet, long neck | a boy as in an anime: eyes that squeeze shut, locks with their shadow on the face, clean lines, no flicker seen |
+
+Nobody has listened to either film but by numbers; an AI cannot hear. The owner
+judges how it sounds and whether they like it.
+
+### Mouth against voice (M45, 2026-12-28)
+
+`motion_look`, view `lips`, on 14 spoken shots of a finished anime episode, 1.9
+to 5.2 s long, 1080p, 24 fps, music under the voice; one check takes 1.3 to 5.1
+s. The place of the mouth was given by hand, and in five shots the nose or the
+hair was followed. Each result was held against the frames by eye.
+
+| What is seen | Shots | What the tool says |
+|---|---|---|
+| A mouth that speaks: the camera moves in, the head tilts, lies on its side, is very small, fills the picture | 5 | it opens on 58 of 58 syllables, 0 to 22 ms off |
+| A still drawing while an inner voice speaks | 3 | "Nothing opens in this area" |
+| A mouth that does not follow the words: a grin, one that opens once and stays open, a laugh and a shout that stay open, one that trembles, a flickering scream | 6 | it "hardly goes with the voice", and no time is given |
+
+The five that speak once more, with the sound moved by 125 ms (3 frames) both
+ways: found as 103 to 138 ms, always the right way round.
+
+The first version of this check was wrong here: it took a shade over the skin
+for a wide open mouth, and a narrow one with teeth for wider than an open one.
+Which frames show the mouth shut is now guessed in two ways, and the voice
+decides between them; only frames in which somebody speaks count for that. In
+300 made-up sentences after which the mouth stays open it chose the right one
+300 times.
+
+What it cannot tell: when a mouth is never shut in the part that is looked at,
+its least open frame counts as shut; the picture under the numbers shows it.
 
 ### Following a point
 

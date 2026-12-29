@@ -107,6 +107,30 @@ impl Pic {
         }
     }
 
+    /// Takes back what was painted where `before` was empty.
+    pub fn keep_to(&mut self, before: &Pic) {
+        for (p, b) in self.px.iter_mut().zip(&before.px).filter(|(_, b)| b[3] == 0) {
+            *p = *b;
+        }
+    }
+
+    /// Lays a picture on this one only where this one is painted: its own
+    /// rim, soft or not, stays as it is.
+    pub fn lay_inside(&mut self, top: &Pic, at: [i32; 2], opacity: f32, blend: Blend) {
+        for y in 0..top.h as i32 {
+            for x in 0..top.w as i32 {
+                let t = top.px[y as usize * top.w + x as usize];
+                let (px, py) = (x + at[0], y + at[1]);
+                if t[3] > 0
+                    && let Some(u) = self.get(px, py).filter(|u| u[3] > 0)
+                {
+                    let [r, g, b, _] = over([u[0], u[1], u[2], 255], t, opacity, blend);
+                    self.set(px, py, [r, g, b, u[3]]);
+                }
+            }
+        }
+    }
+
     /// A part of this picture; outside it is empty.
     pub fn cut(&self, x: i32, y: i32, w: usize, h: usize) -> Pic {
         let mut out = Pic::new(w, h);
@@ -259,6 +283,22 @@ impl Pic {
             (0..3).for_each(|i| sum[i] /= sum[3]);
         }
         sum
+    }
+
+    /// This picture put on another way than a straight one: `back` says where
+    /// a point of the new one comes from.
+    pub fn bent(&self, back: impl Fn([f64; 2]) -> Option<[f64; 2]>, hard: bool) -> Pic {
+        let mut out = Pic::new(self.w, self.h);
+        let n = if hard { 5 } else { 3 };
+        let looks: Vec<[f64; 2]> = (0..n * n)
+            .map(|i| [i % n, i / n].map(|k| (f64::from(k) + 0.5) / f64::from(n)))
+            .collect();
+        for (i, px) in out.px.iter_mut().enumerate() {
+            let at = [(i % self.w) as f64, (i / self.w) as f64];
+            let from = looks.iter().filter_map(|l| back([at[0] + l[0], at[1] + l[1]]));
+            *px = if hard { self.most(from) } else { self.mean(from) };
+        }
+        out
     }
 
     /// The picture put elsewhere by `map` on a picture of `w` by `h` pixels:

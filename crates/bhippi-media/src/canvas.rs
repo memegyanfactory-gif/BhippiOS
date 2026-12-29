@@ -42,32 +42,32 @@ pub fn bar(p: &mut Pic, x: i32, y: i32, w: i32, h: i32, c: Colour) {
 
 pub fn line(p: &mut Pic, points: &[[f32; 2]], closed: bool, width: f32, c: Colour) {
     if let Some(path) = shape::polygon(points, closed) {
-        shape::brush(p, &Shape { path, fill: None, stroke: Some((c, width)) });
+        shape::brush(p, &Shape::new(path, None, Some((c, width))));
     }
 }
 
 pub fn fill(p: &mut Pic, points: &[[f32; 2]], c: Colour) {
     if let Some(path) = shape::polygon(points, true) {
-        shape::brush(p, &Shape { path, fill: Some(Fill::plain(c)), stroke: None });
+        shape::brush(p, &Shape::new(path, Some(Fill::plain(c)), None));
     }
 }
 
 pub fn dot(p: &mut Pic, at: [f32; 2], r: f32, c: Colour) {
     if let Some(path) = shape::ellipse(at, [r; 2]) {
-        shape::brush(p, &Shape { path, fill: Some(Fill::plain(c)), stroke: None });
+        shape::brush(p, &Shape::new(path, Some(Fill::plain(c)), None));
     }
 }
 
 pub fn ring(p: &mut Pic, at: [f32; 2], r: f32, width: f32, c: Colour) {
     if let Some(path) = shape::ellipse(at, [r; 2]) {
-        shape::brush(p, &Shape { path, fill: None, stroke: Some((c, width)) });
+        shape::brush(p, &Shape::new(path, None, Some((c, width))));
     }
 }
 
 /// Text whose letters stand on `at`.
 pub fn text(p: &mut Pic, at: [f32; 2], size: f32, words: &str, c: Colour) {
     if let Some(path) = shape::text(at, words, size) {
-        shape::brush(p, &Shape { path, fill: Some(Fill::plain(c)), stroke: None });
+        shape::brush(p, &Shape::new(path, Some(Fill::plain(c)), None));
     }
 }
 
@@ -82,10 +82,7 @@ pub fn plate(
     width: f32,
 ) {
     if let Some(path) = shape::rounded_box(at, size, round) {
-        shape::brush(
-            p,
-            &Shape { path, fill: Some(Fill::plain(fill)), stroke: Some((border, width)) },
-        );
+        shape::brush(p, &Shape::new(path, Some(Fill::plain(fill)), Some((border, width))));
     }
 }
 
@@ -96,7 +93,7 @@ pub fn label(p: &mut Pic, at: [f32; 2], words: &str, c: Colour) {
     let x = at[0].min(p.w as f32 - w - 1.0).max(1.0).round();
     let y = (at[1] - h / 2.0).min(p.h as f32 - h - 1.0).max(1.0).round();
     if let Some(path) = shape::rounded_box([x, y], [w, h], 4.0) {
-        shape::brush(p, &Shape { path, fill: Some(Fill::plain([16, 17, 20, 225])), stroke: None });
+        shape::brush(p, &Shape::new(path, Some(Fill::plain([16, 17, 20, 225])), None));
     }
     text(p, [x + 5.0, y + 14.0], SMALL, words, c);
 }

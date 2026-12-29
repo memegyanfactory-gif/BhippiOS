@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use crate::canvas::{self, CYAN, LONGEST, TEXT, View, YELLOW};
 use crate::field::Edges;
 use crate::geo::{P, add, mul, side, stepped, sub, unit};
+use crate::planes::shared;
 use crate::{Answer, short};
 
 /// Largest side at which shapes are drawn for a look at them.
@@ -23,6 +24,8 @@ pub struct Look {
     pub area: Option<[f64; 4]>,
     /// Lines every so many pixels.
     pub grid: Option<f64>,
+    /// Without the rings at its joints and the lines to their tips.
+    pub bare: bool,
 }
 
 /// One frame with rulers and joints, and beside it the same over the
@@ -33,14 +36,9 @@ pub fn seen(doc: &DrawDoc, look: Look) -> Answer {
     let over = doc.reference(look.frame).is_some();
     let long = if over { (LONGEST - 90.0) / 2.0 } else { 900.0 };
     let view = View::new(size, look.area, Some(long));
-    // Shapes are drawn again at this size, so that they are sharp.
-    let fine = match doc.is_vector() {
-        true => view.scale.clamp(1.0, (FINEST / size[0].max(size[1]) as f64).max(1.0)),
-        false => 1.0,
-    };
-    let large = View { area: view.area.map(|v| v * fine), scale: view.scale / fine };
+    let (large, fine) = finer(doc, &view);
     let mut own = large.of(&doc.frame(look.frame, fine as f32));
-    let joints = joints(doc, look.frame, &view, &mut own);
+    let joints = !look.bare && joints(doc, look.frame, &view, &mut own);
     let mut words = format!("Frame {}: {}.", look.frame, view.said(size));
     if joints {
         words.push_str(" Rings: joints, with lines to the tips.");
@@ -56,6 +54,46 @@ pub fn seen(doc: &DrawDoc, look: Look) -> Answer {
     if let Some(off) = against(doc, look.frame) {
         out.fact("against_reference", off);
     }
+    out
+}
+
+/// Shapes are drawn again at the size they are shown in, so that they are
+/// sharp: the view onto that larger picture, and how much larger it is.
+fn finer(doc: &DrawDoc, view: &View) -> (View, f64) {
+    let long = doc.size().into_iter().max().unwrap_or(1) as f64;
+    let fine = match doc.is_vector() {
+        true => view.scale.clamp(1.0, (FINEST / long).max(1.0)),
+        false => 1.0,
+    };
+    (View { area: view.area.map(|v| v * fine), scale: view.scale / fine }, fine)
+}
+
+/// The same part of several frames beside each other, as large as fits, with
+/// their numbers and seconds above them.
+pub fn several(doc: &DrawDoc, frames: &[usize], area: Option<[f64; 4]>) -> Answer {
+    let size = doc.size();
+    let [.., w, h] = area.unwrap_or([0.0, 0.0, size[0] as f64, size[1] as f64]);
+    // As many in a row as make each of them largest.
+    let fit = |columns: usize| {
+        let rows = frames.len().div_ceil(columns);
+        let wide = ((LONGEST - 12.0) / columns as f64 - 12.0) / w;
+        wide.min(((LONGEST - 12.0) / rows as f64 - 36.0) / h)
+    };
+    let columns = (1..=frames.len()).max_by(|a, b| fit(*a).total_cmp(&fit(*b))).unwrap_or(1);
+    let view = View::new(size, area, Some((fit(columns) * w.max(h)).max(1.0)));
+    let (large, fine) = finer(doc, &view);
+    let fps = doc.clips().first().map(|c| c.fps);
+    let tiles = shared(frames.len(), |i| {
+        let f = frames[i];
+        let name = match fps {
+            Some(fps) => format!("{f}   {:.2} s", f as f32 / fps),
+            None => f.to_string(),
+        };
+        (name, large.of(&doc.frame(f, fine as f32)))
+    });
+    let mut out = Answer::default();
+    let words = format!("{} of its {} frames: {}.", frames.len(), doc.frames(), view.said(size));
+    out.show(words, canvas::sheet(&tiles, columns));
     out
 }
 
@@ -238,6 +276,55 @@ pose layer=arm turn=-90",
         assert!(yellow(72.0, 44.0) && yellow(60.0, 44.0) && !yellow(72.0, 50.0));
         assert!(a.shown[0].caption.contains("joints"));
         assert!(!a.facts.contains_key("against_reference"));
+        // Without them for whoever wants to see the drawing.
+        let a = seen(&doc, Look { bare: true, ..Look::default() });
+        assert!(!a.shown[0].caption.contains("joints"));
+        assert!(!a.shown[0].pic.px.iter().any(|c| c[0] > 200 && c[1] > 160 && c[2] < 90));
+    }
+
+    /// The same part of some frames beside each other: each shows its own
+    /// frame, enlarged alike.
+    #[test]
+    fn some_frames_are_shown_beside_each_other() {
+        let doc = DrawDoc::from_text(
+            "canvas size=[1280, 720] kind=vector
+layer_add name=ball
+circle center=[600, 300] radius=20 color=#f00
+part layer=ball joint=[600, 300]
+frame_add count=9 copy=0
+poses layer=ball by=[0, 0, 90, 0]
+clip name=roll from=0 to=9 fps=10",
+            None,
+        )
+        .unwrap();
+        let of = |frames: &[usize]| {
+            let a = several(&doc, frames, Some([560.0, 260.0, 160.0, 80.0]));
+            (a.shown[0].caption.clone(), a.shown[0].pic.clone())
+        };
+        let (words, one) = of(&[0]);
+        assert!(words.contains("1 of its 10 frames") && words.contains("x 560 to 720"), "{words}");
+        let (_, pic) = of(&[0, 9]);
+        assert!(pic.w <= LONGEST as usize && pic.h <= LONGEST as usize, "{} x {}", pic.w, pic.h);
+        assert!(one.w >= pic.w / 2);
+        if let Some(dir) = std::env::var_os("BHIPPI_SHOW") {
+            let to = std::path::Path::new(&dir).join("several.png");
+            std::fs::write(to, files::png(&pic).unwrap()).unwrap();
+        }
+        // Two tiles, one under the other: the ball at a quarter, then at 130 of 160.
+        let tall = pic.h / 2;
+        let red = |tile: usize| {
+            let row = (tile * tall + tall / 2) * pic.w;
+            let all: Vec<usize> = (0..pic.w)
+                .filter(|x| pic.px[row + x][0] > 200 && pic.px[row + x][1] < 60)
+                .collect();
+            (all[0] + all[all.len() - 1]) as f64 / 2.0 / pic.w as f64
+        };
+        assert!(
+            (red(0) - 0.25).abs() < 0.02 && (red(1) - 0.81).abs() < 0.02,
+            "{} {}",
+            red(0),
+            red(1)
+        );
     }
 
     /// Zoomed in, shapes are drawn anew and the rulers count the drawing.
