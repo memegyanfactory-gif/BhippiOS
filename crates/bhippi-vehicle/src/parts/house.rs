@@ -240,7 +240,8 @@ fn storey(
             || on.split_whitespace().any(|o| match o {
                 "front" => w.out.z > 0.5,
                 "rear" => w.out.z < -0.5,
-                "side" => w.out.x.abs() > 0.6,
+                // A slanted wall between the two belongs to the front.
+                "side" => w.out.x.abs() > 0.6 && w.out.z.abs() <= 0.5,
                 "left" => w.out.x > 0.6,
                 "right" => w.out.x < -0.6,
                 _ => false,
@@ -272,7 +273,11 @@ fn storey(
         for ((w, holes), own) in
             walls.iter().zip(&mut open).zip(own).filter(|((w, _), _)| faces(&r.on, w))
         {
-            let (from, to) = (r.from.max(0.0) * w.long, r.to.min(1.0) * w.long);
+            // A wall that leans in is narrower where its windows end.
+            let up = ((r.y + r.h / 2.0 + r.frame) / s.h).clamp(0.0, 1.0);
+            let ends = [w.skew[0].max(0.0) * up, w.long + w.skew[1].min(0.0) * up];
+            let from = (r.from.max(0.0) * w.long).max(ends[0]);
+            let to = (r.to.min(1.0) * w.long).min(ends[1]);
             let step = r.step.max(r.w + 2.0 * r.frame);
             let count = ((to - from - r.w - 2.0 * r.margin) / step + 1.0 + 1e-6).floor().max(0.0);
             let places = if r.at.is_empty() {
@@ -361,9 +366,19 @@ fn storey(
         if !lined.q.is_empty() {
             rooms.add(lined.flipped().shaded(25.0));
         }
-        let under = flat(&base, mat(&s.floor)?).facing(Y);
+        // Floor and ceiling end within the walls: what lies outside is lit.
+        let within = |ring: &[V]| -> Vec<V> {
+            let mid = ring.iter().fold(V::default(), |a, p| a + *p) * (1.0 / n as f64);
+            ring.iter()
+                .map(|p| {
+                    let d = v(mid.x - p.x, 0.0, mid.z - p.z);
+                    *p + d * (s.thick * 0.75 / d.len().max(1e-6))
+                })
+                .collect()
+        };
+        let under = flat(&within(&base), mat(&s.floor)?).facing(Y);
         rooms.add(under.shaded(25.0).at(Y * 0.012));
-        rooms.add(flat(&top, lining).facing(-Y).shaded(25.0).at(Y * -0.02));
+        rooms.add(flat(&within(&top), lining).facing(-Y).shaded(25.0).at(Y * -0.02));
     }
     // The roof: a slab that may stick out, its edge a little round.
     if s.roof == "none" {
@@ -502,12 +517,25 @@ fn pierced(
     };
     let xs = more(sorted(holes.iter().flat_map(|h| h.0).chain([0.0, w.long]).collect()));
     let ys = more(sorted(holes.iter().flat_map(|h| h.1).chain([0.0, high]).collect()));
-    // The ends follow the corners; the windows between them stay upright.
+    // The ends follow the corners; the windows between them stay upright, and
+    // above them the wall closes up to its upper edge.
     let lo = holes.iter().map(|h| h.0[0]).fold(w.long, f64::min).max(1e-6);
     let hi = holes.iter().map(|h| h.0[1]).fold(0.0, f64::max).min(w.long - 1e-6);
+    let over = holes.iter().map(|h| h.1[1]).fold(0.0, f64::max).min(high - 1e-6);
     let at = |x: f64, y: f64, deep: f64| {
-        let (left, right) = ((1.0 - x / lo).max(0.0), ((x - hi) / (w.long - hi)).max(0.0));
-        let x = x + (w.skew[0] * left + w.skew[1] * right) * (y / high);
+        let ends = |y: f64| [w.skew[0] * y / high, w.long + w.skew[1] * y / high];
+        let within = |x: f64| {
+            let top = ends(high);
+            let shut = ((y - over) / (high - over)).clamp(0.0, 1.0);
+            mix(x, top[0] + (top[1] - top[0]) * x / w.long, shut)
+        };
+        let x = if x < lo {
+            mix(ends(y)[0], within(lo), x / lo)
+        } else if x > hi {
+            mix(within(hi), ends(y)[1], (x - hi) / (w.long - hi))
+        } else {
+            within(x)
+        };
         w.at + w.along * x + w.up * y - w.out * deep
     };
     let free = |i: usize, j: usize| {

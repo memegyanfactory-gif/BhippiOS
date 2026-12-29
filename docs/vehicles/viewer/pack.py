@@ -166,5 +166,6 @@ if __name__ == '__main__':
         o.id = o.id or Path(o.glb).stem
         add(o)
     if o.thumbs is not None:
+        index()  # the page must know a new vehicle before its picture is taken
         thumbs(o.thumbs)
     index()

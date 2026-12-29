@@ -14,6 +14,8 @@
 
 use serde_json::{Map, Value, json};
 
+use crate::math::{turned, v};
+
 /// Finds a file by its name: `sedan-sport.vehicle.json`, `kits/bar.kit.json`.
 pub type Fetch<'a> = &'a dyn Fn(&str) -> Result<String, String>;
 
@@ -219,7 +221,9 @@ fn kits(v: &mut Value, fetch: Fetch<'_>, deep: usize) -> Result<(), String> {
 
 /// A kit's nodes: the first one is the thing itself and takes the name and
 /// the place, the others are fixed to it or to each other. `scale` makes all of
-/// it larger or smaller: one gun in several calibres.
+/// it larger or smaller: one gun in several calibres. Where the first node has
+/// a place of its own in the kit, it is counted from the place asked for: a
+/// wheel turns at the height of its stand, not on the floor.
 fn placed(kit: &str, own: &Map<String, Value>, nodes: Value) -> Result<Vec<Value>, String> {
     let Value::Array(nodes) = nodes else { return Err(format!("kit {kit} has no nodes")) };
     let name = own.get("n").and_then(Value::as_str).unwrap_or(kit).to_string();
@@ -236,7 +240,14 @@ fn placed(kit: &str, own: &Map<String, Value>, nodes: Value) -> Result<Vec<Value
             }
         }
         if i == 0 {
+            let three = |v: Option<&Value>| -> [f64; 3] {
+                let of = |i| v.and_then(|v| v.get(i)).and_then(Value::as_f64).unwrap_or(0.0);
+                [of(0), of(1), of(2)]
+            };
+            let (hub, foot) = (three(n.get("at")), three(own.get("at")));
+            let hub = turned(v(hub[0], hub[1], hub[2]), three(own.get("rot")));
             merge(&mut n, own.clone().into())?;
+            n["at"] = json!([foot[0] + hub.x, foot[1] + hub.y, foot[2] + hub.z]);
             n["n"] = json!(name);
         } else {
             let (own, of) = (n["n"].as_str().unwrap_or("part").to_string(), n["of"].as_str());
