@@ -1397,7 +1397,7 @@ fn assemble(shop: &Shop, spec: &Spec, sides: &[Sides]) -> Result<Work, String> {
         let p = &p;
         let g = match p {
             // Rooms are no part of the skin: nothing weathers there.
-            Part::House(h) if h.rows.iter().any(|r| r.open) => {
+            Part::House(h) if h.rows.iter().any(|r| r.open || r.m == "none") => {
                 let (g, inner) = house::house(h, &trim::mat)
                     .map_err(|e| format!("part {i}: {e}"))?;
                 rooms.add(if h.both { inner.both() } else { inner });

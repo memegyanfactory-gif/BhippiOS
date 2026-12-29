@@ -417,6 +417,8 @@ pub struct Row {
     pub h: f64,
     /// From one to the next; their number follows from it.
     pub step: f64,
+    /// Or just here: places [x, z], each on the wall it is nearest to.
+    pub at: Vec<P2>,
     /// Radius of the corners; `round`: portholes.
     pub r: f64,
     pub round: bool,
@@ -427,7 +429,7 @@ pub struct Row {
     /// Width of the frame and how far it stands out.
     pub frame: f64,
     pub deep: f64,
-    /// Glass, and frame.
+    /// Glass (`none`: just a hole), and frame.
     pub m: String,
     pub fm: String,
     /// One can look in: the wall is cut, and lined inside.
@@ -443,6 +445,7 @@ impl Default for Row {
             w: 0.6,
             h: 0.6,
             step: 1.5,
+            at: Vec::new(),
             r: 0.04,
             round: false,
             from: 0.0,

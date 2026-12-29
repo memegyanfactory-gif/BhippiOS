@@ -250,17 +250,35 @@ fn storey(
         if level < first || level > last {
             continue;
         }
-        let one = window(r, mat(&r.m)?, mat(&r.fm)?);
-        for (w, holes) in walls.iter().zip(&mut open).filter(|(w, _)| faces(&r.on, w)) {
+        let hole = r.m == "none";
+        let one = window(r, if hole { Mat::Dark } else { mat(&r.m)? }, mat(&r.fm)?);
+        // Places of their own, each on the wall it is nearest to.
+        let mut own: Vec<Vec<f64>> = vec![Vec::new(); walls.len()];
+        for p in &r.at {
+            let q = v(p[0], floor, p[1]);
+            let along = |w: &Wall| (q - w.at).dot(w.along);
+            let far = |w: &Wall| (w.at + w.along * along(w).clamp(0.0, w.long) - q).len();
+            let near = (0..walls.len())
+                .filter(|i| faces(&r.on, &walls[*i]) && walls[*i].long > r.w + 0.1)
+                .min_by(|a, b| far(&walls[*a]).total_cmp(&far(&walls[*b])))
+                .ok_or_else(|| format!("no wall takes a window {} wide at {p:?}", r.w))?;
+            let room = r.w / 2.0 + 0.05;
+            own[near].push(along(&walls[near]).clamp(room, walls[near].long - room));
+        }
+        for ((w, holes), own) in
+            walls.iter().zip(&mut open).zip(own).filter(|((w, _), _)| faces(&r.on, w))
+        {
             let (from, to) = (r.from.max(0.0) * w.long, r.to.min(1.0) * w.long);
             let step = r.step.max(r.w + 2.0 * r.frame);
-            let count = ((to - from - r.w - 2.0 * r.margin) / step + 1.0 + 1e-6).floor();
-            if count < 1.0 {
-                continue;
-            }
-            for k in 0..count as usize {
-                let x = (from + to) / 2.0 + (k as f64 - (count - 1.0) / 2.0) * step;
-                if r.open {
+            let count = ((to - from - r.w - 2.0 * r.margin) / step + 1.0 + 1e-6).floor().max(0.0);
+            let places = if r.at.is_empty() {
+                let mid = (from + to) / 2.0;
+                (0..count as usize).map(|k| mid + (k as f64 - (count - 1.0) / 2.0) * step).collect()
+            } else {
+                own
+            };
+            for x in places {
+                if r.open || hole {
                     let (a, b) = ([x - r.w / 2.0, x + r.w / 2.0], [r.y - r.h / 2.0, r.y + r.h / 2.0]);
                     holes.push((a, b, r));
                     continue;
@@ -498,6 +516,9 @@ fn pierced(
         let below = -w.up;
         let reveal = mesh::loft(&[ring(0.0, 0.0), ring(thick, 0.0)], [false; 2], mat(&r.fm)?);
         g.add(reveal.facing_first(-below).shaded(20.0));
+        if r.m == "none" {
+            continue;
+        }
         // A slim frame that holds the pane: its front, its inner side, its
         // back.
         let f = r.frame.max(0.02);

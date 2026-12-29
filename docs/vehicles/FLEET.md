@@ -2,6 +2,12 @@
 
 STATUS: WORKING
 
+NEXT (29 December, 21:37, stopped by the usage limit): tool `vehicles-088543b0`. On the page: 16 of ours and Codex's three.
+Open on the first 15: `gt-coupe` and `sedan-lux` still to finish and pack again (old lettering, no wear; the street helper stopped
+at its turn limit in the middle of them), `semi` and `truck-6x6` not on the page yet, Codex's three still carry the old key in their
+files. `jet-delta` and `prop-trainer` were packed by a helper and not looked at by a second pair of eyes. Then the carrier: its generator is
+only begun; walls now take single openings (`rows` with `at` places, `m: "none"` for a hole without a pane).
+
 The owner's order of 29 December 2026: finish the first 15 cars completely, then tanks, planes, fighter jets, rockets,
 spaceships, UFOs, flying cars, pickups, garbage trucks, minivans, scooters, bikes, jet skis, boats, cruise ships and 3 to
 5 warships up to the biggest one where helicopters land, and helicopters. "With same precision and same detailing from
