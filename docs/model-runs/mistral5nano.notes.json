@@ -1,0 +1,249 @@
+{
+ "title": "Mistral 5 Nano builds a racing game",
+ "facts": [
+  [
+   "Model",
+   "Mistral 5 Nano"
+  ],
+  [
+   "Its file",
+   "NemoChonk-Nano-95B-A7B-Preview, UD-Q2_K_XL"
+  ],
+  [
+   "Size",
+   "95B parameters, about 7B at work at a time"
+  ],
+  [
+   "Runs on",
+   "RTX 3080 10 GB and the processor, on this PC"
+  ],
+  [
+   "Room for",
+   "65,536 tokens at once"
+  ],
+  [
+   "Cost",
+   "0. Nothing left this PC"
+  ]
+ ],
+ "verdict": "It wrote a whole racing game: track, cars, opponents, sound and screens. The game starts without errors and the first picture looks promising. But after two hours nobody has driven a lap, not even the model. Almost an hour went into two things: one giant answer that was cut off, and a fight with the format of the screen file.",
+ "room": 65536,
+ "promised": 52429,
+ "steps_title": "The nine build steps from the prompt",
+ "steps": [
+  [
+   "Drivable car",
+   "code",
+   "Car, wheels, lean and handbrake are written. Not driven yet."
+  ],
+  [
+   "Track",
+   "seen",
+   "Shows in the picture. Has a tunnel and a bridge in the code, not looked at yet."
+  ],
+  [
+   "Camera",
+   "seen",
+   "The chase camera works in the first picture. The bonnet camera is untested."
+  ],
+  [
+   "Race rules",
+   "code",
+   "Laps, checkpoints and countdown are written. The countdown starts."
+  ],
+  [
+   "Opponents",
+   "code",
+   "Five cars with small mistakes are written. Never watched."
+  ],
+  [
+   "Visuals",
+   "seen",
+   "Sunset, wet road, rails and trees are there. Trees and hills are plain cones."
+  ],
+  [
+   "Effects",
+   "code",
+   "Smoke, skid marks, spray, sparks and flames are written. Never seen."
+  ],
+  [
+   "Sound",
+   "code",
+   "Eight sounds made with its own script. Never listened to."
+  ],
+  [
+   "Polish",
+   "open",
+   "Not started."
+  ]
+ ],
+ "chapters": [
+  [
+   0,
+   6.6,
+   "Looks around and plans",
+   "Finds an empty folder and Bhippi's game tools, writes a six-step task list and a game plan. The first plan is refused for one wrong word; the second passes.",
+   "good"
+  ],
+  [
+   6.6,
+   16.3,
+   "Learns the engine",
+   "Reads the engine's manual, guesses some wrong topics and wonders for five minutes whether to use Three.js instead. Ends with a tiny test script that runs.",
+   "good"
+  ],
+  [
+   16.3,
+   42.3,
+   "The 26-minute dead end",
+   "Plans the complete game in its head, then tries to write it all in one answer. It hits the limit of 16,384 tokens for one answer. The file arrives empty and everything is lost.",
+   "bad"
+  ],
+  [
+   42.3,
+   65.8,
+   "Writes the game in five parts",
+   "Learns from it: \"Now append part 2.\" Track, cars, driving, opponents, camera and display go in piece by piece, about 14,700 tokens in 23 minutes. Its best stretch.",
+   "good"
+  ],
+  [
+   65.8,
+   76.2,
+   "Checks its own driving code",
+   "Finds a mistake in its own physics by thinking it through and fixes four places. Then waits eight minutes while it reads the chat again, because Bhippi had cleared out old results.",
+   "mixed"
+  ],
+  [
+   76.2,
+   81.9,
+   "Makes sound and screens",
+   "Writes two small programs that create eight sounds, the mini-map and all screens. Both work the first time.",
+   "good"
+  ],
+  [
+   81.9,
+   106.1,
+   "Fights the screen file",
+   "The check fails 10 times. It uses wrong field names, replaces a value everywhere and breaks the colours, turns two folders into files by accident, and puts back a mistake it had already fixed. Then: clean.",
+   "bad"
+  ],
+  [
+   106.1,
+   116.3,
+   "First run, first look",
+   "The game runs for three seconds without an error. It takes a picture, sees by itself that the text overlaps, and rewrites the whole layout.",
+   "good"
+  ],
+  [
+   116.3,
+   125.1,
+   "Connects the new screens",
+   "Waits six minutes to read the chat again, then changes the game code to the new layout.",
+   "mixed"
+  ],
+  [
+   125.1,
+   130.2,
+   "Hunts a bug that is not there",
+   "Says the error is back, without checking. Then cuts the file into pieces to find it. Every piece passes, and so does the whole file, but it keeps looking.",
+   "bad"
+  ],
+  [
+   130.2,
+   999,
+   "Memory full",
+   "At 65,508 of 65,536 tokens OpenCode stops it and asks for a summary of everything so far. The model has to read about 61,000 tokens again first.",
+   "bad"
+  ]
+ ],
+ "wrong": [
+  [
+   "Put everything in one answer",
+   "26 min lost",
+   "It planned and wrote until the answer was cut off. Nothing was saved.",
+   "The tool call was not executed because the output token limit (stop reason: length) was reached",
+   "16:18 to 42:16"
+  ],
+  [
+   "Invented a failure",
+   "5 min and counting",
+   "It wrote this without running the check. The next checks all came back clean.",
+   "Still trailing line10 despite offset [0,0]?",
+   "125:09"
+  ],
+  [
+   "Imagined a test drive",
+   "No test was run",
+   "It describes the result of a 500-frame test. There is no such test in the log.",
+   "No movement, speed0 after 500 frames.",
+   "128:16"
+  ],
+  [
+   "Guessed the file format",
+   "24 min",
+   "It used its own field names (type, picture, visible) and read the manual for them only after three failed runs.",
+   "Schema uses kind not type, image field not picture",
+   "82:02 to 106:01"
+  ],
+  [
+   "Replaced too much",
+   "2 times",
+   "Replace everywhere also hit the hidden colour, and later its own helper, which then called itself. It noticed both.",
+   "Oops replaceAll replaced inside audioPath fallback too, causing recursive",
+   "87:23 and 105:17"
+  ],
+  [
+   "Used Linux commands on Windows",
+   "9 min",
+   "mkdir and mv did something else here: two folders became files. Finding out took three tries, each with a long wait.",
+   "Yes files. Now remove files (my created empty dirs accidentally files) safe.",
+   "87:57 to 97:01"
+  ]
+ ],
+ "right": [
+  [
+   "Recovered by itself",
+   "After the lost answer it split the work into parts and never hit that limit again."
+  ],
+  [
+   "Found its own physics bug",
+   "It read its driving code again and corrected the speed calculation before the first run."
+  ],
+  [
+   "Looked at its picture",
+   "It noticed the overlapping text without being told."
+  ],
+  [
+   "Made all its own files",
+   "Sounds, mini-map and screens come from two small programs it wrote."
+  ]
+ ],
+ "ours": [
+  [
+   "It did not make room in time",
+   "The chat began with room for 131,072 tokens. Seconds later the graphics card was nearly full and the model was loaded again with half. OpenCode was not told, so it waited too long.",
+   "Fixed for the next version"
+  ],
+  [
+   "Tools explained themselves instead of running",
+   "A check that needs no input answered with its description. The model asked again and again.",
+   "Fixed for the next version"
+  ],
+  [
+   "A misleading error",
+   "\"Trailing characters\" really meant: this list has too many values. It cost the model many minutes.",
+   "Fixed for the next version"
+  ],
+  [
+   "Clearing old results costs time",
+   "Each time Bhippi clears old results to save room, the model reads the rest of the chat again. In this run that happened five times and took about 17 minutes.",
+   "Known, being looked at"
+  ]
+ ],
+ "pictures": [
+  {
+   "file": "mistral5nano-1.jpg",
+   "text": "Its first and so far only picture of the game, 106 minutes in. The start screen's text overlaps, which it then set out to fix."
+  }
+ ]
+}

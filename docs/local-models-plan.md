@@ -152,3 +152,9 @@ copy from the real `%APPDATA%\npm` and put the new one where only that app sees 
 - [x] New files over 10 MB stay out of code snapshots: Manga VOX's 1.9 GB of renders cost 20 s before every message (`leave_out_big`). Changed after a review: up to 200 MB of new files are saved, over that the largest stay out and a restore names what it cannot put back. Test `a_mass_of_big_new_files_is_left_out_and_a_restore_says_what_it_misses`; not yet seen in the owner's Manga VOX folder.
 - [x] A chat cannot be started with another agent's model (`anothers_model`; it happened on 2026-12-21). Test `a_model_of_another_agent_is_refused_and_unknown_names_are_not`.
 - [x] Every provider and account tried with a real message. 2026-12-29: two Claude and two Codex accounts, OpenCode and Antigravity answered; Claude's Default is signed out, one Codex account is used up until 13 January; Gemini, Grok and Kimi (switched off) start and ask for a sign-in.
+
+## Reports on a run (owner, 2026-12-29: "a detailed report in a web HTML panel", also for other open models)
+
+- [x] `scripts/model-report.py` makes one HTML page of an open model's chat: time, tokens, how full its memory was, every answer, what failed. It only reads, so the chat may be running. `--list` shows the chats. (Made and looked at for Mistral 5 Nano: `docs/model-runs/mistral5nano.html`, 103 answers, 146 tool calls.)
+- The story, the mistakes and how far each step got are written by hand in `docs/model-runs/<model>.notes.json`; without that file the page has the numbers alone. Times in it are minutes from the prompt.
+- [ ] The final report on Mistral 5 Nano, when its run is over.
