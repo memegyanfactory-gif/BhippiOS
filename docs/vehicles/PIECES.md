@@ -1,7 +1,7 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 229 pieces now.
+stands in `FLEET.md`. 235 pieces now.
 
 ## Race and sports cars (`sports`): 7
 
@@ -21,13 +21,13 @@ stands in `FLEET.md`. 229 pieces now.
 |---|---|---|---|---|
 | sedan-lux | Regent L | Luxury sedan | 268,075 | 5.4 m |
 | sedan-sport | Nocturne S | Sports sedan | 239,221 | 4.7 m |
-| estate | Fernway 2.0 | Family estate | 259,067 | 4.8 m |
-| estate-sport | Fernway RS | Fast estate | 266,577 | 4.8 m |
-| estate-shooting | Solenne S | Shooting brake | 247,529 | 4.8 m |
-| hearse | Evenfall | Hearse | 264,385 | 5.5 m |
-| hatch-compact | Clover 5 | Compact hatchback | 232,008 | 4.0 m |
-| car-city | Pico | City car | 227,748 | 3.5 m |
-| car-kei | Tansy 660 | Kei car | 230,286 | 3.4 m |
+| estate | Fernway 2.0 | Family estate | 258,068 | 4.8 m |
+| estate-sport | Fernway RS | Fast estate | 265,578 | 4.8 m |
+| estate-shooting | Solenne S | Shooting brake | 246,732 | 4.8 m |
+| hearse | Evenfall | Hearse | 262,229 | 5.5 m |
+| hatch-compact | Clover 5 | Compact hatchback | 231,600 | 4.0 m |
+| car-city | Pico | City car | 228,680 | 3.5 m |
+| car-kei | Tansy 660 | Kei car | 229,710 | 3.4 m |
 | hatch-delivery | Clover Cargo | Delivery hatchback | 221,647 | 4.0 m |
 | hatch-school | Clover Learner | Driving-school car | 245,846 | 4.0 m |
 
@@ -47,7 +47,7 @@ stands in `FLEET.md`. 229 pieces now.
 | semi | Longhaul 18 | Semi tractor | 381,469 | 8.0 m |
 | truck-6x6 | Goliath 6x6 | Expedition truck | 445,214 | 9.1 m |
 | garbage-truck | Magpie 26 | Garbage truck | 390,325 | 10.5 m |
-| minivan | Homeward 8 | Minivan, three rows | 299,856 | 5.2 m |
+| minivan | Homeward 8 | Minivan, three rows | 298,945 | 5.2 m |
 | truck-fire | Redwing 18 | Fire engine | 475,562 | 8.1 m |
 | garbage-side | Magpie Reach 22 | Garbage truck, side loader | 335,999 | 8.7 m |
 | street-sweeper | Brushtail 15 | Street sweeper | 318,302 | 7.3 m |
@@ -117,16 +117,20 @@ stands in `FLEET.md`. 229 pieces now.
 | bicycle-high | Meridian 52 | High wheel bicycle of 1885 | 40,216 | 1.7 m |
 | bicycle-child | Pip 16 | Child's bicycle | 93,394 | 1.3 m |
 
-## Tanks and army (`army`): 6
+## Tanks and army (`army`): 10
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
 | tank-main | Aurochs 120 | Main battle tank | 367,135 | 10.5 m |
-| tank-medium | Hobnail 75 | Medium tank, 1940s | 288,432 | 6.7 m |
+| tank-medium | Hobnail 75 | Medium tank, 1940s | 308,452 | 6.7 m |
 | ifv | Bulwark 35 | Infantry fighting vehicle | 314,497 | 7.4 m |
 | howitzer | Basalt 155 | Self-propelled howitzer | 338,626 | 11.5 m |
 | air-defence | Hailstone 35 | Anti-aircraft tank | 321,283 | 8.1 m |
 | apc-tracked | Packhorse | Tracked troop carrier | 215,172 | 5.5 m |
+| recovery-tank | Anvil | Armoured recovery vehicle | 335,909 | 8.3 m |
+| bridge-layer | Causeway 60 | Armoured bridge layer | 402,850 | 10.0 m |
+| tank-light | Thistle 90 | Light tank | 269,922 | 7.9 m |
+| amphib-carrier | Pelican | Amphibious troop carrier | 310,769 | 8.3 m |
 
 ## Planes (`planes`): 14
 
@@ -147,7 +151,7 @@ stands in `FLEET.md`. 229 pieces now.
 | prop-aerobatic | Zephyr 330 | Aerobatic plane | 64,492 | 7.8 m |
 | jet-business | Solace 650 | Business jet | 274,759 | 26.6 m |
 
-## Fighter jets (`jets`): 8
+## Fighter jets (`jets`): 10
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -159,6 +163,8 @@ stands in `FLEET.md`. 229 pieces now.
 | jet-attack | Anvil A30 | Straight-wing attack aircraft | 233,481 | 17.2 m |
 | jet-trainer | Pennant T4 | Two-seat jet trainer | 186,867 | 12.5 m |
 | jet-carrier | Orca N8 | Carrier-borne strike fighter | 249,438 | 16.7 m |
+| jet-jump | Springbok V3 | Jump jet | 223,451 | 14.9 m |
+| jet-swept | Rowan 52 | Swept-wing fighter of the 1950s | 154,049 | 11.8 m |
 
 ## Helicopters (`helicopters`): 2
 
