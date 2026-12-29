@@ -1,7 +1,7 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 259 pieces now.
+stands in `FLEET.md`. 261 pieces now.
 
 ## Race and sports cars (`sports`): 7
 
@@ -185,7 +185,7 @@ stands in `FLEET.md`. 259 pieces now.
 | helicopter-attack | Tarrok A4 | Attack helicopter | 243,195 | 14.1 m |
 | helicopter-rescue | Merrow R5 | Rescue helicopter with cabin and winch | 285,808 | 17.4 m |
 
-## Rockets, spaceships and UFOs (`space`): 32
+## Rockets, spaceships and UFOs (`space`): 34
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -209,9 +209,11 @@ stands in `FLEET.md`. 259 pieces now.
 | racer-space | Firefinch 88 | Racing ship | 119,034 | 14.5 m |
 | dropship | Anvil 04 | Dropship | 279,801 | 16.5 m |
 | shuttle-space | Swiftline 11 | Passenger shuttle | 159,607 | 14.9 m |
+| bomber-space | Night Heron | Space bomber | 143,979 | 26.7 m |
 | interceptor | Hoop 3 | Interceptor | 68,248 | 12.3 m |
 | corvette | Lancet F 217 | Corvette | 270,240 | 57.2 m |
 | miner | Mole 7 | Mining ship | 175,338 | 17.4 m |
+| explorer | Far Look | Exploration ship | 203,487 | 62.8 m |
 | pod-work | Bobbin 05 | Work pod | 53,231 | 4.2 m |
 | pod-escape | Lifeboat 9 | Escape pod | 68,162 | 5.8 m |
 | yacht-space | Soprano | Space yacht | 125,332 | 26.5 m |
