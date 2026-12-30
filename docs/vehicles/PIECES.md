@@ -7,9 +7,9 @@ stands in `FLEET.md`. 419 pieces now.
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
-| supercar | Vyra R | Mid-engine supercar | 227,059 | 4.5 m |
+| supercar | Vyra R | Mid-engine supercar | 227,047 | 4.5 m |
 | hypercar | Halcyon LMX | Le Mans hypercar | 204,195 | 5.0 m |
-| gt-coupe | Marlowe GT | Grand tourer coupe | 234,443 | 4.7 m |
+| gt-coupe | Marlowe GT | Grand tourer coupe | 231,085 | 4.7 m |
 | race-gt | Torrent Cup | GT race car | 226,678 | 4.6 m |
 | formula | Monoposto One | Formula single-seater | 126,216 | 5.2 m |
 | muscle | Ironside V8 | Muscle car | 234,264 | 4.8 m |
@@ -25,18 +25,18 @@ stands in `FLEET.md`. 419 pieces now.
 | targa | Calder T | Targa sports car | 198,997 | 4.3 m |
 | gt-1960s | Vellano 300 | Grand tourer of the 1960s | 209,315 | 4.5 m |
 | roadster-1960s | Halden Mk II | Roadster of the 1960s | 186,050 | 4.0 m |
-| wedge-1980s | Cuneo V12 | Wedge of the 1980s | 234,772 | 4.5 m |
+| wedge-1980s | Cuneo V12 | Wedge of the 1980s | 235,188 | 4.5 m |
 | muscle-open | Ironside Drop Top | Muscle convertible | 235,195 | 4.8 m |
 | stock-car | Thunder 44 | Oval stock car | 187,825 | 5.1 m |
 | drift-coupe | Sideways 24 | Drift coupe | 209,131 | 4.5 m |
-| wide-body | Marlowe Widebody | Wide-body coupe | 241,756 | 4.8 m |
+| wide-body | Marlowe Widebody | Wide-body coupe | 241,758 | 4.8 m |
 | time-attack | Hundredth TA | Time-attack car | 200,103 | 4.9 m |
 | touring-car | Nocturne Cup | Touring car | 204,561 | 4.8 m |
 | spider | Vyra Spider | Open supercar | 213,253 | 4.5 m |
-| hyper-electric | Quiet Storm | Electric hypercar | 232,819 | 4.8 m |
+| hyper-electric | Quiet Storm | Electric hypercar | 232,831 | 4.8 m |
 | track-day | Vyra Paddock | Track-day supercar | 212,909 | 4.8 m |
 | hill-climb | Pepper Unlimited | Hill-climb car | 203,318 | 5.3 m |
-| prototype-lm | Meteor LT | Long-tail endurance prototype | 217,545 | 5.6 m |
+| prototype-lm | Meteor LT | Long-tail endurance prototype | 217,547 | 5.6 m |
 | oval-racer | Halcyon 500 | Oval racer | 126,874 | 4.8 m |
 | rally-raid | Erg 1000 | Rally-raid car | 259,004 | 5.0 m |
 | club-racer | Wren 160 | Lightweight club racer | 203,850 | 3.4 m |
@@ -46,16 +46,16 @@ stands in `FLEET.md`. 419 pieces now.
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
 | sedan-lux | Regent L | Luxury sedan | 270,244 | 5.4 m |
-| sedan-sport | Nocturne S | Sports sedan | 239,008 | 4.7 m |
-| sedan-electric | Aeon E | Electric sedan | 231,325 | 4.7 m |
-| police-unmarked | Warden 5 | Unmarked police car | 259,524 | 4.9 m |
-| police-sedan | Warden Patrol | Police sedan | 265,057 | 5.0 m |
-| taxi | City Cab | Taxi | 272,139 | 4.9 m |
-| car-bubble | Dumpling 250 | Bubble car | 196,629 | 2.5 m |
+| sedan-sport | Nocturne S | Sports sedan | 239,001 | 4.7 m |
+| sedan-electric | Aeon E | Electric sedan | 231,725 | 4.7 m |
+| police-unmarked | Warden 5 | Unmarked police car | 259,748 | 4.9 m |
+| police-sedan | Warden Patrol | Police sedan | 265,281 | 5.0 m |
+| taxi | City Cab | Taxi | 272,363 | 4.9 m |
+| car-bubble | Dumpling 250 | Bubble car | 196,737 | 2.5 m |
 | car-1950s | Skyway Regal | Sedan of the 1950s | 262,418 | 5.5 m |
-| car-1960s | Pomona 1100 | Small sedan of the 1960s | 218,925 | 4.2 m |
-| car-1970s | Meridian Brougham | Sedan of the 1970s | 298,922 | 5.8 m |
-| car-1980s | Kessler 190 | Sedan of the 1980s | 250,835 | 4.5 m |
+| car-1960s | Pomona 1100 | Small sedan of the 1960s | 219,133 | 4.2 m |
+| car-1970s | Meridian Brougham | Sedan of the 1970s | 299,122 | 5.8 m |
+| car-1980s | Kessler 190 | Sedan of the 1980s | 251,043 | 4.5 m |
 | lowrider | Velvet Avenue | Lowrider | 274,340 | 5.5 m |
 | estate | Fernway 2.0 | Family estate | 258,364 | 4.8 m |
 | estate-sport | Fernway RS | Fast estate | 265,874 | 4.8 m |
@@ -63,7 +63,7 @@ stands in `FLEET.md`. 419 pieces now.
 | hearse | Evenfall | Hearse | 262,401 | 5.5 m |
 | limousine | Regent Longwheel | Limousine | 293,813 | 5.7 m |
 | limo-stretch | Regent Royale | Stretch limousine | 321,739 | 7.4 m |
-| coupe | Solenne C | Four-seat coupe | 245,172 | 4.9 m |
+| coupe | Solenne C | Four-seat coupe | 245,624 | 4.9 m |
 | convertible | Solenne Cabrio | Four-seat convertible | 231,676 | 4.9 m |
 | hatch-compact | Clover 5 | Compact hatchback | 231,600 | 4.0 m |
 | car-city | Pico | City car | 228,680 | 3.5 m |
@@ -102,7 +102,7 @@ stands in `FLEET.md`. 419 pieces now.
 |---|---|---|---|---|
 | pickup | Boulder HD | Lifted pickup truck | 294,215 | 6.2 m |
 | pickup-single | Boulder Work | Single-cab pickup | 341,792 | 6.1 m |
-| pickup-lifted | Boulder Summit | Lifted show pickup | 263,076 | 5.8 m |
+| pickup-lifted | Boulder Summit | Lifted show pickup | 258,268 | 5.8 m |
 | pickup-utility | Boulder Service | Utility truck | 211,162 | 6.3 m |
 | pickup-crew | Drover 4500 | Heavy double-cab pickup | 318,858 | 6.7 m |
 | semi | Longhaul 18 | Semi tractor | 402,401 | 8.0 m |
@@ -242,27 +242,27 @@ stands in `FLEET.md`. 419 pieces now.
 | airliner-wide | Halden 900 | Wide-body airliner | 559,762 | 65.5 m |
 | airliner-tanker | Halden T7 | Tanker plane | 425,882 | 51.7 m |
 | airliner-radar | Argus 30 | Radar plane | 369,323 | 44.8 m |
-| prop-warbird | Brannoc V | Fighter of the 1940s | 129,130 | 11.1 m |
-| prop-biplane | Meadowlark 31 | Biplane of the 1930s, two open cockpits | 110,393 | 9.4 m |
+| prop-warbird | Brannoc V | Fighter of the 1940s | 129,734 | 11.1 m |
+| prop-biplane | Meadowlark 31 | Biplane of the 1930s, two open cockpits | 110,997 | 9.4 m |
 | prop-glider | Aerie 18 | Glider for one, 18 metres | 48,917 | 17.6 m |
 | drone-patrol | Vesper 4 | Long-range drone | 88,143 | 16.3 m |
 | prop-duster | Locust 800 | Crop duster | 161,618 | 17.4 m |
 | prop-aerobatic | Zephyr 330 | Aerobatic plane | 64,492 | 7.8 m |
 | jet-business | Solace 650 | Business jet | 274,583 | 26.6 m |
-| prop-bush | Tamarack 180 | Bush plane | 135,564 | 11.0 m |
-| prop-seaplane | Loon 4 | Seaplane | 154,682 | 13.8 m |
+| prop-bush | Tamarack 180 | Bush plane | 136,168 | 11.0 m |
+| prop-seaplane | Loon 4 | Seaplane | 155,286 | 13.8 m |
 | prop-racer | Meteor R36 | Racing plane of the 1930s | 77,415 | 8.4 m |
 | prop-triplane | Kestrel 17 | Fighter triplane of 1917 | 85,600 | 7.3 m |
 | prop-gull | Cormorant G4 | Carrier fighter of the 1940s | 120,528 | 12.4 m |
-| prop-twinboom | Gemini P2 | Twin-boom fighter of the 1940s | 174,940 | 14.8 m |
+| prop-twinboom | Gemini P2 | Twin-boom fighter of the 1940s | 175,544 | 14.8 m |
 | prop-mail | Night Mail M7 | Mail plane of the 1930s | 110,301 | 12.5 m |
 | prop-ultralight | Breeze 2 | Ultralight | 90,199 | 9.7 m |
 | prop-twin | Duet 6 | Light twin | 220,780 | 11.4 m |
 | prop-liner30 | Meridian 3 | Three-engined airliner of the 1930s | 312,977 | 21.5 m |
 | prop-flyingboat | Coral 24 | Flying boat | 297,848 | 25.3 m |
-| prop-cargo | Ox 40 | Four-engined transport | 376,830 | 31.9 m |
+| prop-cargo | Ox 40 | Four-engined transport | 377,434 | 31.9 m |
 | prop-bomber | Halberd B4 | Heavy bomber of the 1940s | 370,666 | 29.0 m |
-| prop-cadet | Cadet 2 | Light trainer | 126,764 | 10.3 m |
+| prop-cadet | Cadet 2 | Light trainer | 127,368 | 10.3 m |
 
 ## Fighter jets (`jets`): 22
 
