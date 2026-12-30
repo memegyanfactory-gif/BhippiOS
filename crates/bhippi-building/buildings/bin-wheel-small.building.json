@@ -1,0 +1,18 @@
+{
+ "format": "bhippi-building",
+ "version": 1,
+ "name": "Wheeled bin, small",
+ "kind": "Bin, 120 litres",
+ "category": "street",
+ "order": 31632,
+ "about": "A narrow bin of 120 litres on two wheels. Its lid opens.",
+ "mats": {"binb": "#22312b/0.5", "hub": "#1b1c1e/0.6", "rubber": "#17181a/0.8", "axle": "#8d9194/0.5/0.9", "vinyl": "#e9e7df/0.4", "paper": "#e4e0d5/0.7", "inkb": "#2b3f63/0.6"},
+ "wear": {"level": 1, "film": 0.35, "grime": 0.7, "streaks": 0.35, "rust": 0.05, "chips": 0, "fade": 0.5, "scuffs": 0.9, "soot": 0, "dirt": "#6f675b", "moss": 0, "seed": 11},
+ "nodes": [
+  {"n": "lid", "at": [0, 0.868, -0.273], "local": true, "rot": [0, 0, 0], "parts": [{"t": "kit", "kit": "wheelie_120_lid", "with": {"m2": "binb"}}], "move": {"kind": "turn", "axis": [-1, 0, 0], "range": [0, 112], "name": "Lid"}}
+ ],
+ "places": [{"n": "loot", "at": [0, 0.4, 0]}],
+ "parts": [
+  {"t": "kit", "kit": "wheelie_120", "at": [0, 0, 0], "rot": [0, 0, 0], "with": {"m": "binb", "num": "8", "label": 1}}
+ ]
+}

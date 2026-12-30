@@ -6,8 +6,8 @@
  "category": "roads",
  "order": 30080,
  "about": "Six bays of block paving between two noses of footway, for cars that park along the street.",
- "mats": {"road": "asphalt #595855/0.9 #3b3a39", "kerb": "granite #a39f98/0.8", "walk": "paving #a9a59b/0.88", "gutter": "concrete #8d8a82/0.88", "line": "#dcdad0/0.7", "iron": "#4a4744/0.55/0.7", "dark": "#0c0c0c/0.95", "base": "gravel #7c766c/0.95", "under": "earth #5d4a37/0.95", "edge": "concrete #97948c/0.9", "leaf1": "#96602a/0.75", "leaf2": "#b5822f/0.75", "leaf3": "#5c4526/0.8", "tar": "#1d1d1f/0.45", "road2": "asphalt #3f4043/0.88 #2a2a2c", "pavers": "pavers #8d857c/0.88"},
- "wear": {"level": 1, "film": 0.35, "grime": 0.8, "streaks": 0, "rust": 0.5, "chips": 1, "fade": 0.5, "scuffs": 0.5, "soot": 0, "dirt": "#6f675b", "primer": "#5b5a57", "seed": 87, "marks": [{"t": "oil", "at": [4.4, 0, -5], "r": 0.4}, {"t": "oil", "at": [4.3, 0, 0.6], "r": 0.3}, {"t": "oil", "at": [-4.4, 0, 4.6], "r": 0.45}, {"t": "skid", "p": [[-1.7, -9.8], [-1.7, -5]], "w": 0.2, "track": 1.5, "k": 0.5}]},
+ "mats": {"road": "asphalt #676869/0.9 #2a2a2a", "kerb": "granite #a39f98/0.8", "walk": "paving #a9a59b/0.88", "gutter": "concrete #85847f/0.88", "line": "road_paint #d8d6cd/0.7 #676869", "iron": "#2e2d2c/0.55/0.5", "dark": "#0c0c0c/0.95", "base": "gravel #7c766c/0.95", "under": "earth #5d4a37/0.95", "edge": "concrete #97948c/0.9", "leaf1": "#96602a/0.75", "leaf2": "#b5822f/0.75", "leaf3": "#5c4526/0.8", "pavers": "pavers #8d857c/0.88", "ironp": "#4c4a46/0.42/0.6"},
+ "wear": {"level": 1, "film": 0.07, "grime": 0.7, "streaks": 0, "rust": 0.06, "chips": 0, "fade": 0.5, "scuffs": 0.5, "soot": 0, "dirt": "#6a655c", "primer": "#5b5a57", "seed": 87, "marks": [{"t": "oil", "at": [4.4, 0, -5], "r": 0.4}, {"t": "oil", "at": [4.3, 0, 0.6], "r": 0.3}, {"t": "oil", "at": [-4.4, 0, 4.6], "r": 0.45}, {"t": "skid", "p": [[-1.7, -9.8], [-1.7, -5]], "w": 0.2, "track": 1.5, "k": 0.5}], "moss": 0, "road": {"lanes": [[[1.48, 10], [1.48, -10]], [[-1.48, -10], [-1.48, 10]]], "lane": 3, "joints": [[[0.13, -10], [0.13, 10]]], "edges": [[[2.95, -10], [2.95, 10]], [[-2.95, -10], [-2.95, 10]]], "age": 0.55, "cracks": 0.4, "sealed": 0, "patches": 0.5, "dirt": 0.7, "seed": 8}},
  "views": [{"n": "On foot", "at": [6.6, 1.75, 9.4], "to": [3, 0.5, -3]}],
  "parts": [
   {"t": "wall", "at": [-2.95, 0, 10], "rot": [-90, 0, 0], "w": 5.9, "h": 20, "m": "road", "uv": [-2.95, -10], "holes": [{"x": 4, "y": 12.66, "w": 0.68, "h": 0.68, "round": true, "m": "iron", "deep": 0.05}]},
@@ -82,7 +82,6 @@
   {"t": "wall", "at": [-7.95, -0.12, 9.9995], "rot": [0, 0, 0], "w": 15.9, "h": 0.12, "top": [[0, 0.22], [4.63, 0.22], [4.631, 0.115], [11.269, 0.115], [11.27, 0.22], [15.9, 0.22]], "m": "base"},
   {"t": "wall", "at": [7.95, -0.42, -10], "rot": [0, 180, 0], "w": 15.9, "h": 0.3, "m": "under"},
   {"t": "wall", "at": [7.95, -0.12, -9.9995], "rot": [0, 180, 0], "w": 15.9, "h": 0.12, "top": [[0, 0.22], [4.63, 0.22], [4.631, 0.115], [11.269, 0.115], [11.27, 0.22], [15.9, 0.22]], "m": "base"},
-  {"t": "kit", "kit": "road_crack", "at": [-1.9, 0, 2], "rot": [0, 3, 0], "with": {"d": 9, "seed": 8}},
   {"t": "kit", "kit": "leaves", "at": [5.1, 0.001, 1], "rot": [0, 180, 0], "with": {"n": 40, "w": 0.7, "d": 13, "seed": 15}},
   {"t": "kit", "kit": "leaves", "at": [-5.1, 0.001, -1], "with": {"n": 30, "w": 0.7, "d": 13, "seed": 16}}
  ]

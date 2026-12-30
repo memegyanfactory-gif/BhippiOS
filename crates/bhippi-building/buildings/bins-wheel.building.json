@@ -2,15 +2,22 @@
  "format": "bhippi-building",
  "version": 1,
  "name": "Wheeled bins",
- "kind": "Bins",
+ "kind": "Bins, 240 litres",
  "category": "street",
  "order": 31630,
- "about": "Three bins of 240 litres for paper, packaging and the rest, put out for collection.",
- "mats": {"binb": "#26352c/0.55", "binb2": "#33373b/0.55", "lidb": "#1f4f86/0.5", "lidy": "#d3a017/0.5", "hub": "#151617/0.6", "galv": "#a4a8aa/0.5/0.9", "paper": "#e4e0d5/0.8"},
- "wear": {"level": 1, "film": 0.5, "grime": 1, "streaks": 0.6, "rust": 0.2, "chips": 0, "fade": 0.5, "scuffs": 1, "soot": 0, "dirt": "#6f675b"},
+ "about": "Three bins of 240 litres for paper, packaging and the rest, put out for collection. Their lids open.",
+ "mats": {"binb": "#22312b/0.5", "binb2": "#34383b/0.5", "lidb": "#1d4a7d/0.48", "lidy": "#d0a01a/0.48", "hub": "#1b1c1e/0.6", "rubber": "#17181a/0.8", "axle": "#8d9194/0.5/0.9", "vinyl": "#e9e7df/0.4", "paper": "#e4e0d5/0.7", "inkb": "#2b3f63/0.6"},
+ "wear": {"level": 1, "film": 0.35, "grime": 0.7, "streaks": 0.35, "rust": 0.05, "chips": 0, "fade": 0.5, "scuffs": 0.9, "soot": 0, "dirt": "#6f675b", "moss": 0, "seed": 3},
+ "nodes": [
+  {"n": "lid_paper", "at": [-0.7536, 0.988, -0.3372], "local": true, "rot": [0, 4, 0], "parts": [{"t": "kit", "kit": "wheelie_lid", "with": {"m2": "lidb"}}], "move": {"kind": "turn", "axis": [-1, 0, 0], "range": [0, 112], "name": "Lid, paper"}},
+  {"n": "lid_pack", "at": [0.0177, 0.988, -0.3075], "local": true, "rot": [0, -3, 0], "parts": [{"t": "kit", "kit": "wheelie_lid", "with": {"m2": "lidy"}}], "move": {"kind": "turn", "axis": [-1, 0, 0], "range": [0, 112], "name": "Lid, packaging"}},
+  {"n": "lid_rest", "at": [0.693, 0.988, -0.3647], "local": true, "rot": [0, 8, 0], "parts": [{"t": "kit", "kit": "wheelie_lid", "with": {"m2": "binb"}}], "move": {"kind": "turn", "axis": [-1, 0, 0], "range": [0, 112], "name": "Lid, waste"}}
+ ],
+ "places": [{"n": "loot", "at": [-0.73, 0.45, 0]}, {"n": "loot", "at": [0, 0.45, 0.03]}, {"n": "loot", "at": [0.74, 0.45, -0.03]}],
+ "views": [{"n": "Lids", "at": [0.9, 1.75, 1.5], "to": [0, 0.95, 0]}, {"n": "Wheels", "at": [-1.3, 0.6, -1.5], "to": [-0.4, 0.35, -0.1]}],
  "parts": [
-  {"t": "kit", "kit": "wheelie", "at": [-0.72, 0, 0], "rot": [0, 4, 0], "with": {"m": "binb2", "m2": "lidb"}},
-  {"t": "kit", "kit": "wheelie", "at": [0, 0, 0.03], "rot": [0, -3, 0], "with": {"m": "binb2", "m2": "lidy"}},
-  {"t": "kit", "kit": "wheelie", "at": [0.73, 0, -0.02], "rot": [0, 7, 0], "with": {"m": "binb", "m2": "binb"}}
+  {"t": "kit", "kit": "wheelie", "at": [-0.73, 0, 0], "rot": [0, 4, 0], "with": {"m": "binb2", "num": "27", "label": 1}},
+  {"t": "kit", "kit": "wheelie", "at": [0, 0, 0.03], "rot": [0, -3, 0], "with": {"m": "binb2", "num": "27", "label": 0}},
+  {"t": "kit", "kit": "wheelie", "at": [0.74, 0, -0.03], "rot": [0, 8, 0], "with": {"m": "binb", "num": "29", "label": 1}}
  ]
 }
