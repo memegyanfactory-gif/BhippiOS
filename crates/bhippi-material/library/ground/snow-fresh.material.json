@@ -14,7 +14,11 @@
  "layers": [
   {
    "surface": "snow",
-   "vary": 0.1
+   "vary": 0.1,
+   "set": {
+    "crust": 0.12,
+    "drifts": 0.7
+   }
   }
  ]
 }

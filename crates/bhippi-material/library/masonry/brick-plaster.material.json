@@ -28,17 +28,17 @@
    "size": 2.0,
    "deep": 0.0085,
    "set": {
-    "rough_cast": 0.12,
-    "trowel": 0.3,
+    "rough_cast": 0.22,
+    "trowel": 0.4,
     "cracks_": 0.45,
-    "stains": 0.6,
-    "peel": 0.38,
+    "stains": 0.7,
+    "peel": 0.3,
     "gone": 0.42
    },
    "colors": {
-    "main": "#b3a78f",
-    "under": "#958d7f",
-    "dark": "#6b5d49"
+    "main": "#aaa293",
+    "under": "#918a7e",
+    "dark": "#675b4a"
    },
    "mask": {
     "amount": 1

@@ -14,14 +14,18 @@
  "layers": [
   {
    "surface": "ice",
-   "deep": 0.004,
+   "deep": 0.005,
    "vary": 0.15,
    "set": {
-    "milky": 0.8,
-    "snow": 0.55,
+    "milky": 0.9,
+    "snow": 0.68,
     "skates": 0.8,
     "cracks_": 0.4,
     "bubbles": 0.15
+   },
+   "look": {
+    "coat": 0.7,
+    "coat_rough": 0.14
    }
   }
  ]

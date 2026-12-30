@@ -17,14 +17,19 @@
    "vary": 0.3,
    "set": {
     "ledges": 0.6,
-    "wet": 0.9,
+    "wet": 1,
     "iron": 0.3,
     "lichen": 0.05
    },
    "colors": {
-    "main": "#625c54",
-    "dark": "#2f2b28",
-    "light": "#857d72"
+    "main": "#5c5751",
+    "dark": "#2c2926",
+    "light": "#7c766d"
+   },
+   "look": {
+    "coat": 0.35,
+    "coat_rough": 0.1,
+    "coat_bump": 0.8
    }
   }
  ]

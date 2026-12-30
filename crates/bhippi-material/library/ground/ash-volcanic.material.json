@@ -19,13 +19,13 @@
     "ripples": 0.35,
     "wild": 0.9,
     "dents_": 0.25,
-    "shells": 1,
+    "shells": 0.75,
     "grains": 0.9
    },
    "colors": {
-    "main": "#3d3b3a",
-    "dark": "#201f1f",
-    "light": "#6a6561"
+    "main": "#3b3938",
+    "dark": "#1f1e1e",
+    "light": "#55504c"
    }
   }
  ]

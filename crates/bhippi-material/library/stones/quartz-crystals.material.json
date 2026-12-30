@@ -15,9 +15,9 @@
   {
    "surface": "crystals",
    "colors": {
-    "main": "#cdd2d4",
-    "root": "#e0ded9",
-    "deep": "#8b9396"
+    "main": "#b9bfc1",
+    "root": "#d2d0ca",
+    "deep": "#6a7174"
    },
    "look": {
     "scatter": 0.6,

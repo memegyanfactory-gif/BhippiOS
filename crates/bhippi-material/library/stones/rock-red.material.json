@@ -23,10 +23,10 @@
     "grains": 0.8
    },
    "colors": {
-    "main": "#7f5c4b",
-    "dark": "#4a3229",
-    "light": "#9f7d66",
-    "iron": "#6a4538"
+    "main": "#785d51",
+    "dark": "#47352d",
+    "light": "#95806f",
+    "iron": "#66493d"
    }
   }
  ]

@@ -1,0 +1,27 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Lava going cold",
+ "kind": "ground",
+ "family": "volcanic",
+ "order": 682,
+ "about": "A black crust with the last glow in its cracks.",
+ "show": {
+  "shape": "sphere",
+  "size": 2.0,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "lava_crust",
+   "vary": 0.2,
+   "set": {
+    "hot": 0.07,
+    "ash": 0.35
+   },
+   "look": {
+    "glow": 0.8
+   }
+  }
+ ]
+}

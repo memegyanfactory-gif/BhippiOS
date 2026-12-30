@@ -16,15 +16,14 @@
    "surface": "snow",
    "vary": 0.25,
    "set": {
-    "crust": 0.95,
-    "drifts": 0.7,
-    "dirt": 0.8,
-    "prints": 0.25
+    "crust": 0.55,
+    "drifts": 0.9,
+    "dirt": 1
    },
    "colors": {
-    "main": "#c9cbcc",
-    "shade": "#99a0a8",
-    "dirt": "#51483d"
+    "main": "#bfc0bf",
+    "shade": "#90959a",
+    "dirt": "#4c4439"
    }
   }
  ]

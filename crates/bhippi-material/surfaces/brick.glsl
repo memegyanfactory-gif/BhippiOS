@@ -13,9 +13,9 @@
 //! set soot 0.35 0..1 Soot and dirt in clouds
 //! set smooth_ 0.3 0..1 Hand made (0) or machine cut (1)
 //! set bond 0.0 0..1 All lengthwise, or every second row with the heads out
-//! color main #7f5a4c The bricks
+//! color main #785b4f The bricks
 //! color second #57423b Dark bricks
-//! color third #957662 Pale bricks
+//! color third #8f7565 Pale bricks
 //! color mortar #8e867a Mortar
 void surface(vec2 u,inout Surf s){
  vec4 a=f4(u,ivec2(3),5,.56,3);vec4 b=f4(u,ivec2(26),4,.64,23);vec4 c=f4(u,ivec2(170),2,.85,41);float hand=1.-.75*smooth_;
