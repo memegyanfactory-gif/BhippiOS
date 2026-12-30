@@ -203,7 +203,7 @@ vec3 sky(vec3 d){return mix(textureLod(tEnv,d,3.5).rgb,uFloorL,smoothstep(.02,-.
   BV.Car.prototype.roomAt = function (eye) {
     if (!this.inRows || !this.tree || !eye.every((x, k) => x > this.inBox.lo[k] - 0.5 && x < this.inBox.hi[k] + 0.5)) return null;
     // The nearest seat that one sees from there tells it.
-    const all = this.seats.map((q) => ({ q, d: V.len(V.sub(q.eye, eye)) })).sort((a, b) => a.d - b.d);
+    const all = this.seats.concat(this.roams).map((q) => ({ q, d: V.len(V.sub(q.eye, eye)) })).sort((a, b) => a.d - b.d);
     const hid = (q, d) => d > 0.5 && BV.cast(this.tree, q.eye, V.mul(V.sub(eye, q.eye), 1 / d), d, true);
     let low = false;
     for (const { q, d } of all) {
@@ -219,5 +219,5 @@ vec3 sky(vec3 d){return mix(textureLod(tEnv,d,3.5).rgb,uFloorL,smoothstep(.02,-.
   Room.prototype.isLit = function () { return this.lamp > 1e-9 && (this.shut || this.car.domeOn); };
   // Whether one can stand in it somewhere.
   BV.Car.prototype.roomy = function () { if (this.isRoomy === undefined) this.isRoomy = !!this.inRows && !!this.tree && Math.max(...V.sub(this.inBox.hi, this.inBox.lo)) > 2 && this.seats.map((q) => (q.hall = q.hall || new Room(this, q.eye, q.to)).wide).some(Boolean); return this.isRoomy; };
-  BV.Car.prototype.freeRooms = function () { this.isRoomy = this.open_ = undefined; for (const s of this.seats || []) { if (s.hall) s.hall.free(); s.hall = undefined; } };
+  BV.Car.prototype.freeRooms = function () { this.isRoomy = this.open_ = undefined; for (const s of (this.seats || []).concat(this.roams || [])) { if (s.hall) s.hall.free(); s.hall = undefined; } };
 })();

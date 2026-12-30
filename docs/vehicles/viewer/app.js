@@ -240,11 +240,11 @@
       to.dist = n[2] || this.distance(car, to.yaw, to.pitch, to.fov, to.at); return to;
     }
     // ---- inside: the eye stays at a seat and looks around from there
-    seatOf(car) { return car.seats[Math.min(this.seat || 0, car.seats.length - 1)]; }
+    seatOf(car) { if (this.walk && this.walk.on && car === this.walk.car) return this.walk.seat; return car.seats[Math.min(this.seat || 0, car.seats.length - 1)]; }
     sit(i) { const n = this.car ? this.car.seats.length : 1; this.seat = ((i % n) + n) % n; this.view('cabin'); }
     camOf(s, c = this.cam) { if (this.seat === null || !s.car || !this.car || s.car === this.car) return c; return { ...c, at: V.add(c.at, V.sub(this.seatOf(s.car).eye, this.seatOf(this.car).eye)) }; }
     look_(f) { this.goal = null; const c = this.cam; f(c); c.pitch = Math.max(-1.15, Math.min(1.25, c.pitch)); c.fov = Math.max(0.30, Math.min(1.75, c.fov)); const h = this.head; for (const [i, m] of [0.30, 0.13, 0.30].entries()) h[i] = Math.max(-m, Math.min(m, h[i])); c.at = V.add(this.seatOf(this.car).eye, h); this.redraw(); }
-    view(name, at_once = false) { if (name === 'cabin' && this.car && !this.car.sitsIn) name = 'high34'; name = App.viewFor(this.car, name); this.viewName = name; if (name !== 'cabin') this.seat = null; else { if (this.seat === null) this.seat = 0; this.head = [0, 0, 0]; } const to = this.where(name); if (to) this.fly(to, at_once); this.tell('view'); }
+    view(name, at_once = false) { if (this.walk && this.walk.on) this.walk.stop(); if (name === 'cabin' && this.car && !this.car.sitsIn) name = 'high34'; name = App.viewFor(this.car, name); this.viewName = name; if (name !== 'cabin') this.seat = null; else { if (this.seat === null) this.seat = 0; this.head = [0, 0, 0]; } const to = this.where(name); if (to) this.fly(to, at_once); this.tell('view'); }
     fly(to, at_once) {
       if (at_once) { this.cam = { ...this.cam, ...to }; this.goal = null; this.redraw(); return; }
       const d = to.yaw - this.cam.yaw; to.yaw = this.cam.yaw + d - 2 * Math.PI * Math.round(d / (2 * Math.PI));
