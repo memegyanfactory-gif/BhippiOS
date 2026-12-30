@@ -364,7 +364,6 @@ pub fn spread(s: &Spec) -> Result<Grown, String> {
     }
     colonise(&mut n, goals, step, kill, &fine, Rng::part(seed, 4));
     let mut g = wooden(s, &n, step);
-    roots(s, &mut g);
     hang(s, &mut g, &crown);
     shoots(s, &mut g, &crown);
     Ok(g)
@@ -547,7 +546,6 @@ pub fn tiers(s: &Spec) -> Result<Grown, String> {
         y += gap * rng.from(0.8, 1.2) * mix(1.15, 0.75, t);
     }
     swayed(&mut g.branches);
-    roots(s, &mut g);
     shoots(s, &mut g, &crown);
     Ok(g)
 }
@@ -666,35 +664,6 @@ pub fn swayed(all: &mut [Branch]) {
     }
     let most = all.iter().flat_map(|b| &b.sway).fold(1e-6f64, |a, w| a.max(*w));
     all.iter_mut().flat_map(|b| &mut b.sway).for_each(|w| *w = (*w / most).powf(0.9));
-}
-
-/// Roots that leave the foot and go under.
-fn roots(s: &Spec, g: &mut Grown) {
-    if s.trunk.roots == 0 || s.trunk.stems > 1 || s.trunk.flare < 0.65 {
-        return;
-    }
-    let mut rng = Rng::part(s.seed, 5);
-    let r = s.trunk.r;
-    for i in 0..s.trunk.roots {
-        let round = root_at(s, i);
-        let mut d = v(round.cos(), 0.0, round.sin());
-        let long = r * rng.from(1.6, 3.0) * (0.5 + s.trunk.flare);
-        let thick = r * rng.from(0.20, 0.30);
-        let mut p = d * (r * 0.80) + Y * (r * 0.05);
-        let mut b = Branch { root: true, on: None, ..Branch::default() };
-        let steps = 9;
-        for k in 0..=steps {
-            let t = k as f64 / steps as f64;
-            b.p.push(p);
-            b.r.push(thick * (1.0 - 0.55 * t));
-            d = turn(d, Y, rng.near() * 0.42);
-            p += d * (long / steps as f64);
-            // Its back shows, further out only here and there.
-            p.y = mix(r * 0.05, -thick * 1.05, smooth(0.0, 1.0, t + 0.11));
-        }
-        b.sway = vec![0.0; b.p.len()];
-        g.branches.push(b);
-    }
 }
 
 /// Where the root with this number leaves the trunk.

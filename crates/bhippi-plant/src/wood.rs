@@ -3,19 +3,21 @@
 
 use std::f64::consts::TAU;
 
-use crate::grow::{Branch, Grown, root_at, wrap};
+use crate::bark::Relief;
+use crate::grow::{Branch, Grown};
 use crate::math::*;
 use crate::mesh::{Mesh, Sway};
 use crate::spec::Spec;
+use crate::trunk;
 
 /// A smooth line through a branch's places.
-struct Way<'a> {
+pub struct Way<'a> {
     b: &'a Branch,
     at: Vec<f64>,
 }
 
 impl<'a> Way<'a> {
-    fn new(b: &'a Branch) -> Way<'a> {
+    pub fn new(b: &'a Branch) -> Way<'a> {
         let mut at = vec![0.0];
         for k in 1..b.p.len() {
             at.push(at[k - 1] + (b.p[k] - b.p[k - 1]).len().max(1e-6));
@@ -23,12 +25,12 @@ impl<'a> Way<'a> {
         Way { b, at }
     }
 
-    fn long(&self) -> f64 {
+    pub fn long(&self) -> f64 {
         self.at.last().copied().unwrap_or(0.0)
     }
 
     /// Place, thickness and sway.
-    fn get(&self, s: f64) -> (V, f64, f64) {
+    pub fn get(&self, s: f64) -> (V, f64, f64) {
         let last = self.b.p.len() - 1;
         let k = self.at.partition_point(|a| *a <= s).clamp(1, last) - 1;
         let t = ((s - self.at[k]) / (self.at[k + 1] - self.at[k])).clamp(0.0, 1.0);
@@ -44,12 +46,18 @@ impl<'a> Way<'a> {
     }
 }
 
-/// How large a bark's picture is, and where thin shoots begin.
+/// How large the pictures of bark are, and where thin shoots begin.
 pub struct Fit {
+    /// The trunk's goes once round it; strong boughs have it too.
+    pub strong: f64,
+    /// That of the other boughs, in metres.
     pub wide: f64,
     pub thin: f64,
     /// 1 near by; less: fewer quads.
     pub detail: f64,
+    /// How often the trunk's picture goes round it.
+    pub turns: f64,
+    pub tall: f64,
 }
 
 pub fn sides(r: f64, detail: f64) -> usize {
@@ -62,13 +70,35 @@ pub fn sides(r: f64, detail: f64) -> usize {
     ((n * detail).round() as usize).clamp(3, 40)
 }
 
-pub fn mesh(g: &Grown, s: &Spec, fit: &Fit, bark: &mut Mesh, thin: &mut Mesh) {
+/// What the trunk's bark, the boughs' bark and thin shoots are on.
+#[derive(Default)]
+pub struct Wood {
+    pub foot: Mesh,
+    pub bark: Mesh,
+    pub young: Mesh,
+    pub thin: Mesh,
+}
+
+/// The ridges of the trunk's bark with their size, and those of its foot.
+pub type Ridges<'a> = (Option<(&'a Relief, [f64; 2])>, Option<&'a Relief>);
+
+pub fn mesh(g: &Grown, s: &Spec, fit: &Fit, (relief, low): Ridges<'_>, to: &mut Wood) {
     for (i, b) in g.branches.iter().enumerate() {
         if b.p.len() < 2 {
             continue;
         }
+        if b.on.is_none() && !b.root && s.trunk.stems <= 1 && s.trunk.r > 0.045 {
+            let fit =
+                trunk::Fit { relief, low, turn: fit.turns, tall: fit.tall, detail: fit.detail };
+            trunk::mesh(g, i, s, &fit, &mut to.foot, &mut to.bark);
+            continue;
+        }
         let r = b.r[b.r.len() / 4];
-        let out = if b.r[0].max(r) < fit.thin && b.on.is_some() { &mut *thin } else { &mut *bark };
+        let out = match () {
+            () if b.r[0].max(r) < fit.thin && b.on.is_some() => &mut to.thin,
+            () if b.r[0] >= fit.strong => &mut to.bark,
+            () => &mut to.young,
+        };
         tube(g, i, s, fit, out);
     }
 }
@@ -78,6 +108,7 @@ fn tube(g: &Grown, i: usize, s: &Spec, fit: &Fit, out: &mut Mesh) {
     let way = Way::new(b);
     let long = way.long();
     let trunk = b.on.is_none() && !b.root;
+    let strong = b.r[0] >= fit.strong;
     let body = way.get(long * if trunk { 0.12 } else { 0.25 }).1;
     let round = if trunk { sides(s.trunk.r * 1.15, fit.detail) } else { sides(body, fit.detail) };
     // Where the rings are.
@@ -148,7 +179,7 @@ fn tube(g: &Grown, i: usize, s: &Spec, fit: &Fit, out: &mut Mesh) {
     let rings = at.len();
     let r0 = way.get((start + long * 0.02).min(long)).1.max(1e-4);
     let around = if trunk { s.trunk.r } else { r0 };
-    let times = (TAU * around / fit.wide).round().max(1.0);
+    let times = if strong { fit.turns } else { (TAU * around / fit.wide).round().max(1.0) };
     let tile = TAU * around / times;
     let own = [hash(i as i64, 1, s.seed as i64), hash(i as i64, 2, s.seed as i64)];
 
@@ -204,7 +235,7 @@ fn tube(g: &Grown, i: usize, s: &Spec, fit: &Fit, out: &mut Mesh) {
                 n = n.lerp(skin, if k == 0 { 0.92 } else { 0.35 }).unit();
             }
             let x = j as f64 / round as f64 * times + own[0];
-            let y = -(at[k] / tile) + own[1];
+            let y = -(at[k] / tile) / if strong { fit.tall } else { 1.0 } + own[1];
             let sway = Sway { bough: w[k], limb: b.limb, leaf: 0.0, own: 0.0 };
             out.point(get(k, j), n, [x, y], sway);
         }
@@ -220,7 +251,7 @@ fn tube(g: &Grown, i: usize, s: &Spec, fit: &Fit, out: &mut Mesh) {
 
 /// Strong limbs lift the wood round the place where they leave: where along
 /// the branch, to which side, and how strong they are beside it.
-fn lifts(g: &Grown, i: usize, way: &Way<'_>) -> Vec<(f64, V, f64)> {
+pub fn lifts(g: &Grown, i: usize, way: &Way<'_>) -> Vec<(f64, V, f64)> {
     let b = &g.branches[i];
     let mut out = Vec::new();
     for c in g.branches.iter().filter(|c| c.p.len() > 2) {
@@ -256,7 +287,7 @@ fn on_skin(b: &Branch, k: usize, q: V, way: V, r: f64) -> V {
 
 /// How much wider or narrower wood is on one side: roots at the foot, flutes,
 /// a belly, and that nothing grown is quite round.
-fn girth(s: &Spec, trunk: bool, way: V, y: f64, r: f64, o: f64, a: f64) -> f64 {
+pub fn girth(s: &Spec, trunk: bool, way: V, y: f64, r: f64, o: f64, a: f64) -> f64 {
     let mut k = 1.0;
     if r > 0.03 {
         let x = a / (r * 5.0);
@@ -269,15 +300,7 @@ fn girth(s: &Spec, trunk: bool, way: V, y: f64, r: f64, o: f64, a: f64) -> f64 {
         return k;
     }
     let t = &s.trunk;
-    let h = y.max(0.0) / t.r;
     let round = way.z.atan2(way.x);
-    if t.stems <= 1 && t.flare > 0.0 {
-        let n = t.roots.max(1);
-        let lobe = (0..n)
-            .map(|i| (-(wrap(round - root_at(s, i)) * n as f64 / 2.4).powi(2)).exp())
-            .fold(0.0, f64::max);
-        k += t.flare * (0.20 * (-h / 1.6).exp() + (-h / 0.75).exp() * (1.25 * lobe - 0.12));
-    }
     if t.belly > 0.0 {
         let share = (y / (s.height * t.fork)).clamp(0.0, 1.0);
         k *= 1.0 + t.belly * (share * std::f64::consts::PI).sin().max(0.0).powf(0.8);

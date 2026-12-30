@@ -1,0 +1,21 @@
+{
+  "format": "bhippi-bark",
+  "name": "Bough of a birch",
+  "kind": "smooth",
+  "gap": [0.03, 0.04],
+  "deep": 0.0012,
+  "wrinkle": 0.8,
+  "lumps": 0.6,
+  "grain": 0.1,
+  "color": "#6b5247",
+  "second": "#574036",
+  "inner": "#33221b",
+  "fresh": "#a5978b",
+  "motley": 0.7,
+  "marks": [60, 0.01, 0.0016, 0.7],
+  "marks_color": "#a09484",
+  "lichen": 0.15,
+  "lichen_color": "#a5a79b",
+  "rough": 0.6,
+  "twig": "#4b3029"
+}

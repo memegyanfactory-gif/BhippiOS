@@ -17,13 +17,14 @@ mod mesh;
 mod pic;
 pub mod spec;
 mod spray;
+mod trunk;
 mod wood;
 
 use bhippi_formats::glb_scene::{
     Scene, SceneMaterial, SceneNode, ScenePlant, SceneTexture, write_scene,
 };
 
-use crate::math::hash;
+use crate::math::noise;
 use crate::mesh::Mesh;
 use crate::spec::{BarkSpec, Fetch, LeafSpec, Leaves, Spec, hex};
 
@@ -114,16 +115,55 @@ pub fn make(s: &Spec, far: bool, fetch: Fetch<'_>) -> Result<Plant, String> {
     };
     let twig = hex(&bark.twig)?;
     let mut book = Book { scene: Scene { name: s.name.clone(), ..Scene::default() } };
-    let (mut wood, mut thin) = (Mesh::default(), Mesh::default());
+    // One picture of bark goes once round the trunk, or as often as keeps it
+    // sharp.
+    let around = std::f64::consts::TAU * s.trunk.r;
+    let turns = (around / 3.4).ceil().max(1.0);
+    let wide = around / turns;
+    let side = match () {
+        () if far => 512,
+        () if wide > 1.25 => 2048,
+        () => 1024,
+    };
+    let trunk = s.trunk.stems <= 1 && s.trunk.r > 0.045;
+    // Thin ones get a longer piece before it comes again.
+    let tall = if far || side > 1024 { 1 } else { 2 };
+    let near = trunk && !far && turns < 1.5;
+    let mut shown = bark::draw(
+        &bark,
+        wide,
+        side,
+        tall,
+        if near && s.foot.is_none() { bark::Foot::Color } else { bark::Foot::None },
+    )?;
+    let low = match (&s.foot, near) {
+        (Some((kind, edge)), true) => {
+            let other: BarkSpec = spec::load(kind, "bark", fetch)?;
+            Some(bark::draw(&bark, wide, side, tall, bark::Foot::Other(&other, *edge))?)
+        }
+        _ => None,
+    };
+    let boughs =
+        if bark.young.is_empty() { bark.finer() } else { spec::load(&bark.young, "bark", fetch)? };
+    let small = 0.55;
     let fit = wood::Fit {
-        wide: bark.wide,
+        strong: s.trunk.r * 0.32,
+        wide: small,
         thin: 0.022_f64.min(s.trunk.r * 0.25),
         detail: if far { 0.3 } else { 1.0 },
+        turns,
+        tall: tall as f64,
     };
     if far {
         grow::thinned(&mut g, 90);
     }
-    wood::mesh(&g, s, &fit, &mut wood, &mut thin);
+    let mut woods = wood::Wood::default();
+    let ridges = !far && bark.deep >= 0.004 && s.trunk.r >= 0.09 && s.trunk.belly < 0.2;
+    let ridges = ridges || low.is_some();
+    let gap = if low.is_some() { [0.034, 0.15] } else { bark.gap };
+    let both = (ridges.then_some((&shown.relief, gap)), low.as_ref().map(|b| &b.relief));
+    wood::mesh(&g, s, &fit, both, &mut woods);
+    let wood::Wood { mut foot, bark: mut wood, mut young, mut thin } = woods;
     let ask = green::Ask { far, twig };
     let mut kinds: Vec<(&Leaves, LeafSpec, Vec<grow::Shoot>)> = Vec::new();
     if let Some(l) = leaf {
@@ -145,41 +185,29 @@ pub fn make(s: &Spec, far: bool, fetch: Fetch<'_>) -> Result<Plant, String> {
     let mut upper = Mesh::default();
     if let Some((_, from)) = &s.upper {
         let edge = s.height * from;
-        upper = wood.split(|p| {
-            let own = hash(
-                (p.x * 97.0).round() as i64,
-                (p.y * 31.0).round() as i64,
-                (p.z * 97.0).round() as i64,
-            );
-            p.y > edge + (own - 0.5) * s.height * 0.12
-        });
+        let high = |p: math::V| {
+            // In tongues, as paper comes off.
+            let round = p.z.atan2(p.x);
+            let far = |k: f64, y: f64, seed: i64| {
+                noise(round * k + 40.0, p.y * y + 40.0, 9999, 9999, seed) - 0.5
+            };
+            let rag = far(1.4, 1.1, 5) * 1.4 + far(5.0, 3.0, 6) * 0.7 + far(15.0, 9.0, 7) * 0.35;
+            p.y > edge + rag * (s.height * 0.10).min(edge * 0.9)
+        };
+        upper = wood.split(high);
+        upper.join(foot.split(high));
+    }
+    if far {
+        young.join(std::mem::take(&mut wood));
+        young.join(foot.clone());
+        young.join(std::mem::take(&mut upper));
     }
 
-    let side = if far { 512 } else { 1024 };
-    let pics = bark::draw(&bark, side)?;
-    let (c, r, n) = (
-        book.picture("bark", pics.color),
-        book.picture("bark_rough", pics.rough),
-        book.picture("bark_relief", pics.normal),
-    );
-    let on_bark = book.material(SceneMaterial {
-        name: "bark".into(),
-        base_color: [1.0; 4],
-        base_color_texture: Some(c),
-        metal_rough_texture: Some(r),
-        normal_texture: Some(n),
-        roughness: 1.0,
-        plant: wood_like(s.wind),
-        ..SceneMaterial::default()
-    });
-    let mut on_upper = on_bark;
-    if let Some((kind, _)) = &s.upper {
-        let pics = bark::draw(&spec::load(kind, "bark", fetch)?, side)?;
-        let c = book.picture("upper", pics.color);
-        let r = book.picture("upper_rough", pics.rough);
-        let n = book.picture("upper_relief", pics.normal);
-        on_upper = book.material(SceneMaterial {
-            name: "upper bark".into(),
+    let rough = book.picture("bark_rough", shown.rough);
+    let relief = book.picture("bark_relief", shown.normal);
+    let on_bark = |book: &mut Book, name: &str, c: usize, r: usize, n: usize| {
+        book.material(SceneMaterial {
+            name: name.into(),
             base_color: [1.0; 4],
             base_color_texture: Some(c),
             metal_rough_texture: Some(r),
@@ -187,7 +215,49 @@ pub fn make(s: &Spec, far: bool, fetch: Fetch<'_>) -> Result<Plant, String> {
             roughness: 1.0,
             plant: wood_like(s.wind),
             ..SceneMaterial::default()
-        });
+        })
+    };
+    let mut meshes = Vec::new();
+    let has_foot = !far && !foot.q.is_empty() && (shown.foot.is_some() || low.is_some());
+    if let (true, Some(b)) = (has_foot, low) {
+        let c = book.picture("bark_foot", b.color);
+        let r = book.picture("bark_foot_rough", b.rough);
+        let n = book.picture("bark_foot_relief", b.normal);
+        let m = on_bark(&mut book, "bark at the foot", c, r, n);
+        meshes.push(foot.scene("foot", m));
+    } else if let (true, Some(low)) = (has_foot, shown.foot.take()) {
+        let c = book.picture("bark_foot", low);
+        let m = on_bark(&mut book, "bark at the foot", c, rough, relief);
+        meshes.push(foot.scene("foot", m));
+    } else if !far {
+        wood.join(foot.clone());
+    }
+    if !wood.q.is_empty() || far {
+        let c = book.picture("bark", shown.color);
+        let m = on_bark(&mut book, "bark", c, rough, relief);
+        let all = if far { &young } else { &wood };
+        meshes.push(all.scene("bark", m));
+    }
+    let mut other = |book: &mut Book,
+                     name: &str,
+                     b: &BarkSpec,
+                     wide: f64,
+                     tall: usize|
+     -> Result<usize, String> {
+        let shown = bark::draw(b, wide, 1024, tall, bark::Foot::None)?;
+        let c = book.picture(name, shown.color);
+        let r = book.picture(&format!("{name}_rough"), shown.rough);
+        let n = book.picture(&format!("{name}_relief"), shown.normal);
+        Ok(on_bark(book, name, c, r, n))
+    };
+    if !young.q.is_empty() && !far {
+        let m = other(&mut book, "boughs", &boughs, small, 1)?;
+        meshes.push(young.scene("boughs", m));
+    }
+    if let (Some((kind, from)), false) = (&s.upper, upper.q.is_empty()) {
+        let b: BarkSpec = spec::load(kind, "bark", fetch)?;
+        let m = other(&mut book, "upper", &b, wide * (1.0 - 0.7 * from), tall)?;
+        meshes.push(upper.scene("upper", m));
     }
     let on_thin = book.material(SceneMaterial {
         name: "twig".into(),
@@ -196,12 +266,8 @@ pub fn make(s: &Spec, far: bool, fetch: Fetch<'_>) -> Result<Plant, String> {
         plant: wood_like(s.wind),
         ..SceneMaterial::default()
     });
-    let mut meshes = vec![wood.scene("bark", on_bark)];
     if !thin.q.is_empty() {
         meshes.push(thin.scene("twigs", on_thin));
-    }
-    if !upper.q.is_empty() {
-        meshes.push(upper.scene("upper", on_upper));
     }
     if let Some(f) = &s.fruit {
         for (k, m) in fruit.iter().enumerate().filter(|(_, m)| !m.q.is_empty()) {
@@ -217,7 +283,10 @@ pub fn make(s: &Spec, far: bool, fetch: Fetch<'_>) -> Result<Plant, String> {
         }
     }
     meshes.extend(dressed);
-    let mut all = vec![&wood, &thin, &upper];
+    let mut all = vec![&wood, &thin, &upper, &young];
+    if !far && has_foot {
+        all.push(&foot);
+    }
     all.extend(&fruit);
     let woods: usize = all.iter().map(|m| m.q.len()).sum();
     all.extend(&greens);

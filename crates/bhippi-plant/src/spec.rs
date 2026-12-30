@@ -40,6 +40,8 @@ pub struct Spec {
     pub frond: Option<Frond>,
     /// Hedges, clipped balls and cones.
     pub fill: Option<Fill>,
+    /// Another bark at its foot (old birch): which, and up to how many metres.
+    pub foot: Option<(String, f64)>,
     /// Another bark higher up (Scots pine): which, and from which share of
     /// the height.
     pub upper: Option<(String, f64)>,
@@ -72,6 +74,7 @@ impl Default for Spec {
             tuft: None,
             frond: None,
             fill: None,
+            foot: None,
             upper: None,
         }
     }
@@ -466,48 +469,88 @@ impl Default for LeafSpec {
     }
 }
 
-/// One bark: `barks/<name>.bark.json`.
+/// Bark, as it is a metre above the ground. Up the tree and along its boughs
+/// it gets finer by itself.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct BarkSpec {
     pub format: String,
     pub name: String,
-    /// How many metres one picture covers.
-    pub wide: f64,
-    /// Plates or ridges: across and along, in metres; none: smooth.
-    pub plates: P2,
-    /// How far they wander, in metres.
-    pub wander: f64,
-    /// How much of a plate its cracks take.
-    pub crack: f64,
-    /// How deep the cracks are, in metres.
+    /// How it grows: `furrowed` (oak, linden, willow), `plated` (pine),
+    /// `scaly` (spruce, apple), `smooth` (beech), `banded` (birch, cherry),
+    /// `flaking` (plane, gum), `ringed` (palms) or `stringy` (cedar, cypress).
+    pub kind: String,
+    /// From one furrow, plate, scale, patch or ring to the next: across and
+    /// along the stem, in metres.
+    pub gap: P2,
+    /// How deep it is cut, in metres.
     pub deep: f64,
-    /// Short cracks across the ridges.
+    /// Share of a gap that lies in the furrow.
+    pub furrow: f64,
+    /// How many furrows are closed, so that ridges join: 0 to 1.
+    pub join: f64,
+    /// 0 ridges with flat backs, 1 round ones.
+    pub round: f64,
+    /// How far ridges wander to the side, in metres.
+    pub wander: f64,
+    /// How ragged edges are, 1 as usual.
+    pub rag: f64,
+    /// How much ridges run aslant and meet in points: 0 straight, 1 as usual.
+    pub slant: f64,
+    /// Cracks across the ridges: how many are open, 0 to 1, and how far from
+    /// one to the next, in metres.
     pub cross: f64,
-    /// Thin layers that come off the plates.
-    pub flakes: f64,
+    pub block: f64,
+    /// How far pieces stand out, each at its own angle.
+    pub tilt: f64,
+    /// How many layers show in the side of a plate, and how large the flakes
+    /// on it are, in metres.
+    pub layers: usize,
+    pub flake: f64,
+    /// Share of pieces that came off, so that the fresh colour shows.
+    pub bare: f64,
+    /// Fine cracks, crumbs, fibres, wrinkles round the stem, soft lumps: 0
+    /// none, 1 as usual.
+    pub fine: f64,
+    pub grain: f64,
+    pub fibre: f64,
+    pub wrinkle: f64,
+    pub lumps: f64,
+    /// How much longer than wide crumbs are.
+    pub tall: f64,
+    /// Knot holes that fibres flow round, 0 to 1.
+    pub knots: f64,
+    /// Weathered backs, their second tone, the bottom of furrows, and where
+    /// it broke or came off not long ago.
     pub color: String,
-    /// Its second colour, in soft patches.
     pub second: String,
-    /// In the cracks.
-    pub crack_color: String,
-    /// Dark or pale marks across: how many on a metre of height, how long and
+    pub inner: String,
+    pub fresh: String,
+    /// How much pieces differ in tone, how much grains are worn light, how
+    /// dark it is where little sky comes in.
+    pub motley: f64,
+    pub wear: f64,
+    pub shade: f64,
+    /// `flaking`: the colours of patches, youngest first. `banded`: of the
+    /// rough places.
+    pub patches: Vec<String>,
+    /// `banded`: share of rough black places, how wide and how high.
+    pub black: [f64; 3],
+    /// Pores, short lines across: how many on a metre of height, how long and
     /// how high in metres, how clear.
     pub marks: [f64; 4],
     pub marks_color: String,
-    /// Large smooth patches where bark fell off: size in metres, share.
-    pub peel: P2,
-    pub peel_colors: Vec<String>,
-    /// Rings round the stem: how many on a metre, how deep.
-    pub rings: P2,
-    /// Fibres along the stem.
-    pub fibre: f64,
-    /// Green on the shady side and in the cracks.
+    /// What grows on it, each 0 to 1. Algae and moss keep to the damp side
+    /// and to the foot.
+    pub lichen: f64,
+    pub lichen_color: String,
+    pub algae: f64,
+    pub algae_color: String,
     pub moss: f64,
     pub moss_color: String,
     pub rough: f64,
-    /// How coarse its finest grain is.
-    pub grain: f64,
+    /// The bark of its boughs, when it is another one; none: its own, finer.
+    pub young: String,
     /// The colour of thin shoots.
     pub twig: String,
 }
@@ -517,29 +560,72 @@ impl Default for BarkSpec {
         Self {
             format: "bhippi-bark".into(),
             name: String::new(),
-            wide: 1.0,
-            plates: [0.0; 2],
+            kind: "furrowed".into(),
+            gap: [0.04, 0.22],
+            deep: 0.014,
+            furrow: 0.45,
+            join: 0.3,
+            round: 0.5,
             wander: 0.02,
-            crack: 0.3,
-            deep: 0.012,
-            cross: 0.0,
-            flakes: 0.0,
-            color: "#7d7265".into(),
-            second: "#665c50".into(),
-            crack_color: "#2a231c".into(),
+            rag: 1.0,
+            slant: 1.0,
+            cross: 0.4,
+            block: 0.07,
+            tilt: 0.6,
+            layers: 4,
+            flake: 0.035,
+            bare: 0.15,
+            fine: 0.6,
+            grain: 0.5,
+            fibre: 0.0,
+            wrinkle: 0.0,
+            lumps: 1.0,
+            tall: 1.7,
+            knots: 0.0,
+            color: "#8a8076".into(),
+            second: "#6e6257".into(),
+            inner: "#2e2219".into(),
+            fresh: "#8a6248".into(),
+            motley: 0.5,
+            wear: 1.0,
+            shade: 1.0,
+            patches: Vec::new(),
+            black: [0.0; 3],
             marks: [0.0; 4],
             marks_color: "#2a2622".into(),
-            peel: [0.0; 2],
-            peel_colors: Vec::new(),
-            rings: [0.0; 2],
-            fibre: 0.0,
+            lichen: 0.0,
+            lichen_color: "#a3aa98".into(),
+            algae: 0.0,
+            algae_color: "#6f7a44".into(),
             moss: 0.0,
-            moss_color: "#5f6b3a".into(),
+            moss_color: "#4e5c22".into(),
             rough: 0.9,
-            grain: 1.0,
+            young: String::new(),
             twig: "#6a5d4e".into(),
         }
     }
+}
+
+impl BarkSpec {
+    /// The same bark on wood that is still young: finer and not as deep.
+    pub fn finer(&self) -> BarkSpec {
+        BarkSpec {
+            gap: self.gap.map(|g| g * 0.48),
+            deep: self.deep * 0.32,
+            wander: self.wander * 0.42,
+            block: self.block * 0.45,
+            flake: self.flake * 0.5,
+            grain: self.grain * 0.6,
+            furrow: self.furrow * 0.8,
+            join: mix_up(self.join),
+            moss: self.moss * 0.4,
+            ..self.clone()
+        }
+    }
+}
+
+fn mix_up(join: f64) -> f64 {
+    (join + 0.2).min(0.8)
 }
 
 /// How a maker gets at files beside the one it reads: `leaves/oak.leaf.json`.

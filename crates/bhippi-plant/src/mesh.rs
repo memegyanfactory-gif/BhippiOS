@@ -47,6 +47,16 @@ impl Mesh {
         self.p.len() as u32 - 1
     }
 
+    /// Puts another one beside it.
+    pub fn join(&mut self, o: Mesh) {
+        let base = self.p.len() as u32;
+        self.p.extend(o.p);
+        self.n.extend(o.n);
+        self.uv.extend(o.uv);
+        self.w.extend(o.w);
+        self.q.extend(o.q.into_iter().map(|q| q.map(|i| i + base)));
+    }
+
     /// Takes some of its quads out into a mesh of their own.
     pub fn split(&mut self, take: impl Fn(V) -> bool) -> Mesh {
         let mut out = Mesh::default();
