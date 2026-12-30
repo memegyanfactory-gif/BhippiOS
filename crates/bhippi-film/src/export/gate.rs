@@ -101,7 +101,23 @@ mod tests {
         let (gate, count) = (Gate::default(), [AtomicU32::new(0), AtomicU32::new(0)]);
         let now = || [0, 1].map(|i| count[i].load(Ordering::Relaxed));
         let nap = || std::thread::sleep(Duration::from_millis(60));
+        // On a busy PC a thread behind all others gets its turn late.
+        let soon = |what: &str, f: &dyn Fn() -> bool| {
+            let began = std::time::Instant::now();
+            while !f() {
+                assert!(began.elapsed() < Duration::from_secs(30), "{what}");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        /// Without it a check that fails would leave the others waiting.
+        struct Stops<'a>(&'a Gate);
+        impl Drop for Stops<'_> {
+            fn drop(&mut self) {
+                self.0.stop();
+            }
+        }
         std::thread::scope(|s| {
+            let _stops = Stops(&gate);
             for (i, count) in count.iter().enumerate() {
                 let gate = &gate;
                 s.spawn(move || {
@@ -111,23 +127,20 @@ mod tests {
                     }
                 });
             }
-            nap();
+            soon("both go on", &|| now().iter().all(|n| *n > 0));
             gate.pause(true);
             nap();
             let before = now();
-            assert!(before[0] > 0 && before[1] > 0);
             nap();
             assert_eq!(now(), before, "nobody goes on");
             gate.quiet(true);
             gate.pause(false);
+            soon("one goes on", &|| now()[0] > before[0]);
             nap();
             let quiet = now();
-            assert!(quiet[0] > before[0], "one goes on");
             assert!(quiet[1] <= before[1] + 1, "the other waits");
             gate.quiet(false);
-            nap();
-            assert!(now()[1] > quiet[1]);
-            gate.stop();
+            soon("the other goes on again", &|| now()[1] > quiet[1]);
         });
         assert!(gate.stopped() && !gate.pass(0));
     }
