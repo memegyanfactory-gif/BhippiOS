@@ -218,8 +218,9 @@
       this.big = Math.max(wide < 3.6 ? wide / 3.6 : Math.max(1, wide / 6), this.size[1] / 3.4);
       // Buildings and plants are rooted: no wheels, no water, a ground of their own.
       this.sort = BV.sectionOf ? BV.sectionOf(entry) : 'vehicles'; this.rooted = this.sort !== 'vehicles'; this.land = this.big > 13 ? '^^' : '^';
-      // Roads and the like have their top at 0 and reach into the ground: it lies at their foot.
-      this.under = this.rooted && ['roads', 'street', 'stones', 'ground'].includes(cat) ? Math.min(0, this.lo[1]) : 0;
+      // Roads have their top at 0 and reach into the ground: it lies at their foot.
+      // Stones and posts are sunk in it on purpose.
+      this.under = this.rooted && ['roads', 'ground'].includes(cat) ? Math.min(0, this.lo[1]) : 0;
       // Boats float (`water`), up to their water line; what flies may leave the ground.
       this.swims = !this.rooted && (cat === 'boats' || cat === 'ships' || (told !== undefined && this.lo[1] < told - 0.02)); this.flies = !this.rooted && ['planes', 'jets', 'helicopters', 'space', 'flying'].includes(cat); this.line = told ?? this.lo[1] + 0.085 * Math.pow(wide, 0.85); this.water = false; this.lift = 0;
       const buffer = (data, to = gl.ARRAY_BUFFER) => { const b = gl.createBuffer(); gl.bindBuffer(to, b); gl.bufferData(to, data, gl.STATIC_DRAW); return b; };
@@ -372,6 +373,10 @@
     // How high the ground or the water lies, seen from the vehicle; as shown
     // now, or as it will be in a place.
     // A ship is drawn with its water line at zero: on a floor it stands on its keel.
+    // What its programs are told: afloat, or out in the rain.
+    get defs() { return this.water ? { WATER: 1 } : this.rains ? { WET: 1 } : {}; }
+    // The programs for rain, on their way while one still sees the dry ones.
+    rainy(g, place) { const d = { WET: 1 }; return [[S.carV, S.carF, d], [S.carV, S.mirrorF, d], [S.floorV, S.floorF, { ...place.defs, ...d }], ...(this.inRows ? [[S.carV, S.carF, { HALL: 1, ...d }]] : [])].map((k) => g.ready(...k)).every(Boolean); }
     get ground() { if (this.rooted) return this.under; return this.water ? this.line : (this.swims ? this.lo[1] : 0) - this.lift; }
     groundIn(place) { return place.p.water ? this.line : (this.swims ? this.lo[1] : 0) - this.lift; }
     litKey(place) { return place.key + '@' + this.groundIn(place).toFixed(3) + '/' + this.litPose + '#' + this.coatN; }
@@ -710,7 +715,7 @@
     }
     free() {
       const gl = this.g.gl; this.gone = true; this.freeRooms();
-      this.freeLamps(); for (const t of [...this.pics, this.tTree, this.tAlb, this.lean, this.room, this.wearRaw, this.wear, this.cover, this.dentTex, this.bake, this.floorE, this.hull, this.sun, this.wire && this.wire.idx, this.tBelt, this.tRound, this.tRest, this.tPos, this.tDir, this.tStart]) if (t) gl.deleteTexture(t); if (this.fSun) gl.deleteFramebuffer(this.fSun); this.sun = this.fSun = null;
+      this.freeLamps(); for (const t of [...this.pics, this.tTree, this.tAlb, this.lean, this.room, this.wearRaw, this.wear, this.cover, this.dentTex, this.bake, this.floorE, this.hull, this.sun, this.wire && this.wire.idx, this.tBelt, this.tRound, this.tRest, this.tPos, this.tDir, this.tStart]) if (t) gl.deleteTexture(t); for (const f of [this.fSun, this.fFall]) if (f) gl.deleteFramebuffer(f); if (this.fall) gl.deleteTexture(this.fall); this.sun = this.fSun = this.fall = this.fFall = null;
       for (const b of this.buffers) gl.deleteBuffer(b); for (const v of [this.all, this.solid]) gl.deleteVertexArray(v);
       gl.deleteFramebuffer(this.fRaw); gl.deleteFramebuffer(this.fWear); this.g.forget();
     }
@@ -919,6 +924,7 @@
         }
         gl.disable(gl.BLEND);
       }
+      if (car.rains && !blink && !flat && mode === 0 && values.uRain[1] > 0.01) { const f = V.unit(V.sub(cam.at, eye)), r = V.unit(V.cross(f, [0, 1, 0])); BV.rainfall(g, values, { uAhead: f, uRight: r, uUp: V.cross(r, f), uLook: [w / h, Math.tan(cam.fov / 2), Math.max(9, Math.min(170, 1.2 * V.len(V.sub(cam.at, eye)))), h], uSH0: values.uSH.slice(0, 3) }); }
       if (wire && !blink) this.wire(car, vp, mode, w);
       gl.depthMask(true);
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.ms); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.fHdr); gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
@@ -933,19 +939,19 @@
     // All that a picture has to know before anything of it is drawn.
     setting(car, place, cam, look, part, count) {
       const g = this.g, gl = g.gl, k = this.scale, w = Math.round(this.w * k), h = Math.round(this.h * k), uv = [w / this.w, h / this.h], blink = part > 1, beat = part - 4;
-      this.big = car.big; const sea = car.water ? { WATER: 1 } : {}; car.refresh(); car.burn(part);
+      this.big = car.big; const sea = car.defs, W = this.shared.weather, wet = car.rains && W ? W.wet : 0; car.refresh(); car.burn(part); if (wet > 0) BV.fallMap(g, car, Bake.matrix);
       const sun = this.sunMap(car, place, cam), j = count ? [BV.halton(count, 2) - 0.5, BV.halton(count, 3) - 0.5] : null, way = count * 2.39996323, out = Math.sqrt((count % 32) / 32), { eye, vp } = this.camera(cam, j, undefined, count && look.mode === 'full' && !car.rooted ? [Math.cos(way) * out, Math.sin(way) * out] : null);
       this.vp = vp; this.eye = eye; const room = this.roomNow(car, eye, place), inn = this.inside(car, eye, place, room), all = room ? { HALL: 1, ...sea } : sea; this.most = room && inn.uInner[3] > 0 ? 96 : 32; this.sits = inn.uInner[3] > 0.5; // clay windows would shut out the view
       const mode = MODES[look.mode] || 0, wire = look.mode === 'wire' || look.mode === 'claywire', flat = mode >= 4;
       const pv = place.values(), l = car.level, to = V.sub(car.mid, eye); to[1] = Math.max(to[1] * 0.4, -0.02 * V.len(to));
       pv.uGlow = [...V.unit(to), place.p.glow || 0]; pv.uOff = count; Object.assign(pv, { uOutW: inn.uOutW, uBig: car.big, uGround: car.ground, uWater: car.water ? 1 : 0, uSea: SWALLOW, uUvM: uv, uFloorLod: Math.log2(1 + (car.water ? 0 : car.lift) * 30 / car.floorR[3]), uDrift: Math.min(1, Math.abs(car.ground - car.litGround) / (0.25 * (car.hi[1] - car.lo[1]))) }); if (car.water) Object.assign(pv, { uHullR: car.hullR, uBoxLo: [(car.now || car).lo[0], car.line, (car.now || car).lo[2]], uBoxHi: (car.now || car).hi, uTide: car.tide || 0, uPix: (h * 0.25) / Math.tan(cam.fov / 2) });
-      const values = { ...pv, uVP: vp, uEye: eye, uSunM: sun.m, uSunS: sun.s, uSunT: sun.t, uFloorR: car.floorR, uSeed: count, uDentN: car.dentN, uMode: mode, uMirror: 1, uCheap: 0, uPass: 0, uLevel: [l.mud, l.dust, l.scratches, l.water], uMore: [car.wet, car.on.beam + 0.5 * car.on.high, 0, car.run], uDeep: count ? 5 : 3, uAll: [blink ? 0 : 1, part === 1 ? 0 : 1], ...car.lampValues(place, part), ...inn };
+      const values = { ...pv, uVP: vp, uEye: eye, uSunM: sun.m, uSunS: sun.s, uSunT: sun.t, uFloorR: car.floorR, uSeed: count, uDentN: car.dentN, uMode: mode, uMirror: 1, uCheap: 0, uPass: 0, uLevel: [l.mud, l.dust, l.scratches, l.water], uMore: [car.wet, car.on.beam + 0.5 * car.on.high, 0, car.run], uDeep: count ? 5 : 3, uAll: [blink ? 0 : 1, part === 1 ? 0 : 1], ...car.lampValues(place, part), ...inn, ...(car.rains ? BV.rainValues(car, wet, W ? W.fall : 0, W ? W.t : 0) : null) };
       if (blink) { const near = values.uNear.slice(); for (let i = 0; i < 4; i++) if (beat >= 0 || car.sigNow[(i & 1) * 2] <= 0) near[i * 4 + 3] = 0; Object.assign(values, { uSH: NONE, uSunC: NONE.subarray(0, 3), uSunS: NONE.subarray(0, 12), uFloorE0: NONE.subarray(0, 3), uFill: NONE.subarray(0, 6), uShow: 0, uLampK: 0, uVolL: NOWHERE, uDome: [...inn.uDome.slice(0, 3), 0], uInner: [0, 0, 0, inn.uInner[3]], uMore: [car.wet, 0, 0, car.run], uNear: near }); }
       const common = () => {
         g.bind('tEnv', place.cube, true); g.bind('tShade', car.sun || g.white, false, car.sun ? g.shadow : null); g.bind('tShadeZ', car.sun || g.white, false, g.nearest); g.bind('tFloorE', blink ? g.black : car.floorE); g.bind('tBake', car.bake); g.bind('tLean', car.lean); g.bind('tRoom', car.room); g.bind('tTree', car.tTree); g.bind('tPts', car.tPts); g.bind('tBelt', car.tBelt || g.black); g.bind('tRound', car.tRound || g.black);
-        g.bind('tWear', car.wear); g.bind('tDetail', this.shared.detail); g.bind('tSlope', this.shared.slope); g.bind('tDents', car.dentTex); g.bind('tPeel', this.shared.peel); if (car.water) g.bind('tHull', car.hull); if (room) { g.bind('tVol', room.vol); if (room.seen) g.bind('tProbe', room.seen, true); }
+        g.bind('tWear', car.wear); g.bind('tDetail', this.shared.detail); g.bind('tSlope', this.shared.slope); g.bind('tDents', car.dentTex); g.bind('tPeel', this.shared.peel); if (car.water) g.bind('tHull', car.hull); if (car.rains) g.bind('tFall', car.fall || g.noShade, false, g.shadow); if (room) { g.bind('tVol', room.vol); if (room.seen) g.bind('tProbe', room.seen, true); }
       };
-      if (!car.sun) { if (!g.noShade) { g.noShade = g.texture({ w: 1, h: 1, format: 'DEPTH' }); const f = g.target([], g.noShade); g.into(f, 1, 1); gl.depthMask(true); gl.clear(gl.DEPTH_BUFFER_BIT); gl.deleteFramebuffer(f); } }
+      if (!car.sun || car.rains) { if (!g.noShade) { g.noShade = g.texture({ w: 1, h: 1, format: 'DEPTH' }); const f = g.target([], g.noShade); g.into(f, 1, 1); gl.depthMask(true); gl.clear(gl.DEPTH_BUFFER_BIT); gl.deleteFramebuffer(f); } }
       const shade = () => { common(); if (!car.sun) { g.bind('tShade', g.noShade, false, g.shadow); g.bind('tShadeZ', g.noShade, false, g.nearest); } };
       gl.depthFunc(gl.LEQUAL); gl.disable(gl.BLEND); gl.clearColor(0, 0, 0, 0);
       const sky = (at = eye, how = vp) => { if (place.back) g.bind('tCube', place.back, true); if (!blink) { g.use(g.program(S.skyV, S.skyF, place.defs), { ...pv, uEye: at, uInv: M.inv(how) }); g.fill(); } };
@@ -988,7 +994,7 @@
     // the cabin, not for what is outside.
     roomNow(car, eye, place) { const r = car.roomAt(eye) || (car.inRows && car.openHall()) || null; return r && r.ready && r.place === place && this.halls(car) ? r : null; }
     // The programs for rooms, made while one still looks at the picture before.
-    halls(car) { const d = { HALL: 1, ...(car.water ? { WATER: 1 } : {}) }; return [...[d, ...(car.tight ? [{ ROOM: 1, ...d }] : [])].map((k) => [S.carV, S.carF, k]), [S.fill, S.roomLinkF], [S.fill, S.roomLampF], [S.fill, S.roomPaneF], [S.fill, S.roomF]].map((k) => this.g.ready(...k)).every(Boolean); }
+    halls(car) { const d = { HALL: 1, ...car.defs }; return [...[d, ...(car.tight ? [{ ROOM: 1, ...d }] : [])].map((k) => [S.carV, S.carF, k]), [S.fill, S.roomLinkF], [S.fill, S.roomLampF], [S.fill, S.roomPaneF], [S.fill, S.roomF]].map((k) => this.g.ready(...k)).every(Boolean); }
     inside(car, eye, place, room) {
       const p = place.p, k = car.within(eye); this.exp = p.exp; const near = car.seats.reduce((a, b) => (V.len(V.sub(b.eye, eye)) < V.len(V.sub(a.eye, eye)) ? b : a)), uFill = [...near.sky.map((x) => x * 0.17), ...near.room.map((x) => x * 0.22)], off = { uDome: [...(car.dome || car.cabin.lo), 0], uInner: [0, 0, 0, 0], uPane: car.pane, uShow: 1, uLampK: car.domeOn ? 1 : 0, uWhite: [1, 1, 1], uOutW: [1, 1, 1], uFill, uCabLo: car.cabin.lo, uCabHi: car.cabin.hi }; if (!k) this.exp *= this.shaded(car, eye, place); if (!k) return room ? { ...off, ...this.through(car, place, room) } : off;
       const lum = (c) => c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722, s = near, sky = lum(s.sky), own = lum(s.room);

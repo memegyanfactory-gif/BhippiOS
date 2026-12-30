@@ -79,8 +79,8 @@ void main(){ivec2 q=ivec2(gl_FragCoord.xy);vec4 a=texelFetch(tG0,q,0),g=texelFet
       this.clock = g.gl.getExtension('EXT_disjoint_timer_query_webgl2'); this.arrange(); this.jobs = this.work(); this.need = this.programs().filter((q) => !g.ready(...q));
     }
     programs() {
-      const { v, car, place } = this, water = car.water ? { WATER: 1 } : {}, room = v.roomNow(car, BV.eyeOf(this.cam), place), hall = room ? { HALL: 1 } : {}, all = { ...hall, ...water };
-      return [[S.carV, S.carF, { PHOTO: 1, ...all }], ...(car.tight && car.steer ? [[S.carV, S.carF, { PHOTO: 1, ROOM: 1, ...all }]] : []), ...(car.water ? [] : [[S.floorV, S.floorF, { PHOTO: 1, ...place.defs }]]), [S.fill, S.photoF, hall], [S.fill, S.photoSunF], [S.fill, S.photoSetF], [S.fill, S.photoOpenF], [S.fill, S.photoSumF], [S.fill, S.photoOutF], ...(room ? [] : [[S.carV, S.carF, { TRACE: 1, ...water }]])];
+      const { v, car, place } = this, water = car.defs, room = v.roomNow(car, BV.eyeOf(this.cam), place), hall = room ? { HALL: 1 } : {}, all = { ...hall, ...water };
+      return [[S.carV, S.carF, { PHOTO: 1, ...all }], ...(car.tight && car.steer ? [[S.carV, S.carF, { PHOTO: 1, ROOM: 1, ...all }]] : []), ...(car.water ? [] : [[S.floorV, S.floorF, { PHOTO: 1, ...place.defs, ...car.defs }]]), [S.fill, S.photoF, hall], [S.fill, S.photoSunF], [S.fill, S.photoSetF], [S.fill, S.photoOpenF], [S.fill, S.photoSumF], [S.fill, S.photoOutF], ...(room ? [] : [[S.carV, S.carF, { TRACE: 1, ...water }]])];
     }
     // Rays need every part where it stands now: wheels may be turned, and a
     // rotor stands somewhere. Without that the vehicle's own tree will do.

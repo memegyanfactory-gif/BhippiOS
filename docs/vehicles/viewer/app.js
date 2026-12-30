@@ -25,7 +25,7 @@
 
   class App {
     constructor(canvas) {
-      this.canvas = canvas; this.g = new BV.Gpu(canvas); this.early(); this.shared = new BV.Shared(this.g);
+      this.canvas = canvas; this.g = new BV.Gpu(canvas); this.early(); this.shared = new BV.Shared(this.g); this.weather = this.shared.weather = new BV.Weather(this);
       this.list = window.VEHICLES || []; this.cars = new Map(); this.places = new Map(); this.loading = new Map();
       this.look = { mode: 'full', place: FIRST, water: true };
       this.slots = [this.slot()]; this.active = 0;
@@ -110,7 +110,7 @@
     lit(s) { return new Promise((ok) => { if (s.car && s.place && !s.bake && !s.next && s.car.poseN === s.car.litPose && s.car.litBy === s.car.litKey(this.placeFor(s.car))) ok(); else { s.heard = ok; this.light(s); } }); }
     arrive(s, car, place) {
       const fresh = s.car !== car, i = this.slots.indexOf(s), keep = s.next && s.next.keepView;
-      const sank = car.water !== !!place.p.water; car.water = !!place.p.water; s.car = car; s.place = place; s.bake = null; s.next = null; s.view.n = 0; Object.assign(car.wants, this.lamps); car.lampsAt();
+      const sank = car.water !== !!place.p.water; car.water = !!place.p.water; s.car = car; s.place = place; this.weather.moved(); s.bake = null; s.next = null; s.view.n = 0; Object.assign(car.wants, this.lamps); car.lampsAt();
       if (fresh) { this.tell('car', i); if (!keep && i === this.active) this.view(this.viewName || 'front34', true); else this.settleView(); } else if (sank) this.settleView();
       this.clear(); this.tell('lit', i); this.tell('state'); if (s.heard && car.poseN === car.litPose) { s.heard(); s.heard = null; } this.wake();
     }
@@ -275,6 +275,14 @@
 
     // ---- drawing
     redraw() { this.endPhoto(); for (const s of this.slots) s.view.n = 0; this.wake(); }
+    // What stands in the rain needs its shaders first, and the relief of what
+    // lies in tiles its heights, one after the other. True while that goes on.
+    soak() {
+      const W = this.weather, damp = W.wet + W.fall > 0; let more = false; for (const s of this.slots) {
+        const c = s.car; if (!c || !c.bake || !c.rooted) continue; if (!damp) { c.rains = false; continue; } if (!c.rains) { if (!this.shotMode && !c.rainy(this.g, s.place)) { more = true; continue; } c.rains = true; s.view.n = 0; }
+        let one = BV.nextHeight(this.g, c); while (one && this.shotMode) one = BV.nextHeight(this.g, c); if (one) { s.view.n = 0; more = true; }
+      } return more;
+    }
     // A photo of what one sees now (photo.js). Time stands still for it, and it
     // starts once the picture is ready; whatever changes the picture ends it.
     shoot() {
@@ -305,6 +313,9 @@
       // Rotors and the like run on while the rest of the picture stands: it
       // stays, and they blur in it.
       let whirl = false; if (!this.shotMode && !held) for (const s of this.slots) if (s.car && s.car.bake && s.car.whirl(dt)) { whirl = true; s.view.n = Math.min(s.view.n, 9); }
+      // Rain goes on by itself too, and things dry.
+      if (!held && this.soak()) whirl = true;
+      if (!this.shotMode && !held && this.weather.step(dt)) { whirl = true; for (const s of this.slots) s.view.n = Math.min(s.view.n, 6); }
       // The indicators keep their own time.
       let wait = Infinity; for (const s of this.slots) { const c = s.car; if (!c || !c.bake) continue; const was = c.stamp; if (!held || c.wants.hold !== null) wait = Math.min(wait, c.signal(now)); if (c.stamp !== was) { s.view.fresh = true; if (s === this.slots[this.active]) this.tell('flash', c.sigNow); } if (c.stillOld) s.view.n = 0; }
       if (moving) for (const s of this.slots) s.view.n = 0;
@@ -383,12 +394,13 @@
     app.look.water = q.get('sea') !== '0'; app.look.ev = Number(q.get('ev')) || 0; for (const s of app.slots) s.view.ev = app.look.ev; app.viewName = q.get('view') || 'front34'; app.seat = app.viewName === 'cabin' ? Number(q.get('seat')) || 0 : null;
     if (other) await app.compare(id, other); else await app.single(id);
     for (const s of app.slots) if (s.car) { if (s.car.flies) s.car.lift = Number(q.get('lift')) || 0; for (const w of (q.get('pose') || q.get('parts') || '').split(/[,;]/)) { const [n, v] = w.split(':'), as = (n || '').trim().toLowerCase(), all = s.car.moves.filter((m) => m.name === as || m.pair === as || m.title.toLowerCase() === as || (m.gear && as === 'gear')); for (const m of as ? all : []) { if (m.kind === 'spin') { m.turns = Number(v) || 0; s.car.pose(); } else s.car.set(m, Number(v) || 0); } } if (q.get('color')) s.car.setPaint({ ...s.car.ownPaint, color: '#' + q.get('color').replace('#', '') }); else if (s.car.paint) s.car.setPaint(null); await app.lit(s); }
+    { const W = app.weather; W.on = false; W.auto = null; W.fall = num('rain'); W.t = q.has('t') ? Number(q.get('t')) : 12.3; W.held = q.has('wet') || W.fall > 0; W.wet = q.has('wet') ? num('wet') : W.fall > 0 ? 1 : W.rest(); }
     for (const s of app.slots) {
       const c = s.car; if (!c) { app.setting = false; document.title = 'error: ' + (s.error || 'nothing loaded'); return; }
       Object.assign(c.level, { mud: num('mud'), dust: num('dust'), scratches: num('scratches'), water: num('water'), dents: num('dents') });
       const L = BV.lampsFrom(q); Object.assign(app.lamps, L); Object.assign(c.wants, L, { hold: L.turn || L.flash ? (q.has('phase') ? num('phase') : L.turn ? 0.4 : 0.05) : null }); c.lampsAt();
       c.domeOn = q.get('dome') !== '0'; c.wet = num('wet'); c.steer = (Number(q.get('steer')) || 0) * RAD; c.spin = Number(q.get('spin')) || 0; c.twist = Number(q.get('twist')) || 0; c.turning = c.bent = 0; c.pose(); c.dents();
     }
-    app.setting = false; app.view(app.viewName || q.get('view') || 'front34', true); app.redraw(); if (q.get('photo') === '1') app.shoot();
+    app.setting = false; app.view(app.viewName || q.get('view') || 'front34', true); app.redraw(); if (q.get('photo') === '1') { app.soak(); app.shoot(); }
   };
 })();

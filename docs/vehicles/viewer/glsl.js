@@ -631,7 +631,7 @@ vec3 follow(vec3 p,vec3 d,float r,int deep,out vec3 own){
 vec2 fold(vec3 n){n/=abs(n.x)+abs(n.y)+abs(n.z);return n.y>=0.?n.xz:(1.-abs(n.zx))*vec2(n.x>=0.?1.:-1.,n.z>=0.?1.:-1.);}
 `;
   S.BITS = { NOISE, LIGHT, NEAR };
-  S.carF = NOISE + DENT + LIGHT + NEAR + '\n#if defined(HALL)||defined(TRACE)\n' + BV.TREE + '\n#endif\n#ifdef HALL\n' + S.VOL + `uniform vec4 uVolL;uniform vec3 uVolD;uniform float uReach;
+  S.carF = NOISE + DENT + LIGHT + '\n#ifdef WET\n' + BV.RAIN + 'uniform sampler2D tDetail;' + BV.RUNS + '\n#endif\n' + NEAR + '\n#if defined(HALL)||defined(TRACE)\n' + BV.TREE + '\n#endif\n#ifdef HALL\n' + S.VOL + `uniform vec4 uVolL;uniform vec3 uVolD;uniform float uReach;
 #endif
 `+ `
 in vec3 vP,vNo,vW,vM,vR;in vec4 vU;in vec4 vE;flat in vec4 vQ;
@@ -643,7 +643,11 @@ in vec3 vL;
 out vec4 o;
 #endif
 uniform mat4 uAnim;` + SKIN + `
-uniform sampler2D tNor,tGuide,tWear,tDetail;
+uniform sampler2D tNor,tGuide,tWear;
+#ifndef WET
+uniform sampler2D tDetail;
+#endif
+
 #ifdef HALL
 #define tSlope tDetail
 #define tPeel tDetail
@@ -706,14 +710,17 @@ void main(){
  vec3 V=normalize(uEye-vW);
  vec3 n0=normalize(vNo);if(!gl_FrontFacing)n0=-n0;
  vec3 n=n0;
+#ifndef WET
  if(uSoft>.5)for(int i=0;i<int(uDentN);i++){vec3 g,w;float h=dent(vP,i,g,w);if(h>0.)n=normalize(n-g*dot(w,n)/(1.+dot(w,g)));}
+#endif
  vec3 nDent=n;
  // The material, as the file has it.
  vec4 base;float metal,rough,coat,coatR=uM[1].w;skin(base,metal,rough,coat);
- // Leaves and needles are cut out of their picture. Its small copies hold less
- // of them, so that a crown would get thin far off: they count for more there.
+ // Leaves and needles are cut out of their picture. In its small copies leaf and
+ // gap run together: there as many points stay open as there are gaps.
  bool thin=uM[12].w>.5;
- if(uM[11].x>0.){vec2 q=setOf(uM[5].x)*uM[6].w*vec2(textureSize(tBase,0)),x=dFdx(q),y=dFdy(q);if(base.a*(1.+.25*max(0.,.5*log2(max(max(dot(x,x),dot(y,y)),1e-6))))<uM[11].x)discard;}
+ if(uM[11].x>0.){vec2 q=setOf(uM[5].x)*uM[6].w*vec2(textureSize(tBase,0)),x=dFdx(q),y=dFdy(q);float lod=.5*log2(max(max(dot(x,x),dot(y,y)),1e-6)),dot_=exp2(ceil(log2(max(length(fwidth(vP)),1e-5))));
+  if(base.a<mix(uM[11].x,.08+.84*rnd(ivec3(floor(vP/dot_))).x,smoothstep(.7,2.2,lod)))discard;}
  if(thin&&!gl_FrontFacing)base.rgb*=uM[11].yzw;
  vec3 nc=n;
  if(uM[5].z>.5&&uCheap<.5){vec3 t=texture(tNor,setOf(uM[5].z)*uM[8].y).xyz*2.-1.;t.xy*=uM[4].z;t.y=-t.y;n=normalize(frame(n,vP,setOf(uM[5].z))*t);}
@@ -730,7 +737,13 @@ void main(){
  if(in_)diff=sqrt(diff*diff+vec3(.027*.027)*(1.-metal));
  // So do rubber and black plastic out here, and rubber wears a bloom that
  // shows from the side.
- else if(rubber||plastic){float k=rubber?.024:.018;diff=sqrt(diff*diff+vec3(k*k)*(1.-metal));if(rubber&&uMode!=1)diff+=.055*pow(1.-clamp(abs(dot(turn*n,V)),0.,1.),4.);}
+ else if(rubber||plastic){float k=rubber?.024:.018;diff=sqrt(diff*diff+vec3(k*k)*(1.-metal));if(rubber&&uMode!=1)diff+=
+#ifdef WET
+ .020*(1.-uRain.x)*
+#else
+ .055*
+#endif
+ pow(1.-clamp(abs(dot(turn*n,V)),0.,1.),4.);}
  if(kind>0.&&kind!=3.&&kind!=6.&&uMode!=1){float facing=clamp(abs(dot(n,V)),0.,1.);
   if(kind==5.){diff=vec3(.006,.009,.014);F0=vec3(.20,.245,.32);rough=.12;metal=0.;emit*=mix(.35,1.7,facing*facing*facing);}
   // Off: milky white, or a deep red, never brighter than its cover lets it be.
@@ -756,7 +769,30 @@ void main(){
   nc=lean(nc,(vec3(0,a.y,a.x)*tw.x+vec3(b.x,0,b.y)*tw.y+vec3(c.x,c.y,0)*tw.z)*.0048);}
  float occ=mix(1.,guide.r,uM[4].w);
  float wetMud=clamp(max(uMore.x,uLevel.w*.9),0.,1.);
- bool worn=surf>.5&&uMode!=1&&uCheap<.5;
+ bool worn=surf>.5&&uMode!=1&&uCheap<.5;float water=uLevel.w;
+#ifdef WET
+ // Rain: what is porous soaks it up, on the rest it stands and runs.
+ if(uRain.x>0.&&uMode==0&&!in_&&kind!=3.){
+  vec3 G=normalize(turn*n0);float up=clamp(G.y,0.,1.),por=smoothstep(.42,.66,rough)*(1.-metal)*(1.-coat)*(glass?0.:1.),hi=.5,ex=1.;bool near_=uCheap<.5;vec4 z_=texture(tDetail,(up>.5?vW.xz:abs(n0.x)>abs(n0.z)?vP.zy:vP.xy)*.23);float pat=.55*z_.r+.45*z_.g;
+  // What splashes up from the ground wets the foot of a wall.
+  if(near_){if(uM[5].z>.5){hi=texture(tNor,setOf(uM[5].z)*uM[8].y).a;hi=hi>.996?.5:hi;}
+   float foot=up<.5?smoothstep(.44,.08,abs(vW.y-uGround)+.24*(pat-.5)):0.;bool low=fract(ign(gl_FragCoord.xy+7.)+uSeed*.61803399)<foot;ex=rained(low?vW+G*.16:vW,low?vec3(0,1,0):G);}
+  // High places of the relief are dry first, and some are later than others.
+  float got=uRain.x*ex,dry=.55*pat+.22*hi,soak=smoothstep(dry,dry+.26,got*mix(.84,1.06,smoothstep(.15,.6,up))),s=soak*por;
+  diff*=mix(vec3(1.),vec3(.44)/(1.-.56*min(diff,vec3(1.))),s);rough=mix(rough,.35,s);F0=mix(F0,vec3(.024),s);
+  if(near_){
+   float film=s*smoothstep(.50,.90,got)*mix(.18,1.,smoothstep(.25,.85,up)),pool=0.;
+   if(up>.93&&por>.01)pool=pooled(vW.xz,.17*hi-.55*(1.-guide.r)*step(.5,uM[5].w),got)*smoothstep(.985,.998,up)*smoothstep(0.,.3,por);
+   float c=max(pool,film*.85);if(c>.002){
+    vec3 w=normalize(mix(normalize(mix(n,n0,.80)),n0,pool));if(up>.9)w=normalize(w+vec3(-1,0,-1)*ringed(vW.xz).xxy*max(pool,.30*film));
+    nc=normalize(mix(nc,w,c));coat=mix(coat,.55,c);coatR=mix(coatR,mix(.115,.022,pool),c);n=normalize(mix(n,n0,pool*.6));F0*=1.-.85*c;diff*=1.-.20*pool;occ=mix(occ,1.,pool*.6);}
+   // Drops, and lines that run down.
+   float slick=(1.-por)*smoothstep(.04,.45,got);water=max(water,slick*mix(.80,.62,smoothstep(.3,.8,up)));
+   if(slick>.01&&up<.5&&G.y>-.2){vec3 A=abs(n0.x)>abs(n0.z)?vec3(0,0,1):vec3(1,0,0);vec2 r=streams(vec2(dot(vP,A),vP.y),slick*(.35+.65*uRain.y));
+    if(r.y>0.){A=normalize(A-n0*dot(A,n0));nc=normalize(nc+A*r.x*.95);coat=mix(coat,1.,r.y);coatR=mix(coatR,.02,r.y);n=normalize(n-A*r.x*.35);if(glass)T*=1.-.45*r.y*smoothstep(.2,1.,abs(r.x));}}
+  }
+ }
+#endif
  if(worn){
   vec4 dt=tri(tDetail,tp,tw);
   float up=max(n0.y,0.);
@@ -793,8 +829,8 @@ void main(){
     coat*=1.-m;flakes*=1.-m;cover=max(cover,m);occ*=mix(1.,.82+.18*cl,m);}
   }
   // Water: a film over dirt, drops on lacquer and glass.
-  if(uLevel.w>.002){
-   float w=uLevel.w;
+  if(water>.002){
+   float w=water;
    if(!rubber){
     vec3 q=vP*TILE*1.3+vec3(0.,uMore.w,0.);vec4 r=tri(tDetail,q,tw);
     float x=r.a-(1.-w);
@@ -1079,7 +1115,7 @@ void main(){vec3 d=normalize(vD);vec3 c=behind(d,uEye,uGround,uBig);
 float stands(vec2 p){float k=1.;for(int i=0;i<12;i++){vec4 a=uTyre[i],d=uTyreD[i];if(a.w<=0.)break;vec2 q=p-a.xy;float u=max(abs(dot(q,d.xy))-a.w,0.),v=max(abs(q.x*d.y-q.y*d.x)-a.z,0.),h=u*u/(2.*d.z);
   k*=1.-.88*exp(-v*v/(d.w*d.w*(1.+h/d.w*3.)))*exp(-h/(d.w*.8));}return k;}
 `;
-  S.floorF = NOISE + LIGHT + S.THROWN + BACK + TURF + STANDS + `uniform vec3 uOutW;
+  S.floorF = NOISE + LIGHT + '\n#ifdef WET\n' + BV.RAIN + '\n#endif\n' + S.THROWN + BACK + TURF + STANDS + `uniform vec3 uOutW;
 in vec3 vW;
 #ifdef PHOTO
 ` + S.SET + `
@@ -1155,6 +1191,10 @@ void main(){
  // What brings its own ground lies in a gap of it.
  if(uYardK.x>3.5&&out_<0.)discard;
  out_+=.05*(vn(vec3(p*3.1,3.))-.5)*step(.5,uYardK.x)*step(uYardK.x,3.5);float edge=max(fwidth(out_),.004),side=smoothstep(-edge,edge,out_);
+ float soaked=uWet;
+#ifdef WET
+ if(uRain.x>0.||uRain.w>0.)soaked=uRain.x*rained(vW,vec3(0,1,0));
+#endif
  if(side<1.){
   if(uYardK.x<1.5){
    // Slabs in courses, each a little unlike the next.
@@ -1170,7 +1210,7 @@ void main(){
   }
   // A row of kerb stones keeps the grass out.
   if(uYardK.x<2.5){float k=smoothstep(-.125-edge,-.125+edge,out_);vec2 a=abs(p-uYard.xy)-uYard.zw;float along=a.x>a.y?p.y:p.x,gap=line(fract(along+.5)-.5,.004);alb=mix(alb,vec3(.37,.36,.335)*(.86+.2*m.r)*(1.-.7*gap)*(1.-.5*line(out_+.125,.004)),k);rough=mix(rough,.7,k);n=normalize(mix(n,vec3(0,1,0),k*.8));pits=mix(pits,1.,k);}
-  if(uWet>0.){float low=m.b+(s.g-.35)*.05*close-.02*m.g;pool=smoothstep(.425+.03*uWet,.405+.03*uWet,low)*step(.01,uWet)*step(uYardK.x,2.5);damp=max(pool,uWet*smoothstep(.78,.44,low));
+  if(soaked>0.){float low=m.b+(s.g-.35)*.05*close-.02*m.g;pool=smoothstep(.425+.03*soaked,.405+.03*soaked,low+.4*smoothstep(.55,.2,soaked))*step(.01,soaked)*step(uYardK.x,2.5);damp=max(pool,soaked*smoothstep(.78,.44,low));
    alb*=mix(1.,.44,damp);rough=mix(rough,.24,damp*.8);n=normalize(mix(n,vec3(0,1,0),max(pool,damp*.35)));pits=mix(pits,1.,pool);}
  }
  if(side>0.){
@@ -1180,8 +1220,8 @@ void main(){
    for(int i=0;i<9;i++){down=(float(i)+j)/9.;g=many(tTurf,q+go*down*near_,gx,gy,o_);if(g.g>1.-down)break;}}
   else g=many(tTurf,q,gx,gy,o_);
   vec3 c=mix(lawn(p),lawn(p/(uBig*uShore)),smoothstep(30.,66.,far/uShore))*mix(1.,g.r*2.05,.35+.65*clamp(1.-wide*14.,0.,1.))*mix(vec3(1.),vec3(1.16,1.03,.86),clamp(g.r*1.6-.65,0.,1.))*(1.+.10*(m.r-.5));
-  vec2 t=(1.-g.ba*2.)*.8*near_;
-  s=mix(s,vec4(.5,1.,.5,.5),side);alb=mix(alb,c,side);rough=mix(rough,.85,side);pits=mix(pits,mix(.80,mix(.38,1.12,g.g),clamp(1.-wide*20.,0.,1.)),side);n=normalize(mix(n,normalize(vec3(t.x,1.,t.y)),side));pool*=1.-side;damp*=1.-side;tar*=1.-side;
+  vec2 t=(1.-g.ba*2.)*.8*near_;c*=mix(vec3(1.),vec3(.66,.72,.62),soaked);
+  s=mix(s,vec4(.5,1.,.5,.5),side);alb=mix(alb,c,side);rough=mix(rough,mix(.85,.55,soaked),side);pits=mix(pits,mix(.80,mix(.38,1.12,g.g),clamp(1.-wide*20.,0.,1.)),side);n=normalize(mix(n,normalize(vec3(t.x,1.,t.y)),side));pool*=1.-side;damp*=1.-side;tar*=1.-side;
   float r=length(p)/(uBig*uShore);pits*=mix(1.,.42,side*smoothstep(74.,92.,r+9.*(vn(vec3(p/(uBig*uShore)*.16,2.))-.5)));
  }
 #else
@@ -1220,9 +1260,13 @@ void main(){
  {vec2 t=(vW.xz-uFloorR.xy)/uFloorR.zw*.5+.5,e=abs(t-.5)*2.;vec3 s=(textureLod(tShineF,t,0.).rgb*uAll.x+textureLod(tShineG,t,0.).rgb*uAll.y)*smoothstep(1.,.7,max(e.x,e.y));c+=alb/PI*s*uSpill*uPool;}
  for(int i=0;i<4;i++)if(uHead[i].w>0.){vec3 a=vW-uHead[i].xyz;float l=length(a);c+=alb/PI*vec3(1.,.985,.95)*uHead[i].w*thrown(a/l,uHeadD[i].xyz)*uHead[i].y/(l*l*l);}
  // What it mirrors: next to nothing when dry and seen from above.
- vec3 up=normalize(mix(n,vec3(0,1,0),.6));float nv=max(dot(up,V),.02),F=(damp>.5?.021:.035)+.96*pow(1.-nv,5.),a=max(rough*rough,.02);
+ vec3 up=normalize(mix(n,vec3(0,1,0),.6)),still=vec3(0,1,0);
+#ifdef WET
+ if(pool>.01){vec2 r=ringed(vW.xz);still=normalize(vec3(-r.x,1.,-r.y));}
+#endif
+ float nv=max(dot(up,V),.02),F=(damp>.5?.021:.035)+.96*pow(1.-nv,5.),a=max(rough*rough,.02);
  if(seen>0.&&uSunS[0].w>0.){vec3 H=normalize(uSun+V);float nl=max(dot(n,uSun),0.),nh=max(dot(n,H),0.),w=mix(a,.004,pool);SUM+=min(uSunC*seen*nl*(.035+.96*pow(1.-max(dot(V,H),0.),5.))*ggx(nh,max(w*w,1e-5))*smith(max(dot(n,V),.03),max(nl,.03),w*w)*mix(.045+.12*s.g,1.,damp)*mix(1.,.25,SIDE),vec3(40.));}
- float dull=mix(rough,.03,pool);vec3 R=reflect(-V,normalize(mix(up,vec3(0,1,0),pool)));R.y=max(R.y,.012);
+ float dull=mix(rough,.03,pool);vec3 R=reflect(-V,normalize(mix(up,still,pool)));R.y=max(R.y,.012);
  vec3 sky=around(vW+vec3(0,.02*uBig,0),normalize(R),max(dull,.24));if(pool>.01)sky=mix(sky,behind(normalize(R),vec3(vW.x,uGround+.02*uBig,vW.z),uGround,uBig)*uAll.x,pool);
 #if ENV<4
  float much=mix(.20,1.,max(pool,damp*.72))*mix(1.,.15,side);
@@ -1235,7 +1279,7 @@ void main(){
  if(uMirrorOn>.5){
   // The car upside down: sharp in a pool, smeared over damp stones, the more
   // the higher a place is.
-  vec2 t=min(gl_FragCoord.xy*uView,uUvM);t+=(n.xz-vec2(0))*vec2(.010,.022)*(1.-pool)*close*damp;float hi=textureLod(tMirror,t,4.).a;hi=max(hi-.25,0.)/.75;float lod=clamp(uGloss.x+mix(1.3+hi*4.,hi*.5,pool),0.,5.);vec4 r=vec4(0);float w=fract(ign(gl_FragCoord.xy)+uSeed*.61803399)*2.*PI;
+  vec2 t=min(gl_FragCoord.xy*uView,uUvM);t+=n.xz*vec2(.010,.022)*(1.-pool)*close*damp+still.xz*vec2(.03,.05)*pool;float hi=textureLod(tMirror,t,4.).a;hi=max(hi-.25,0.)/.75;float lod=clamp(uGloss.x+mix(1.3+hi*4.,hi*.5,pool),0.,5.);vec4 r=vec4(0);float w=fract(ign(gl_FragCoord.xy)+uSeed*.61803399)*2.*PI;
   for(int i=0;i<8;i++)r+=textureLod(tMirror,clamp(t+vogel(i,8.,w)*uView*exp2(lod)*1.3,vec2(0),uUvM),lod);
   r/=8.;c+=(r.rgb+sky*mix(mix(.35,1.,lit),1.-clamp(r.a*4.,0.,1.),pool))*F*much*uGloss.y;
  }else c+=sky*F*much*mix(.3,1.,lit);
