@@ -1,7 +1,7 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 395 pieces now.
+stands in `FLEET.md`. 397 pieces now.
 
 ## Race and sports cars (`sports`): 33
 
@@ -100,7 +100,7 @@ stands in `FLEET.md`. 395 pieces now.
 | semi | Longhaul 18 | Semi tractor | 381,469 | 8.0 m |
 | tractor-cabover | Meridian 500 | Cab-over tractor | 311,545 | 6.4 m |
 | tractor-electric | Meridian E6 | Electric tractor | 266,063 | 6.4 m |
-| truck-6x6 | Goliath 6x6 | Expedition truck | 445,214 | 9.1 m |
+| truck-6x6 | Mastodon 6x6 | Expedition truck | 463,242 | 9.1 m |
 | garbage-truck | Magpie 26 | Garbage truck | 390,325 | 10.5 m |
 | minivan | Homeward 8 | Minivan, three rows | 298,945 | 5.2 m |
 | truck-fire | Redwing 18 | Fire engine | 475,562 | 8.1 m |
@@ -108,27 +108,27 @@ stands in `FLEET.md`. 395 pieces now.
 | street-sweeper | Brushtail 15 | Street sweeper | 318,302 | 7.3 m |
 | truck-ladder | Redwing Reach 32 | Turntable ladder | 346,807 | 10.0 m |
 | truck-fridge | Meridian Frost | Refrigerated truck | 653,780 | 10.4 m |
-| truck-tanker | Meridian Helio | Fuel tanker | 336,071 | 10.2 m |
+| truck-tanker | Meridian Lumena | Fuel tanker | 335,691 | 10.2 m |
 | truck-mixer | Meridian Site 32 | Concrete mixer | 362,457 | 10.2 m |
 | truck-dump | Meridian Site 41 | Dump truck | 477,499 | 8.8 m |
 | truck-crane | Meridian Site 26 | Crane truck | 361,156 | 9.9 m |
 | truck-skip | Meridian Skip 18 | Skip loader | 438,557 | 7.8 m |
-| trailer-box | Freightline 53 | Box trailer | 311,977 | 14.8 m |
+| trailer-box | Longway 53 | Box trailer | 311,973 | 14.8 m |
 | trailer-curtain | Linea 136 Curtain | Curtain trailer | 249,981 | 13.8 m |
 | trailer-tanker | Lattea 30 | Milk tank trailer | 152,486 | 13.5 m |
 | trailer-flatbed | Plateau 136 | Flat bed trailer | 521,484 | 13.7 m |
-| trailer-container | Atlas Box 40 | Container trailer | 175,583 | 12.5 m |
-| trailer-lowboy | Titan Low 60 | Low loader | 313,463 | 14.0 m |
+| trailer-container | Selkirk Box 40 | Container trailer | 175,973 | 12.5 m |
+| trailer-lowboy | Oxbow Low 60 | Low loader | 314,159 | 14.0 m |
 | van-cargo | Carta 35 | Panel van | 301,221 | 6.0 m |
 | van-service | Carta 35 Workshop | Service van | 336,067 | 6.6 m |
 | ambulance | Carta Medic | Ambulance | 348,710 | 6.3 m |
 | van-police | Carta Patrol | Police van | 339,455 | 6.0 m |
-| van-camper | Carta Voyager | Camper van | 327,146 | 6.9 m |
+| van-camper | Carta Driftwood | Camper van | 326,938 | 6.9 m |
 | van-ice-cream | Carta Gelato | Ice-cream van | 363,338 | 6.0 m |
 | van-cash | Carta Vault | Cash van | 319,684 | 6.1 m |
 | van-box | Carta Box | Box van | 297,478 | 7.1 m |
 | van-tipper | Carta Tipper | Builder's tipper | 258,209 | 6.1 m |
-| motorhome | Carta Nomad | Motorhome | 353,354 | 7.4 m |
+| motorhome | Carta Wanderly | Motorhome | 352,778 | 7.4 m |
 | van-parcel | Parcelway 70 | Parcel van | 260,465 | 6.5 m |
 | food-truck | Hungry Road | Food truck | 345,042 | 7.0 m |
 | minibus | Carta 17 | Minibus | 330,805 | 6.5 m |
@@ -184,7 +184,7 @@ stands in `FLEET.md`. 395 pieces now.
 | bicycle-high | Meridian 52 | High wheel bicycle of 1885 | 40,216 | 1.7 m |
 | bicycle-child | Pip 16 | Child's bicycle | 93,394 | 1.3 m |
 
-## Tanks and army (`army`): 26
+## Tanks and army (`army`): 28
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -214,6 +214,8 @@ stands in `FLEET.md`. 395 pieces now.
 | army-ambulance | Samaritan | Field ambulance 4x4 | 161,115 | 6.7 m |
 | army-fuel | Dromedary | Army fuel truck 6x6 | 219,685 | 7.8 m |
 | army-rockets | Hailstorm | Rocket launcher truck | 203,226 | 7.6 m |
+| army-command | Council | Command truck 6x6 | 270,276 | 9.0 m |
+| army-radar | Owl | Radar truck 8x8 | 269,955 | 10.5 m |
 
 ## Planes (`planes`): 22
 
