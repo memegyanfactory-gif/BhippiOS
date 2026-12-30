@@ -9,6 +9,7 @@ use crate::mesh::*;
 use crate::parts::classic;
 use crate::parts::soft::*;
 use crate::parts::trim::boxed;
+use crate::parts::tub;
 use crate::spec::Cabin;
 
 const FLAT: [f64; 3] = [0.0; 3];
@@ -52,10 +53,10 @@ const DOWN: [[f64; 2]; 5] =
 pub(crate) fn door(c: &Cabin, s: f64, z: [f64; 2], first: bool, m: Mat, m2: Mat) -> Geo {
     let [half, belt] = c.belt;
     let long = z[0] - z[1];
-    let low = c.floor + 0.050 - belt;
     let race = c.style == "race";
     // A place on it: along from the front, and down its side view.
     let on = |t: f64, k: f64| -> V {
+        let low = tub::foot(c, z[0] - long * t) + 0.050 - belt;
         let i = (k.max(0.0).floor() as usize).min(UP.len() + DOWN.len() - 2);
         let row = |i: usize| -> [f64; 4] {
             if let Some(r) = UP.get(i) {
@@ -239,12 +240,20 @@ pub(crate) fn door(c: &Cabin, s: f64, z: [f64; 2], first: bool, m: Mat, m2: Mat)
     let r = if first { 0.078 } else { 0.058 };
     let k = UP.len() as f64 + 0.62;
     let at = on(0.045 + r * 1.25 / long, k);
-    if !old && at.y - r > c.floor + 0.045 {
+    let under = [-r, 0.0, r].map(|d| tub::foot(c, at.z + d)).into_iter().fold(c.floor, f64::max);
+    if !old && at.y - r > under + 0.045 {
         let lean = (on(0.3, k + 0.8) - on(0.3, k - 0.6)).unit() * -1.0;
         g.add(speaker(&Face { at: at + inward * 0.0045, right: Z * s, up: lean }, r));
     }
     // The pocket along its foot.
-    let (a, b) = (0.10 + r * 2.4 / long, 0.955);
+    let (mut a, mut b) = (0.10 + r * 2.4 / long, 0.955);
+    let box_at = |t: f64| tub::foot(c, z[0] - long * t) > c.floor;
+    while a < b && box_at(a) {
+        a += 0.01;
+    }
+    while b > a && box_at(b) {
+        b -= 0.01;
+    }
     if (b - a) * long > 0.15 {
         let rows: [(f64, f64); 7] = [
             (0.012, 0.0),

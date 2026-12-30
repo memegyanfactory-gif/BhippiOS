@@ -202,6 +202,10 @@ each as a place to stand.
 
 More of `cabin`: the style `classic` is for old cars: round dials in chrome on wood or paint (`decor`), a radio with knobs, a crank for the window, a lever on the tunnel (on the column where three sit in front) and one of three steering wheels (`helm`: `ring` with a horn ring, `three` slotted spokes, `pad`). `low` is seats without headrests (old cars), `alone` has neither steering wheel nor pedals (it drives itself), `cage` a roll cage, `right_hand` the wheel on the right, `letter` what stands on it (else the first of the name).
 
+`wells` are boxes over wheels that reach into the tub, for a cab that stands over its axle: `"wells": [[z, y, radius, x]]`, the
+wheel's middle, the box's radius (outside the wheel house) and x of its inner side, on both sides at once. Floor, walls, door
+linings and mats go round them.
+
 A cabin whose body lies on a master of its own says so: `"cabin": {"on": "cab", …}`; then roof, pillars, doors and window
 openings of all panels on it are lined. Any other room gets its walls from the bodywork too, round its doors and windows:
 

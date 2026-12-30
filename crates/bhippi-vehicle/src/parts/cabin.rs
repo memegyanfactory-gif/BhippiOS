@@ -6,7 +6,7 @@ use crate::mats::Mat;
 use crate::mesh::*;
 use crate::parts::soft::*;
 use crate::parts::trim::{boxed, mat};
-use crate::parts::{dash, doors, seats};
+use crate::parts::{dash, doors, seats, tub};
 use crate::spec::{Cabin, Look};
 
 const FLAT: [f64; 3] = [0.0; 3];
@@ -107,6 +107,7 @@ pub(crate) fn cabin(c: &Cabin, over: &dyn Fn(f64, f64) -> f64) -> Result<Geo, St
         ring(0.13, c.floor + 0.05),
         ring(0.16, c.floor),
     ];
+    let round_wheels = !c.wells.is_empty();
     let mut walls = loft(&rings, [false, false], Mat::Trim);
     for (q, x) in walls.m.iter_mut().enumerate() {
         if q / 40 >= 2 {
@@ -117,9 +118,13 @@ pub(crate) fn cabin(c: &Cabin, over: &dyn Fn(f64, f64) -> f64) -> Result<Geo, St
     let f = walls.face_normal(q);
     let p = walls.p[q[0] as usize];
     let inwards = f.dot(v(-p.x, 0.0, (z0 + z1) / 2.0 - p.z)) > 0.0;
-    g.add(if inwards { walls } else { walls.flipped() });
     let bottom = cap_of(&rings[5], if race { Mat::RimDark } else { Mat::Carpet });
-    g.add(if bottom.face_normal(bottom.q[0]).y > 0.0 { bottom } else { bottom.flipped() });
+    if round_wheels {
+        g.add(tub::tub(c));
+    } else {
+        g.add(if inwards { walls } else { walls.flipped() });
+        g.add(if bottom.face_normal(bottom.q[0]).y > 0.0 { bottom } else { bottom.flipped() });
+    }
     let mut g = g.shaded(40.0);
     let driver = dash::driver(c);
     let [dz, _, _] = c.dash;
@@ -175,10 +180,11 @@ pub(crate) fn cabin(c: &Cabin, over: &dyn Fn(f64, f64) -> f64) -> Result<Geo, St
             let mut z = dz + 0.015;
             for (k, r) in c.rows.iter().enumerate().take(2) {
                 let end = r.0 - if k == 0 { 0.32 } else { 0.24 };
-                if z - end < 0.35 || end < z1 {
+                let [from, end] = tub::clear(c, belt - 0.40, [z, end]);
+                if from - end < 0.35 || end < z1 {
                     continue;
                 }
-                g.add(doors::door(c, s, [z, end], k == 0, m, mid));
+                g.add(doors::door(c, s, [from, end], k == 0, m, mid));
                 z = end - 0.055;
             }
         }
@@ -265,7 +271,10 @@ pub(crate) fn cabin(c: &Cabin, over: &dyn Fn(f64, f64) -> f64) -> Result<Geo, St
     // Mats with a bound edge.
     if !race {
         for s in [-1.0, 1.0] {
-            let (a, b) = (dz + 0.02, first + 0.20);
+            let (mut a, mut b) = (dz + 0.02, first + 0.20);
+            if c.wells.iter().any(|w| c.seat_x + 0.20 > w[3]) {
+                [a, b] = tub::clear(c, c.floor, [a, b]);
+            }
             if a - b > 0.25 {
                 let at = v(s * c.seat_x, c.floor + 0.007, (a + b) / 2.0);
                 g.add(boxed(at, [0.40, 0.012, a - b], 0.0055, FLAT, SAME, Mat::Leather));
