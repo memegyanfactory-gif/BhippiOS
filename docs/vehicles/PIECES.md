@@ -1,7 +1,7 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 415 pieces now.
+stands in `FLEET.md`. 418 pieces now.
 
 ## Race and sports cars (`sports`): 33
 
@@ -72,7 +72,7 @@ stands in `FLEET.md`. 415 pieces now.
 | hatch-school | Clover Learner | Driving-school car | 245,438 | 4.0 m |
 | robotaxi | Errand One | Self-driving taxi | 255,928 | 4.7 m |
 
-## SUVs and off-roaders (`offroad`): 18
+## SUVs and off-roaders (`offroad`): 19
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -82,10 +82,11 @@ stands in `FLEET.md`. 415 pieces now.
 | suv-crossover | Tarn 4 | Compact crossover | 265,790 | 4.4 m |
 | suv-coupe | Altara C | Coupe SUV | 274,712 | 5.0 m |
 | suv-electric | Aeon X | Electric SUV | 270,315 | 4.8 m |
-| suv-police | Warden 9 Highway | Highway patrol SUV | 290,119 | 5.2 m |
+| suv-police | Warden 9 Highway | Highway patrol SUV | 290,043 | 5.2 m |
 | offroad-1980s | Bastion 280 | Boxy 4x4 wagon of the 1980s | 266,873 | 4.9 m |
 | offroad-expedition | Bastion Far North | Expedition 4x4 with a roof tent | 303,289 | 5.9 m |
 | offroad-safari | Bastion Savanna | Open safari car | 232,517 | 4.9 m |
+| offroad-tiny | Pika 660 | Tiny two-door 4x4 | 237,104 | 3.5 m |
 | dune-buggy | Surfbird 66 | Dune buggy | 171,868 | 3.8 m |
 | sand-rail | Dust Devil V8 | Sand rail | 197,649 | 4.3 m |
 | quad | Bramble 700 | Quad | 151,477 | 2.3 m |
@@ -121,11 +122,11 @@ stands in `FLEET.md`. 415 pieces now.
 | truck-crane | Meridian Site 26 | Crane truck | 361,156 | 9.9 m |
 | truck-skip | Meridian Skip 18 | Skip loader | 438,557 | 7.8 m |
 | truck-tow | Dunmore Recovery | Tow truck | 380,277 | 7.8 m |
-| truck-snow | Dunmore Winter 26 | Snow plough | 307,079 | 10.7 m |
+| truck-snow | Dunmore Winter 26 | Snow plough | 307,167 | 10.7 m |
 | trailer-box | Longway 53 | Box trailer | 311,973 | 14.8 m |
 | trailer-curtain | Linea 136 Curtain | Curtain trailer | 249,981 | 13.8 m |
 | trailer-tanker | Lattea 30 | Milk tank trailer | 152,486 | 13.5 m |
-| trailer-flatbed | Plateau 136 | Flat bed trailer | 521,484 | 13.7 m |
+| trailer-flatbed | Plateau 136 | Flat bed trailer | 221,436 | 13.7 m |
 | trailer-container | Selkirk Box 40 | Container trailer | 175,973 | 12.5 m |
 | trailer-lowboy | Oxbow Low 60 | Low loader | 314,159 | 14.0 m |
 | van-cargo | Carta 35 | Panel van | 301,221 | 6.0 m |
@@ -193,7 +194,7 @@ stands in `FLEET.md`. 415 pieces now.
 | bicycle-high | Meridian 52 | High wheel bicycle of 1885 | 40,216 | 1.7 m |
 | bicycle-child | Pip 16 | Child's bicycle | 93,394 | 1.3 m |
 
-## Tanks and army (`army`): 30
+## Tanks and army (`army`): 31
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -211,24 +212,25 @@ stands in `FLEET.md`. 415 pieces now.
 | tank-destroyer | Badger 75 | Tank destroyer, 1940s | 239,605 | 7.3 m |
 | tank-1917 | Old Rhino | Heavy tank, 1917 | 299,484 | 7.2 m |
 | gun-towed | Longbow 105 | Field howitzer, 1940s | 48,816 | 5.5 m |
-| apc-wheeled | Vanguard 8x8 | Wheeled carrier 8x8 | 268,289 | 6.9 m |
+| apc-wheeled | Vanguard 8x8 | Wheeled carrier 8x8 | 268,169 | 6.9 m |
 | armoured-car | Kestrel 37 | Armoured car, 1940s | 183,062 | 4.7 m |
-| mrap | Citadel | Mine-proof truck | 204,216 | 6.4 m |
-| scout-car | Whippet | Scout car, 1940s | 130,266 | 5.7 m |
-| half-track | Teamster | Half-track carrier, 1940s | 196,088 | 6.1 m |
-| jeep-field | Wayfarer | Field car, 1940s | 112,576 | 3.6 m |
-| patrol-4x4 | Coyote | Patrol vehicle 4x4 | 161,107 | 5.7 m |
+| mrap | Citadel | Mine-proof truck | 204,096 | 6.4 m |
+| scout-car | Whippet | Scout car, 1940s | 130,206 | 5.7 m |
+| half-track | Teamster | Half-track carrier, 1940s | 196,028 | 6.1 m |
+| jeep-field | Wayfarer | Field car, 1940s | 112,516 | 3.6 m |
+| patrol-4x4 | Coyote | Patrol vehicle 4x4 | 160,987 | 5.7 m |
 | robot-scout | Beetle | Scout robot | 58,492 | 1.5 m |
-| army-truck | Porter 6x6 | Army truck 6x6 | 208,069 | 7.6 m |
-| army-ambulance | Samaritan | Field ambulance 4x4 | 161,115 | 6.7 m |
-| army-fuel | Dromedary | Army fuel truck 6x6 | 219,685 | 7.8 m |
-| army-rockets | Hailstorm | Rocket launcher truck | 203,226 | 7.6 m |
-| army-command | Council | Command truck 6x6 | 270,276 | 9.0 m |
-| army-radar | Owl | Radar truck 8x8 | 269,955 | 10.5 m |
+| army-truck | Porter 6x6 | Army truck 6x6 | 207,949 | 7.6 m |
+| army-ambulance | Samaritan | Field ambulance 4x4 | 160,995 | 6.7 m |
+| army-fuel | Dromedary | Army fuel truck 6x6 | 219,565 | 7.8 m |
+| army-rockets | Hailstorm | Rocket launcher truck | 203,106 | 7.6 m |
+| army-command | Council | Command truck 6x6 | 270,156 | 9.0 m |
+| army-radar | Owl | Radar truck 8x8 | 269,835 | 10.5 m |
 | army-missile | Obelisk | Missile truck 8x8 | 211,662 | 12.2 m |
 | army-transporter | Behemoth | Tank transporter | 384,692 | 16.7 m |
+| snow-carrier | Husky | Snow carrier on tracks | 261,859 | 7.2 m |
 
-## Planes (`planes`): 27
+## Planes (`planes`): 28
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -257,6 +259,7 @@ stands in `FLEET.md`. 415 pieces now.
 | prop-twin | Duet 6 | Light twin | 220,780 | 11.4 m |
 | prop-liner30 | Meridian 3 | Three-engined airliner of the 1930s | 312,977 | 21.5 m |
 | prop-flyingboat | Coral 24 | Flying boat | 297,848 | 25.3 m |
+| prop-cargo | Ox 40 | Four-engined transport | 376,830 | 31.9 m |
 | prop-bomber | Halberd B4 | Heavy bomber of the 1940s | 370,666 | 29.0 m |
 | prop-cadet | Cadet 2 | Light trainer | 126,764 | 10.3 m |
 
@@ -317,11 +320,11 @@ stands in `FLEET.md`. 415 pieces now.
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
 | rocket-orbital | Talaria 2 | Crewed orbital rocket | 274,184 | 57.7 m |
-| rocket-booster | Fulmar R1 | Booster that lands again | 93,789 | 33.6 m |
+| rocket-booster | Fulmar R1 | Booster that lands again | 93,497 | 33.6 m |
 | rocket-small | Wren 1 | Small carbon launcher | 69,775 | 19.3 m |
 | starfighter | Estoc 7 | Interceptor for space and air | 274,369 | 15.7 m |
 | rocket-heavy | Albatross 9 | Heavy launcher with three cores | 269,176 | 63.3 m |
-| rocket-moon | Tarn 5 | Three-stage moon rocket | 330,049 | 124.9 m |
+| rocket-moon | Tarn 5 | Three-stage moon rocket | 335,059 | 124.9 m |
 | capsule | Kestrel C2 | Crew capsule with service part | 101,756 | 13.1 m |
 | lander-moon | Moth 1 | Moon lander | 60,736 | 9.0 m |
 | satellite-comms | Heron 3 | Communications satellite | 38,262 | 24.2 m |
@@ -340,14 +343,14 @@ stands in `FLEET.md`. 415 pieces now.
 | shuttle-space | Swiftline 11 | Passenger shuttle | 159,607 | 14.9 m |
 | bomber-space | Night Heron | Space bomber | 143,979 | 26.7 m |
 | interceptor | Hoop 3 | Interceptor | 68,248 | 12.3 m |
-| corvette | Lancet F 217 | Corvette | 270,240 | 57.2 m |
-| cruiser-space | Bulwark C 041 | Space cruiser | 272,441 | 146.5 m |
+| corvette | Lancet F 217 | Corvette | 238,030 | 57.2 m |
+| cruiser-space | Bulwark C 041 | Space cruiser | 272,301 | 146.5 m |
 | carrier-space | Continent | Space carrier | 360,821 | 290.8 m |
 | miner | Mole 7 | Mining ship | 175,338 | 17.4 m |
 | explorer | Far Look | Exploration ship | 203,487 | 62.8 m |
 | pod-work | Bobbin 05 | Work pod | 53,231 | 4.2 m |
-| pod-escape | Lifeboat 9 | Escape pod | 68,162 | 5.8 m |
-| yacht-space | Soprano | Space yacht | 125,332 | 26.5 m |
+| pod-escape | Lifeboat 9 | Escape pod | 65,122 | 5.8 m |
+| yacht-space | Soprano | Space yacht | 123,940 | 26.5 m |
 | space-plane | Tern 3 | Space plane | 160,205 | 26.8 m |
 | alien-mothership | Seven Leaves | Alien mothership | 316,133 | 56.1 m |
 | ufo-saucer | Visitor 47 | Flying saucer with a round room | 151,834 | 12.2 m |
@@ -368,7 +371,7 @@ stands in `FLEET.md`. 415 pieces now.
 | flying-sport | Nightjar S | Flying sports car | 83,533 | 4.9 m |
 | flying-retro | Cloudette 58 | Flying car of the 1950s | 74,642 | 6.5 m |
 | flying-van | Woodpecker 6 | Flying parcel van | 114,961 | 6.2 m |
-| racing-pod | Whiplash 8 | Flying race pod | 63,710 | 6.9 m |
+| racing-pod | Whiplash 8 | Flying race pod | 64,766 | 6.9 m |
 | hover-bike | Dragonfly | Hover bike | 30,963 | 4.0 m |
 | hover-board | Skimmer | Hover board | 51,250 | 1.2 m |
 | flying-quad | Mayfly | One-seat multicopter | 36,587 | 4.2 m |
@@ -437,13 +440,13 @@ stands in `FLEET.md`. 415 pieces now.
 | minehunter | Dragonet | Minehunter | 121,184 | 57.2 m |
 | carrier-heli | Albatross | Helicopter carrier | 318,497 | 216.3 m |
 | ship-landing | Rampart | Landing ship | 274,089 | 184.7 m |
-| sub-attack | Moray | Attack submarine | 113,357 | 109.2 m |
-| sub-missile | Abyssal | Missile submarine | 147,681 | 171.7 m |
-| sub-1943 | Silverfin | Submarine of the 1940s | 100,972 | 95.2 m |
-| ship-container | Halcyon Trader | Container ship | 429,406 | 297.6 m |
-| ship-tanker | Borealis Crown | Oil tanker | 321,985 | 276.8 m |
-| ship-bulk | Ironcrest | Bulk carrier | 281,129 | 192.0 m |
-| ship-gas | Arctic Halo | Gas carrier | 344,995 | 292.1 m |
+| sub-attack | Moray | Attack submarine | 113,320 | 109.2 m |
+| sub-missile | Abyssal | Missile submarine | 147,675 | 171.7 m |
+| sub-1943 | Silverfin | Submarine of the 1940s | 100,970 | 95.2 m |
+| ship-container | Halcyon Trader | Container ship | 430,747 | 297.6 m |
+| ship-tanker | Borealis Crown | Oil tanker | 325,265 | 276.8 m |
+| ship-bulk | Ironcrest | Bulk carrier | 283,025 | 192.0 m |
+| ship-gas | Arctic Halo | Gas carrier | 346,698 | 292.1 m |
 | ferry | Linden Star | Car ferry | 612,131 | 187.0 m |
 | ship-cars | Blue Quarter | Car carrier | 751,623 | 201.7 m |
 | ship-heavy | Atlas Bearer | Heavy lift ship | 265,960 | 218.0 m |
