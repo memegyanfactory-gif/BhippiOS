@@ -1835,6 +1835,11 @@ Each is made from a few lines of settings by our own crates; the guides are `doc
   Done 30 December 2026: `matmaps.js` and `BV.mapsOf(id, {size, directx})`; the ZIP of `container-blue` was opened with other programs: seven PNG files, height in 16 bit, all readable.
 - [x] **G3.55f** Photographs as a start where nature is too irregular for formulas (bark, moss, leaves, broken rock), made with the ComfyUI on the owner's PC (owner: "if by chance you have to use comfy UI to generate some, you can do that too"), each as an entry of its own, marked with what made it, still with settings. Poly Haven and ambientCG are the yardstick, nothing is copied from them.
   Done 30 December 2026: 15 materials (`photo-*`), made with MiniMax H3 Image and Comfy Tatami (`docs/materials/photo.py`, `picture.py`), named in their facts; seams between 0.73 and 1.17 of the difference inside a tile (1 is none), each looked at in sunlight.
+- [ ] **G3.56** Finished models from the website (owner, 2026-12-30: "he just needs to click on download on a model and it downloads from our website so our software is light"). The program carries what a piece is made from, not the finished models (all of them together are about 11 GB).
+- [ ] **G3.56a** A world makes or fetches only what shows from where somebody is, the nearest first, and goes on as they walk; nothing is made twice; the display says how many are still to come.
+- [ ] **G3.56b** `cargo xtask pieces` writes the folder for the website: each piece with its versions for farther off in one packed file, and a signed list with size and SHA-256. Any plain web host will do.
+- [ ] **G3.56c** The program takes a finished piece from the website when it has an address and the file is right, and makes it here when there is no address, no network or a wrong file. The Library panel has Download with the size, the progress and "On this PC"; an AI that adds a piece gets it the same way.
+- [ ] **G3.56d** The address: the owner names the website or the host; then the folder is uploaded and tried from the installed program.
 
 ### 17.5 G4 — Editing in the viewport
 
