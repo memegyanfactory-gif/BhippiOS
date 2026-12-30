@@ -887,6 +887,21 @@ An AI names a material and changes only what it wants. Compared at `6c8df46`: th
 - [ ] **U60.4** One way for every provider to find one by words, with a picture of it on a ball and on a flat piece, and to use it in one call. Tokens for "a wet asphalt road and a red metallic car" measured before and after.
 - [ ] **U60.5** Seen in the Library by people too, in the same groups. Pictures of the whole set looked at, in the rooms of U59.
 
+### Learned from the vehicle chat's second night (read at `f686be4`, 2026-12-30; the owner: "see now can u learn something now from it?")
+
+Its engine part (`crates/bhippi-engine`, `-player`, `-formats`, guide topic `vehicles`, the model checker for machines) is taken as it stands; the library, its maker and its 6 GB page stay there until it is finished. New since the first reading:
+
+- **Lamps** (`engine.lamps`): day, dipped, full beam, fog, brake, reverse, running indicators, strobes, nozzle glow; they light the road at night and dazzle who looks into them.
+- **Moving parts** (`engine.moves`): wheels that roll by themselves, steering, turrets, landing gear, rotors; cylinders that keep pointing at each other and links that go by another part.
+- **A made thing is small**: their library keeps the settings a vehicle is made from, not the model, and makes it when it is added. The same way serves U60.2 (materials) and furniture, buildings, plants.
+- **A Photo button**: the light of the picture one sees followed ray by ray in small pieces, never more than half of a frame's time, ended as soon as anything changes.
+- **Rooms lit as rooms**: light worked out at places all over a hall, from its lamps, windows and doors, three times off its walls.
+- **Way of working**: one settings file per thing, `from` a relative, shared kits; a check over the whole fleet (every lamp has its light, no part floats or cuts through another, 100% quads); a second look at every piece from all sides, which found faults in most of them.
+
+- [ ] **U60.6** The same maker's way for other things a game needs: settings files with relatives and kits, checks, a second look. After the vehicle library is in.
+- [ ] **U59.8** A Photo button in the 3D viewer, and the same for an AI's pictures of a model: rays in small pieces, given up when anything moves.
+- [ ] **U59.9** Rooms of a game are lit by their own lamps, windows and doors as in the vehicle page; compared with what the engine's light probes do now.
+
 ## U40 The git panel is slow and crooked (owner, 2026-12-27: "it took like 3 to 4 seconds to open … when I close the panel the full app runs smooth")
 
 Read from the code: every frame laid out every line of every changed file again and coloured it again, and opening ran one git process for each file. A spinner anywhere (a working chat, Background tasks) draws the whole window 30 times a second, so the panel's cost was paid 30 times a second.
