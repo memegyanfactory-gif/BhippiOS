@@ -33,6 +33,7 @@ struct Frame {
     studio: vec4<f32>,      // for studio.wgsl: x 1 in a flat view, y how much nearer edges are there, z the grid's axis
     sun_texels: vec4<f32>, // xyz cascade texel widths in metres, w tan(sun angular radius)
     spot_views: array<mat4x4<f32>, 16>,
+    weather: vec4<f32>,     // x how hard it rains, y how much of it is night, z seconds, all 0 without a `day`
 }
 
 struct Object {
@@ -149,10 +150,18 @@ fn daylight_sky(dir: vec3<f32>) -> vec3<f32> {
         let bank = cloud_bank(uv + vec2<f32>(12.3, 2.6));
         let wisps = cloud_noise(uv * vec2<f32>(2.1, 6.0) + vec2<f32>(4.7));
         let cover = smoothstep(0.45, 0.72, bank + (wisps - 0.5) * 0.095);
-        let rim = mix(horizon, vec3<f32>(1.0), 0.55) + aureole * 0.55;
+        // At night only the moon and the town below light them.
+        let white = mix(vec3<f32>(1.0), horizon * 2.2 + 0.004, frame.weather.y);
+        let rim = mix(horizon, white, 0.55) + aureole * 0.55;
         let base = mix(middle, horizon, 0.38) * 0.86;
         let cloud = mix(rim, base, smoothstep(0.56, 0.85, bank) * 0.8);
         sky = mix(sky, cloud, cover * smoothstep(0.015, 0.105, y) * 0.83);
+        if frame.weather.x > 0.0 {
+            // Rain falls from one low cloud that covers all of the sky.
+            let low = cloud_bank(uv * 0.55 + vec2<f32>(3.1, 8.4) + frame.weather.z * 0.004);
+            let grey = mix(horizon, zenith, 0.35) * mix(0.70, 1.12, smoothstep(0.25, 0.8, low));
+            sky = mix(sky, grey, smoothstep(0.0, 0.7, frame.weather.x) * smoothstep(0.0, 0.12, y));
+        }
     }
     sky += sun * (0.42 * pow(d, 720.0) + 1.8 * smoothstep(0.99974, 0.99984, d));
     return mix(sky, frame.sky_ground.rgb, smoothstep(0.0, 0.34, -dir.y));
@@ -186,6 +195,28 @@ fn shafts(ray: vec3<f32>, far_t: f32) -> vec3<f32> {
     return result;
 }
 
+// The moon, and stars between the clouds.
+fn lights_of_night(dir: vec3<f32>) -> vec3<f32> {
+    let night = smoothstep(0.35, 1.0, frame.weather.y) * (1.0 - smoothstep(0.1, 0.5, frame.weather.x));
+    if night <= 0.0 || dir.y <= 0.0 { return vec3<f32>(0.0); }
+    let clear = 1.0 - smoothstep(0.42, 0.60, cloud_bank(dir.xz / (dir.y + 0.065) * vec2<f32>(0.86, 1.32) + vec2<f32>(12.3, 2.6)));
+    // Even over the sky: cells on the sides of a cube.
+    let a = abs(dir);
+    let most = max(a.x, max(a.y, a.z));
+    let side = select(select(vec2<f32>(dir.x, dir.y), vec2<f32>(dir.y, dir.z), a.x == most), vec2<f32>(dir.x, dir.z) + 5.0, a.y == most);
+    let q = side / most * 95.0;
+    let cell = floor(q);
+    let own = cloud_hash(cell + 0.5);
+    let at = vec2<f32>(cloud_hash(cell + 11.1), cloud_hash(cell + 23.7)) * 0.6 + 0.2;
+    let point = smoothstep(0.11, 0.0, length(fract(q) - at));
+    let star = point * pow(smoothstep(0.86, 1.0, own), 2.0) * smoothstep(0.02, 0.25, dir.y) * 0.9;
+    let d = dot(dir, frame.sun_dir.xyz);
+    let r = acos(clamp(d, -1.0, 1.0)) / 0.0105;
+    let spots = mix(0.72, 1.0, cloud_noise(side / most * 260.0));
+    let moon = smoothstep(1.0, 0.93, r) * spots * 0.85 * mix(0.25, 1.0, clear) + 0.055 * exp(-r * 0.20);
+    return (vec3<f32>(0.80, 0.88, 1.0) * star * clear + vec3<f32>(0.94, 0.95, 0.90) * moon) * night;
+}
+
 @fragment
 fn fs_sky(in: SkyOut) -> @location(0) vec4<f32> {
     if frame.background.w < 0.5 {
@@ -194,7 +225,7 @@ fn fs_sky(in: SkyOut) -> @location(0) vec4<f32> {
     let far = frame.inv_view_proj * vec4<f32>(in.ndc, 1.0, 1.0);
     let dir = normalize(far.xyz / far.w - frame.camera_pos.xyz);
     if frame.sky_ground.w > 0.5 {
-        return vec4<f32>(daylight_sky(dir)+shafts(dir,10000.0), 1.0);
+        return vec4<f32>(daylight_sky(dir) + shafts(dir, 10000.0) + lights_of_night(dir), 1.0);
     }
     var c = sky_color(dir);
     if frame.sun_dir.w > 0.5 && frame.sky_horizon.w > 0.5 {
@@ -634,7 +665,58 @@ fn point_at(in: MeshOut, front: bool) -> Place {
     if object.material.w > 0.0 {
         s.n = bumped(s.n, in.world, tile, textureSample(normal_tex, base_sampler, tile).xyz, object.material.w);
     }
-    return finished(in, s);
+    s = finished(in, s);
+    // A lacquer has its own drops (`water` in paint.wgsl).
+    if frame.weather.x > 0.0 && object.coat.x <= 0.0 { s = rained(s, in.world, 0.0); }
+    return s;
+}
+
+// ---- rain on what lies open to the sky --------------------------------------
+
+// How the rings of drops tilt the water of a puddle.
+fn rings(p: vec2<f32>) -> vec2<f32> {
+    var tilt = vec2<f32>(0.0);
+    for (var i = 0; i < 3; i++) {
+        let k = f32(i);
+        let q = p * (3.1 + k * 1.7) + k * 17.3;
+        let cell = floor(q);
+        let age = fract(frame.weather.z * (0.9 + 0.2 * k) + cloud_hash(cell + k));
+        let at = (vec2<f32>(cloud_hash(cell + 3.1), cloud_hash(cell + 7.7)) - 0.5) * 0.45;
+        let d = fract(q) - 0.5 - at;
+        let r = length(d);
+        let front = r - age * 0.34;
+        tilt += d / max(r, 1e-3) * sin(front * 70.0) * exp(-abs(front) * 30.0) * (1.0 - age);
+    }
+    return tilt;
+}
+
+// Wet it is darker where water soaks in, and smooth; in the hollows of what
+// is level puddles stand. `loose`: soil, where most of it drains away.
+fn rained(dry: Place, world: vec3<f32>, loose: f32) -> Place {
+    var s = dry;
+    let up = s.on.plane.y;
+    // Rooms and what lies under something get none.
+    let open = smoothstep(0.30, 0.75, s.occlusion);
+    let wet = frame.weather.x * open * smoothstep(-0.35, 0.30, up) * (1.0 - s.metallic);
+    let soaks = smoothstep(0.35, 0.8, s.rough);
+    let darker = mix(1.0, mix(0.58, 0.50, loose), wet * soaks);
+    s.rough = mix(s.rough, max(s.rough * mix(0.38, 0.92, loose), 0.14), wet);
+    let far = distance(frame.camera_pos.xyz, world);
+    let pool = smoothstep(0.53, 0.63, cloud_bank(world.xz * 0.31)) * smoothstep(0.990, 0.9985, up)
+        * frame.weather.x * open * (1.0 - loose * 0.75);
+    if pool > 0.0 {
+        var level = vec3<f32>(0.0, 1.0, 0.0);
+        if far < 22.0 {
+            let t = rings(world.xz) * 0.11 * (1.0 - smoothstep(5.0, 22.0, far));
+            level = normalize(vec3<f32>(t.x, 1.0, t.y));
+        }
+        s.n = normalize(mix(s.n, level, pool));
+        s.rough = mix(s.rough, 0.05, pool);
+    }
+    let shade = darker * (1.0 - 0.30 * pool);
+    s.base = vec4<f32>(s.base.rgb * shade, s.base.a);
+    s.albedo *= shade;
+    return s;
 }
 
 // The light from all around: soft, with a broad shine outdoors.
@@ -742,7 +824,11 @@ fn curve(x: vec3<f32>) -> vec3<f32> {
 
 // Light as the picture shows it.
 fn developed(c: vec3<f32>, world: vec3<f32>, v: vec3<f32>) -> vec3<f32> {
-    let mapped = curve(c);
+    return hazed(curve(c), world, v);
+}
+
+// The same of what is as the picture shows it already.
+fn hazed(mapped: vec3<f32>, world: vec3<f32>, v: vec3<f32>) -> vec3<f32> {
     if frame.sky_ground.w > 0.5 {
         // The sky bypasses the filmic curve. Blend in the same linear
         // display space, and leave nearby props and the grid crisp.

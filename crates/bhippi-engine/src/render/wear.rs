@@ -315,7 +315,7 @@ impl GameRenderer {
                     .iter()
                     .map(|m| {
                         let views = m.views.as_ref()?;
-                        let detail = self.detail.as_ref()?;
+                        let detail = self.maker.detail();
                         Some(maps_group(
                             &self.device,
                             &self.maps_layout,
@@ -353,7 +353,7 @@ impl GameRenderer {
             groups.get(g.material?)?.as_ref()
         };
         own().unwrap_or_else(|| {
-            let model = g.model.as_ref().and_then(|f| self.models.get(f)?.as_ref());
+            let model = g.model.as_ref().and_then(|f| self.models.get(&**f)?.as_ref());
             let material = model.zip(g.material).and_then(|(m, i)| m.materials.get(i));
             material.map_or(&self.no_maps, |m| &m.maps)
         })

@@ -6,6 +6,7 @@
 pub mod anim;
 pub mod audio;
 pub mod control;
+pub mod day;
 pub mod files;
 /// Frames from the player's process to the window.
 pub use bhippi_frames as frames;
@@ -14,6 +15,7 @@ pub mod hud;
 pub mod input;
 pub mod inspect;
 pub mod lamps;
+pub mod land;
 pub mod moves;
 pub mod particles;
 pub mod physics;
@@ -45,5 +47,7 @@ pub fn registry() -> world::Registry {
     wear::register(&mut r);
     lamps::register(&mut r);
     moves::register(&mut r);
+    r.register::<land::Landscape>("landscape");
+    r.register::<day::Day>("day");
     r
 }

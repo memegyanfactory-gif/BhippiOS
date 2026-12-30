@@ -327,11 +327,16 @@ impl Rigs {
         self.rigs.insert(file.to_string(), Some(Arc::new(Rig::of(model))));
     }
 
+    pub fn project(&self) -> &Path {
+        &self.project
+    }
+
     pub fn get(&mut self, file: &str) -> Option<Arc<Rig>> {
         if let Some(r) = self.rigs.get(file) {
             return r.clone();
         }
-        let rig = match bhippi_formats::read(&self.project.join(file)) {
+        // Its pictures are not needed here.
+        let rig = match bhippi_formats::read_parts(&self.project.join(file)) {
             Ok(m) => Some(Arc::new(Rig::of(&m))),
             Err(e) => {
                 self.report(format!("animation of {file}: {e}"));

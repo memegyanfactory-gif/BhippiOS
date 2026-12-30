@@ -2,7 +2,6 @@
 //! the picture without them: it is taken once everything solid is drawn, then
 //! they are drawn over it. A scene with neither makes none of this, and its
 //! picture is drawn in one pass as ever.
-use std::collections::HashSet;
 
 use super::gather::Scene;
 use super::paint::Kind;
@@ -29,7 +28,7 @@ fn uncurve(shown: vec3<f32>) -> vec3<f32> {
 /// The roughest surface that mirrors the picture; rougher ones keep the broad
 /// shine of `indirect` in game.wgsl. Outdoors (with an atmosphere) surfaces
 /// reflect the sky anyway, so more of them do. `shine_limit` in screen.wgsl.
-fn shine_limit(atmosphere: bool) -> f32 {
+pub(super) fn shine_limit(atmosphere: bool) -> f32 {
     if atmosphere { 0.5 } else { 0.24 }
 }
 
@@ -48,13 +47,6 @@ pub(super) fn glass(transmission: f32, ior: f32, [lo, hi]: Bounds, m: &M4) -> [u
         })
         .fold(f32::MAX, f32::min);
     [half(transmission) | half(ior) << 16, thick.to_bits()]
-}
-
-/// The meshes of a scene that need the picture, by object.
-#[derive(Default)]
-pub(super) struct Special {
-    pub shiny: HashSet<u32>,
-    pub glass: HashSet<u32>,
 }
 
 struct Pair {
@@ -294,6 +286,11 @@ impl Screens {
         })
     }
 
+    /// Group 3 of what looks into the picture.
+    pub fn layout(&self) -> &wgpu::BindGroupLayout {
+        &self.group_layout
+    }
+
     pub fn pipeline(&self, kind: Kind, glass: bool, painted: bool) -> &wgpu::RenderPipeline {
         let plain = &self.pairs[usize::from(kind.skinned)];
         let pair = self.painted[kind.number()].as_ref().filter(|_| painted).unwrap_or(plain);
@@ -421,38 +418,42 @@ impl Screens {
 
 impl GameRenderer {
     /// Finds the shiny and the glass meshes of a newly gathered scene.
-    pub(super) fn find_special(&mut self, world: &World, scene: &Scene, atmosphere: bool) {
-        self.special.shiny.clear();
-        self.special.glass.clear();
+    pub(super) fn find_special(&self, world: &World, scene: &mut Scene, atmosphere: bool) {
         let limit = shine_limit(atmosphere);
-        for d in &scene.draws {
+        for d in &mut scene.draws {
             let g = &scene.groups[d.group];
             let (roughness, metallic, transmission, finish) = if g.primitive.is_some() {
                 let Some(mesh) = world.get::<MeshRenderer>(d.entity) else { continue };
                 let s = &mesh.surface;
                 (s.roughness, s.metallic, s.transmission, None)
             } else {
-                let model = g.model.as_ref().and_then(|f| self.models.get(f)?.as_ref());
+                let model = g.model.as_ref().and_then(|f| self.models.get(&**f)?.as_ref());
                 let material = model.zip(g.material).and_then(|(m, i)| m.materials.get(i));
                 let Some(m) = material else { continue };
                 (m.gloss, if m.mapped { 0.0 } else { m.metallic }, m.transmission, m.finish)
             };
             // Metal lets no light through.
             if transmission > 0.0 && metallic < 1.0 {
-                self.special.glass.insert(d.object);
+                d.glass = true;
             } else if !d.blend
                 && (roughness < limit || finish.is_some_and(|f| f.mirrors_below(limit)))
             {
-                self.special.shiny.insert(d.object);
+                d.shiny = true;
             }
         }
     }
 
+    /// What looks into the picture, made once.
+    pub(super) fn need_screens(&mut self) -> &mut Screens {
+        self.screens.get_or_insert_with(|| {
+            Screens::new(&self.device, &self.frame_layout, &self.object_layout, &self.maps_layout)
+        })
+    }
+
     /// Makes what shiny surfaces and glass need for a target, once.
     pub(super) fn ready_screen(&mut self, target: usize, eye: &Eye) {
-        let screens = self.screens.get_or_insert_with(|| {
-            Screens::new(&self.device, &self.frame_layout, &self.object_layout, &self.maps_layout)
-        });
+        self.need_screens();
+        let screens = self.screens.as_mut().expect("made above");
         for kind in Kind::ALL {
             let pair = &mut screens.painted[kind.number()];
             if self.painted.of(kind).is_some() && pair.is_none() {

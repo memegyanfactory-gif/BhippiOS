@@ -24,6 +24,7 @@ use rapier3d::prelude::{
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::land::Rides;
 use crate::world::{ChangeCursor, Entity, Registry, SceneComponent, Transform, World};
 
 /// How a body moves.
@@ -251,6 +252,8 @@ pub struct Physics3d {
     character_cursor: ChangeCursor,
     /// Transforms scripts move: kinematic bodies follow them.
     transform_cursor: ChangeCursor,
+    /// What drives about in a world from a file, by its size.
+    riders: HashMap<Entity, RigidBodyHandle>,
     /// Each character's vertical speed (gravity and jumps).
     fall: HashMap<Entity, f32>,
     grounded: HashMap<Entity, bool>,
@@ -275,8 +278,43 @@ impl Physics3d {
             collider_cursor: ChangeCursor::default(),
             character_cursor: ChangeCursor::default(),
             transform_cursor: ChangeCursor::default(),
+            riders: HashMap::new(),
             fall: HashMap::new(),
             grounded: HashMap::new(),
+        }
+    }
+
+    /// Puts what a world from a file consists of under and around everything:
+    /// shapes that stay where they are. `of` is the entity they belong to.
+    pub fn stand_on(&mut self, of: Entity, solids: Vec<crate::land::solid::Solid>) {
+        for (shape, place) in solids {
+            let mut c = ColliderBuilder::new(shape).friction(0.9).build();
+            c.set_position(place);
+            let handle = self.world.colliders.insert(c);
+            self.by_collider.insert(handle, of);
+        }
+    }
+
+    /// What drives about gets a body as large as it is.
+    fn follow_riders(&mut self, world: &World) {
+        for (e, ride) in world.query::<Rides>() {
+            let Some([middle, half]) = ride.size else { continue };
+            let pose = pose_of(&world.get::<Transform>(e).copied().unwrap_or_default());
+            if let Some(body) = self.riders.get(&e) {
+                if let Some(body) = self.world.bodies.get_mut(*body) {
+                    body.set_next_kinematic_position(pose);
+                }
+                continue;
+            }
+            let body = RigidBodyBuilder::kinematic_position_based().pose(pose);
+            let body = self.world.insert_body(body.build());
+            // A little less than it is: nobody bumps into the air at its corners.
+            let shape = SharedShape::cuboid(half[0] * 0.94, half[1] * 0.96, half[2] * 0.97);
+            let mut c = ColliderBuilder::new(shape).friction(0.6).build();
+            c.set_position_wrt_parent(Pose::translation(middle[0], middle[1], middle[2]));
+            let handle = self.world.colliders.insert_with_parent(c, body, &mut self.world.bodies);
+            self.by_collider.insert(handle, e);
+            self.riders.insert(e, body);
         }
     }
 
@@ -387,6 +425,7 @@ impl Physics3d {
     /// One fixed step of `dt` seconds.
     pub fn step(&mut self, world: &mut World, dt: f32) {
         self.sync(world);
+        self.follow_riders(world);
         self.world.integration_parameters.dt = dt;
         self.move_characters(world, dt);
         self.world.step();

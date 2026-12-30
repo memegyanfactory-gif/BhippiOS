@@ -118,7 +118,11 @@ impl Runtime {
         }
         let physics = match dimension {
             Dimension::TwoD => Physics::Two(Box::default()),
-            Dimension::ThreeD => Physics::Three(Box::default()),
+            Dimension::ThreeD => {
+                let mut physics = Box::<Physics3d>::default();
+                bhippi_engine::land::solid::under(&world, project, &mut physics);
+                Physics::Three(physics)
+            }
         };
         let hud: Option<Hud> = std::fs::read_to_string(project.join("ui/hud.ui.json"))
             .ok()
@@ -127,6 +131,7 @@ impl Runtime {
         scripts.set_ui(hud.as_ref().map(Hud::widgets).unwrap_or_default());
         // Scripts ask in `onStart` already what can move.
         let mut rigs = Rigs::new(project);
+        bhippi_engine::land::going::step(&mut world, &rigs, 0.0);
         bhippi_engine::moves::step(&mut world, &mut rigs, 0.0);
         Ok(Self {
             sim: Sim::new(world, seed, 60),
@@ -176,6 +181,7 @@ impl Runtime {
                 }
             }
             logs.extend(self.scripts.update(&mut self.sim.world, registry, &now, dt)?);
+            bhippi_engine::land::going::step(&mut self.sim.world, &self.rigs, dt);
             self.apply_ui();
             self.devices.end_frame();
             match &mut self.physics {

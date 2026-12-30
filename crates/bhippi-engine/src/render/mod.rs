@@ -20,10 +20,13 @@ pub mod film;
 mod gather;
 mod geometry;
 mod glare;
+mod ground;
 mod lamps;
+mod maker;
 pub mod math;
 mod outline;
 mod paint;
+mod pieces;
 pub mod probes;
 mod screen;
 mod selection;
@@ -34,10 +37,12 @@ pub mod views;
 mod wear;
 use gather::{Draw, Group, Scene};
 use lamps::Source;
+pub(crate) use pieces::files as versions_of;
 pub use selection::{Selection, Shot};
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use wgpu::util::DeviceExt as _;
 
@@ -51,6 +56,7 @@ use studio::{Layouts, Mark, Studio};
 use views::Eye;
 
 use crate::control::{Shading, ViewKind, ViewState};
+use crate::day::Day;
 use crate::files::kinds::UiKind;
 use crate::hud::Placed;
 use crate::moves;
@@ -124,6 +130,9 @@ struct FrameU {
     studio: [f32; 4],
     sun_texels: [f32; 4],
     spot_views: [M4; MAX_LIGHTS],
+    /// How hard it rains, how much of it is night, seconds; all 0 without a
+    /// `Day`.
+    weather: [f32; 4],
 }
 
 /// How one picture is drawn.
@@ -314,6 +323,8 @@ struct GpuMaterial {
     finish: Option<paint::Finish>,
     /// What it can do as a lamp.
     lamp: Option<bhippi_formats::Lamp>,
+    /// Behind it are rooms: which part of a house's windows it stands for.
+    window: Option<usize>,
     /// The maps themselves, for a material that wears: an entity's wear map
     /// goes with them.
     views: Option<[wgpu::TextureView; 6]>,
@@ -424,6 +435,8 @@ fn shadow_depth() -> wgpu::DepthStencilState {
 struct GpuModel {
     /// Its skeleton and clips, when it has any.
     rig: Option<crate::anim::Rig>,
+    /// It is a version for farther off (`bhippi_formats::far`).
+    far: bool,
     parts: Vec<Part>,
     materials: Vec<GpuMaterial>,
     /// Around all its parts.
@@ -432,13 +445,26 @@ struct GpuModel {
     rays: Vec<lamps::Ray>,
     /// The lamps one can look into.
     flares: Vec<glare::Flare>,
+    /// Its materials' pictures: held here so that other models find them.
+    #[cfg_attr(not(test), expect(dead_code, reason = "it only has to be there"))]
+    pictures: Vec<Arc<maker::Picture>>,
 }
 
 impl GpuModel {
     /// How each of its nodes has left its place (`anim::moved`).
     fn moved(&self, world: &World, e: Entity) -> Vec<Option<M4>> {
         let moved = |rig| crate::anim::moved(rig, &moves::shifts(world, e, rig));
-        self.rig.as_ref().map_or_else(Vec::new, moved)
+        let Some(rig) = &self.rig else { return Vec::new() };
+        if !self.far {
+            return moved(rig);
+        }
+        // A version for farther off has fewer nodes, which go where those of
+        // the model itself go.
+        let Some(whole) = moves::rig_of(world, e) else { return Vec::new() };
+        let all = moved(whole);
+        let of = |name: &str| whole.bones.iter().position(|b| b.name == name);
+        let its = |b: &bhippi_formats::Bone| *all.get(of(&b.name)?)?;
+        if all.is_empty() { all } else { rig.bones.iter().map(its).collect() }
     }
 }
 
@@ -521,8 +547,17 @@ pub struct GameRenderer {
     /// What the last picture was made of. Holds while only cameras and the
     /// selection change.
     scene: Option<Scene>,
-    /// Its shiny and its glass meshes.
-    special: screen::Special,
+    /// The world from a file, when there is one, and what grounds need.
+    pieces: Option<pieces::Pieces>,
+    grounds: Option<ground::Grounds>,
+    /// The buffer its places were last sent to.
+    still_in: Option<wgpu::Buffer>,
+    loader: Option<pieces::Loader>,
+    /// Models with versions for farther off: their files, or none.
+    versions: HashMap<String, Option<[Arc<str>; pieces::VERSIONS]>>,
+    /// A picture waits for all its models. A running game does not: what is
+    /// not there yet shows a little later.
+    pub patient: bool,
     cascade_views: Dynamic,
     quad_views: Dynamic,
     tex_layout: wgpu::BindGroupLayout,
@@ -530,11 +565,10 @@ pub struct GameRenderer {
     maps_layout: wgpu::BindGroupLayout,
     /// White everywhere: surfaces of one value.
     no_maps: wgpu::BindGroup,
-    /// In the place of wear maps and the detail picture where there are none.
-    nothing: wgpu::TextureView,
-    /// Made with the first material that wears, and with the first that is
-    /// drawn with lacquer, flakes or wear.
-    detail: Option<wgpu::TextureView>,
+    /// Makes models, here or on other threads.
+    maker: Arc<maker::Maker>,
+    /// Made with the first material that is drawn with lacquer, flakes or
+    /// wear.
     painted: paint::Painted,
     wear: wear::WearMaps,
     linear: wgpu::Sampler,
@@ -1167,6 +1201,8 @@ impl GameRenderer {
             make_dynamic("game cascade views", &dynamic_layout_vertex, 64, CASCADES as u64);
         let quad_views = make_dynamic("game quad views", &dynamic_layout_vertex, 64, 2);
 
+        let maker = maker::Maker::new(&device, &queue, &maps_layout, &linear, &nothing);
+        let maker = Arc::new(maker);
         let mut r = Self {
             _gpu_turn: gpu_turn,
             white: Self::texture_group(&device, &queue, &tex_layout, &linear, 1, 1, &[255; 4]),
@@ -1197,14 +1233,18 @@ impl GameRenderer {
             order,
             objects_group,
             scene: None,
-            special: Default::default(),
+            pieces: None,
+            grounds: None,
+            still_in: None,
+            loader: None,
+            versions: HashMap::new(),
+            patient: true,
             cascade_views,
             quad_views,
             tex_layout,
             maps_layout,
             no_maps,
-            nothing,
-            detail: None,
+            maker,
             painted: Default::default(),
             wear: Default::default(),
             linear,
@@ -1248,11 +1288,20 @@ impl GameRenderer {
         };
         for p in Primitive::ALL {
             let s = shapes::build(p);
-            let part = r.new_part(&s.positions, &s.normals, &s.uvs, &s.indices, None);
+            let part = r.maker.new_part(&s.positions, &s.normals, &s.uvs, &s.indices, None);
             let bounds = part.bounds;
             let (parts, rays) = (vec![part], Vec::new());
-            let flares = Vec::new();
-            let model = GpuModel { rig: None, parts, materials: vec![], bounds, rays, flares };
+            let (materials, flares, pictures) = (Vec::new(), Vec::new(), Vec::new());
+            let model = GpuModel {
+                rig: None,
+                far: false,
+                parts,
+                materials,
+                bounds,
+                rays,
+                flares,
+                pictures,
+            };
             r.shapes.insert(p, model);
         }
         Ok(r)
@@ -1301,91 +1350,6 @@ impl GameRenderer {
         })
     }
 
-    fn new_part(
-        &self,
-        positions: &[[f32; 3]],
-        normals: &[[f32; 3]],
-        uvs: &[[f32; 2]],
-        indices: &[u32],
-        material: Option<usize>,
-    ) -> Part {
-        let vertices = vertex_buffer(&self.device, positions, normals, uvs);
-        let indices_buf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("game indices"),
-            contents: bytemuck::cast_slice(indices),
-            usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_SRC,
-        });
-        let bounds = around(positions);
-        let count = indices.len() as u32;
-        Part {
-            moving: None,
-            node: None,
-            wheel: false,
-            vertices,
-            indices: indices_buf,
-            count,
-            material,
-            bounds,
-            numbers: None,
-            edges: None,
-            tiles: None,
-            copy: None,
-        }
-    }
-
-    /// Where the tiles of a mesh lie; none when they lie as all else does.
-    /// `cut`: its picture cuts it out.
-    fn tiles(&self, mesh: &bhippi_formats::Mesh, cut: bool) -> Option<Tiles> {
-        let uvs = Some(&mesh.uvs2).filter(|u| !u.is_empty() && u.len() == mesh.positions.len())?;
-        Some(Tiles {
-            uvs: self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("game tiles"),
-                contents: bytemuck::cast_slice(uvs),
-                usage: wgpu::BufferUsages::VERTEX,
-            }),
-            cut: cut.then(|| vertex_buffer(&self.device, &mesh.positions, &mesh.normals, uvs)),
-        })
-    }
-
-    /// What lets a mesh of a moving model move: its skin and blend shapes.
-    fn moving(&self, mesh: bhippi_formats::Mesh) -> Option<Box<Moving>> {
-        if mesh.skin.is_none() && mesh.morphs.is_empty() {
-            return None;
-        }
-        let skinned = mesh.skin.as_ref().map(|skin| {
-            let smooth;
-            let normals = if skin.bind_normals.len() == skin.bind_positions.len() {
-                &skin.bind_normals
-            } else {
-                smooth = bhippi_formats::smooth_normals(&skin.bind_positions, &mesh.indices);
-                &smooth
-            };
-            let bones: Vec<SkinVertex> = skin
-                .joints
-                .iter()
-                .zip(&skin.weights)
-                .map(|(joints, w)| {
-                    let total: f32 = w.iter().sum();
-                    if total > 0.0 {
-                        SkinVertex { joints: *joints, weights: w.map(|w| w / total) }
-                    } else {
-                        // No weights: it goes with the first bone, as in the viewer.
-                        SkinVertex { joints: [0; 4], weights: [1.0, 0.0, 0.0, 0.0] }
-                    }
-                })
-                .collect();
-            (
-                vertex_buffer(&self.device, &skin.bind_positions, normals, &mesh.uvs),
-                self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("game skin"),
-                    contents: bytemuck::cast_slice(&bones),
-                    usage: wgpu::BufferUsages::VERTEX,
-                }),
-            )
-        });
-        Some(Box::new(Moving { mesh, skinned }))
-    }
-
     fn report(&mut self, line: String) {
         if !self.errors.contains(&line) {
             self.errors.push(line);
@@ -1426,136 +1390,8 @@ impl GameRenderer {
         if self.models.contains_key(file) {
             return;
         }
-        let path = self.project.join(file);
-        let model = match bhippi_formats::read(&path) {
-            Ok(mut m) => {
-                m.decode_textures();
-                // Colours are sRGB, the other maps linear.
-                let mut views: HashMap<(usize, bool), wgpu::TextureView> = HashMap::new();
-                let white =
-                    crate::viewer::upload_mipped(&self.device, &self.queue, 1, 1, &[255; 4], false);
-                let mut view = |device: &wgpu::Device, queue: &wgpu::Queue, slot, colour| {
-                    let found = Option::and_then(slot, |i: usize| Some((i, m.textures.get(i)?)));
-                    match found {
-                        Some((i, t)) => views
-                            .entry((i, colour))
-                            .or_insert_with(|| {
-                                let (w, h) = (t.width.max(1), t.height.max(1));
-                                crate::viewer::upload_mipped(device, queue, w, h, &t.rgba, colour)
-                            })
-                            .clone(),
-                        None => white.clone(),
-                    }
-                };
-                let finishes = paint::Finish::all(&m);
-                if self.detail.is_none() && finishes.iter().flatten().next().is_some() {
-                    let side = paint::DETAIL as u32;
-                    self.detail = Some(crate::viewer::upload_mipped(
-                        &self.device,
-                        &self.queue,
-                        side,
-                        side,
-                        paint::detail(),
-                        false,
-                    ));
-                }
-                let mut material = |(mat, finish): (&bhippi_formats::Material, _)| {
-                    let views = [
-                        view(&self.device, &self.queue, mat.base_color_texture, true),
-                        view(&self.device, &self.queue, mat.metal_rough_texture, false),
-                        view(&self.device, &self.queue, mat.occlusion_texture, false),
-                        view(&self.device, &self.queue, mat.normal_texture, false),
-                        view(&self.device, &self.queue, mat.emissive_texture, true),
-                        view(&self.device, &self.queue, mat.stain_texture, true),
-                    ];
-                    let finish: Option<paint::Finish> = finish;
-                    let detail = self.detail.as_ref().filter(|_| finish.is_some());
-                    GpuMaterial {
-                        color: mat.base_color,
-                        metallic: mat.metallic,
-                        roughness: mat.roughness,
-                        emissive: mat.emissive,
-                        tiles: mat.base_color_texture.map_or(0.0, |_| mat.base_color_uv),
-                        rough: [
-                            mat.metal_rough_uv,
-                            f32::from(u8::from(mat.coat_in_red)),
-                            f32::from(u8::from(mat.glow_tiled)),
-                            mat.stain_texture.map_or(1.0, |_| 1.0 / bhippi_formats::CLEAN_STAIN),
-                        ],
-                        bump: mat.normal_texture.map_or(0.0, |_| mat.normal_scale),
-                        transmission: mat.transmission,
-                        ior: mat.ior,
-                        soft: mat.soft,
-                        strands: mat.strands,
-                        cutoff: mat.base_color_texture.map_or(0.0, |_| mat.cutoff),
-                        mapped: mat.metal_rough_texture.is_some(),
-                        gloss: screen::gloss(
-                            mat.roughness,
-                            mat.metal_rough_texture
-                                .and_then(|i| m.textures.get(i))
-                                .map(|t| t.rgba.as_slice()),
-                        ),
-                        maps: maps_group(
-                            &self.device,
-                            &self.maps_layout,
-                            &self.linear,
-                            &views,
-                            [&self.nothing, detail.unwrap_or(&self.nothing)],
-                        ),
-                        finish,
-                        lamp: mat.lamp,
-                        views: finish.is_some_and(|f| f.wears()).then_some(views),
-                    }
-                };
-                let materials = m.materials.iter().zip(finishes).map(&mut material).collect();
-                let still = m.bones.is_empty() && m.morph_channels.is_empty();
-                let rig = (!still).then(|| crate::anim::Rig::of(&m));
-                let drawn = m.meshes.iter().filter(|mesh| !mesh.indices.is_empty());
-                let bounds = drawn
-                    .flat_map(|mesh| &mesh.positions)
-                    .fold(None, |b, p| views::join(b, [*p, *p]))
-                    .unwrap_or_default();
-                // It looks at the lamps' meshes, which go to the parts.
-                let (rays, flares) = (lamps::rays(&m, bounds), glare::flares(&m));
-                let mut parts: Vec<Part> = Vec::with_capacity(m.meshes.len());
-                // Which part each mesh became.
-                let mut became: Vec<Option<usize>> = Vec::with_capacity(m.meshes.len());
-                for mesh in std::mem::take(&mut m.meshes) {
-                    if mesh.indices.is_empty() {
-                        became.push(None);
-                        continue;
-                    }
-                    let like = mesh.like.and_then(|l| Some((*became.get(l.mesh)?, l.place)));
-                    became.push(Some(parts.len()));
-                    let mut part = if let Some((Some(first), place)) = like {
-                        parts[first].again(first, place, &mesh)
-                    } else {
-                        let mut part = self.new_part(
-                            &mesh.positions,
-                            &mesh.normals,
-                            &mesh.uvs,
-                            &mesh.indices,
-                            mesh.material,
-                        );
-                        let of = mesh.material.and_then(|i| m.materials.get(i));
-                        part.tiles = of
-                            .filter(|mat| mat.tiled)
-                            .and_then(|mat| self.tiles(&mesh, mat.cutoff > 0.0));
-                        part
-                    };
-                    part.node = mesh.node;
-                    let on = mesh.node.zip(rig.as_ref()).map(|(n, rig)| rig.chain(n));
-                    // What goes round has no side that lies up for dust.
-                    let first = mesh.skin.as_ref().and_then(|s| s.bones.first());
-                    let runs =
-                        first.is_some_and(|bone| m.belts.iter().any(|b| b.links.contains(bone)));
-                    part.wheel =
-                        runs || on.is_some_and(|mut c| c.any(|b| moves::is_wheel(&b.name)));
-                    part.moving = self.moving(mesh);
-                    parts.push(part);
-                }
-                Some(GpuModel { rig, parts, materials, bounds, rays, flares })
-            }
+        let model = match self.maker.model(&self.project.join(file)) {
+            Ok(model) => Some(model),
             Err(e) => {
                 self.report(format!("model {file}: {e}"));
                 None
@@ -1835,15 +1671,32 @@ impl GameRenderer {
         }
 
         // ---- lights ----
-        let sky = world.query::<Sky>().next().map(|(_, s)| s.clone()).unwrap_or_default();
-        let env = world.query::<Environment>().next().map(|(_, e)| e.clone()).unwrap_or_default();
+        let mut sky = world.query::<Sky>().next().map(|(_, s)| s.clone()).unwrap_or_default();
+        let mut env =
+            world.query::<Environment>().next().map(|(_, e)| e.clone()).unwrap_or_default();
+        // The time of day takes their place.
+        let day = world.query::<Day>().next().map(|(_, d)| d.clone()).filter(|_| two_d.is_none());
+        let hour = day.as_ref().map(Day::light);
+        if let Some(hour) = &hour {
+            sky = hour.sky.clone();
+            env.haze_distance = hour.haze;
+            (env.atmosphere, env.show_sky, env.mode) = (true, true, EnvironmentMode::Live);
+        }
+        let rain = day.as_ref().map_or(0.0, |d| d.rain);
+        let seconds = world.query::<crate::land::Landscape>().next().map_or(0.0, |(_, l)| l.time);
+        let anew = two_d.is_none() && self.ready_pieces(world, &look.eye, h, hour.as_ref(), rain);
         let atmosphere = env.show_sky && env.atmosphere && env.mode == EnvironmentMode::Live;
-        let dark =
-            if two_d.is_none() { lamps::darkness(ground_light(world, &sky, &env)) } else { 0.0 };
+        let dark = match &hour {
+            Some(hour) => hour.night,
+            None if two_d.is_some() => 0.0,
+            None => lamps::darkness(ground_light(world, &sky, &env)),
+        };
         let thrown = if two_d.is_none() && lit {
             // A flat view has nothing behind it.
             let ahead = if flat { [0.0; 3] } else { look.eye.forward };
-            self.lamp_light(world, look.eye.pos, ahead, dark)
+            let mut all = self.lamp_light(world, look.eye.pos, ahead, dark);
+            all.extend(self.street_lamps(&look.eye));
+            all
         } else {
             Vec::new()
         };
@@ -1896,7 +1749,7 @@ impl GameRenderer {
                 }
                 let rgb = l.color.map(|c| c * l.intensity);
                 match l.kind {
-                    LightKind::Directional if sun.is_none() => {
+                    LightKind::Directional if sun.is_none() && hour.is_none() => {
                         sun_slope = l.radius();
                         if l.size.is_some() {
                             sun_widest = WIDE_PENUMBRA;
@@ -1955,9 +1808,16 @@ impl GameRenderer {
             }
         }
 
+        if let Some(hour) = hour.as_ref().filter(|_| two_d.is_none() && lit) {
+            sun = Some((hour.light, hour.color, !flat && look.colour));
+            sun_slope = Light { kind: LightKind::Directional, ..Light::default() }.radius();
+        }
+
         // ---- cascades ----
         let shadows = sun.is_some_and(|s| s.2);
-        let reach = far.min(SHADOW_DISTANCE).max(near + 0.1);
+        // Over a whole world shadows are seen from farther off.
+        let shaded = if self.pieces.is_some() { pieces::SHADOWS } else { SHADOW_DISTANCE };
+        let reach = far.min(shaded).max(near + 0.1);
         let split = |i: usize| {
             let t = i as f32 / CASCADES as f32;
             let log = near.max(0.05) * (reach / near.max(0.05)).powf(t);
@@ -2017,6 +1877,10 @@ impl GameRenderer {
         let frame = FrameU {
             sun_texels,
             spot_views,
+            weather: hour.as_ref().map_or([0.0; 4], |h| {
+                // The clouds and drops come back to where they were at times.
+                [rain, h.night, seconds.rem_euclid(3600.0), 0.0]
+            }),
             view_proj,
             inv_view_proj: math::invert(&view_proj),
             view,
@@ -2061,27 +1925,29 @@ impl GameRenderer {
 
         // ---- meshes ----
         // Only the camera moved: what there is to draw is known.
-        let known = self.scene.take().filter(|_| look.keep);
-        let scene = match known {
+        let known = self.scene.take().filter(|s| look.keep && !anew && !s.by_distance);
+        let mut scene = match known {
             Some(scene) => scene,
             None => {
-                let scene = self.gather(world, two_d.is_some(), dark);
-                self.find_special(world, &scene, atmosphere);
+                let mut scene = self.gather(world, two_d.is_some(), dark, (&look.eye, h));
+                self.find_special(world, &mut scene, atmosphere);
                 scene
             }
         };
+        let sides = math::sides(&view_proj);
+        self.draw_pieces(&mut scene, &look.eye, h, &sides);
+        let scene = scene;
         let groups = &scene.groups;
         let mut pick_ids = if picking { scene.ids.clone() } else { Vec::new() };
         let mut draws: Vec<Draw> = Vec::with_capacity(scene.draws.len());
         for d in scene.draws.iter().filter(|d| !look.hide.contains(&d.entity)) {
             // Glass is drawn over what is behind it, and lets light by.
-            let blend = d.blend || (lit && self.special.glass.contains(&d.object));
+            let blend = d.blend || (lit && d.glass);
             draws.push(Draw { depth: -math::point(&view, d.at)[2], blend, ..*d });
         }
         self.stages.mark("walk");
         // What lies beside the picture is not drawn; nor, in the editor's own
         // shading, what is smaller than a pixel.
-        let sides = math::sides(&view_proj);
         for d in &mut draws {
             let Some((at, radius)) = d.round else { continue };
             d.seen = sides.iter().all(|s| math::dot([s[0], s[1], s[2]], at) + s[3] > -radius)
@@ -2106,12 +1972,15 @@ impl GameRenderer {
             })
         });
         // Those that look into the picture, in the order drawn.
-        let among = |objects: &HashSet<u32>| -> Vec<bool> {
-            draws.iter().map(|d| lit && objects.contains(&d.object)).collect()
-        };
-        let (glass, shiny) = (among(&self.special.glass), among(&self.special.shiny));
-        let split =
-            look.colour && (0..draws.len()).any(|i| draws[i].seen && (glass[i] || shiny[i]));
+        let glass: Vec<bool> = draws.iter().map(|d| lit && d.glass).collect();
+        let shiny: Vec<bool> = draws.iter().map(|d| lit && d.shiny).collect();
+        let water = lit
+            && two_d.is_none()
+            && (self.pieces.as_ref())
+                .and_then(|p| p.ground.as_ref())
+                .is_some_and(ground::GroundMesh::has_water);
+        let split = look.colour
+            && (water || (0..draws.len()).any(|i| draws[i].seen && (glass[i] || shiny[i])));
         let plain = match shading {
             Shading::Wire => 0,
             Shading::Xray => 4,
@@ -2119,7 +1988,7 @@ impl GameRenderer {
         };
         // Each one's number, and how its edges are coloured.
         let class = |d: &Draw| {
-            let id = scene.ids.get(d.object as usize).copied().flatten();
+            let id = scene.ids.get(d.id as usize).copied().flatten();
             match id.and_then(|id| look.chosen.get(&id)) {
                 Some(true) => 1,
                 Some(false) => 2,
@@ -2203,7 +2072,7 @@ impl GameRenderer {
                 part.is_some_and(|p| p.copy.is_none())
             });
             let shown = own.map(|g| geometry::PartKey {
-                model: g.model.clone(),
+                model: g.model.as_ref().map(|m| m.to_string()),
                 primitive: g.primitive,
                 part: g.part,
             });
@@ -2511,6 +2380,9 @@ impl GameRenderer {
         if split {
             self.ready_screen(target, &look.eye);
         }
+        if water {
+            self.ready_water();
+        }
         self.stages.ready(&self.device, &self.queue);
         let outline = look.outline.filter(|_| {
             look.colour && two_d.is_none() && shading != Shading::Wire && !look.chosen.is_empty()
@@ -2714,6 +2586,20 @@ impl GameRenderer {
                 let (mut piped, mut mapped) = (None, None);
                 // Group 3 is the one with the picture in it.
                 let mut looking = false;
+                // The ground of a world comes after what stands on it and hides
+                // most of it, and before all one can look through.
+                let mut land = self
+                    .pieces
+                    .as_ref()
+                    .and_then(|p| p.ground.as_ref())
+                    .filter(|_| pick.is_none() && go != Go::Over && lit);
+                // Its water looks into the picture of all that is solid.
+                let mut sea = self
+                    .pieces
+                    .as_ref()
+                    .and_then(|p| p.ground.as_ref())
+                    .filter(|_| water && pick.is_none() && go == Go::Over)
+                    .zip(into_picture.as_ref());
                 let wanted = |i: usize| {
                     surfaces
                         && draws[i].seen
@@ -2727,6 +2613,19 @@ impl GameRenderer {
                 for row in rows(&wanted, 0) {
                     let d = &draws[row.start as usize];
                     let g = &groups[d.group];
+                    if d.blend
+                        && let Some(g) = land.take()
+                    {
+                        self.draw_ground(&mut pass, g);
+                        (piped, mapped) = (None, None);
+                    }
+                    if d.blend
+                        && let Some((g, (_, group))) = sea.take()
+                    {
+                        pass.set_bind_group(3, group, &[]);
+                        self.draw_water(&mut pass, g);
+                        (piped, mapped, looking) = (None, None, true);
+                    }
                     if d.blend
                         && let Some(s) = ground.take()
                     {
@@ -2787,6 +2686,14 @@ impl GameRenderer {
                     self.bind_vertices(&mut pass, part, d, by_tiles);
                     pass.draw_indexed(0..part.count, 0, row);
                 }
+                if let Some(g) = land.take() {
+                    self.draw_ground(&mut pass, g);
+                }
+                if let Some((g, (_, group))) = sea.take() {
+                    pass.set_bind_group(3, group, &[]);
+                    self.draw_water(&mut pass, g);
+                    looking = true;
+                }
                 if let Some(s) = ground.take() {
                     whole(&mut pass, &s.grid);
                 }
@@ -2821,6 +2728,10 @@ impl GameRenderer {
                         pass.draw_indexed(0..*count, 0, row);
                     }
                 }
+            }
+            if ends && pick.is_none() && lit && rain > 0.35 {
+                pass.set_bind_group(0, &self.frame_group, &[]);
+                self.draw_rain(&mut pass);
             }
             if let Some(vb) = quad_vb.as_ref().filter(|_| ends) {
                 pass.set_vertex_buffer(0, vb.slice(..));

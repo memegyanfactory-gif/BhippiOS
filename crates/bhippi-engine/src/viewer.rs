@@ -1472,18 +1472,22 @@ pub(crate) fn upload_mipped(
     let mut levels: Vec<(u32, u32, Vec<u8>)> = vec![(width, height, rgba.to_vec())];
     while let Some((w, h, data)) = levels.last().filter(|(w, h, _)| *w > 1 || *h > 1) {
         let (nw, nh) = ((*w / 2).max(1), (*h / 2).max(1));
+        let row = |y: u32| &data[(y.min(h - 1) * w * 4) as usize..][..(w * 4) as usize];
         let mut next = vec![0u8; (nw * nh * 4) as usize];
-        for y in 0..nh {
-            for x in 0..nw {
-                for c in 0..4 {
-                    let mut sum = 0u32;
-                    for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-                        let sx = (x * 2 + dx).min(w - 1);
-                        let sy = (y * 2 + dy).min(h - 1);
-                        sum += u32::from(data[((sy * w + sx) * 4 + c) as usize]);
-                    }
-                    next[((y * nw + x) * 4 + c) as usize] = (sum / 4) as u8;
+        for (y, out) in (0..).zip(next.chunks_exact_mut((nw * 4) as usize)) {
+            let (a, b) = (row(y * 2), row(y * 2 + 1));
+            let mean = |[p, q, r, s]: [u8; 4]| {
+                ((u32::from(p) + u32::from(q) + u32::from(r) + u32::from(s)) / 4) as u8
+            };
+            if *w > 1 {
+                let from = a.as_chunks::<8>().0.iter().zip(b.as_chunks::<8>().0);
+                for (out, (a, b)) in out.as_chunks_mut::<4>().0.iter_mut().zip(from) {
+                    *out = std::array::from_fn(|c| mean([a[c], a[c + 4], b[c], b[c + 4]]));
                 }
+            } else {
+                out.iter_mut()
+                    .zip(a.iter().zip(b))
+                    .for_each(|(o, (a, b))| *o = mean([*a, *a, *b, *b]));
             }
         }
         levels.push((nw, nh, next));

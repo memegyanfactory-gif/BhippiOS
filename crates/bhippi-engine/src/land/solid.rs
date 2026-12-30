@@ -1,0 +1,163 @@
+//! What one stands on and bumps into in a world from a file: its ground, and
+//! the shapes of its pieces.
+
+use std::collections::HashMap;
+use std::path::Path;
+
+use bhippi_formats::Model;
+use rapier3d::prelude::{Pose, Rotation, SharedShape, TriMeshFlags, Vector};
+
+use super::{KINDS, Land, Landscape};
+use crate::physics::Physics3d;
+use crate::render::math::{self, M4, V3};
+use crate::world::World;
+
+/// More triangles than this are not worth it for a piece: the next version
+/// for farther off is near enough.
+const MOST: usize = 12_000;
+
+/// A shape and where it is.
+pub type Solid = (SharedShape, Pose);
+
+/// Puts what the world's file has, if there is one, into its physics.
+pub fn under(world: &World, project: &Path, physics: &mut Physics3d) {
+    let Some((e, of)) = world.query::<Landscape>().next() else { return };
+    if let Ok(land) = Land::load(project, &of.file) {
+        physics.stand_on(e, solids(project, of, &land));
+    }
+}
+
+/// Everything that stands still.
+pub fn solids(project: &Path, landscape: &Landscape, land: &Land) -> Vec<Solid> {
+    let mut out: Vec<Solid> = ground(land).into_iter().collect();
+    // A piece in a few sizes at most: its trees need not have a shape each.
+    let mut shapes: HashMap<(&str, i32), Option<SharedShape>> = HashMap::new();
+    let mut hulls: HashMap<&str, Vec<[V3; 3]>> = HashMap::new();
+    for set in &land.sets {
+        let faces = hulls
+            .entry(&set.id)
+            .or_insert_with(|| faces(project, &format!("{}/{}.glb", landscape.pieces, set.id)));
+        for seat in &set.at {
+            let size = (seat.scale * 20.0).round().max(1.0) as i32;
+            let shape = shapes.entry((&set.id, size)).or_insert_with(|| {
+                let by = size as f32 / 20.0;
+                shape(faces.iter().map(|t| t.map(|p| math::scale(p, by))))
+            });
+            if let Some(shape) = shape {
+                out.push((shape.clone(), pose(&super::placed(seat.at, seat.yaw, 1.0))));
+            }
+        }
+    }
+    out
+}
+
+/// A place without its scale.
+pub(crate) fn pose(m: &M4) -> Pose {
+    let (at, [x, y, z, w], _) = bhippi_formats::pose::decompose(m);
+    Pose::from_parts(Vector::new(at[0], at[1], at[2]), Rotation::from_xyzw(x, y, z, w).normalize())
+}
+
+/// The very triangles that are drawn, but for the holes in it.
+fn ground(land: &Land) -> Option<Solid> {
+    let g = &land.ground;
+    let hole = |p: V3| KINDS[usize::from(g.kind(p[0], p[2]))] == "none";
+    let at = |i: usize, k: usize| {
+        let x = (i as f32 * g.step - g.size[0] * 0.5).min(g.size[0] * 0.5);
+        let z = (k as f32 * g.step - g.size[1] * 0.5).min(g.size[1] * 0.5);
+        [x, g.heights[k * g.count[0] + i], z]
+    };
+    let squares = (0..g.count[1] - 1).flat_map(|k| (0..g.count[0] - 1).map(move |i| (i, k)));
+    let faces = squares.flat_map(|(i, k)| {
+        let [nw, ne, sw, se] = [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(a, b)| at(i + a, k + b));
+        [[nw, sw, se], [nw, se, ne]]
+    });
+    let whole = faces.filter(|t| {
+        let middle = math::scale(math::add(math::add(t[0], t[1]), t[2]), 1.0 / 3.0);
+        ![t[0], t[1], t[2], middle].into_iter().all(hole)
+    });
+    Some((shape(whole)?, Pose::IDENTITY))
+}
+
+fn shape(faces: impl Iterator<Item = [V3; 3]>) -> Option<SharedShape> {
+    let points: Vec<Vector> = faces.flatten().map(|[x, y, z]| Vector::new(x, y, z)).collect();
+    let triangles: Vec<[u32; 3]> =
+        (0..points.len() as u32 / 3).map(|t| [t * 3, t * 3 + 1, t * 3 + 2]).collect();
+    if triangles.is_empty() {
+        return None;
+    }
+    // Edges between two faces that lie side by side hold nobody up.
+    let flags = TriMeshFlags::MERGE_DUPLICATE_VERTICES
+        | TriMeshFlags::DELETE_DEGENERATE_TRIANGLES
+        | TriMeshFlags::FIX_INTERNAL_EDGES;
+    SharedShape::trimesh_with_flags(points, triangles, flags).ok()
+}
+
+/// The faces of a piece that hold somebody: leaves and what else has holes
+/// in its picture do not.
+fn faces(project: &Path, file: &str) -> Vec<[V3; 3]> {
+    let files = crate::render::versions_of(project, file);
+    let mut last = Vec::new();
+    for (i, file) in files.iter().enumerate().skip(1) {
+        if i > 1 && *file == files[i - 1] {
+            continue;
+        }
+        let Ok(model) = bhippi_formats::read_parts(&project.join(&**file)) else { continue };
+        last = solid(&model);
+        if last.len() <= MOST {
+            break;
+        }
+    }
+    last
+}
+
+fn solid(model: &Model) -> Vec<[V3; 3]> {
+    let mut out = Vec::new();
+    for mesh in &model.meshes {
+        let holes =
+            mesh.material.and_then(|m| model.materials.get(m)).is_some_and(|m| m.cutoff > 0.0);
+        if holes {
+            continue;
+        }
+        let faces = mesh.indices.as_chunks::<3>().0;
+        out.extend(faces.iter().map(|t| t.map(|i| mesh.positions[i as usize])));
+    }
+    out
+}
+
+/// How far a piece reaches from its middle, and where that is: the size of
+/// what drives about.
+pub(crate) fn size(project: &Path, file: &str) -> Option<[V3; 2]> {
+    let files = crate::render::versions_of(project, file);
+    let model = bhippi_formats::read_parts(&project.join(&**files.last()?)).ok()?;
+    let mut all = solid(&model).into_iter().flatten();
+    let first = all.next()?;
+    let (lo, hi) = all.fold((first, first), |(lo, hi), p| {
+        ([0, 1, 2].map(|k| lo[k].min(p[k])), [0, 1, 2].map(|k| hi[k].max(p[k])))
+    });
+    Some([math::scale(math::add(lo, hi), 0.5), math::scale(math::sub(hi, lo), 0.5)])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_stands_on_the_ground_as_it_is_drawn_and_falls_through_its_holes() {
+        let text = r#"{"size":[40,20],"ground":{"step":10,"cell":1,
+            "heights":[0,0,0,0,0, 0,0,4,0,0, 0,0,0,0,0],
+            "paint":[{"kind":"lawn"},{"kind":"none","rect":[10,-10,20,10]}]}}"#;
+        let land = Land::read(text).unwrap();
+        let mut world = World::default();
+        let e = world.spawn();
+        let mut physics = Physics3d::default();
+        physics.stand_on(e, solids(Path::new("."), &Landscape::default(), &land));
+        physics.step(&mut world, 1.0 / 60.0);
+        for (x, z) in [(0.0, 0.0), (-3.0, 2.0), (5.0, -4.0), (-14.0, 7.0), (6.0, 6.0)] {
+            let hit = physics.raycast([x, 20.0, z], [0.0, -1.0, 0.0], 100.0).unwrap();
+            assert_eq!(hit.entity, e);
+            let high = 20.0 - hit.distance;
+            assert!((high - land.ground.height(x, z)).abs() < 1e-3, "{x} {z}: {high}");
+        }
+        assert!(physics.raycast([15.0, 20.0, 0.0], [0.0, -1.0, 0.0], 100.0).is_none());
+    }
+}

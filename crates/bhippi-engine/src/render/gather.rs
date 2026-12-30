@@ -11,11 +11,14 @@ use crate::anim::{self, Parts};
 use crate::lamps::{self, Lamps};
 use crate::moves;
 use crate::wear::{self, Marks, Wear};
+use std::sync::Arc;
+
+use super::views::Eye;
 use crate::world::{Entity, StableId, World};
 
 /// Which part is drawn, with which maps.
 pub(super) struct Group {
-    pub model: Option<String>,
+    pub model: Option<Arc<str>>,
     pub primitive: Option<Primitive>,
     pub part: usize,
     /// The model's material, for its maps.
@@ -26,8 +29,10 @@ pub(super) struct Group {
 pub(super) struct Draw {
     pub entity: Entity,
     pub group: usize,
-    /// Its number in the objects; one more is its number in the ID picture.
+    /// Its number in the objects.
     pub object: u32,
+    /// Its place in `Scene::ids`; one more is its number in the ID picture.
+    pub id: u32,
     pub blend: bool,
     /// Its picture cuts it out.
     pub cut: bool,
@@ -51,6 +56,9 @@ pub(super) struct Draw {
     /// Its entity has a wear map, and dents in it.
     pub marked: bool,
     pub dented: bool,
+    /// Light goes through it, or it mirrors what is around it.
+    pub glass: bool,
+    pub shiny: bool,
 }
 
 pub(super) struct Scene {
@@ -58,6 +66,11 @@ pub(super) struct Scene {
     pub groups: Vec<Group>,
     /// The entity of each object.
     pub ids: Vec<Option<StableId>>,
+    /// How many of the draws and groups are the entities' own; after them
+    /// come the pieces of a world, for one eye (`pieces`).
+    pub own: (usize, usize),
+    /// Some models are there in the version for this eye.
+    pub by_distance: bool,
 }
 
 impl GameRenderer {
@@ -72,13 +85,23 @@ impl GameRenderer {
     }
 
     /// Goes through the world's meshes and hands them to the GPU.
-    pub(super) fn gather(&mut self, world: &World, two_d: bool, night: f32) -> Scene {
+    pub(super) fn gather(
+        &mut self,
+        world: &World,
+        two_d: bool,
+        night: f32,
+        (eye, height): (&Eye, u32),
+    ) -> Scene {
         let mut object_data: Vec<ObjectU> = Vec::new();
-        let mut ids: Vec<Option<StableId>> = Vec::new();
+        // The pieces of a world lie in front of them, all with one id.
+        let before = self.pieces.as_ref().map_or(0, |p| p.still.len()) as u32;
+        let mut ids: Vec<Option<StableId>> =
+            super::pieces::id_of(world, self.pieces.as_ref()).into_iter().collect();
+        let mut by_distance = false;
         let mut draws: Vec<Draw> = Vec::new();
         let mut groups: Vec<Group> = Vec::new();
         // Where each model's parts start in `groups`, and each shape.
-        let mut model_groups: HashMap<String, usize> = HashMap::new();
+        let mut model_groups: HashMap<Arc<str>, usize> = HashMap::new();
         let mut shape_groups: HashMap<Primitive, usize> = HashMap::new();
         let mut bones: Vec<M4> = Vec::new();
         self.frames += 1;
@@ -103,8 +126,11 @@ impl GameRenderer {
                 let world_m = world.world_matrix(e);
                 let at = [world_m[3][0], world_m[3][1], world_m[3][2]];
                 if let Some(file) = mr.model.clone() {
+                    let marked = world.get::<Marks>(e).is_some_and(|m| m.count > 0);
+                    let (file, own) = self.for_distance(&file, &world_m, (eye, height), marked);
+                    by_distance |= !own;
                     self.load_model(&file);
-                    let Some(Some(model)) = self.models.get(&file) else { continue };
+                    let Some(Some(model)) = self.models.get(&*file) else { continue };
                     let group = *model_groups.entry(file.clone()).or_insert_with(|| {
                         groups.extend(model.parts.iter().enumerate().map(|(part, p)| Group {
                             model: Some(file.clone()),
@@ -129,15 +155,15 @@ impl GameRenderer {
                     has |= if owner.is_some_and(|o| o != e) { paint::TURNS } else { 0 };
                     let wears = |m: &super::GpuMaterial| m.finish.is_some_and(|f| f.wears());
                     if owner == Some(e) && !model.materials.iter().any(wears) {
-                        plain.push(file.clone());
+                        plain.push(file.to_string());
                     } else if marks.is_some() {
-                        worn.push((e, file.clone()));
+                        worn.push((e, file.to_string()));
                     }
                     // What its lamps show: its own, or those of the whole.
                     let shown = if any_lamps { lamps::shown(world, e) } else { None };
                     let shown = shown.map(|s| s.in_light(night));
                     if world.has::<Lamps>(e) && !model.materials.iter().any(|m| m.lamp.is_some()) {
-                        dark.push(file.clone());
+                        dark.push(file.to_string());
                     }
                     let core = paint::core(model.bounds, levels);
                     // The meshes stand in metres already (`Model::root` is
@@ -146,7 +172,7 @@ impl GameRenderer {
                     let normal = math::transpose(&math::invert(&m));
                     let rig = model.rig.as_ref();
                     let parts = world.get::<Parts>(e).zip(rig);
-                    if let Some(Err(told)) = parts.map(|(p, rig)| rig.check_parts(p)) {
+                    if own && let Some(Err(told)) = parts.map(|(p, rig)| rig.check_parts(p)) {
                         wrong.push(format!("model {file}: {} {}", told.message, told.fix));
                     }
                     // Without an animation a model stands as its file shows it.
@@ -276,14 +302,15 @@ impl GameRenderer {
                                 mat.map_or(0.0, |m| m.bump),
                             ],
                             emissive: [glow[0], glow[1], glow[2], mat.map_or(0.0, |m| -m.strands)],
-                            skin: [first, object_data.len() as u32 + 1, clear, thick],
+                            skin: [first, ids.len() as u32, clear, thick],
                             soft: mat
                                 .map_or([0.0; 4], |m| [m.soft[0], m.soft[1], m.soft[2], m.cutoff]),
                         });
                         draws.push(Draw {
                             entity: e,
                             group: group + part.copy.map_or(i, |(first, _)| first),
-                            object: object_data.len() as u32 - 1,
+                            object: before + object_data.len() as u32 - 1,
+                            id: ids.len() as u32 - 1,
                             blend: color[3] < 0.999,
                             cut: mat.is_some_and(|m| m.cutoff > 0.0),
                             shadow: mr.cast_shadows,
@@ -297,6 +324,8 @@ impl GameRenderer {
                             painted: finish.is_some(),
                             marked,
                             dented: marked && dents && part.copy.is_none(),
+                            glass: false,
+                            shiny: false,
                         });
                     }
                 } else if let Some(p) = mr.primitive {
@@ -317,7 +346,7 @@ impl GameRenderer {
                             s.emissive[2],
                             if mr.ground_grid && p == Primitive::Plane { 1. } else { 0. },
                         ],
-                        skin: [0, object_data.len() as u32 + 1, clear, thick],
+                        skin: [0, ids.len() as u32, clear, thick],
                         soft: [0.0; 4],
                         coat: [0.0; 4],
                         worn: [0.0; 4],
@@ -338,7 +367,8 @@ impl GameRenderer {
                     draws.push(Draw {
                         entity: e,
                         group,
-                        object: object_data.len() as u32 - 1,
+                        object: before + object_data.len() as u32 - 1,
+                        id: ids.len() as u32 - 1,
                         blend: color[3] < 0.999,
                         cut: false,
                         shadow: mr.cast_shadows,
@@ -352,6 +382,8 @@ impl GameRenderer {
                         painted: false,
                         marked: false,
                         dented: false,
+                        glass: false,
+                        shiny: false,
                     });
                 }
             }
@@ -385,13 +417,18 @@ impl GameRenderer {
             self.queue.write_buffer(&self.palette, 0, bytemuck::cast_slice(&bones));
         }
 
-        if std::mem::size_of_val(object_data.as_slice()) as u64 > self.objects.size() {
-            self.objects = objects_buffer(&self.device, object_data.len().next_power_of_two());
+        let size = std::mem::size_of::<ObjectU>() as u64;
+        let front = u64::from(before) * size;
+        if front + object_data.len() as u64 * size > self.objects.size() {
+            let count = before as usize + object_data.len();
+            self.objects = objects_buffer(&self.device, count.next_power_of_two());
             self.bind_objects();
+            self.send_pieces();
         }
         if !object_data.is_empty() {
-            self.queue.write_buffer(&self.objects, 0, bytemuck::cast_slice(&object_data));
+            self.queue.write_buffer(&self.objects, front, bytemuck::cast_slice(&object_data));
         }
-        Scene { draws, groups, ids }
+        let own = (draws.len(), groups.len());
+        Scene { draws, groups, ids, own, by_distance }
     }
 }

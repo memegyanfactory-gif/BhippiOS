@@ -158,6 +158,13 @@ impl Eye {
         Some([x * self.zoom[0][0] + self.zoom[3][0], y * self.zoom[1][1] + self.zoom[3][1]])
     }
 
+    /// The same by how far a place is, whichever way the eye looks.
+    pub fn pixel_at(&self, p: V3, height: u32) -> f32 {
+        let off = sub(p, self.pos);
+        let far = if self.flat { 1.0 } else { dot(off, off).sqrt().max(self.near) };
+        2.0 * self.half * far / self.zoom[1][1] / height.max(1) as f32
+    }
+
     /// Metres one pixel covers at a place, in a view `height` pixels high.
     pub fn pixel(&self, p: V3, height: u32) -> f32 {
         let deep = if self.flat { 1.0 } else { self.ahead(p).abs().max(self.near) };

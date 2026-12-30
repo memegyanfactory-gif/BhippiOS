@@ -667,6 +667,11 @@ pub fn step(world: &mut World, rigs: &mut Rigs, dt: f32) {
     }
 }
 
+/// The rig that the parts of an entity move by while a game runs.
+pub(crate) fn rig_of(world: &World, e: Entity) -> Option<&Arc<Rig>> {
+    world.get::<Running>(e)?.rig.as_ref()
+}
+
 /// How far each bone of an entity's model is from where it hangs, in its own
 /// coordinates: by `moves`, and by `parts`, which has the last word on the
 /// bones it names. Empty when nothing is moved.
@@ -1295,8 +1300,8 @@ mod tests {
             let links = (first..first + LINKS).collect();
             m.belts.push(Belt { node: side, links, length: ROUND, path: path.clone() });
         }
-        for i in 2..6 {
-            m.moves[i].belt = Some((1 + (i - 2) / 2, std::f32::consts::PI));
+        for (i, of) in m.moves.iter_mut().enumerate().take(6).skip(2) {
+            of.belt = Some((1 + (i - 2) / 2, std::f32::consts::PI));
         }
         m
     }

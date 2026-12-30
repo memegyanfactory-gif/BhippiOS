@@ -260,8 +260,8 @@ impl GameRenderer {
         let (mut beams, mut glows, mut casting) = (Vec::new(), Vec::new(), 0);
         let shining = lit(world, eye).into_iter().filter(|l| l.shown.real_lights);
         for Lit { e, m, shown, file } in shining {
-            self.load_model(&file);
-            let Some(Some(model)) = self.models.get(&file) else { continue };
+            let Some(file) = self.lamps_of(&file) else { continue };
+            let Some(Some(model)) = self.models.get(&*file) else { continue };
             let moved = model.moved(world, e);
             let before = beams.len();
             for ray in &model.rays {

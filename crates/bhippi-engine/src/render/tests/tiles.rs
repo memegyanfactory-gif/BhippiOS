@@ -68,7 +68,13 @@ fn tiles_lie_by_the_second_uvs_and_weather_by_the_first() {
     ];
     let mut four = board([-1., 1.], 0);
     four.uvs2 = four.uvs.iter().map(|uv| uv.map(|v| v * 4.)).collect();
-    save(&dir, "tiled.glb", &[tiled.clone()], own.clone(), vec![body(vec![four.clone()])]);
+    save(
+        &dir,
+        "tiled.glb",
+        std::slice::from_ref(&tiled),
+        own.clone(),
+        vec![body(vec![four.clone()])],
+    );
     let whole =
         vec![square(32, weathered), square(32, rough), square(32, relief), square(32, shade)];
     save(&dir, "whole.glb", &[wall], whole, vec![body(vec![board([-1., 1.], 0)])]);
@@ -126,4 +132,31 @@ fn nodes_that_share_a_mesh_are_drawn_at_once() {
     let scene = r.scene.as_ref().unwrap();
     let groups: std::collections::HashSet<usize> = scene.draws.iter().map(|d| d.group).collect();
     assert_eq!((scene.draws.len(), groups.len()), (5, 2));
+}
+
+/// The same tiles lie in the files of many houses: the GPU gets them once.
+#[test]
+fn models_with_the_same_picture_share_it() {
+    let dir = project("same");
+    let Some(r) = renderer(&dir) else { return };
+    let plaster = |tone: u8| {
+        square(16, move |x, y| if (x + y) % 5 < 2 { [tone, 150, 90] } else { [tone, 170, 120] })
+    };
+    let make = |file: &str, tones: [u8; 2]| {
+        let material = |i| SceneMaterial { base_color_texture: Some(i), ..Default::default() };
+        let nodes = vec![body(vec![board([-1., 0.], 0), board([0., 1.], 1)])];
+        save(&dir, file, &[material(0), material(1)], tones.map(plaster).to_vec(), nodes);
+        r.maker.model(&dir.join(file)).unwrap()
+    };
+    let (one, other) = (make("one.glb", [200, 90]), make("other.glb", [90, 40]));
+    let alike = |a: &GpuModel, b: &GpuModel| {
+        let same = |p| b.pictures.iter().any(|q| std::sync::Arc::ptr_eq(p, q));
+        a.pictures.iter().filter(|p| same(p)).count()
+    };
+    assert_eq!((one.pictures.len(), other.pictures.len()), (2, 2));
+    assert_eq!(alike(&one, &other), 1);
+    // Nothing holds on to them when the models have gone.
+    let old = std::sync::Arc::downgrade(&one.pictures[0]);
+    drop((one, other));
+    assert!(old.upgrade().is_none());
 }
