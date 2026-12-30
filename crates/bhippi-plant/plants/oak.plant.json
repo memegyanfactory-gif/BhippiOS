@@ -6,7 +6,7 @@
   "crown": {"shape": "dome", "width": 16, "from": 0.17, "full": 0.8, "lumps": 0.95, "billows": 30, "shell": 0.5},
   "trunk": {"r": 0.58, "taper": 0.6, "lean": 3, "bend": 10, "flare": 0.75, "roots": 7, "fork": 0.30},
   "branches": [
-    {"n": 9, "angle": [28, 80], "length": 0.80, "up": 0.10, "gnarl": 0.9},
+    {"n": 9, "angle": [28, 80], "length": 0.80, "up": 0.10, "gnarl": 0.9, "thick": 1.35},
     {"n": 6, "angle": [35, 65], "length": 0.8, "up": 0.15, "gnarl": 1.0},
     {"up": 0.10, "gnarl": 0.5}
   ],

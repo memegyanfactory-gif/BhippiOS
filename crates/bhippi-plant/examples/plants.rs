@@ -11,6 +11,7 @@
 //!   --set KEY=VALUE  another value: seed=3, season=autumn, crown.width=9
 //!   --bark DIR       only its bark's and its leaf's pictures
 //!   --far            the light version, `<id>.far`
+//!   --card           two crossed pictures of it, `<id>.card`
 //!   --viewer DIR     data for docs/vehicles/index.html
 //! ```
 
@@ -32,6 +33,7 @@ struct Asked {
     viewer: Option<PathBuf>,
     bark: Option<PathBuf>,
     far: bool,
+    card: bool,
     views: String,
     style: Style,
     size: (usize, usize),
@@ -46,6 +48,7 @@ fn main() -> Res<()> {
         viewer: None,
         bark: None,
         far: false,
+        card: false,
         views: "q,s,b,f,r,t".into(),
         style: Style::Full,
         size: (760, 560),
@@ -60,6 +63,7 @@ fn main() -> Res<()> {
             "--viewer" => o.viewer = Some(PathBuf::from(next()?)),
             "--bark" => o.bark = Some(PathBuf::from(next()?)),
             "--far" => o.far = true,
+            "--card" => o.card = true,
             "--views" => o.views = next()?,
             "--set" => {
                 let s = next()?;
@@ -127,8 +131,16 @@ fn one(f: &std::path::Path, id: &str, o: &Asked, many: bool) -> Res<()> {
         put(&mut v, k, to)?;
     }
     let s = bhippi_plant::read_with(&v.to_string(), &fetch)?;
-    let p = bhippi_plant::make(&s, o.far, &fetch)?;
-    let id = &if o.far { format!("{id}.far") } else { id.to_string() };
+    let p = if o.card {
+        bhippi_plant::card(&s, &fetch)?
+    } else {
+        bhippi_plant::make(&s, o.far, &fetch)?
+    };
+    let id = &match () {
+        () if o.card => format!("{id}.card"),
+        () if o.far => format!("{id}.far"),
+        () => id.to_string(),
+    };
     println!(
         "{id}: {} quads {:?}, {} triangles, {} leaves, {:.1} x {:.1} x {:.1} m, {:.1} s",
         p.quads,

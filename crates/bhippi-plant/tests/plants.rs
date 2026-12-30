@@ -109,6 +109,18 @@ fn light_versions_are_light() {
 }
 
 #[test]
+fn a_card_is_two_crossed_pictures() {
+    let s = read("birch");
+    let p = bhippi_plant::card(&s, &beside(&folder())).expect("card");
+    sound("birch.card", &p);
+    assert_eq!(p.quads, 4);
+    // As high and as wide as the plant itself.
+    assert!((p.size[1] - s.height as f32).abs() < s.height as f32 * 0.15, "{:?}", p.size);
+    let plant = p.scene.materials[0].plant.as_ref().expect("plant");
+    assert_eq!((plant.seasons, plant.season), (5, 1));
+}
+
+#[test]
 fn the_same_seed_gives_the_same_plant() {
     let glb = |seed: Option<u64>| {
         let mut s = read("grass-tuft");

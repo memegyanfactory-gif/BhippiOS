@@ -11,9 +11,9 @@
   "age": 0.8,
   "height": 14,
   "crown": {"shape": "umbrella", "width": 15, "from": 0.6, "full": 0.45, "lumps": 1.0, "billows": 22, "shell": 0.7},
-  "trunk": {"r": 1.45, "taper": 0.5, "lean": 1, "bend": 3, "flare": 0.45, "roots": 7, "fork": 0.6, "belly": 0.12, "flutes": 0.3, "twist": 0.03},
+  "trunk": {"r": 1.45, "taper": 1.0, "lean": 1, "bend": 3, "flare": 0.45, "roots": 7, "fork": 0.6, "belly": 0.19, "flutes": 0.8, "twist": 0.03},
   "branches": [
-    {"n": 9, "angle": [30, 78], "length": 0.92, "up": 0.1, "gnarl": 1.0},
+    {"n": 7, "angle": [30, 78], "length": 0.92, "up": 0.1, "gnarl": 1.0, "thick": 2.0},
     {"n": 6, "angle": [35, 65], "length": 0.8, "up": 0.2, "gnarl": 1.1},
     {"up": 0.25, "gnarl": 0.7}
   ],

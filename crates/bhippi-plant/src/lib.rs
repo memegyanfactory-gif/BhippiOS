@@ -7,6 +7,7 @@
 mod bark;
 mod cactus;
 mod canes;
+mod card;
 mod dress;
 mod fill;
 mod flowers;
@@ -101,6 +102,12 @@ fn wood_like(wind: f64) -> Option<ScenePlant> {
 
 fn color(c: [f64; 3]) -> [f32; 4] {
     [c[0] as f32, c[1] as f32, c[2] as f32, 1.0]
+}
+
+/// The lightest version, for forests far away: two crossed quads with a
+/// picture of the plant from two sides in five seasons.
+pub fn card(s: &Spec, fetch: Fetch<'_>) -> Result<Plant, String> {
+    card::make(s, &make(s, true, fetch)?)
 }
 
 /// Makes a plant; `far`: its light version for a world, under 8,000

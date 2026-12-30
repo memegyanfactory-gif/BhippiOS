@@ -18,6 +18,7 @@ Metres, `y` up, the foot of the trunk at the origin. 100 % quads. A wrong word i
 cargo run -p bhippi-plant --example plants -- crates/bhippi-plant/plants/oak.plant.json --out <folder>          one GLB
 cargo run -p bhippi-plant --example plants -- --far --out <folder> crates/bhippi-plant/plants/*.plant.json      light versions
 cargo run -p bhippi-plant --example plants -- <file> --viewer docs/vehicles/data                                onto the page
+cargo run -p bhippi-plant --example plants -- --card --out <folder> crates/bhippi-plant/plants/*.plant.json     two crossed pictures of each, for far forests
 python docs/vehicles/viewer/pack.py --thumbs oak                                                               its picture in the list
 ```
 
@@ -116,7 +117,8 @@ Skins of strong limbs and of the trunk are both drawn onto one smooth surface ne
 ## Levels
 
 - **Near:** the file itself. A tree 60,000 to 250,000 triangles, a bush up to 60,000, a tuft of grass up to 3,000, beds of flowers up to 30,000.
-- **`<id>.far`** (`--far`): the same plant from the same seed for a world: at most forty strong boughs with few sides and 2,400 large sprays. Trees stay under 8,100 triangles (bamboo a little more). The page makes its own steps in between.
+- **`<id>.far`** (`--far`): the same plant from the same seed for a world: at most forty strong boughs with few sides and up to 2,300 large sprays. All stay under 8,000 triangles, grasses and flowers under 7,500, stumps and logs under 1,000. The page makes its own steps in between.
+- **`<id>.card`** (`--card`): for forests far away, 8 triangles: two crossed quads with a picture of the plant from two sides, drawn by the maker from the light version, with the shade inside the crown (how much leaf the light has to pass) and five seasons, the fifth bare. From about 250 m.
 
 ## Before a plant goes on the page
 

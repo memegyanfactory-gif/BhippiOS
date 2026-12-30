@@ -8,7 +8,7 @@ How they are made, every setting and what the file carries: `GUIDE.md`. Plan: G3
 
 | Id | Name | Habit | Wide × high | Triangles near | far |
 |---|---|---|---|---|---|
-| `oak` | English oak, *Quercus robur* | spread | 18.5 × 13.6 m | 240,424 | 7,600 |
+| `oak` | English oak, *Quercus robur* | spread | 18.4 × 13.6 m | 244,796 | 7,348 |
 | `birch` | Silver birch, *Betula pendula* | spread | 9.2 × 13.9 m | 144,690 | 6,840 |
 | `beech` | Beech, *Fagus sylvatica* | spread | 17.0 × 19.0 m | 232,930 | 7,844 |
 | `maple` | Maple, *Acer platanoides* | spread | 12.6 × 14.3 m | 231,894 | 7,152 |
@@ -18,7 +18,7 @@ How they are made, every setting and what the file carries: `GUIDE.md`. Plan: G3
 | `poplar` | Lombardy poplar, *Populus nigra 'Italica'* | spread | 5.3 × 20.8 m | 217,216 | 6,770 |
 | `chestnut` | Horse chestnut, *Aesculus hippocastanum* | spread | 16.1 × 16.9 m | 196,498 | 7,368 |
 | `acacia` | Umbrella thorn, *Vachellia tortilis* | spread | 15.9 × 8.9 m | 241,088 | 6,564 |
-| `baobab` | Baobab, *Adansonia digitata* | spread | 14.9 × 14.5 m | 168,266 | 6,202 |
+| `baobab` | Baobab, *Adansonia digitata* | spread | 14.7 × 14.5 m | 172,448 | 6,314 |
 | `eucalyptus` | Eucalyptus, *Eucalyptus* | spread | 11.9 × 22.9 m | 122,624 | 7,584 |
 | `japanese-maple` | Japanese maple, *Acer palmatum* | spread | 5.0 × 3.7 m | 123,094 | 4,286 |
 | `rowan` | Rowan, *Sorbus aucuparia* | spread | 5.4 × 7.6 m | 140,388 | 7,500 |
@@ -27,7 +27,7 @@ How they are made, every setting and what the file carries: `GUIDE.md`. Plan: G3
 
 | Id | Name | Habit | Wide × high | Triangles near | far |
 |---|---|---|---|---|---|
-| `spruce` | Norway spruce, *Picea abies* | tiers | 8.4 × 17.3 m | 256,696 | 5,968 |
+| `spruce` | Norway spruce, *Picea abies* | tiers | 8.4 × 17.3 m | 247,190 | 5,968 |
 | `fir` | Silver fir, *Abies alba* | tiers | 8.4 × 18.4 m | 211,886 | 5,856 |
 | `pine` | Scots pine, *Pinus sylvestris* | spread | 8.0 × 17.2 m | 111,330 | 6,634 |
 | `larch` | Larch, *Larix decidua* | tiers | 8.8 × 18.7 m | 215,848 | 5,836 |
@@ -131,7 +131,7 @@ How they are made, every setting and what the file carries: `GUIDE.md`. Plan: G3
 
 | Id | Name | Habit | Wide × high | Triangles near | far |
 |---|---|---|---|---|---|
-| `dead-tree` | Dead tree | spread | 10.9 × 9.8 m | 62,564 | 1,938 |
+| `dead-tree` | Dead tree | spread | 10.9 × 10.3 m | 65,456 | 1,736 |
 | `stump` | Oak stump | log | 1.9 × 0.5 m | 10,798 | 370 |
 | `stump-broken` | Broken stump | log | 1.1 × 1.3 m | 5,882 | 418 |
 | `log-oak` | Fallen oak trunk | log | 4.6 × 0.8 m | 26,420 | 908 |

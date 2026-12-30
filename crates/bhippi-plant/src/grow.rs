@@ -679,6 +679,12 @@ pub fn wooden(s: &Spec, n: &Nodes, step: f64) -> Grown {
                 *r *= 1.0 - 0.30 * s.trunk.taper * smooth(0.25, 1.0, p.y / low);
             }
         }
+        let more = s.branches.first().map_or(1.0, |o| o.thick) - 1.0;
+        if on.is_some() && more > 0.0 {
+            for r in &mut b.r {
+                *r *= 1.0 + more * smooth(0.02, 0.22, *r / s.trunk.r);
+            }
+        }
         if on.is_some() || s.trunk.fork > 0.9 {
             let thin = s.trunk.taper * 0.35;
             for (k, r) in b.r.iter_mut().enumerate() {

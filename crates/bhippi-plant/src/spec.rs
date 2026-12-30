@@ -191,11 +191,14 @@ pub struct Order {
     pub gnarl: f64,
     /// Distance from one fork to the next, in metres.
     pub step: f64,
+    /// Main limbs: how much thicker they are near the trunk than what they
+    /// bear needs (baobab).
+    pub thick: f64,
 }
 
 impl Default for Order {
     fn default() -> Self {
-        Self { n: 9, angle: [35.0, 75.0], length: 0.7, up: 0.2, gnarl: 0.3, step: 0.0 }
+        Self { n: 9, angle: [35.0, 75.0], length: 0.7, up: 0.2, gnarl: 0.3, step: 0.0, thick: 1.0 }
     }
 }
 
