@@ -44,6 +44,7 @@
   "cells": {
     "window": "win_timber",
     "blank": {"kit": "win_timber", "with": {"window": 0}},
+    "gable": {"kit": "gable_timber"},
     "stonewin": {"kit": "win_casement", "with": {"w2": 0.8, "h2": 0.95, "sill": 1.05, "head": 1, "shutters": 2, "ny": 4, "drape": 0, "stone": "stone", "reveal": "stone"}},
     "door": {"kit": "door_plank", "with": {"w2": 1.0}},
     "none": {}

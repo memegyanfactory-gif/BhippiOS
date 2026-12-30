@@ -16,7 +16,8 @@
   "rows": {
     "main.front.0": ["window", "door", "window", "window"],
     "main.back.0": ["window", "blank", "window"],
-    "main.right.0": ["window", "blank"],
+    "main.right.0": ["blank", "window"],
+    "main.left.0": "blank*",
     "up.front.0": ["window", "up"],
     "up.back.0": ["window", "window"],
     "up.left.0": ["blank"],
@@ -28,6 +29,6 @@
   "cells": {"up": {"kit": "door_plank", "with": {"w2": 0.9, "deep": 0.25}}},
   "nodes": [],
   "roof": {"things": []},
-  "extras": [{"kit": "roof_ladder", "on": ["main.left.0.0"]}],
+  "extras": [{"kit": "roof_ladder", "on": ["main.right.0.0"]}],
   "rooms": {"kind": "home", "plan": [{"plan": "house"}]}
 }

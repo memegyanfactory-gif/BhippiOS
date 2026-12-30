@@ -24,8 +24,12 @@ pub struct Fold {
 /// Places so far apart are told one by one.
 const CELL: f64 = 0.06;
 
+/// What lies in one such place, by its material and kind: the sum of the
+/// places, the area and how many they are.
+type Cells = BTreeMap<([i32; 3], &'static str, bool), (V, f64, usize)>;
+
 #[derive(Default)]
-struct Heap(BTreeMap<([i32; 3], &'static str, bool), (V, f64, usize)>);
+struct Heap(Cells);
 
 impl Heap {
     fn put(&mut self, at: V, mm2: f64, of: &'static str, proud: bool) {

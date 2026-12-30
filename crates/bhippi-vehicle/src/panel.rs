@@ -30,7 +30,7 @@ pub(crate) struct Hole {
     /// Radius of the rolled edge, and how far it goes in.
     pub roll: [f64; 2],
     /// A wall further in: which way, how far, of what.
-    pub liner: Option<(V, f64, Mat)>,
+    pub liner: Option<(Option<V>, f64, Mat)>,
 }
 
 #[derive(Clone)]
@@ -573,8 +573,136 @@ impl Net<'_> {
         self.build_with(&mut Vec::new())
     }
     /// The same; tells where its outermost edges lie.
-    pub fn build_with(self, rims: &mut Vec<Rim>) -> Result<Geo, String> {
+    pub fn build_with(mut self, rims: &mut Vec<Rim>) -> Result<Geo, String> {
+        if self.rim.is_some() {
+            self.corners_in_bends();
+        }
         inset::laid(&self).laid(rims, &self)
+    }
+    /// Where two sides of a pane run into each other without a corner, the
+    /// net's corner comes to lie in the middle of the bend beside it,
+    /// wherever the two curves were joined.
+    fn corners_in_bends(&mut self) {
+        const STEPS: i32 = 40;
+        // One whose side is no more than a tip has a corner to spare: it goes
+        // to the bend of the side next to it, if there is one.
+        for s in 0..4 {
+            let plain = |k: usize| self.ends[k] == End::Gap && self.joined[k].is_empty();
+            let (before, after) = ((s + 3) % 4, (s + 1) % 4);
+            if self.sides[s].length() > 0.05 || !plain(s) {
+                continue;
+            }
+            for (k, ahead) in [(after, true), (before, false)] {
+                if !plain(k) || !self.turns[k].is_empty() {
+                    continue;
+                }
+                let side = &self.sides[k];
+                let long = side.length();
+                let Some(x) = self.bend(side, ahead) else { continue };
+                let tip = &self.sides[s];
+                let run = |a: &Line, b: &Line| {
+                    Line::new(a.p.iter().chain(&b.p[1..]).copied().collect::<Vec<V>>())
+                };
+                let (tip, rest) = if ahead {
+                    (run(tip, &side.part(0.0, x)), side.part(x, long))
+                } else {
+                    (run(&side.part(x, long), tip), side.part(0.0, x))
+                };
+                self.sides[s] = tip;
+                self.sides[k] = rest;
+                break;
+            }
+        }
+        for s in 0..4 {
+            let t = (s + 1) % 4;
+            let plain = |k: usize| {
+                self.ends[k] == End::Gap && self.turns[k].is_empty() && self.joined[k].is_empty()
+            };
+            if !plain(s) || !plain(t) {
+                continue;
+            }
+            let (a, b) = (&self.sides[s], &self.sides[t]);
+            let (la, lb) = (a.length(), b.length());
+            // Metres from the joint, below zero on the first side.
+            let reach = [la, lb].map(|l| (l * 0.3).min(0.24));
+            let way = |i: i32| {
+                let x = f64::from(i) / f64::from(STEPS);
+                if i < 0 { x * reach[0] } else { x * reach[1] }
+            };
+            let at = |x: f64| if x < 0.0 { a.along(la + x) } else { b.along(x) };
+            let places: Vec<(f64, V)> = (-STEPS..=STEPS).map(way).map(|x| (x, at(x))).collect();
+            // How much the outline turns to the left at each of them.
+            let up = self.on.snap(at(0.0)).1;
+            let turn: Vec<(f64, f64)> = places
+                .windows(3)
+                .map(|w| {
+                    let (d, e) = ((w[1].1 - w[0].1).unit(), (w[2].1 - w[1].1).unit());
+                    (w[1].0, d.cross(e).dot(up).atan2(d.dot(e)))
+                })
+                .collect();
+            let all: f64 = turn.iter().map(|t| t.1).sum();
+            let here: f64 = turn.iter().filter(|t| t.0.abs() < 0.012).map(|t| t.1).sum();
+            if all < 0.6 || here > all * 0.45 {
+                continue;
+            }
+            let mut sum = 0.0;
+            let mid = turn.iter().find(|t| {
+                sum += t.1;
+                sum >= all / 2.0
+            });
+            let Some(&(x, _)) = mid else { continue };
+            if x.abs() < 0.008 {
+                continue;
+            }
+            let joined = |a: &Line, b: &Line| {
+                Line::new(a.p.iter().chain(&b.p[1..]).copied().collect::<Vec<V>>())
+            };
+            let (first, second) = if x > 0.0 {
+                (joined(a, &b.part(0.0, x)), b.part(x, lb))
+            } else {
+                (a.part(0.0, la + x), joined(&a.part(la + x, la), b))
+            };
+            self.sides[s] = first;
+            self.sides[t] = second;
+        }
+    }
+    /// The middle of the sharpest bend of a side, in metres along it: looked
+    /// for from its start, or from its end; not right beside that.
+    fn bend(&self, side: &Line, from_start: bool) -> Option<f64> {
+        let long = side.length();
+        let step = 0.006;
+        let n = (long / step) as usize;
+        if n < 30 {
+            return None;
+        }
+        let places: Vec<V> = (0..=n).map(|i| side.along(i as f64 * step)).collect();
+        let turn: Vec<f64> = (1..n)
+            .map(|i| {
+                let (d, e) =
+                    ((places[i] - places[i - 1]).unit(), (places[i + 1] - places[i]).unit());
+                let up = self.on.snap(places[i]).1;
+                d.cross(e).dot(up).atan2(d.dot(e))
+            })
+            .collect();
+        // So many steps belong to one bend.
+        let wide = 46usize.min(turn.len() / 2);
+        let most = (0..=turn.len() - wide)
+            .filter(|i| {
+                let mid = (i + wide / 2) as f64 * step;
+                let away = if from_start { mid } else { long - mid };
+                away > 0.10 && away < long * 0.75
+            })
+            .map(|i| (i, turn[i..i + wide].iter().sum::<f64>()))
+            .max_by(|a, b| a.1.total_cmp(&b.1))?;
+        if most.1 < 0.9 {
+            return None;
+        }
+        let mut sum = 0.0;
+        let k = (most.0..most.0 + wide).find(|i| {
+            sum += turn[*i];
+            sum >= most.1 / 2.0
+        })?;
+        Some((k + 1) as f64 * step)
     }
     /// Lays the net up to where the edges begin to be round; `drawn` is the
     /// panel up to its shut lines.
@@ -832,6 +960,9 @@ impl Net<'_> {
                     w.grid[id] = self.on.snap(w.grid[id]).0;
                 }
             }
+        }
+        if let Some((width, _)) = self.rim {
+            framed(&mut w, self.on, width, &self.ends);
         }
         ease(&mut w, self.on, self.rim.map(|r| r.0));
         if self.rim.is_none() {
@@ -1893,14 +2024,26 @@ impl Net<'_> {
                 let mut col = |g: &Geo, i: u32| -> [u32; 4] {
                     *ids.entry(i).or_insert_with(|| {
                         let last = rows[&i][3] as usize;
-                        let at = g.p[last];
+                        let (at, m) = (g.p[last], g.n[name[i as usize] as usize]);
                         let out = shift[&i].0.unit();
+                        // Square to the skin, if nothing else was said.
+                        let dir = dir.unwrap_or(-m);
+                        // It faces across its own way down, not across the
+                        // skin's, which may lean.
+                        let across = m.cross(out).cross(dir);
+                        let looks = if across.len() < 0.05 {
+                            out
+                        } else if across.dot(out) < 0.0 {
+                            -across.unit()
+                        } else {
+                            across.unit()
+                        };
                         [0.0, 0.04, 0.5, 1.0].map(|t: f64| {
                             // The well is a little wider than its mouth.
                             let wide = smooth(0.0, 0.05, t) * 0.012;
-                            let q = at + dir * (deep * t) + out * wide;
+                            let q = at + dir * (deep * t) + looks * wide;
                             let id = walls.vert(q, [q.y + q.z, deep * t], 0);
-                            walls.n.push(out);
+                            walls.n.push(looks);
                             id
                         })
                     })
@@ -1942,14 +2085,7 @@ impl Net<'_> {
 /// is pulled to between its neighbours, in the shares its lines were meant to
 /// stand apart, and laid on again. Rows on a guide only move along it, and
 /// points that `held` puts on a crest (its number and two) along that.
-fn settle(
-    w: &mut Work,
-    on: &Master,
-    rows: &[usize],
-    guides: &[Line],
-    held: &[u32],
-    rounds: usize,
-) {
+fn settle(w: &mut Work, on: &Master, rows: &[usize], guides: &[Line], held: &[u32], rounds: usize) {
     let (nu, nv) = (w.nu, w.nv);
     if nu < 3 || nv < 2 {
         return;
@@ -2071,8 +2207,7 @@ fn onto(w: &mut Work, on: &Master, rows: &[usize]) -> Vec<u32> {
                         continue;
                     }
                     // The nearer one, or the other when that has its own place.
-                    let ((one, gap), other) =
-                        if f < 0.5 { ((a, f), b) } else { ((b, 1.0 - f), a) };
+                    let ((one, gap), other) = if f < 0.5 { ((a, f), b) } else { ((b, 1.0 - f), a) };
                     let pick = if held[one] == 0 {
                         one
                     } else if held[other] == 0 && gap * step > 0.004 {
@@ -2210,6 +2345,87 @@ fn denser(w: &mut Work, on: &Master, rows: &mut [usize]) -> bool {
     true
 }
 
+/// The inner edge of a pane's border runs along the outline at the border's
+/// width, also where the rows meet the outline askew; the rest of the net
+/// follows it.
+fn framed(w: &mut Work, on: &Master, width: f64, ends: &[End; 4]) {
+    let (nu, nv) = (w.nu, w.nv);
+    if nu < 5 || nv < 5 {
+        return;
+    }
+    let id = |side: usize, k: usize, deep: usize| -> usize {
+        let (i, j) = match side {
+            0 => (k, deep),
+            1 => (nu - deep, k),
+            2 => (k, nv - deep),
+            _ => (deep, k),
+        };
+        j * (nu + 1) + i
+    };
+    let plan = w.grid.clone();
+    for side in 0..4 {
+        if ends[side] == End::Middle {
+            continue;
+        }
+        let n = if side % 2 == 0 { nu } else { nv };
+        // The sides that meet its lower and its higher end.
+        let beside = if side % 2 == 0 { [3, 1] } else { [0, 2] };
+        let long = w.rung[side][n];
+        // How straight the outline runs through both of its ends.
+        let straight = [0, n].map(|k| {
+            let c = plan[id(side, k, 0)];
+            let along = plan[id(side, if k == 0 { 1 } else { n - 1 }, 0)];
+            let other = plan[id(side, k, 1)];
+            smooth(0.6, 0.9, -(along - c).unit().dot((other - c).unit()))
+        });
+        for k in 1..n {
+            let corner = [k == 1, k == n - 1];
+            if (0..2).any(|e| corner[e] && ends[beside[e]] != End::Middle) {
+                continue;
+            }
+            let (p, n_up) = on.snap(plan[id(side, k, 0)]);
+            let along = (plan[id(side, k + 1, 0)] - plan[id(side, k - 1, 0)]).unit();
+            let inwards = n_up.cross(along).unit();
+            let far = plan[id(side, k, 3)] - p;
+            let inwards = if inwards.dot(far) < 0.0 { inwards * -1.0 } else { inwards };
+            let own = plan[id(side, k, 1)];
+            // Narrow panes have a narrower one.
+            let over = (plan[id(side, k, if side % 2 == 0 { nv } else { nu })] - p).len();
+            let to = p + inwards * width.min(over * 0.34);
+            let shift = (to - own).dot(along).abs();
+            // At a real corner the cells of both borders share a point.
+            let mut much = 1.0;
+            for e in 0..2 {
+                if ends[beside[e]] == End::Middle {
+                    continue;
+                }
+                let away = if e == 0 { w.rung[side][k] } else { long - w.rung[side][k] };
+                let free = smooth(width, width + (width * 3.0).max(shift * 3.0), away);
+                much *= mix(free, 1.0, straight[e]);
+            }
+            w.grid[id(side, k, 1)] = on.snap(own.lerp(to, much)).0;
+        }
+    }
+    for round in 0..32 {
+        for j in 2..=nv - 2 {
+            for i in 2..=nu - 2 {
+                let at = |i: usize, j: usize| w.grid[j * (nu + 1) + i];
+                let mid = (at(i - 1, j) + at(i + 1, j) + at(i, j - 1) + at(i, j + 1)) * 0.25;
+                let k = j * (nu + 1) + i;
+                w.grid[k] = w.grid[k].lerp(mid, 0.5);
+            }
+        }
+        if round % 8 == 7 {
+            for j in 2..=nv - 2 {
+                for i in 2..=nu - 2 {
+                    let k = j * (nu + 1) + i;
+                    w.grid[k] = on.snap(w.grid[k]).0;
+                }
+            }
+        }
+    }
+}
+
 /// Where a panel's corner is nearly straight, the net's lines would crowd
 /// together in it: they are spread there. A rim keeps its width: its inner
 /// edge runs along the outline.
@@ -2243,10 +2459,6 @@ fn ease(w: &mut Work, on: &Master, rim: Option<f64>) {
                 w.grid[to] = on.snap(p + d * width.min(most)).0;
             };
             set([id(0, 0), id(1, 0), id(0, 1), id(1, 1), id(3, 3), id(nu, nv)]);
-            for k in 2..=size {
-                set([id(k, 0), id(k - 1, 0), id(k + 1, 0), id(k, 1), id(k, 3), id(k, nv)]);
-                set([id(0, k), id(0, k - 1), id(0, k + 1), id(1, k), id(3, k), id(nu, k)]);
-            }
         }
         let first = 1 + usize::from(rim.is_some());
         for round in 0..3 {

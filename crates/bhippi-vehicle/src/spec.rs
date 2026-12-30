@@ -686,7 +686,8 @@ pub struct Panel {
 pub struct HoleSpec {
     pub c: String,
     pub roll: P2,
-    /// How deep the wall behind it goes, which way and of what.
+    /// How deep the wall behind it goes, which way (by itself square to the
+    /// skin) and of what.
     pub deep: f64,
     pub dir: Option<P3>,
     pub m: String,
@@ -1234,6 +1235,9 @@ pub enum Part {
         feet: Vec<P3>,
         #[serde(default)]
         flap: bool,
+        /// Its ends are round over so many metres.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tip: Option<f64>,
         #[serde(default = "carbon")]
         m: String,
         #[serde(default = "carbon")]
@@ -1549,6 +1553,8 @@ pub enum Part {
     Fin(crate::parts::onto::Fin),
     /// A lip that grows out of the body: a boot's ducktail.
     Lip(crate::parts::onto::Lip),
+    /// A rise along a line on the body: a hump behind a headrest, a tail fin.
+    Hump(crate::parts::onto::Hump),
     /// A piece of a motorcycle, a scooter or a bicycle.
     Cycle(crate::parts::cycle::Cycle),
     /// A wheel that is carried along: its middle, and which axle's wheel.

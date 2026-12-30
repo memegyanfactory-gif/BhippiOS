@@ -179,6 +179,13 @@ impl Warp<'_> {
                     }
                 }
             }
+            Part::Hump(l) => {
+                for p in &mut l.p {
+                    if let [a, b, ..] = p.as_mut_slice() {
+                        self.seen(l.v, a, b);
+                    }
+                }
+            }
             Part::Lip(l) => {
                 for p in &mut l.p {
                     if let [a, b, ..] = p.as_mut_slice() {

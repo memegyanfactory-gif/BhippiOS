@@ -89,7 +89,10 @@ void main(){
  vec3 E=uEye-vW,v=normalize(E),N=normalize(vN),alb=vC;float rough=m0.x,metal=m0.y,coat=m0.z,ao=vA,glass=m0.w,far_=length(E);bool leaf=m3.x>.5;
  if((m2.w>.5||leaf)&&dot(N,v)<0.)N=-N;vec3 G=N;
  if(m2.x>=0.){
-  vec3 t=vec3(vU*m2.y,m2.x);vec4 c=texture(tTileC,t);if(m3.z>0.&&c.a<m3.z)discard;vec4 r=texture(tTileR,t);vec3 b=texture(tTileN,t).xyz*2.-1.;alb*=c.rgb;rough=clamp(rough*r.g,.04,1.);metal*=r.b;
+  vec3 t=vec3(vU*m2.y,m2.x);vec4 c=texture(tTileC,t);if(m3.z>0.){
+   // In the small copies of a picture leaf and gap run together and all of it
+   // would fall below the edge: the farther off, the more counts as leaf.
+   vec2 q=vU*m2.y*512.,x=dFdx(q),y=dFdy(q);float lod=max(0.,.5*log2(max(max(dot(x,x),dot(y,y)),1e-6)));if(c.a*(1.+lod*.6)<m3.z)discard;}vec4 r=texture(tTileR,t);vec3 b=texture(tTileN,t).xyz*2.-1.;alb*=c.rgb;rough=clamp(rough*r.g,.04,1.);metal*=r.b;
   vec3 dp=dFdx(vW),dq=dFdy(vW);vec2 du=dFdx(vU),dv=dFdy(vU);vec3 a=cross(dq,N),e=cross(N,dp),T=a*du.x+e*dv.x,B=a*du.y+e*dv.y;float k=inversesqrt(max(max(dot(T,T),dot(B,B)),1e-20));b.xy*=m2.z;N=normalize(mat3(T*k,-B*k,N)*b);
  }
  vec3 Nc=G;float cr=.03,dull=1.,film=0.,stands=0.;

@@ -9,9 +9,9 @@
   "seed": 33,
   "about": "Stone below, two floors of oak and plaster that lean out over the street, a steep tiled roof",
   "blocks": [
-    {"n": "main", "at": [0, 0], "size": [6.8, 7.8], "floors": [2.8]},
-    {"n": "up", "at": [0, 0.15], "size": [7.5, 8.5], "y": 3.0, "floors": [2.6]},
-    {"n": "top", "at": [0, 0.3], "size": [8.1, 9.1], "y": 5.6, "floors": [2.4]}
+    {"n": "main", "at": [0, 0], "size": [6.8, 7.8], "floors": [2.8], "roof": {"kind": "none"}},
+    {"n": "up", "at": [0, 0.15], "size": [7.5, 8.5], "y": 3.0, "floors": [2.6], "roof": {"kind": "none"}, "walls": {"m": {"0": "wall"}}},
+    {"n": "top", "at": [0, 0.3], "size": [8.1, 9.1], "y": 5.6, "floors": [2.4], "walls": {"m": {"0": "wall", "gable": "wall"}}}
   ],
   "rows": {
     "main.front.0": ["stonewin", "door", "stonewin"],
@@ -23,9 +23,11 @@
     "up.*.0": ["blank", "window", "blank", "window"],
     "top.front.0": ["blank", "twin", "twin", "blank"],
     "top.back.0": ["blank", "window", "blank"],
-    "top.*.0": ["blank", "blank", "window", "blank"]
+    "top.*.0": ["blank", "blank", "window", "blank"],
+    "top.*.gable": "gable*"
   },
-  "cells": {"twin": {"kit": "win_timber", "with": {"window": 2}}, "none": {}},
+  "mats": {"roof": "clay #7b4a39/0.94", "ridge": "#7b4a39/0.94"},
+  "cells": {"twin": {"kit": "win_timber", "with": {"window": 2}}, "none": {}, "stud": {"kit": "win_timber", "with": {"window": 0, "brace": 3}}, "gable": {"kit": "gable_timber"}},
   "bays": {"up.front.0": [2.3, 2.9, 2.3]},
   "roof": {
     "kind": "gable",

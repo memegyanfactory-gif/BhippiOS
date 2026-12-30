@@ -220,6 +220,8 @@ pub struct Roof {
     /// Boards along the eaves and up the gables: how high; 0: none.
     pub fascia: f64,
     pub barge: f64,
+    /// Straw instead of boards: its edges are cut and rounded so far.
+    pub soft: f64,
     /// Flat: how high the walls go above it, and how high the ridge is of
     /// what bends (dome, barrel): shares of its half width.
     pub parapet: f64,
@@ -261,6 +263,7 @@ impl Default for Roof {
             coping: "coping".into(),
             fascia: 0.16,
             barge: 0.2,
+            soft: 0.0,
             parapet: 0.5,
             rise: 1.0,
             knee: 2.4,

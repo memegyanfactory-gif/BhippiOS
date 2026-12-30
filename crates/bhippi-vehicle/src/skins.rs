@@ -271,7 +271,7 @@ fn kind(name: &str) -> Option<Kind> {
         "glazed" => stone(2.4, "#23291f", true, glazed),
         "asphalt_shingle" => stone(1.8, "#2d2b29", true, asphalt_shingle),
         "seam" => metal(1.8, "#3c3e40", |o| seam(o, 0.45, 0.024)),
-        "tin" => metal(1.52, "#6a3a1c", tin),
+        "tin" => Kind { fine: true, ..metal(3.04, "#6a3a1c", tin) },
         "copper" => stone(2.4, "#5b3a28", false, copper),
         "lead" => metal(1.8, "#4c4e50", |o| seam(o, 0.60, 0.030)),
         "thatch" => stone(1.8, "#3f3120", true, thatch),
@@ -1716,8 +1716,15 @@ fn tin(o: &On) -> Px {
         (x * x + y * y).sqrt()
     };
     let seed = (-(lap / 0.05)).exp().max((-(row / 0.10)).exp()).max((-(nail / 0.035)).exp());
-    let n = o.n(0.22, 0.60, 5, 1.0) + 0.15 * (o.n(0.02, 0.05, 3, 5.0) - 0.5);
-    let rust = smooth(0.60, 0.74, n + 0.20 * seed);
+    // Water carries it down from the nails, from each one differently far.
+    let [k, j] = [(o.x / 0.152).round(), ((o.y - 0.10) / 0.76).ceil()];
+    let many = |d: f64| (o.wide / d).round();
+    let id = hash(k.rem_euclid(many(0.152)), j.rem_euclid(many(0.76)), 23.0);
+    let down = (j * 0.76 + 0.10 - o.y).max(0.0) / (0.06 + 0.42 * id * id);
+    let side = from(o.x, 0.152) / (0.007 + 0.006 * id);
+    let drip = (-side * side).exp() * (1.0 - down).max(0.0) * smooth(0.25, 0.6, id);
+    let n = o.n(0.30, 0.76, 5, 1.0) + 0.22 * (o.n(0.02, 0.05, 3, 5.0) - 0.5);
+    let rust = smooth(0.62, 0.90, 0.62 * n + 0.44 * seed + 0.10).max(0.75 * drip);
     let deep = o.n(0.012, 0.016, 3, 9.0);
     let red = blend(mul(o.b, 0.55), blend(o.b, [0.42, 0.17, 0.05], 0.7), deep);
     let zinc = mul(o.a, 0.88 + 0.26 * o.n(0.05, 0.07, 3, 11.0));
@@ -1738,22 +1745,29 @@ fn copper(o: &On) -> Px {
 }
 
 fn thatch(o: &On) -> Px {
-    let high = 0.30;
-    let w = (o.n(0.35, 0.25, 2, 1.0) - 0.5) * 0.10;
-    let row = ((o.y + w) / high).floor();
-    let f = (o.y + w) / high - row;
-    let lean = (o.n(0.12, 0.12, 2, 3.0) - 0.5) * 0.05;
-    let straw = o.at(o.x + lean * f, o.y, 0.0040, 0.110, 2, 5.0);
-    let bundle = o.n(0.075, 0.24, 2, 9.0);
-    let end = o.g(0.0044, 13.0);
-    let foot = 1.0 - smooth(0.0, 0.16, f);
-    let c = blend(mul(o.a, 0.66 + 0.72 * straw), o.b, 0.42 * (1.0 - bundle) + 0.18 * foot * end);
-    let shade = 1.0 - 0.50 * smooth(0.86, 1.0, f);
-    let h = 0.020 * (1.0 - f)
-        + (bundle - 0.5) * 0.022
-        + (straw - 0.5) * 0.0060
-        + foot * (end - 0.5) * 0.006;
-    px(h, mul(c, shade), 0.94)
+    // Reed dressed to one slope: the ends of its stalks, laid in bundles that
+    // run a little to either side. It has no rows, only soft swells where one
+    // course goes over the next.
+    let swell = 0.5 + 0.5 * ((o.y / 0.45 + 1.3 * (o.n(0.60, 0.30, 2, 1.0) - 0.5)) * 2.0 * PI).sin();
+    let lean = (o.n(0.10, 0.16, 2, 3.0) - 0.5) * 0.030;
+    let stalk = o.at(o.x + lean, o.y, 0.0050, 0.060, 2, 5.0);
+    let thin = o.at(o.x + lean, o.y, 0.0026, 0.018, 1, 7.0);
+    let bundle = o.n(0.055, 0.17, 3, 9.0);
+    let end = o.g(0.0040, 13.0);
+    // Weather has greyed it unevenly; water has drawn it out downwards.
+    let old = o.n(0.45, 0.90, 4, 11.0);
+    let run = o.n(0.040, 0.60, 3, 17.0);
+    let lit = 0.60 * stalk + 0.25 * thin + 0.15 * end;
+    let gray = blend(o.a, [grey(o.a) * 1.02, grey(o.a) * 0.99, grey(o.a) * 0.92], 0.62);
+    let c = blend(o.a, gray, smooth(0.36, 0.66, 0.65 * old + 0.35 * run));
+    let c = mul(c, 0.40 + 1.02 * lit + 0.22 * (bundle - 0.5));
+    // Between the stalks it is dark.
+    let c = blend(c, mul(o.b, 0.8), 0.62 * smooth(0.40, 0.20, lit));
+    let h = (swell - 0.5) * 0.010
+        + (bundle - 0.5) * 0.016
+        + (stalk - 0.5) * 0.0075
+        + (thin - 0.5) * 0.0030;
+    px(h, c, 0.95)
 }
 
 fn gravel(o: &On, big: f64, out: f64) -> Px {

@@ -195,8 +195,10 @@ fn along(net: &Net, h: &Line, over: &[bool; 4]) -> Option<Line> {
     let clear = |o: &Line, much: f64| {
         (0..=24).all(|i| o.nearest(l.get(f64::from(i) / 24.0)).1 > net.size * much)
     };
-    (clear(&net.sides[0], 1.6) && clear(&net.sides[2], 1.6) && net.guides.iter().all(|g| clear(g, 2.0)))
-        .then_some(l)
+    (clear(&net.sides[0], 1.6)
+        && clear(&net.sides[2], 1.6)
+        && net.guides.iter().all(|g| clear(g, 2.0)))
+    .then_some(l)
 }
 
 /// How far an edge can go back where another one comes near: `far` away, with
@@ -328,9 +330,8 @@ fn opening(net: &Net, i: usize, holes: &[Line], over: &[bool; 4]) -> Vec<V> {
     // Which side of the line the panel is on.
     let sign = if closed {
         let mid = pts.iter().fold(V::default(), |a, p| a + *p) * (1.0 / n as f64);
-        let turn: f64 = (0..n)
-            .map(|j| (pts[j] - mid).cross(pts[(j + 1) % n] - mid).dot(ways[j]))
-            .sum();
+        let turn: f64 =
+            (0..n).map(|j| (pts[j] - mid).cross(pts[(j + 1) % n] - mid).dot(ways[j])).sum();
         -turn.signum()
     } else {
         let deep = |p: V| {

@@ -785,22 +785,44 @@ pub(crate) struct WingShape {
     pub thick: f64,
     pub sweep: f64,
     pub flap: bool,
+    /// Its ends are round over so many metres.
+    pub tip: f64,
 }
 
 /// A wing across the vehicle, its nose to the front.
+/// How the last sections of an aerofoil go round its end: how far before the
+/// end each stands, and its height and length as shares of the whole.
+fn rounding(tip: f64, chord: f64) -> [(f64, f64, f64); 5] {
+    [0.0f64, 28.0, 52.0, 70.0, 82.0].map(|a| {
+        let (s, c) = a.to_radians().sin_cos();
+        (tip * (1.0 - s), c, 1.0 - 2.0 * tip * (1.0 - c) / chord.max(1e-6))
+    })
+}
+
 pub(crate) fn wing(w: &WingShape, m: Mat) -> Geo {
     let mut g = Geo::default();
     let one = |at: V, chord: f64, angle: f64, thick: f64| -> Geo {
         let foil = airfoil(8, thick / chord);
         let a = angle.to_radians();
-        let steps = 18;
-        let rings: Vec<Vec<V>> = (0..=steps)
-            .map(|i| {
-                let t = i as f64 / steps as f64 * 2.0 - 1.0;
+        let half = w.span / 2.0;
+        let tip = w.tip.min(half * 0.2).max(0.0);
+        // Where the sections stand, and how high and long they are.
+        let flat = (half - tip) / half;
+        let mut all: Vec<(f64, f64, f64)> =
+            (0..=18).map(|i| ((i as f64 / 9.0 - 1.0) * flat, 1.0, 1.0)).collect();
+        if tip > 0.0 {
+            for (off, high, long) in rounding(tip, chord).into_iter().skip(1) {
+                let t = (half - off) / half;
+                all.insert(0, (-t, high, long));
+                all.push((t, high, long));
+            }
+        }
+        let rings: Vec<Vec<V>> = (all.into_iter())
+            .map(|(t, high, long)| {
                 let drop = w.sweep * t.abs().powi(3);
                 foil.iter()
                     .map(|q| {
-                        let (z, y) = (-(q[0] - 0.5) * chord, q[1] * chord);
+                        let (z, y) = (-(q[0] - 0.5) * chord * long, q[1] * chord * high);
                         let (s, c) = a.sin_cos();
                         // Tail up.
                         at + v(t * w.span / 2.0, y * c - z * s + drop, z * c + y * s)
@@ -837,9 +859,30 @@ pub(crate) fn blade(s: &[Vec<f64>], m: Mat) -> Result<Geo, String> {
         .map(|a| (V::of([a[1][0], a[1][1], a[1][2]]) - V::of([a[0][0], a[0][1], a[0][2]])).len())
         .sum();
     let n = ((long / 0.05).ceil() as usize).clamp(3 * (s.len() - 1), 80);
-    let rings: Vec<Vec<V>> = (0..=n)
-        .map(|i| {
-            let t = i as f64 / n as f64 * last;
+    // Its free ends are round.
+    let end = |k: usize, step: &[f64]| {
+        (s[k][5] * 0.5).min(step.iter().fold(0.0, |a, b| a + b * b).sqrt() * 0.2)
+    };
+    let apart = |a: usize, b: usize| std::array::from_fn::<f64, 3, _>(|k| s[a][k] - s[b][k]);
+    let open = s[0][0].abs() > 1e-6;
+    let tips = [
+        if open { end(0, &apart(0, 1)) } else { 0.0 },
+        end(s.len() - 1, &apart(s.len() - 1, s.len() - 2)),
+    ];
+    let per = [apart(0, 1), apart(s.len() - 1, s.len() - 2)]
+        .map(|d| (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt().max(1e-6));
+    let (from, to) = (tips[0] / per[0], last - tips[1] / per[1]);
+    let mut all: Vec<(f64, f64, f64)> =
+        (0..=n).map(|i| (mix(from, to, i as f64 / n as f64), 1.0, 1.0)).collect();
+    for (k, tip) in tips.into_iter().enumerate().filter(|t| t.1 > 0.0) {
+        let chord = if k == 0 { s[0][3] } else { s[s.len() - 1][3] };
+        for (off, high, long) in rounding(tip, chord).into_iter().skip(1) {
+            let t = off / per[k];
+            if k == 0 { all.insert(0, (t, high, long)) } else { all.push((last - t, high, long)) }
+        }
+    }
+    let rings: Vec<Vec<V>> = (all.into_iter())
+        .map(|(t, high, long)| {
             let (a, b, c) = (at(t), at(t - 0.02), at(t + 0.02));
             let way = v(c[0] - b[0], c[1] - b[1], 0.0).unit();
             let up = v(-way.y, way.x, 0.0);
@@ -847,7 +890,7 @@ pub(crate) fn blade(s: &[Vec<f64>], m: Mat) -> Result<Geo, String> {
             airfoil(8, a[5] / a[3])
                 .iter()
                 .map(|q| {
-                    let (z, y) = (-(q[0] - 0.5) * a[3], q[1] * a[3]);
+                    let (z, y) = (-(q[0] - 0.5) * a[3] * long, q[1] * a[3] * high);
                     v(a[0], a[1], a[2]) + up * (y * cos - z * sin) + Z * (z * cos + y * sin)
                 })
                 .collect()

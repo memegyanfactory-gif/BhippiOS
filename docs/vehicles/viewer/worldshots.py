@@ -23,15 +23,16 @@ def option(name, other):
 
 
 w, h = map(int, option('--size', '1600x900').split('x'))
+other = option('--world', '')
 out = Path(option('--out', PAGE.parent / 'data' / 'world'))
 large = out != PAGE.parent / 'data' / 'world'
 out.mkdir(parents=True, exist_ok=True)
-text = (PAGE.parent / 'data' / 'world.js').read_text(encoding='utf-8')
+text = (PAGE.parent / 'data' / f"world{'-' + other if other else ''}.js").read_text(encoding='utf-8')
 views = json.loads(text[text.index('{'):text.rindex('}') + 1]).get('views', [])
 some = [int(a) - 1 for a in args] or range(len(views))
 slug = lambda n: re.sub(r'^-|-$', '', re.sub(r'[^a-z0-9]+', '-', n.lower()))
 with tempfile.TemporaryDirectory() as t:
-    jobs = [(f'{t}/{i}.png', f'sec=world&view={i}') for i in some]
+    jobs = [(f'{t}/{i}.png', f'sec=world&view={i}' + (f'&world={other}' if other else '')) for i in some]
     bad = shots(jobs, w, h, wait=180)
     from PIL import Image
     for i, (f, _) in zip(some, jobs):

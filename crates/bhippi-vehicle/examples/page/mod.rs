@@ -46,7 +46,13 @@ fn views(studio: &Studio, list: &str) -> Res<Vec<View>> {
     Ok(out)
 }
 
-pub fn sheet(studio: &Studio, list: &str, (w, h): (usize, usize), style: Style, to: &Path) -> Res<()> {
+pub fn sheet(
+    studio: &Studio,
+    list: &str,
+    (w, h): (usize, usize),
+    style: Style,
+    to: &Path,
+) -> Res<()> {
     let all = views(studio, list)?;
     let across = if all.len() > 3 { 3.min(all.len()) } else { all.len().min(2) };
     let down = all.len().div_ceil(across);

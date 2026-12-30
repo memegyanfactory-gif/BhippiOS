@@ -307,23 +307,18 @@ mod shelf {
         let mut whole = || Some(u64::from_le_bytes(next(8)?.try_into().ok()?) as usize);
         let (np, nn, nq) = (whole()?, whole()?, whole()?);
         let mut real = |n: usize| -> Option<Vec<f64>> {
-            next(n * 8)?
-                .chunks_exact(8)
-                .map(|c| Some(f64::from_le_bytes(c.try_into().ok()?)))
-                .collect()
+            next(n * 8)?.as_chunks::<8>().0.iter().map(|c| Some(f64::from_le_bytes(*c))).collect()
         };
-        let points =
-            |l: Vec<f64>| -> Vec<V> { l.chunks_exact(3).map(|c| v(c[0], c[1], c[2])).collect() };
+        let points = |l: Vec<f64>| -> Vec<V> {
+            l.as_chunks::<3>().0.iter().map(|c| v(c[0], c[1], c[2])).collect()
+        };
         let (p, n) = (points(real(np * 3)?), points(real(nn * 3)?));
-        let uv = real(np * 2)?.chunks_exact(2).map(|c| [c[0], c[1]]).collect();
+        let uv = real(np * 2)?.as_chunks::<2>().0.to_vec();
         let mut count = |n: usize| -> Option<Vec<u32>> {
-            next(n * 4)?
-                .chunks_exact(4)
-                .map(|c| Some(u32::from_le_bytes(c.try_into().ok()?)))
-                .collect()
+            next(n * 4)?.as_chunks::<4>().0.iter().map(|c| Some(u32::from_le_bytes(*c))).collect()
         };
         let isl = count(np)?;
-        let q = count(nq * 4)?.chunks_exact(4).map(|c| [c[0], c[1], c[2], c[3]]).collect();
+        let q = count(nq * 4)?.as_chunks::<4>().0.to_vec();
         let m = next(nq)?.iter().map(|k| PLAIN[usize::from(*k == 1)]).collect();
         Some(Geo { p, n, uv, isl, q, m })
     }

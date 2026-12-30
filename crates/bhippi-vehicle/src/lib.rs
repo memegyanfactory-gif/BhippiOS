@@ -570,7 +570,7 @@ fn panel(
     let mut holes = Vec::new();
     for h in &p.holes {
         let d = shop.line(&h.c)?;
-        let dir = h.dir.map_or(v(-1.0, 0.0, 0.0), |a| V::of(a).unit());
+        let dir = h.dir.map(|a| V::of(a).unit());
         holes.push(Hole {
             line: d.line.p.clone(),
             roll: h.roll,
@@ -807,6 +807,7 @@ fn shape_of(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
         Part::Net(s) => onto::net(shop, s)?,
         Part::Fin(s) => onto::fin(shop, s)?,
         Part::Lip(s) => onto::lip(shop, s)?,
+        Part::Hump(s) => onto::hump(shop, s)?,
         Part::Box { at, size, r, rot, m: k, top, both } => {
             pair(trim::boxed(V::of(*at), *size, *r, *rot, *top, m(k)?), *both)
         }
@@ -995,7 +996,20 @@ fn shape_of(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
             trim::wiper(shop, *foot, *tip, *blade, on.as_deref())?
         }
         Part::Blade { s, m: k, both } => pair(trim::blade(s, m(k)?)?, *both),
-        Part::Wing { at, span, chord, angle, thick, sweep, plate, feet, flap, m: k, plate_m } => {
+        Part::Wing {
+            at,
+            span,
+            chord,
+            angle,
+            thick,
+            sweep,
+            plate,
+            feet,
+            flap,
+            tip,
+            m: k,
+            plate_m,
+        } => {
             let at = V::of(*at);
             let shape = trim::WingShape {
                 at,
@@ -1005,6 +1019,8 @@ fn shape_of(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
                 thick: *thick,
                 sweep: *sweep,
                 flap: *flap,
+                // Against a plate it ends flat.
+                tip: tip.unwrap_or(if plate[0] > 0.0 { 0.0 } else { 0.003 }),
             };
             let mut g = trim::wing(&shape, m(k)?);
             if plate[0] > 0.0 {
@@ -2010,9 +2026,46 @@ fn closed_to<'a>(
     };
     move |z| {
         let there = |y: f64| [-0.01, 0.0, 0.01].iter().any(|d| covered(z + d, y));
-        let steps = (0..150).map(|k| y + k as f64 * 0.004);
-        steps.take_while(|y| there(*y)).last()
+        let mut steps = (0..150).map(|k| y + k as f64 * 0.004);
+        let mut top = steps.by_ref().take_while(|y| there(*y)).last()?;
+        // Between that one and the next: to a quarter of a millimetre.
+        for step in [0.002, 0.001, 0.0005, 0.00025] {
+            if there(top + step) {
+                top += step;
+            }
+        }
+        Some(top)
     }
+}
+
+/// The rubber round a pane: it bridges the gap to the bodywork, half-way down
+/// its edge, so that no light comes past the glass.
+fn seal(rims: &[gauge::Rim]) -> Geo {
+    let key = |p: V| [p.x, p.y, p.z].map(|a| (a * 1e5).round() as i64);
+    let mut ways: HashMap<[i64; 3], (V, V)> = HashMap::new();
+    for r in rims {
+        for p in [r.a, r.b] {
+            let e = ways.entry(key(p)).or_default();
+            *e = (e.0 + r.out, e.1 + r.n);
+        }
+    }
+    let mut g = Geo::default();
+    for r in rims {
+        let [a, b] = [r.a, r.b].map(|p| {
+            let (out, up) = ways[&key(p)];
+            // From just inside the glass's own edge into its neighbour's.
+            [-0.0006, 0.0052].map(|far| p + out.unit() * far - up.unit() * 0.007)
+        });
+        let k = g.p.len() as u32;
+        for q in [a[0], b[0], b[1], a[1]] {
+            g.vert(q, [0.0, 0.0], 0);
+        }
+        g.quad([k, k + 1, k + 2, k + 3], Mat::Rubber);
+    }
+    let g = g.shaded(40.0);
+    let mut all = g.clone();
+    all.add(g.flipped());
+    all
 }
 
 /// What the cabin has where the bodywork ends: the shelf below the
@@ -2024,11 +2077,16 @@ fn edges(shop: &Shop, spec: &Spec, sides: &[Sides], c: &spec::Cabin) -> Result<G
     let glass = |p: &Panel| p.on == c.on && matches!(p.m.as_str(), "glass" | "privacy");
     let windows = || spec.panels.iter().zip(sides).filter(|(p, _)| glass(p));
     for (p, s) in windows() {
-        let mut print = panel(shop, spec, p, s.clone(), &mut Vec::new())?.both();
+        let mut rims = Vec::new();
+        let mut print = panel(shop, spec, p, s.clone(), &mut rims)?.both();
+        rims.retain(|r| !matches!(p.e.chars().nth(r.side), Some('f' | 'c')));
+        g.add(seal(&rims).both());
         let of = print.m.clone();
         print.keep(|k| of[k] == Mat::Frit);
         for (p, n) in print.p.iter_mut().zip(&print.n) {
-            *p = *p - *n * 0.0008;
+            // As good as at the same place: seen aslant, the two would end
+            // beside each other.
+            *p = *p - *n * 0.0001;
         }
         g.add(print.flipped());
     }
@@ -2044,11 +2102,8 @@ fn edges(shop: &Shop, spec: &Spec, sides: &[Sides], c: &spec::Cabin) -> Result<G
     if let Some(foot) = screen {
         let belt = c.belt[1];
         let top = closed_to(shop, spec, sides, belt - 0.03);
-        // Behind the lining where there is one, else up to the edge itself.
-        let sill = |z: f64| {
-            let t = top(z)?;
-            Some(if c.roof > 0.0 { (belt + 0.042).min(t + 0.004) } else { t - 0.006 })
-        };
+        // Up behind the window's black border; in an open car below its edge.
+        let sill = |z: f64| top(z).map(|t| if c.roof > 0.0 { t + 0.009 } else { t - 0.006 });
         let mut shelf = cabin::shelf(c, foot, skin, &sill);
         kept_in(&mut shelf, skin, 0.004, c.roof <= 0.0);
         g.add(shelf);
@@ -2125,7 +2180,7 @@ fn kept_in(g: &mut Geo, skin: &master::Master, deep: f64, open: bool) {
         }
         for p in &mut g.p {
             if let Some(by) = push.get(&key(*p)) {
-                *p = *p + *by;
+                *p += *by;
             }
         }
     }
@@ -2183,6 +2238,7 @@ fn named(p: &Part, g: &mut Geo) {
             | Part::Net(_)
             | Part::Fin(_)
             | Part::Lip(_)
+            | Part::Hump(_)
             | Part::Group { .. }
             | Part::Many { .. }
             | Part::Along { .. }

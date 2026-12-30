@@ -31,7 +31,9 @@ pub(crate) fn module(work: &Work<'_>, v: &Value, deep: usize) -> Result<Value, S
     match v {
         Value::Null => Ok(Value::Null),
         Value::String(name) => match name.as_str() {
-            "" | "blank" => Ok(Value::Null),
+            "" => Ok(Value::Null),
+            // A plain wall, unless the style has something for those.
+            "blank" if !work.b.cells.contains_key("blank") => Ok(Value::Null),
             name => match work.b.cells.get(name) {
                 Some(v) if v.as_object().is_some_and(Map::is_empty) => Ok(Value::Null),
                 Some(v) => module(work, v, deep + 1),
@@ -158,11 +160,14 @@ pub(crate) fn walls(work: &mut Work<'_>, at: usize) -> Result<(), String> {
                 }
                 let mid = (x[0] + x[1]) / 2.0;
                 let mut given = work.b.vars.clone();
-                let high = if gable { gable_room(&crown, mid) } else { y1 - y0 };
+                let high = |x: f64| if gable { gable_room(&crown, x) } else { y1 - y0 };
                 for (k, v) in [
                     ("w", x[1] - x[0]),
                     ("free", clear(&body, &side, x)),
-                    ("h", high),
+                    ("h", high(mid)),
+                    // Under a gable's slope its two sides are not as high.
+                    ("high_l", high(x[0])),
+                    ("high_r", high(x[1])),
                     ("thick", body.thick),
                     ("floor", f as f64),
                     ("floors", floors as f64),

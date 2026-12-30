@@ -13,9 +13,11 @@
   const quat = (yaw, pitch = 0, roll = 0) => { const [a, b, c] = [yaw / 2, pitch / 2, roll / 2].map((x) => [Math.sin(x), Math.cos(x)]); return [a[1] * b[0] * c[1] + a[0] * b[1] * c[0], a[0] * b[1] * c[1] - a[1] * b[0] * c[0], a[1] * b[1] * c[0] - a[0] * b[0] * c[1], a[1] * b[1] * c[1] + a[0] * b[0] * c[0]]; };
 
   // ---- the file
+  // `world=name` in the address opens data/world-<name>.js instead.
+  const OTHER = new URLSearchParams(location.search).get('world') || '';
   let told = null; window.worldData = (w) => { told = w; };
   const readWorld = (n = 0) => new Promise((ok, no) => {
-    const s = document.createElement('script'); told = null; s.src = 'data/world.js' + (n ? '?' + n : '');
+    const s = document.createElement('script'); told = null; s.src = `data/world${/^[a-z0-9-]+$/.test(OTHER) ? '-' + OTHER : ''}.js` + (n ? '?' + n : '');
     s.onload = () => { s.remove(); if (told) ok(told); else no(new Error('data/world.js holds no world.')); }; s.onerror = () => { s.remove(); if (n < 3) setTimeout(() => readWorld(n + 1).then(ok, no), 300 * (n + 1)); else no(new Error('There is no data/world.js yet.')); };
     document.head.append(s);
   });

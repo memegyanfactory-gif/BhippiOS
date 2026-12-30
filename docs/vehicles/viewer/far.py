@@ -8,7 +8,7 @@ Writes data/light/<id>.js (three steps of detail for a distance), data/light/<id
 (the finest) and the tiles of walls and roofs once each in data/tiles/. A piece
 whose light version is newer than its file is passed over; --again makes it anyway.
 """
-import json, os, re, shutil, subprocess, sys, tempfile, time, urllib.request
+import base64, json, os, re, shutil, subprocess, sys, tempfile, time, urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -16,8 +16,10 @@ from shot import BROWSERS, PAGE, Line
 
 DATA = PAGE.parent / 'data'
 LIGHT = DATA / 'light'
+# What the plant maker writes for a distance (docs/plants/GUIDE.md, --far and --card).
+PLANTS = Path(os.environ.get('BHIPPI_PLANTS', 'D:/BhippiBuild/plants'))
 START = '''(async()=>{const c=document.createElement('canvas');c.width=c.height=64;window.G=new BV.Gpu(c);
-window.makeOne=async(id)=>{const e=window.VEHICLES.find((v)=>v.id===id);if(!e)return JSON.stringify({error:'no piece of that name'});try{const b=await BV.unpack(await BV.fetchPiece(e)),glb=await BV.readGlb(b),r=await BV.makeFar(G,glb,e);for(const i of glb.images)i.close();return JSON.stringify(r);}catch(x){return JSON.stringify({error:x.message+' '+(x.stack||'').split('\\n').slice(1,3).join(' ')});}};return 1;})()'''
+window.makeOne=async(id,own)=>{const e=window.VEHICLES.find((v)=>v.id===id);if(!e)return JSON.stringify({error:'no piece of that name'});try{const b=await BV.unpack(await BV.fetchPiece(e)),glb=await BV.readGlb(b),r=await BV.makeFar(G,glb,e);for(const i of glb.images)i.close();if(own){const read=(t)=>BV.readGlb(Uint8Array.from(atob(t),(c)=>c.charCodeAt(0)).buffer),two=BV.joined(await read(own[0]),await read(own[1])),f=await BV.makeFar(G,two,e);r.far=f.far;Object.assign(r.pics,f.pics);for(const k of ['l1','l2','l3'])r.say[k]=f.say[k];}return JSON.stringify(r);}catch(x){return JSON.stringify({error:x.message+' '+(x.stack||'').split('\\n').slice(1,3).join(' ')});}};return 1;})()'''
 
 
 def ids_of_world():
@@ -71,7 +73,9 @@ def make(ids, again=False):
             t = time.time()
             if n and n % 12 == 0:
                 fresh()
-            r = json.loads(run(f'makeOne({json.dumps(i)})') or '{"error":"nothing came"}')
+            own = [PLANTS / k / f'{i}.{k}.glb' for k in ('far', 'card')]
+            own = json.dumps([base64.b64encode(f.read_bytes()).decode() for f in own]) if all(f.exists() for f in own) else 'null'
+            r = json.loads(run(f'makeOne({json.dumps(i)},{own})') or '{"error":"nothing came"}')
             if 'error' in r:
                 print(f'{i}: {r["error"]}', flush=True)
                 bad = 1

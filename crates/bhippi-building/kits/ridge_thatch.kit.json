@@ -1,4 +1,18 @@
-{"about": "Thick cut ridge of a straw roof", "with": {"step": 0.6, "m": "ridge", "w": 0.95, "pitch": 50, "t": 0.12}, "step": 0.6, "parts": [
-  {"t": "repeat", "n": 2, "as": "k", "parts": [{"t": "box", "at": [0, "=0.06-sin(pitch)*w/4", "=(2*k-1)*cos(pitch)*w/4"], "size": ["=step+0.002", "=t", "=w/2+0.1"], "rot": ["=(2*k-1)*pitch", 0, 0], "r": 0, "m": "$m"}]},
-  {"t": "repeat", "n": 2, "as": "k", "parts": [{"t": "repeat", "n": 3, "as": "j", "parts": [{"t": "box", "at": ["=(j-1)*step/3", "=0.1-sin(pitch)*w*0.38+0.02", "=(2*k-1)*cos(pitch)*w*0.38"], "size": [0.02, 0.14, 0.05], "rot": ["=(2*k-1)*pitch", 0, 0], "r": 0, "m": "beam"}]}]}
-]}
+{
+  "about": "Ridge of a straw roof: a thick block with a scalloped edge, held down by split hazel rods; pitch as the roof's",
+  "with": {"step": 0.6, "m": "ridge", "w": 0.95, "pitch": 50, "t": 0.07, "rod": "beam"},
+  "step": 0.6,
+  "parts": [
+    {"t": "repeat", "n": 2, "as": "k", "parts": [
+      {"t": "group", "at": [0, 0.05, 0], "rot": [0, "=180*(1-k)", 0], "parts": [
+        {"t": "group", "at": [0, 0, 0], "rot": ["=pitch-90", 0, 0], "parts": [
+          {"t": "wall", "at": ["=-step/2", "=-w/2-0.10", "=t"], "rot": [0, 0, 0], "w": "=step+0.002", "h": "=w/2+0.16", "thick": "=t+0.03", "sides": "b", "m": "$m",
+            "foot": [[0, 0.10], ["=step*0.10", 0.055], ["=step*0.22", 0.022], ["=step*0.36", 0.004], ["=step*0.5", 0], ["=step*0.64", 0.004], ["=step*0.78", 0.022], ["=step*0.90", 0.055], ["=step+0.002", 0.10]]},
+          {"t": "bar", "p": [["=-step/2-0.001", "=-w/2+0.07", "=t+0.008"], ["=step/2+0.001", "=-w/2+0.07", "=t+0.008"]], "w": 0.02, "h": 0.016, "r": 0.005, "lin": true, "up": [0, 0, 1], "m": "$rod"},
+          {"t": "bar", "p": [["=-step/2-0.001", "=-w/2+0.27", "=t+0.008"], ["=step/2+0.001", "=-w/2+0.27", "=t+0.008"]], "w": 0.02, "h": 0.016, "r": 0.005, "lin": true, "up": [0, 0, 1], "m": "$rod"},
+          {"t": "repeat", "n": 2, "as": "j", "parts": [
+            {"t": "bar", "p": [["=-step/2+j*step/2", "=-w/2+0.07", "=t+0.018"], ["=j*step/2", "=-w/2+0.27", "=t+0.018"]], "w": 0.016, "h": 0.012, "r": 0.004, "lin": true, "up": [0, 0, 1], "m": "$rod"},
+            {"t": "bar", "p": [["=-step/2+j*step/2", "=-w/2+0.27", "=t+0.026"], ["=j*step/2", "=-w/2+0.07", "=t+0.026"]], "w": 0.016, "h": 0.012, "r": 0.004, "lin": true, "up": [0, 0, 1], "m": "$rod"}]}]}]}]},
+    {"t": "lathe", "at": [0, "=0.05-t*0.2", 0], "n": 16, "m": "$m", "p": [["=-step/2-0.001", "=t*1.5"], ["=step/2+0.001", "=t*1.5"]]}
+  ]
+}

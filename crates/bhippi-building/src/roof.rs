@@ -385,6 +385,21 @@ fn eaves_box(work: &mut Work<'_>, way: &[P2], closed: bool, y: f64, pitch: f64, 
             json!({"t": "mold", "p": p, "s": s, "closed": closed, "caps": caps && !closed, "m": m}),
         );
     };
+    if r.soft > 0.0 {
+        // Straw, cut level underneath and rounded over its edge.
+        let c = r.soft.min(tv * 0.4);
+        let far = e + 0.066;
+        let up = outer(far) + 0.004;
+        let low = up - tv * 0.72;
+        let mut l = vec![[-0.01, low + (far - 0.05) * 0.10], [far - 0.05, low]];
+        l.extend([0.0, 0.25, 0.5, 0.75, 1.0].map(|k: f64| {
+            let (s, x) = (k * 90.0).to_radians().sin_cos();
+            [far - c * 0.55 * (1.0 - x), up - c * (1.0 - s) * 0.9]
+        }));
+        l.push([far - c * 0.55 - 0.10, outer(far - c * 0.55 - 0.10) + 0.002]);
+        mold(&l, &r.edge, false);
+        return;
+    }
     if e > 0.04 {
         mold(&[[-0.01, foot + 0.02], [e, foot + 0.02]], &under, false);
     }
@@ -647,7 +662,8 @@ fn verge(
         .collect();
     let (s, c) = side.yaw.to_radians().sin_cos();
     let face = three([s, 0.0, c]);
-    let (t, b) = (r.thick, r.barge.max(r.thick * 0.5));
+    // Down to the soffit, or one would look in between the two.
+    let (t, b) = (r.thick, r.barge.max(r.thick + 0.02));
     let mut mold = |s: &[P2], m: &str, caps: bool| {
         let s: Vec<Value> = s.iter().map(|q| json!([num(q[0]), num(q[1])])).collect();
         work.out
@@ -655,6 +671,19 @@ fn verge(
             .push(json!({"t": "mold", "p": p, "s": s, "face": face, "caps": caps, "m": m}));
     };
     let under = if r.under.is_empty() { &r.edge } else { &r.under };
+    if r.soft > 0.0 {
+        // Straw, cut slanting and rounded over.
+        let c = r.soft.min(t * 0.5);
+        let round = |k: f64| {
+            let (s, e) = (k * 90.0).to_radians().sin_cos();
+            [o - c + c * e, t + 0.006 - c + c * s]
+        };
+        let mut l = vec![[-0.01, 0.0], [o - 0.10, 0.0], [o - 0.03, 0.05]];
+        l.extend([0.0, 0.25, 0.5, 0.75, 1.0].map(round));
+        l.push([o - c - 0.10, t + 0.002]);
+        mold(&l, &r.edge, false);
+        return Ok(());
+    }
     if o > 0.05 {
         mold(&[[-0.01, 0.0], [o - 0.024, 0.0]], under, false);
     }

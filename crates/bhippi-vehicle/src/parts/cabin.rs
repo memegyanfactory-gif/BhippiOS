@@ -111,9 +111,13 @@ pub(crate) fn shelf(
     };
     let mut open = vec![false; ways.len()];
     if from > last {
-        for k in 0..=m {
-            let z = mix(from, last, k as f64 / m as f64);
-            let (a, top) = (beside(z), sill(z));
+        // On round the room's far corner, where a door may end behind it.
+        for k in 0..=m + 2 {
+            let round = k.saturating_sub(m) as f64;
+            let z = mix(from, last, (k as f64 / m as f64).min(1.0)) - round * 0.055;
+            let (sn, cs) = (round * 45.0).to_radians().sin_cos();
+            let a = beside(z.max(last)) - v(r * (1.0 - cs), 0.0, r * sn);
+            let top = sill(z);
             open.push(top.is_none());
             let mid = on(z, belt + 0.004, 0.016);
             let mid = v(mid.x.max(half + 0.001), mid.y, mid.z);
@@ -677,6 +681,94 @@ mod tests {
         assert!(right[0].at[0] < 0.0 && right[1].at[0] > 0.0);
         let one = views(&Cabin { rows: vec![(-0.1, 1)], ..Cabin::default() }, &over);
         assert_eq!(one.len(), 1);
+    }
+
+    /// Tells where daylight comes in, and beside what: `IDS` as below.
+    /// `cargo test daylight_places -- --ignored --nocapture`
+    #[test]
+    #[ignore = "a list for the maker of the vehicles"]
+    fn daylight_places() {
+        let ids = std::env::var("IDS").unwrap_or_default();
+        for id in ids.split_whitespace() {
+            let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("vehicles");
+            let spec = crate::load(&dir.join(format!("{id}{}", crate::FILE))).unwrap();
+            let spec = crate::air::expanded(&crate::warp::stretched(&spec)).unwrap();
+            let (shop, pieces) = crate::pieces(&spec, false).unwrap();
+            let (mut tris, mut mats) = (Vec::new(), Vec::new());
+            for p in &pieces {
+                for (q, m) in p.geo.q.iter().zip(&p.geo.m) {
+                    let [a, b, c, d] = q.map(|i| p.geo.p[i as usize] + p.at);
+                    tris.extend([[a, b, c], [a, c, d]]);
+                    mats.extend([*m, *m]);
+                }
+            }
+            let tree = crate::tree::Tree::new(tris.clone());
+            let c = spec.cabin.as_ref().unwrap();
+            let eyes: Vec<_> = views(c, &crate::roof_over(&shop, c));
+            let mut told: std::collections::BTreeMap<_, (usize, V)> = Default::default();
+            for (n, left, up) in daylight(id, 0.5) {
+                let w = eyes.iter().find(|w| n.starts_with(w.n.as_str())).unwrap();
+                let side = if n.ends_with("other side") { -1.0 } else { 1.0 };
+                let eye = v(w.at[0] * side, w.at[1], w.at[2]);
+                let ((s, c), (h, r)) = (left.to_radians().sin_cos(), up.to_radians().sin_cos());
+                let way = v(s * r, h, c * r);
+                // Where the ray passes closest to anything.
+                let mut best = (1.0, V::default(), 0u32);
+                let mut t = 0.3;
+                while t < 4.0 {
+                    let at = eye + way * t;
+                    if let Some(h) = tree.nearest(at) {
+                        let d = h.t;
+                        if d < best.0 {
+                            best = (d, at, h.tri);
+                        }
+                        t += (d * 0.5).clamp(0.0004, 0.05);
+                    } else {
+                        t += 0.05;
+                    }
+                }
+                let at = best.1;
+                let cell = [at.x.abs(), at.y, at.z].map(|a| (a * 10.0).round() as i32);
+                let e = told.entry((mats[best.2 as usize].name(), cell)).or_insert_with(|| {
+                    // What the first of them goes through.
+                    let mut way_out = String::new();
+                    let mut t = 0.0;
+                    while let Some(h) = tree.ray(eye + way * t, way, 50.0) {
+                        t += h.t + 1e-5;
+                        let [a, b, c] = tris[h.tri as usize];
+                        let back = (b - a).cross(c - a).dot(way) > 0.0;
+                        let m = mats[h.tri as usize].name();
+                        way_out += &format!(" {m}{} {t:.3}", if back { "'s back" } else { "" });
+                    }
+                    println!("{id} {n} {left} {up}:{way_out}");
+                    if std::env::var_os("NEAR").is_some() {
+                        let first = tree.ray(eye, way, 50.0).unwrap().t;
+                        let hit = eye + way * first;
+                        println!("   at {:.4} {:.4} {:.4} going {way:.3?}", hit.x, hit.y, hit.z);
+                        for (k, t) in tris.iter().enumerate() {
+                            let mid = (t[0] + t[1] + t[2]) * (1.0 / 3.0);
+                            let o = (mid - hit).len();
+                            if o < 0.011 {
+                                let up = (t[1] - t[0]).cross(t[2] - t[0]).unit();
+                                let from = (hit - t[0]).dot(up) * 1000.0;
+                                let size = (t[1] - t[0]).len().max((t[2] - t[1]).len()) * 1000.0;
+                                println!(
+                                    "      {:8} {:5.1} mm away, {size:5.1} mm big, plane {from:6.2} mm, faces {:.2} {:.2} {:.2}",
+                                    mats[k].name(), o * 1000.0, up.x, up.y, up.z
+                                );
+                            }
+                        }
+                    }
+                    (0, at)
+                });
+                e.0 += 1;
+            }
+            let mut told: Vec<_> = told.into_iter().collect();
+            told.sort_by_key(|t| std::cmp::Reverse(t.1.0));
+            for ((name, _), (many, at)) in told.iter().take(26) {
+                println!("{id}: {many:4} {name:10} at {:.3} {:.3} {:.3}", at.x, at.y, at.z);
+            }
+        }
     }
 
     /// Which of the rays from every seat, to both sides and ahead, get out of

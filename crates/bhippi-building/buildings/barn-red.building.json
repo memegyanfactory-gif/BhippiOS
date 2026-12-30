@@ -33,6 +33,6 @@
     "gate": {"kit": "door_barn", "with": {"w2": 3.4, "h2": 3.2}},
     "hay": {"kit": "door_hay", "with": {}}
   },
-  "roof": {"kind": "gambrel", "pitch": 62, "pitch2": 28, "ridge": "z", "over": [0.4, 0.5]},
+  "roof": {"kind": "gambrel", "pitch": 27, "pitch2": 60, "knee": 3.1, "ridge": "z", "over": [0.4, 0.5]},
   "rooms": {"kind": "barn", "plan": [{"kind": "barn", "at": [0, 0], "size": ["=W", "=D"]}]}
 }

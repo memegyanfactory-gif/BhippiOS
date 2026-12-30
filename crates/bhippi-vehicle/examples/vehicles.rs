@@ -191,7 +191,7 @@ fn print_folds(id: &str, all: &[bhippi_vehicle::Count]) {
     list.sort_by(|a, b| b.1.mm2.total_cmp(&a.1.mm2));
     for (c, f) in list.iter().filter(|l| l.1.mm2 > 4.0) {
         println!(
-            "  {:<22} {:<8} {:>7.0} {} {:>4} at {:.3} {:.3} {:.3}",
+            "  {:<22} {:<8} {:>7.0} {} {:>4} at {:.3} {:.3} {:.3}  {}",
             c.what,
             f.of,
             f.mm2,
@@ -199,7 +199,8 @@ fn print_folds(id: &str, all: &[bhippi_vehicle::Count]) {
             f.many,
             f.at[0],
             f.at[1],
-            f.at[2]
+            f.at[2],
+            c.kind
         );
     }
 }
