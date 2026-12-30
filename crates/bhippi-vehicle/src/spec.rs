@@ -1547,6 +1547,8 @@ pub enum Part {
     Net(crate::parts::onto::Net),
     /// A small wing that grows out of the body.
     Fin(crate::parts::onto::Fin),
+    /// A lip that grows out of the body: a boot's ducktail.
+    Lip(crate::parts::onto::Lip),
     /// A piece of a motorcycle, a scooter or a bicycle.
     Cycle(crate::parts::cycle::Cycle),
     /// A wheel that is carried along: its middle, and which axle's wheel.

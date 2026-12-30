@@ -38,6 +38,17 @@ pub(crate) struct ArchAt {
     pub r: f64,
 }
 
+/// Looking from a side at a place drawn there: from where, which way, and
+/// about where the body is.
+fn sight(side: Side, a: f64, b: f64) -> (V, V, V) {
+    match side {
+        Side::S => (v(60.0, b, a), v(-1.0, 0.0, 0.0), v(0.85, b, a)),
+        Side::T => (v(a, 90.0, b), v(0.0, -1.0, 0.0), v(a, 1.2, b)),
+        Side::F => (v(a, b, 90.0), v(0.0, 0.0, -1.0), v(a, b, 2.2)),
+        Side::R => (v(a, b, -90.0), v(0.0, 0.0, 1.0), v(a, b, -2.2)),
+    }
+}
+
 impl Master {
     pub fn new(spec: &MasterSpec, press: &[&Press], arches: &[ArchAt]) -> Result<Master, String> {
         let mut cage = match spec {
@@ -216,15 +227,47 @@ impl Master {
         Line::new(l.p)
     }
 
+    /// A line drawn from a side, on the body. Where it runs out past the
+    /// outline one sees from there it goes on round the body, as far as it
+    /// was drawn: seen from behind, a bumper's edge goes on along the side.
+    pub fn drawn(&self, side: Side, line: &[V]) -> Vec<V> {
+        let mut p: Vec<V> = line.iter().map(|a| self.seen(side, a.x, a.y).0).collect();
+        let met: Vec<bool> = (line.iter())
+            .map(|a| {
+                let (o, d, _) = sight(side, a.x, a.y);
+                self.tree.ray(o, d, 200.0).is_some()
+            })
+            .collect();
+        let (Some(first), Some(last)) = (met.iter().position(|m| *m), met.iter().rposition(|m| *m))
+        else {
+            return p;
+        };
+        let away = sight(side, 0.0, 0.0).1;
+        let on = |from: V, i: usize, k: usize| {
+            let n = self.snap(from).1;
+            let way = (away - n * away.dot(n)).unit();
+            let mut q = from + way * (line[i] - line[k]).len();
+            match side {
+                Side::S | Side::F | Side::R => q.y = line[i].y,
+                Side::T => q.z = line[i].y,
+            }
+            // Never over the middle to the other side.
+            q.x = q.x.max(0.0);
+            self.snap(q).0
+        };
+        for i in last + 1..p.len() {
+            p[i] = on(p[i - 1], i, i - 1);
+        }
+        for i in (0..first).rev() {
+            p[i] = on(p[i + 1], i, i + 1);
+        }
+        p
+    }
+
     /// What is seen from a side at two of its coordinates.
     pub fn seen(&self, side: Side, a: f64, b: f64) -> (V, V) {
         let look = |a: f64, b: f64| {
-            let (o, d, near) = match side {
-                Side::S => (v(60.0, b, a), v(-1.0, 0.0, 0.0), v(0.85, b, a)),
-                Side::T => (v(a, 90.0, b), v(0.0, -1.0, 0.0), v(a, 1.2, b)),
-                Side::F => (v(a, b, 90.0), v(0.0, 0.0, -1.0), v(a, b, 2.2)),
-                Side::R => (v(a, b, -90.0), v(0.0, 0.0, 1.0), v(a, b, -2.2)),
-            };
+            let (o, d, near) = sight(side, a, b);
             match self.tree.ray(o, d, 200.0) {
                 Some(h) => (self.at(h.tri, h.w), true),
                 None => (self.snap(near), false),

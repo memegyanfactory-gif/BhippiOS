@@ -989,7 +989,12 @@ impl Net<'_> {
                 line.reverse();
                 Cross::Corner(come)
             } else {
-                return Err("an opening cuts its panel in two".into());
+                let (a, b) = (line[0], line[line.len() - 1]);
+                return Err(format!(
+                    "an opening cuts its panel in two: it comes in by side {come} near \
+                     x {:.2} y {:.2} z {:.2} and goes out by side {go} near x {:.2} y {:.2} z {:.2}",
+                    a.1.x, a.1.y, a.1.z, b.1.x, b.1.y, b.1.z
+                ));
             };
         }
         let side = match cross {

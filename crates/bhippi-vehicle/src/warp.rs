@@ -179,6 +179,13 @@ impl Warp<'_> {
                     }
                 }
             }
+            Part::Lip(l) => {
+                for p in &mut l.p {
+                    if let [a, b, ..] = p.as_mut_slice() {
+                        self.seen(l.v, a, b);
+                    }
+                }
+            }
             Part::Cycle(c) => crate::parts::cycle::places(c).into_iter().for_each(|p| self.at(p)),
             Part::Air(a) => self.air(a),
             Part::Loft { s, .. } | Part::Blade { s, .. } => {

@@ -806,6 +806,7 @@ fn shape_of(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
         Part::Slats(s) => onto::slats(shop, s)?,
         Part::Net(s) => onto::net(shop, s)?,
         Part::Fin(s) => onto::fin(shop, s)?,
+        Part::Lip(s) => onto::lip(shop, s)?,
         Part::Box { at, size, r, rot, m: k, top, both } => {
             pair(trim::boxed(V::of(*at), *size, *r, *rot, *top, m(k)?), *both)
         }
@@ -2181,6 +2182,7 @@ fn named(p: &Part, g: &mut Geo) {
             | Part::Slats(_)
             | Part::Net(_)
             | Part::Fin(_)
+            | Part::Lip(_)
             | Part::Group { .. }
             | Part::Many { .. }
             | Part::Along { .. }

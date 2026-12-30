@@ -171,6 +171,50 @@ impl Default for Fin {
     }
 }
 
+/// A lip that grows out of the body along a line across it: a boot's
+/// ducktail, the edge over a tail lamp. It leaves the surface level, rises to
+/// its edge, drops back to the body behind it and runs out at its ends.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Lip {
+    /// Where its edge stands, from the middle outwards: places on the body as
+    /// seen from `v`.
+    pub p: Vec<Vec<f64>>,
+    pub v: Side,
+    pub on: Option<String>,
+    /// How far before the edge it starts to rise.
+    pub chord: f64,
+    /// How high its edge stands over the body, and how far out behind.
+    pub rise: f64,
+    pub over: f64,
+    /// Over which share of its length it runs out.
+    pub ends: f64,
+    /// How thick the edge is.
+    pub edge: f64,
+    /// A shut line that goes through it, as wide as `gap`.
+    pub cut: Option<String>,
+    pub gap: f64,
+    pub m: String,
+}
+
+impl Default for Lip {
+    fn default() -> Self {
+        Self {
+            p: Vec::new(),
+            v: Side::T,
+            on: None,
+            chord: 0.14,
+            rise: 0.04,
+            over: 0.012,
+            ends: 0.25,
+            edge: 0.008,
+            cut: None,
+            gap: 0.004,
+            m: "paint".into(),
+        }
+    }
+}
+
 fn mirrored(p: V) -> V {
     v(-p.x, p.y, p.z)
 }
@@ -535,6 +579,163 @@ pub(crate) fn fin(shop: &Shop, s: &Fin) -> Result<Geo, String> {
     let up: f64 = (0..g.q.len() / 3).map(|i| g.face_normal(g.q[i]).y).sum();
     let g = if up < 0.0 { g.flipped() } else { g };
     Ok(if s.both { g.both() } else { g })
+}
+
+/// Where a drawn line stands as seen from above or behind, at the place with
+/// the same second number as `at`, nearest to it.
+fn beside(line: &Line, v0: Side, at: V) -> Option<f64> {
+    let flat = |p: V| match v0 {
+        Side::S => (p.z, p.y),
+        Side::T => (p.x, p.z),
+        Side::F | Side::R => (p.x, p.y),
+    };
+    line.p
+        .windows(2)
+        .filter_map(|w| {
+            let (a, b) = (flat(w[0]), flat(w[1]));
+            let d = b.1 - a.1;
+            let t = if d.abs() > 1e-9 { (at.y - a.1) / d } else { return None };
+            (0.0..=1.0).contains(&t).then(|| mix(a.0, b.0, t))
+        })
+        .min_by(|a, b| (a - at.x).abs().total_cmp(&(b - at.x).abs()))
+}
+
+pub(crate) fn lip(shop: &Shop, s: &Lip) -> Result<Geo, String> {
+    let on = shop.master(s.on.as_deref())?;
+    if s.p.len() < 2 || s.p.iter().any(|p| p.len() < 2) {
+        return Err("a lip needs a line of two places or more to stand along".into());
+    }
+    let m = mat(&s.m)?;
+    let flat: Vec<V> = s.p.iter().map(|p| v(p[0], p[1], 0.0)).collect();
+    let middle = flat[0].x.abs() < 1e-9;
+    let root = Line::new(spline_from(&flat, &vec![false; flat.len()], false, 12, [middle, false]));
+    let long = root.length();
+    // Up from the body, and which way is forward in the drawing.
+    let (up, ahead) = match s.v {
+        Side::T => (Y, v(0.0, 1.0, 0.0)),
+        Side::S => (v(1.0, 0.0, 0.0), v(1.0, 0.0, 0.0)),
+        Side::F => (v(0.0, 0.0, 1.0), v(0.0, 1.0, 0.0)),
+        Side::R => (v(0.0, 0.0, -1.0), v(0.0, 1.0, 0.0)),
+    };
+    let line = s.cut.as_ref().map(|c| shop.line(c).map(|d| d.line.clone())).transpose()?;
+    // Where the shut line crosses it.
+    let cross = line.as_ref().and_then(|l| {
+        let off = |t: f64| {
+            let p = root.along(t);
+            beside(l, s.v, p).map(|x| x - p.x)
+        };
+        (1..=200).map(|i| long * f64::from(i) / 200.0).find(|t| {
+            let before = off(t - long / 200.0);
+            matches!((before, off(*t)), (Some(a), Some(b)) if a * b <= 0.0)
+        })
+    });
+    const UP: usize = 10;
+    let ring = |at: f64, side: f64| -> Vec<V> {
+        let t = root.along(at);
+        let way = root.tangent(at.clamp(1e-4, long - 1e-4));
+        let across = v(-way.y, way.x, 0.0);
+        let across = if across.dot(ahead) < 0.0 { across * -1.0 } else { across };
+        let fade = smooth(0.0, 1.0, ((long - at) / (s.ends * long).max(1e-6)).min(1.0));
+        let chord = s.chord * mix(0.3, 1.0, fade);
+        // It lies on the body from its start to its edge.
+        let share = |k: usize| match k {
+            0 => 0.0,
+            _ => 0.002 / chord + (1.0 - 0.002 / chord) * (k - 1) as f64 / (UP - 1) as f64,
+        };
+        let feet: Vec<V> = (0..=UP)
+            .map(|k| {
+                let mut q = t + across * (chord * (1.0 - share(k)));
+                if let (Some(l), Some(c)) = (&line, cross) {
+                    // Beside the shut line it follows that one.
+                    let near = 1.0 - smooth(0.0, 0.10, (at - c).abs());
+                    if near > 0.0
+                        && let Some(x) = beside(l, s.v, q)
+                    {
+                        q.x += (x - q.x + (t.x - root.along(c).x)) * near;
+                    }
+                }
+                q.x += side * s.gap * 0.5;
+                on.seen(s.v, q.x, q.y).0
+            })
+            .collect();
+        let back = (feet[UP] - feet[UP - 2]).unit();
+        let back = (back - up * back.dot(up)).unit();
+        let (rise, over, edge) = (s.rise * fade, s.over * fade, s.edge * mix(0.2, 1.0, fade));
+        let mut out: Vec<V> = Vec::with_capacity(UP + 14);
+        for (k, foot) in feet.iter().enumerate() {
+            let t = share(k);
+            // It starts with a thin edge of its own, as one glued on does:
+            // two skins that part slowly would come through each other.
+            let h = if k == 0 { -0.002 } else { 0.0014 + rise * t.powf(2.1) };
+            out.push(*foot + up * h + back * (over * t.powi(3)));
+        }
+        // Round its edge, down behind it, and back inside the body.
+        let tip = out[UP];
+        let c = tip - up * (edge / 2.0);
+        for k in 1..=4 {
+            let a = (90.0 - 45.0 * f64::from(k)).to_radians();
+            out.push(c + up * (edge / 2.0 * a.sin()) + back * (edge / 2.0 * a.cos()));
+        }
+        let (from, to) = (out[UP + 4], feet[UP] - up * 0.006);
+        let knee = feet[UP] + up * ((rise - edge).max(0.0) * 0.45) - back * 0.002;
+        for k in 1..=4 {
+            let t = f64::from(k) / 4.0;
+            out.push(from.lerp(knee, t).lerp(knee.lerp(to, t), t));
+        }
+        for k in [6usize, 3, 0] {
+            out.push(feet[k] - up * 0.006);
+        }
+        out
+    };
+    let run = |a: f64, b: f64, sides: [f64; 2]| -> Geo {
+        let n = (((b - a) / 0.022).ceil() as usize).max(4);
+        let rings: Vec<Vec<V>> = (0..=n)
+            .map(|i| {
+                let side = if i == 0 { sides[0] } else if i == n { sides[1] } else { 0.0 };
+                ring(mix(a, b, i as f64 / n as f64), side)
+            })
+            .collect();
+        loft(&rings, [true, true], m)
+    };
+    // From the middle it goes on to the other side in one piece.
+    let whole = |b: f64, side: f64| -> Geo {
+        let n = ((b / 0.022).ceil() as usize).max(4);
+        let half: Vec<Vec<V>> = (0..=n)
+            .map(|i| {
+                let mut r = ring(b * i as f64 / n as f64, if i == n { side } else { 0.0 });
+                if i == 0 {
+                    r.iter_mut().for_each(|p| p.x = 0.0);
+                }
+                r
+            })
+            .collect();
+        let other = half.iter().skip(1).rev().map(|r| r.iter().map(|p| mirrored(*p)).collect());
+        let rings: Vec<Vec<V>> = other.chain(half.iter().cloned()).collect();
+        loft(&rings, [true, true], m)
+    };
+    let mut g = Geo::default();
+    match (cross, middle) {
+        (Some(c), true) => {
+            g.add(whole(c, -1.0));
+            g.add(run(c, long, [1.0, 0.0]).both());
+        }
+        (None, true) => g.add(whole(long, 0.0)),
+        (Some(c), false) => {
+            g.add(run(0.0, c, [0.0, -1.0]).both());
+            g.add(run(c, long, [1.0, 0.0]).both());
+        }
+        (None, false) => g.add(run(0.0, long, [0.0, 0.0]).both()),
+    }
+    // Its rings may go round either way.
+    let c = g.p.iter().fold(V::default(), |a, p| a + *p) * (1.0 / g.p.len().max(1) as f64);
+    let volume: f64 = (g.q.iter())
+        .map(|q| {
+            let p = q.map(|i| g.p[i as usize] - c);
+            p[0].dot(p[1].cross(p[2])) + p[0].dot(p[2].cross(p[3]))
+        })
+        .sum();
+    let g = if volume < 0.0 { g.flipped() } else { g };
+    Ok(g.shaded(40.0))
 }
 
 /// A bar whose ends are round: they run out over `cap`. `flat`: they run out

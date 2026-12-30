@@ -330,13 +330,11 @@ impl Shop {
     fn lay(&self, c: &Curve, on: &str) -> Result<Line, String> {
         let m = self.master(Some(on))?;
         let flat = dense(c)?;
-        let mut p: Vec<V> = flat
-            .iter()
-            .map(|a| match c.v {
-                Some(side) => m.seen(side, a.x, a.y).0,
-                None => m.snap(*a).0,
-            })
-            .collect();
+        let mut p: Vec<V> = match c.v {
+            Some(side) if !c.closed => m.drawn(side, &flat),
+            Some(side) => flat.iter().map(|a| m.seen(side, a.x, a.y).0).collect(),
+            None => flat.iter().map(|a| m.snap(*a).0).collect(),
+        };
         for (q, a) in p.iter_mut().zip(&flat) {
             // Points drawn in the middle stay in the middle.
             let x = match c.v {
