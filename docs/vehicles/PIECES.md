@@ -28,7 +28,7 @@ stands in `FLEET.md`. 419 pieces now.
 | wedge-1980s | Cuneo V12 | Wedge of the 1980s | 235,188 | 4.5 m |
 | muscle-open | Ironside Drop Top | Muscle convertible | 235,195 | 4.8 m |
 | stock-car | Thunder 44 | Oval stock car | 187,825 | 5.1 m |
-| drift-coupe | Sideways 24 | Drift coupe | 209,131 | 4.5 m |
+| drift-coupe | Sideways 24 | Drift coupe | 209,065 | 4.5 m |
 | wide-body | Marlowe Widebody | Wide-body coupe | 241,758 | 4.8 m |
 | time-attack | Hundredth TA | Time-attack car | 200,103 | 4.9 m |
 | touring-car | Nocturne Cup | Touring car | 204,561 | 4.8 m |
@@ -56,12 +56,12 @@ stands in `FLEET.md`. 419 pieces now.
 | car-1960s | Pomona 1100 | Small sedan of the 1960s | 219,133 | 4.2 m |
 | car-1970s | Meridian Brougham | Sedan of the 1970s | 299,122 | 5.8 m |
 | car-1980s | Kessler 190 | Sedan of the 1980s | 251,043 | 4.5 m |
-| lowrider | Velvet Avenue | Lowrider | 274,340 | 5.5 m |
+| lowrider | Velvet Avenue | Lowrider | 274,286 | 5.5 m |
 | estate | Fernway 2.0 | Family estate | 258,364 | 4.8 m |
 | estate-sport | Fernway RS | Fast estate | 265,874 | 4.8 m |
 | estate-shooting | Solenne S | Shooting brake | 246,996 | 4.8 m |
 | hearse | Evenfall | Hearse | 262,401 | 5.5 m |
-| limousine | Regent Longwheel | Limousine | 293,813 | 5.7 m |
+| limousine | Regent Longwheel | Limousine | 293,693 | 5.7 m |
 | limo-stretch | Regent Royale | Stretch limousine | 321,739 | 7.4 m |
 | coupe | Solenne C | Four-seat coupe | 245,624 | 4.9 m |
 | convertible | Solenne Cabrio | Four-seat convertible | 231,676 | 4.9 m |
@@ -237,7 +237,7 @@ stands in `FLEET.md`. 419 pieces now.
 |---|---|---|---|---|
 | prop-trainer | Ostrel T2 | Single propeller plane | 172,907 | 11.3 m |
 | airliner | Halden 180 | Twin-engine airliner, cabin and cockpit | 427,697 | 37.8 m |
-| airliner-regional | Halden 90 | Regional jet | 333,342 | 37.2 m |
+| airliner-regional | Halden 90 | Regional jet | 333,946 | 37.2 m |
 | airliner-double | Colossa 800 | Double-deck airliner | 812,747 | 80.7 m |
 | airliner-wide | Halden 900 | Wide-body airliner | 559,762 | 65.5 m |
 | airliner-tanker | Halden T7 | Tanker plane | 425,882 | 51.7 m |
@@ -248,7 +248,7 @@ stands in `FLEET.md`. 419 pieces now.
 | drone-patrol | Vesper 4 | Long-range drone | 88,747 | 16.3 m |
 | prop-duster | Locust 800 | Crop duster | 162,222 | 17.4 m |
 | prop-aerobatic | Zephyr 330 | Aerobatic plane | 65,096 | 7.8 m |
-| jet-business | Solace 650 | Business jet | 274,583 | 26.6 m |
+| jet-business | Solace 650 | Business jet | 275,187 | 26.6 m |
 | prop-bush | Tamarack 180 | Bush plane | 136,168 | 11.0 m |
 | prop-seaplane | Loon 4 | Seaplane | 155,286 | 13.8 m |
 | prop-racer | Meteor R36 | Racing plane of the 1930s | 78,019 | 8.4 m |
@@ -272,24 +272,24 @@ stands in `FLEET.md`. 419 pieces now.
 | jet-stealth | Umbra S2 | Twin-engine stealth fighter | 214,966 | 18.4 m |
 | jet-stealth-single | Umbra S1 | Single-engine stealth fighter | 203,376 | 15.2 m |
 | jet-multirole | Vesper M1 | Single-engine multirole fighter | 191,307 | 15.9 m |
-| jet-twin | Varda 35 | Twin-engine air superiority fighter | 291,992 | 18.9 m |
+| jet-twin | Varda 35 | Twin-engine air superiority fighter | 293,412 | 18.9 m |
 | jet-swing | Levanter VG | Two-seat swing-wing strike fighter | 278,286 | 17.4 m |
 | jet-attack | Anvil A30 | Straight-wing attack aircraft | 234,901 | 17.2 m |
 | jet-trainer | Pennant T4 | Two-seat jet trainer | 188,287 | 12.5 m |
 | jet-carrier | Orca N8 | Carrier-borne strike fighter | 249,438 | 16.7 m |
-| jet-jump | Springbok V3 | Jump jet | 223,451 | 14.9 m |
+| jet-jump | Springbok V3 | Jump jet | 224,871 | 14.9 m |
 | jet-swept | Rowan 52 | Swept-wing fighter of the 1950s | 155,469 | 11.8 m |
-| jet-boom | Sprite 48 | Twin-boom jet fighter of the 1940s | 167,728 | 11.7 m |
-| jet-sixties | Bulldog 64 | Two-seat fighter-bomber of the 1960s | 266,764 | 17.7 m |
+| jet-boom | Sprite 48 | Twin-boom jet fighter of the 1940s | 169,148 | 11.7 m |
+| jet-sixties | Bulldog 64 | Two-seat fighter-bomber of the 1960s | 268,184 | 17.7 m |
 | jet-interceptor | Pike 62 | Supersonic interceptor | 204,402 | 18.2 m |
-| jet-high | Stratus U9 | High-altitude reconnaissance aircraft | 228,207 | 31.0 m |
-| jet-fast | Obsidian R3 | High-speed reconnaissance aircraft | 306,655 | 30.8 m |
+| jet-high | Stratus U9 | High-altitude reconnaissance aircraft | 229,627 | 31.0 m |
+| jet-fast | Obsidian R3 | High-speed reconnaissance aircraft | 308,075 | 30.8 m |
 | jet-light | Sparrow 5 | Light twin-engine fighter | 199,149 | 15.4 m |
 | jet-bomber | Monarch B7 | Strategic bomber | 458,325 | 43.7 m |
 | jet-wing | Nocturne B3 | Stealth bomber | 192,023 | 40.0 m |
 | jet-drone | Revenant X2 | Carrier-borne combat drone | 91,882 | 15.8 m |
 | jet-sixth | Aether NX | Sixth-generation prototype | 229,845 | 20.9 m |
-| jet-strike | Drake 34 | Side-by-side strike fighter | 332,547 | 23.0 m |
+| jet-strike | Drake 34 | Side-by-side strike fighter | 333,967 | 23.0 m |
 
 ## Helicopters (`helicopters`): 20
 
@@ -324,7 +324,7 @@ stands in `FLEET.md`. 419 pieces now.
 | rocket-booster | Fulmar R1 | Booster that lands again | 93,497 | 33.6 m |
 | rocket-small | Wren 1 | Small carbon launcher | 69,775 | 19.3 m |
 | starfighter | Estoc 7 | Interceptor for space and air | 274,369 | 15.7 m |
-| rocket-heavy | Albatross 9 | Heavy launcher with three cores | 269,176 | 63.3 m |
+| rocket-heavy | Albatross 9 | Heavy launcher with three cores | 269,192 | 63.3 m |
 | rocket-moon | Tarn 5 | Three-stage moon rocket | 335,059 | 124.9 m |
 | capsule | Kestrel C2 | Crew capsule with service part | 101,756 | 13.1 m |
 | lander-moon | Moth 1 | Moon lander | 60,780 | 9.0 m |
@@ -463,29 +463,29 @@ stands in `FLEET.md`. 419 pieces now.
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
-| excavator | Bruin 360 | Crawler excavator | 133,884 | 11.3 m |
-| excavator-mini | Mole 18 | Mini excavator | 106,420 | 4.1 m |
-| dozer | Rhino 500 | Bulldozer | 136,703 | 6.8 m |
-| loader-wheel | Bison 24 | Wheel loader | 200,075 | 8.8 m |
-| backhoe | Stork 90 | Backhoe loader | 189,977 | 7.4 m |
-| skid-steer | Terrier S7 | Skid steer loader | 103,865 | 3.3 m |
-| telehandler | Mantis 17 | Telescopic handler | 121,964 | 6.0 m |
+| excavator | Bruin 360 | Crawler excavator | 134,664 | 11.3 m |
+| excavator-mini | Mole 18 | Mini excavator | 107,200 | 4.1 m |
+| dozer | Rhino 500 | Bulldozer | 137,743 | 6.8 m |
+| loader-wheel | Bison 24 | Wheel loader | 201,115 | 8.8 m |
+| backhoe | Stork 90 | Backhoe loader | 190,757 | 7.4 m |
+| skid-steer | Terrier S7 | Skid steer loader | 104,385 | 3.3 m |
+| telehandler | Mantis 17 | Telescopic handler | 122,614 | 6.0 m |
 | forklift | Ox 25 | Forklift | 72,498 | 3.5 m |
-| tractor | Clover 240 | Farm tractor | 149,361 | 5.3 m |
-| combine | Goldfield 900 | Combine harvester | 166,916 | 9.9 m |
-| sprayer | Dragonfly 36 | Field sprayer | 128,196 | 6.7 m |
-| harvester | Lynx H8 | Forest harvester | 153,776 | 11.0 m |
-| snow-groomer | Alpina 500 | Snow groomer | 145,798 | 8.0 m |
-| crane-mobile | Giraffe 100 | Mobile crane | 215,777 | 11.9 m |
-| crane-crawler | Marabou 250 | Crawler crane | 96,829 | 29.3 m |
-| truck-mining | Mammoth 400 | Mining truck | 188,173 | 13.0 m |
-| dumper | Camel 40 | Articulated dump truck | 170,295 | 11.2 m |
-| roller | Pebble R12 | Road roller | 104,820 | 5.5 m |
-| grader | Levant G14 | Motor grader | 168,810 | 9.7 m |
+| tractor | Clover 240 | Farm tractor | 150,141 | 5.3 m |
+| combine | Goldfield 900 | Combine harvester | 167,436 | 9.9 m |
+| sprayer | Dragonfly 36 | Field sprayer | 128,716 | 6.7 m |
+| harvester | Lynx H8 | Forest harvester | 154,296 | 11.0 m |
+| snow-groomer | Alpina 500 | Snow groomer | 146,318 | 8.0 m |
+| crane-mobile | Giraffe 100 | Mobile crane | 216,817 | 11.9 m |
+| crane-crawler | Marabou 250 | Crawler crane | 97,609 | 29.3 m |
+| truck-mining | Mammoth 400 | Mining truck | 188,823 | 13.0 m |
+| dumper | Camel 40 | Articulated dump truck | 171,075 | 11.2 m |
+| roller | Pebble R12 | Road roller | 105,600 | 5.5 m |
+| grader | Levant G14 | Motor grader | 169,590 | 9.7 m |
 | paver | Blackroad P8 | Road paver | 48,975 | 6.8 m |
-| drill-rig | Woodpecker 25 | Drilling rig | 97,228 | 16.9 m |
+| drill-rig | Woodpecker 25 | Drilling rig | 98,008 | 16.9 m |
 | road-mill | Granite M2 | Road mill | 47,936 | 12.4 m |
-| airport-tug | Pug 300 | Airport tug | 114,530 | 7.0 m |
+| airport-tug | Pug 300 | Airport tug | 115,050 | 7.0 m |
 | golf-cart | Fairway 2 | Golf cart | 79,274 | 2.5 m |
 | mower | Meadow 107 | Ride-on mower | 66,001 | 2.7 m |
 
