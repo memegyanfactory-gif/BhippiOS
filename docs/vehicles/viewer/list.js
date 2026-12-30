@@ -40,7 +40,7 @@
     const u = this.app.thumb(i); if (!u) return; this.thumbs[v.id] = { b: v.bytes, u }; try { localStorage.setItem('bhippi-vehicle-thumbs', JSON.stringify(this.thumbs)); } catch (e) { /* no room: only for now */ }
     for (const im of [...this.root.querySelectorAll(`[data-thumb="${CSS.escape(v.id)}"]`), ...[this.cards.get(v.id)].filter(Boolean).map((e) => e.firstChild)]) this.paintThumb(im, u);
   };
-  P.paintThumb = function (e, u) { let im = e.querySelector('img'); if (!im) { im = h('img', { alt: '', decoding: 'async', draggable: false }); im.addEventListener('load', () => e.classList.add('has')); im.addEventListener('error', () => im.remove()); e.append(im); } if (im.getAttribute('src') !== u) im.src = u; };
+  P.paintThumb = function (e, u) { let im = e.querySelector('img'); if (!im) { im = h('img', { alt: '', decoding: 'async', draggable: false }); im.addEventListener('load', () => e.classList.add('has')); im.addEventListener('error', () => { const of = im.of, n = ++im.n; if (n > 4 || of.startsWith('data:')) im.remove(); else setTimeout(() => { if (im.of === of) im.src = of + '?' + n; }, 200 * n); }); e.append(im); } if (im.of !== u) { im.of = u; im.n = 0; im.src = u; } };
   P.thumb = function (v, cls = '', list = false) {
     const e = h('div', { class: 'thumb ' + cls, 'data-thumb': v.id, html: svg('k_' + BV.catOf(v), 28) });
     if (!this.looks) { const go = (es, o) => { for (const x of es) if (x.isIntersecting) { o.unobserve(x.target); const w = this.app.entry(x.target.dataset.thumb), u = w && this.thumbOf(w); if (u) this.paintThumb(x.target, u); } }; this.looks = [new IntersectionObserver(go), new IntersectionObserver(go, { root: this.elCards, rootMargin: '500px 0px' })]; }

@@ -44,7 +44,8 @@ vec3 sky(vec3 d){return mix(textureLod(tEnv,d,3.5).rgb,uFloorL,smoothstep(.02,-.
       // As far as one sees from here. Long halls need more looks along them.
       const all = ways(620, 0.4); for (let k = 0; k < 3; k++) for (const s of [1, -1]) for (let i = 0; i < 26; i++) { const r = 0.006 * Math.pow(1.17, i), a = i * 2.39996, d = [0, 0, 0]; d[k] = s; d[(k + 1) % 3] = r * Math.cos(a); d[(k + 2) % 3] = r * Math.sin(a); all.push(V.unit(d)); }
       for (const d of all) { const h = BV.cast(t, eye, d, far, true); if (Math.abs(d[1]) > 0.6) { const k = d[1] > 0 ? 0 : 2; over[k + 1]++; if (h) over[k]++; } if (!h) free++; else if (car.mats[h.mat].clear) pane++; if (!h || !car.matIn[h.mat]) continue; for (let k = 0; k < 3; k++) { const x = eye[k] + d[k] * h.t; if (x < lo[k]) lo[k] = x; if (x > hi[k]) hi[k] = x; } }
-      this.lo = lo.map((x, k) => Math.max(x, box.lo[k]) - 0.03); this.hi = hi.map((x, k) => Math.min(x, box.hi[k]) + 0.03); this.size = V.sub(this.hi, this.lo); this.gap = free / all.length;
+      // An eye a little above or beside what lies inside belongs to the room as well.
+      this.lo = lo.map((x, k) => Math.min(eye[k], Math.max(x, box.lo[k])) - 0.03); this.hi = hi.map((x, k) => Math.max(eye[k], Math.min(x, box.hi[k])) + 0.03); this.size = V.sub(this.hi, this.lo); this.gap = free / all.length;
       // It has a floor and a ceiling. A car's cabin keeps its light at its points.
       this.wide = this.gap < 0.35 && over[0] > 0.85 * over[1] && over[2] > 0.85 * over[3] && (Math.max(...this.size) > 4.4 || pane < 2); this.shut = pane < 2 && !free; this.done = this.ready = false; this.key = null;
     }

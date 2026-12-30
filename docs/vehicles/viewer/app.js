@@ -13,11 +13,11 @@
 
   const waiting = new Map();
   window.vehicleData = (id, text) => { const f = waiting.get(id); waiting.delete(id); if (f) f(text); };
-  const fetchCar = (entry) => new Promise((ok, no) => {
-    waiting.set(entry.id, ok);
-    const s = document.createElement('script'); s.src = entry.file; s.async = true;
-    s.onload = () => { s.remove(); if (waiting.delete(entry.id)) no(new Error('The file of this vehicle holds something else.')); };
-    s.onerror = () => { s.remove(); waiting.delete(entry.id); no(new Error('The file ' + entry.file + ' is missing.')); };
+  // A file that does not arrive, or is being written anew, is asked for again.
+  const fetchCar = (entry, n = 0) => new Promise((ok, no) => {
+    const s = document.createElement('script'); s.src = entry.file + (n ? '?' + n : ''); s.async = true; waiting.set(entry.id, ok);
+    const more = (why) => { s.remove(); if (!waiting.delete(entry.id)) return; if (n < 3) setTimeout(() => fetchCar(entry, n + 1).then(ok, no), 300 * (n + 1)); else no(new Error(why)); };
+    s.onload = () => more('The file of this vehicle holds something else.'); s.onerror = () => more('The file ' + entry.file + ' is missing.');
     document.head.append(s);
   });
 

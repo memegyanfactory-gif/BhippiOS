@@ -62,8 +62,8 @@ Claude Code on its smallest model (a few cents). Use it after every change to `l
 
 The owner asked for 15 vehicles first, then for 300 to 400 of every kind, inside and outside, all at the cars' quality.
 
-- **See them:** `python -m http.server 8731 --bind 127.0.0.1 --directory docs/vehicles` in the branch's folder, then
-  http://localhost:8731. The page's data (about 6 GB) is not in git: `vehicles FILE --viewer docs/vehicles/data` makes a
+- **See them:** `python docs/vehicles/serve.py` in the branch's folder, then http://localhost:8731 (Python's own
+  `http.server` turned some of the page's many questions away and left it black). The page's data (about 6 GB) is not in git: `vehicles FILE --viewer docs/vehicles/data` makes a
   piece again, `python docs/vehicles/viewer/pack.py --thumbs` its picture. How: `docs/vehicles/FLEET.md`.
 - **Made by** `crates/bhippi-vehicle` from one settings file each (`vehicles/*.vehicle.json`, shared parts in
   `vehicles/kits/`). Guide `docs/vehicles/SETTINGS.md`, what a file holds `CONTRACT.md`, paint and wear `SHADING.md`,

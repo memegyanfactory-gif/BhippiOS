@@ -11,7 +11,7 @@ The owner's order of 29 December 2026: finish the first 15 cars completely, then
 spaceships, UFOs, flying cars, pickups, garbage trucks, minivans, scooters, bikes, jet skis, boats, cruise ships and 3 to
 5 warships up to the biggest one where helicopters land, and helicopters. "With same precision and same detailing from
 inside and outside both. It should have everything." 300 to 400 pieces in total, properly categorized, all of them on
-the page (`docs/vehicles/index.html`, served at http://localhost:8731).
+the page (`docs/vehicles/index.html`; `python docs/vehicles/serve.py` shows it at http://localhost:8731).
 
 ## How to go on with this work
 
