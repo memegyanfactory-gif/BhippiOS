@@ -29,6 +29,7 @@ members = [
     "crates/bhippi-vehicle",
     "crates/bhippi-building",
     "crates/bhippi-plant",
+    "crates/bhippi-material",
     "crates/bhippi-draw",
     "crates/bhippi-video",
     "crates/bhippi-film",
@@ -78,6 +79,7 @@ bhippi-character = { path = "crates/bhippi-character" }
 bhippi-vehicle = { path = "crates/bhippi-vehicle" }
 bhippi-building = { path = "crates/bhippi-building" }
 bhippi-plant = { path = "crates/bhippi-plant" }
+bhippi-material = { path = "crates/bhippi-material" }
 bhippi-draw = { path = "crates/bhippi-draw" }
 bhippi-video = { path = "crates/bhippi-video" }
 bhippi-film = { path = "crates/bhippi-film" }
@@ -131,6 +133,9 @@ opt-level = 2
 opt-level = 2
 
 [profile.dev.package.bhippi-plant]
+opt-level = 2
+
+[profile.dev.package.bhippi-material]
 opt-level = 2
 
 [profile.dev.package.bhippi-character]

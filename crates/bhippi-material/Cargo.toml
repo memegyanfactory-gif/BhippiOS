@@ -1,0 +1,19 @@
+[package]
+name = "bhippi-material"
+description = "The library of materials (engine plan G3.55): surfaces that are drawn by sums, laid one over the other with masks and real optics. Reads, checks and changes them, and tells a renderer what to paint. No UI, no GPU."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+serde.workspace = true
+serde_json.workspace = true
+
+[build-dependencies]
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+
+[dev-dependencies]
+# Reads the surfaces as the engine's wgpu does. MIT OR Apache-2.0.
+naga = { version = "31", features = ["glsl-in"] }
