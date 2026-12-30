@@ -65,26 +65,7 @@
       "i": "pit", "kind": "trainer", "seats": [[0, 2.0352, 2.3]], "wide": 0.38, "floor": 0.295, "wall": 0.38, "dash": [0.74, 0.34, 0.36],
       "ends": [3.24, 1.56], "stick": "stick", "hud": true, "tail": 0.76, "m": "leather2", "m2": "tone6"
     },
-    {
-      "i": "foil", "n": "wing", "shape": "naca", "s": [[0.34, 1.42, 1.98, 3.63, 0.1], [5.45, 1.66, -1.7, 1.62, 0.085]], "ribs": [0.42, 0.6, 0.8],
-      "spars": [0.2], "q": 0.12, "tip": "round", "root": "body", "fillet": 0.1,
-      "surf": [
-        {"n": "flap", "name": "Flaps", "a": [0.1194, 0.4716], "c": [0.7994, 0.7987], "range": [0, 38]},
-        {"n": "aileron", "name": "Ailerons", "a": [0.4912, 0.9472], "c": [0.8108, 0.7914], "range": [-20, 20]},
-        {"n": "slat", "name": "Slats", "a": [0.1585, 0.9609], "c": [0.1268, 0.1531], "range": [0, 18], "lead": true}
-      ],
-      "m": "paint", "fillet_m": "paint", "wicks": [4, 0.55],
-      "lids": [
-        {
-          "n": "gear_main_in", "name": "Landing gear doors", "a": [0.09, 0.184], "c": [0.385, 0.59], "hinge": "i", "open": 84, "range": [0, 84],
-          "deep": 0.22, "walls": "fri", "room": "tone6", "back": "tone6"
-        },
-        {
-          "n": "gear_main_out", "name": "Landing gear doors", "a": [0.184, 0.2857], "c": [0.385, 0.59], "hinge": "o", "open": 87, "range": [0, 87],
-          "deep": 0.21, "walls": "fro", "room": "tone6", "back": "tone6"
-        }
-      ]
-    },
+    {"i": "foil", "n": "wing", "shape": "naca", "s": [[0.34, 1.42, 1.98, 3.63, 0.1], [5.45, 1.66, -1.7, 1.62, 0.085]], "ribs": [0.42, 0.6, 0.8], "spars": [0.2], "q": 0.12, "tip": "round", "root": "body", "fillet": 0.1, "surf": [{"n": "flap", "name": "Flaps", "a": [0.1194, 0.4716], "c": [0.7994, 0.7987], "range": [0, 38]}, {"n": "aileron", "name": "Ailerons", "a": [0.4912, 0.9472], "c": [0.8108, 0.7914], "range": [-20, 20]}, {"n": "slat", "name": "Slats", "a": [0.1585, 0.9609], "c": [0.1268, 0.1531], "range": [0, 18], "lead": true}], "m": "paint", "fillet_m": "paint", "wicks": [4, 0.55], "lids": [{"n": "gear_main_in", "name": "Landing gear doors", "a": [0.09, 0.184], "c": [0.385, 0.59], "hinge": "i", "open": 84, "range": [0, 84], "deep": 0.22, "walls": "fri", "room": "tone6", "back": "tone6"}, {"n": "gear_main_out", "name": "Landing gear doors", "a": [0.184, 0.2857], "c": [0.385, 0.59], "hinge": "o", "open": 87, "range": [0, 87], "deep": 0.21, "walls": "fro", "room": "tone6", "back": "tone6"}], "nav": false}, {"i": "light", "kind": "nav", "at": [5.2601, 1.652, -1.6063], "dir": [0.584, 0, 0.811], "size": [0.159, 0.053, 0.065], "both": true}, {"i": "light", "kind": "strobe", "at": [5.1119, 1.6451, -1.4996], "dir": [0.584, 0, 0.811], "size": [0.087, 0.048, 0.061], "both": true},
     {
       "i": "gear", "n": "gear_main", "name": "Landing gear", "at": [1.6, 1.4, -0.42], "to": [1.62, 0.33, -0.48], "axis": [-0.1727, 0.0519, -0.9836],
       "range": [0, 89.3], "r": 0.052, "tyre": [0.33, 0.18, 0.17], "stays": [[0.42, 0]], "m": "tone5"
