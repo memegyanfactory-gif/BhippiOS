@@ -91,7 +91,7 @@
     },
     {
       "i": "gear", "n": "gear_tail", "name": "Landing gear", "at": [0, 2.58, -8.6], "to": [0, 2.02, -8.85], "r": 0.042, "tyre": [0.28, 0.18, 0.14],
-      "kind": "fork", "axis": [1, 0, 0], "range": [0, -85], "both": false, "m": "tone5"
+      "kind": "fork", "axis": [1, 0, 0], "range": [0, -115], "both": false, "m": "tone5"
     },
     {
       "i": "lid", "n": "gear_tail_door", "name": "Landing gear doors", "hull": "f", "v": "b", "at": [0, -8.4], "size": [0.3, 0.92], "r": 0.04,

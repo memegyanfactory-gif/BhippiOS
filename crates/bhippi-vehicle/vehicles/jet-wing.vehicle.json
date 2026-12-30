@@ -154,8 +154,7 @@
     },
     {
       "i": "gear", "n": "gear_main", "name": "Landing gear", "at": [4.62, 2.5, -0.95], "to": [4.66, 0.47, -1.02], "r": 0.105,
-      "tyre": [0.47, 0.3, 0.24], "wheels": 2, "apart": 0.62, "axles": 2, "pace": 1.02, "axis": [1, 0, 0], "range": [0, -88], "stays": [[0.42, 0]]
-    },
+      "tyre": [0.47, 0.3, 0.24], "wheels": 2, "apart": 0.62, "axles": 2, "pace": 1.02, "axis": [1, 0, 0], "range": [0, -95], "stays": [[0.42, 0]], "trim": 95 },
     {"i": "store", "kind": "bomb", "at": [0.98, 2.36, 2.55], "r": 0.15, "l": 2, "m": "tone5", "m2": "tone3", "both": true},
     {"i": "store", "kind": "bomb", "at": [0.98, 2.36, 0.45], "r": 0.15, "l": 2, "m": "tone5", "m2": "tone3", "both": true},
     {"i": "store", "kind": "bomb", "at": [1.55, 2.36, 2.55], "r": 0.15, "l": 2, "m": "tone5", "m2": "tone3", "both": true},

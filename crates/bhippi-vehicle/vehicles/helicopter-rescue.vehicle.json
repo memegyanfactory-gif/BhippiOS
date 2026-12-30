@@ -217,11 +217,11 @@
     },
     {
       "i": "gear", "n": "gear_nose", "name": "Landing gear", "at": [0, 0.97, 3.42], "to": [0, 0.235, 3.38], "r": 0.04, "tyre": [0.235, 0.13, 0.115],
-      "wheels": 2, "apart": 0.22, "axis": [1, 0, 0], "range": [0, 86], "both": false, "lamp": true
+      "wheels": 2, "apart": 0.22, "axis": [1, 0, 0], "range": [0, 89], "both": false, "lamp": true
     },
     {
       "i": "gear", "n": "gear_main", "name": "Landing gear", "at": [1.26, 1.14, -1.86], "to": [1.26, 0.29, -2.1], "r": 0.055,
-      "tyre": [0.29, 0.18, 0.145], "kind": "lever", "range": [0, 68]
+      "tyre": [0.29, 0.18, 0.145], "kind": "lever", "range": [0, 71]
     },
     {
       "i": "foil", "n": "fin", "shape": "sym", "both": false,

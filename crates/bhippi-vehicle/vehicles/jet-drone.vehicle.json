@@ -67,7 +67,7 @@
     },
     {
       "i": "gear", "n": "gear_main", "name": "Landing gear", "at": [1.74, 1.56, -1.06], "to": [1.78, 0.36, -1.12], "r": 0.06,
-      "tyre": [0.36, 0.24, 0.19], "axis": [1, 0, 0], "range": [0, -87], "stays": [[0.42, 0]]
+      "tyre": [0.36, 0.24, 0.19], "axis": [1, 0, 0], "range": [0, -99], "stays": [[0.42, 0]]
     },
     {"i": "store", "kind": "guided", "at": [0.69, 1.42, 1.35], "r": 0.115, "l": 2.3, "m": "tone5", "m2": "tone3", "both": true},
     {"i": "aerial", "kind": "probe", "at": [0.62, 1.9196, 4.8], "dir": [0.3, 1, 0], "size": 0.15, "both": true, "m": "steel"},

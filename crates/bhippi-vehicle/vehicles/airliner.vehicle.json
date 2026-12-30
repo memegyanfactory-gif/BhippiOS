@@ -232,7 +232,7 @@
     },
     {
       "i": "gear", "n": "gear_nose", "name": "Landing gear", "at": [0, 2.22, 12.05], "to": [0, 0.38, 12], "r": 0.085, "tyre": [0.38, 0.225, 0.19],
-      "wheels": 2, "apart": 0.46, "axis": [1, 0, 0], "range": [0, -100], "both": false, "lamp": true, "stays": [[0.42, 0]]
+      "wheels": 2, "apart": 0.46, "axis": [1, 0, 0], "range": [0, -103], "both": false, "lamp": true, "stays": [[0.42, 0]]
     },
     {
       "i": "gear", "n": "gear_main", "name": "Landing gear", "at": [3.05, 2.38, -0.35], "to": [3.08, 0.58, -0.35], "r": 0.135,

@@ -1422,30 +1422,30 @@ impl Grow {
         let moves = g.range[0] != g.range[1];
         let truck = g.trim != 0.0 && g.axles > 1 && moves;
         let of = if truck { format!("{}_truck", g.n) } else { g.n.clone() };
+        // Upwards is more than nothing for all of them, so that what goes by
+        // another goes by it in every program.
+        let turns = |deg: f64| {
+            let axis = V::of(g.axis).unit() * if deg < 0.0 { -1.0 } else { 1.0 };
+            motion("turn", axis, [0.0, deg.abs()], &g.name)
+        };
+        let far = if g.range[0].abs() > g.range[1].abs() { g.range[0] } else { g.range[1] };
         self.s.nodes.push(Node {
             n: g.n.clone(),
             at: g.at,
             both: g.both,
-            motion: moves.then(|| motion("turn", V::of(g.axis).unit(), g.range, &g.name)),
+            motion: moves.then(|| turns(far)),
             parts: vec![Part::Air(Air::Leg(Leg { of: g.clone(), truck: truck.then_some(false) }))],
             ..Node::default()
         });
         if truck {
             // The bogie goes by the leg.
-            let far = if g.range[0].abs() > g.range[1].abs() { g.range[0] } else { g.range[1] };
-            let mut table = vec![[0.0, 0.0], [far, g.trim]];
-            table.sort_by(|a, b| a[0].total_cmp(&b[0]));
+            let table = vec![[0.0, 0.0], [far.abs(), g.trim.abs()]];
             self.s.nodes.push(Node {
                 n: of.clone(),
                 of: g.n.clone(),
                 at: g.to,
                 both: g.both,
-                motion: Some(motion(
-                    "turn",
-                    V::of(g.axis).unit(),
-                    [g.trim.min(0.0), g.trim.max(0.0)],
-                    &g.name,
-                )),
+                motion: Some(turns(g.trim)),
                 follow: Some(Follow { node: g.n.clone(), table }),
                 parts: vec![Part::Air(Air::Leg(Leg { of: g.clone(), truck: Some(true) }))],
                 ..Node::default()

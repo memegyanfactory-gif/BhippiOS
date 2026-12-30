@@ -176,8 +176,8 @@
       "wheels": 2, "apart": 0.46, "axis": [1, 0, 0], "range": [0, -96], "both": false, "lamp": true, "stays": [[0.42, 0]]
     },
     {
-      "i": "gear", "n": "gear_main", "name": "Landing gear", "at": [3.05, 2.22, -3.6], "to": [3.05, 0.52, -3.6], "r": 0.115, "tyre": [0.52, 0.28, 0.3],
-      "wheels": 2, "apart": 0.62, "axis": [1, 0, 0], "range": [0, 96], "stays": [[0.42, 0]]
+      "i": "gear", "n": "gear_main", "name": "Landing gear", "at": [3.05, 2.22, -3.6], "to": [3.05, 0.38, -3.6], "r": 0.115, "tyre": [0.38, 0.24, 0.23],
+      "wheels": 2, "apart": 0.56, "axis": [1, 0, 0], "range": [0, 103], "stays": [[0.42, 0]]
     },
     {
       "i": "pit", "kind": "liner", "seats": [[0.52, 3.34, 8.62], [-0.52, 3.34, 8.62]], "wide": 1.18, "floor": 0.46, "wall": 0.36,

@@ -98,8 +98,8 @@
       "m": "tone2", "tip": "tone3", "cone": "paint"
     },
     {
-      "i": "gear", "n": "gear_nose", "name": "Landing gear", "at": [0, 1.42, 2.98], "to": [0, 0.19, 3.02], "r": 0.04, "tyre": [0.19, 0.13, 0.09],
-      "kind": "fork", "axis": [1, 0, 0], "range": [0, 96], "both": false, "lamp": true, "stays": [[0.46, 0]]
+      "i": "gear", "n": "gear_nose", "name": "Landing gear", "at": [0, 1.5, 2.98], "to": [0, 0.19, 3.02], "r": 0.04, "tyre": [0.19, 0.13, 0.09],
+      "kind": "fork", "axis": [1, 0, 0], "range": [0, 102], "both": false, "lamp": true, "stays": [[0.46, 0]]
     },
     {
       "i": "gear", "n": "gear_main", "name": "Landing gear", "at": [1.885, 1.408, 0.13], "to": [1.885, 0.29, 0.1], "r": 0.048,

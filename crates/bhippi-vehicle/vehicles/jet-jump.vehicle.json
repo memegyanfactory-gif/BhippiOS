@@ -155,7 +155,7 @@
     },
     {
       "i": "gear", "n": "gear_nose", "name": "Landing gear", "at": [0, 1.34, 3.45], "to": [0, 0.225, 3.36], "r": 0.042, "tyre": [0.225, 0.15, 0.11],
-      "axis": [1, 0, 0], "range": [0, -94.6148], "both": false, "lamp": true, "stays": [[0.42, 0]]
+      "axis": [1, 0, 0], "range": [0, -112.6], "both": false, "lamp": true, "stays": [[0.42, 0]]
     },
     {
       "i": "lid", "n": "gear_nose_door", "name": "Landing gear doors", "hull": "f", "v": "b", "at": [0, 4.0818], "size": [0.34, 1.5636], "r": 0.05,
@@ -170,8 +170,8 @@
       "hinge": "x", "open": 86, "range": [0, 86], "thick": 0.024, "bay": [0.38, "tone1"], "panel": "3a"
     },
     {
-      "i": "gear", "n": "gear_out", "name": "Landing gear", "at": [2.75, 1.67, -0.4], "to": [2.75, 0.165, -0.46], "r": 0.03,
-      "tyre": [0.165, 0.1, 0.08], "axis": [1, 0, 0], "range": [0, 88], "stays": [[0.36, 0]]
+      "i": "gear", "n": "gear_out", "name": "Landing gear", "at": [2.75, 1.63, -0.4], "to": [2.75, 0.165, -0.46], "r": 0.03,
+      "tyre": [0.165, 0.1, 0.08], "axis": [1, 0, 0], "range": [0, 94], "stays": [[0.36, 0]]
     },
     {
       "i": "lid", "n": "brake", "name": "Air brake", "hull": "f", "v": "b", "at": [0, -2.6], "size": [0.44, 0.74], "r": 0.05, "hinge": "f", "open": 0,

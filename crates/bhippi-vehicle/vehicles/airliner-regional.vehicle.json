@@ -212,12 +212,12 @@
       "m": "paint", "lip": "satin", "pylon": [[1.24, 3.16, -8.35], [1.12, 3.16, -10.5]], "thick": 0.2
     },
     {
-      "i": "gear", "n": "gear_nose", "name": "Landing gear", "at": [0, 1.58, 14.1], "to": [0, 0.3, 14.07], "r": 0.055, "tyre": [0.3, 0.17, 0.15],
-      "wheels": 2, "apart": 0.35, "axis": [1, 0, 0], "range": [0, -98], "both": false, "lamp": true, "stays": [[0.42, 0]]
+      "i": "gear", "n": "gear_nose", "name": "Landing gear", "at": [0, 1.58, 14.1], "to": [0, 0.27, 14.07], "r": 0.055, "tyre": [0.27, 0.155, 0.14],
+      "wheels": 2, "apart": 0.35, "axis": [1, 0, 0], "range": [0, -99], "both": false, "lamp": true, "stays": [[0.42, 0]]
     },
     {
-      "i": "gear", "n": "gear_main", "name": "Landing gear", "at": [2.06, 1.7, -1.05], "to": [2.08, 0.46, -1.05], "r": 0.09,
-      "tyre": [0.46, 0.23, 0.2162], "wheels": 2, "apart": 0.43, "axis": [0, 0, 1], "range": [0, -90], "stays": [[0.4, 0]]
+      "i": "gear", "n": "gear_main", "name": "Landing gear", "at": [2.06, 1.58, -1.05], "to": [2.08, 0.46, -1.05], "r": 0.075,
+      "tyre": [0.46, 0.2, 0.2162], "wheels": 2, "apart": 0.4, "axis": [0, 0, 1], "range": [0, -90], "stays": [[0.4, 0]]
     },
     {"i": "lining", "hull": "n", "line": ["b", "c"], "m": "tone1", "deep": 0.05, "floor": 1.88, "ends": [16.972, 14.38]},
     {"i": "shelf", "y": [3.0456, 2.76], "ends": [16.94, 16.14], "deep": 0.045, "m": "dark"},

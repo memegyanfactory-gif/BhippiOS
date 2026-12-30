@@ -169,8 +169,8 @@
     },
     {"i": "nozzle", "n": "noz", "at": [0.475, 2.22, -6.6], "r": 0.44, "exit": 0.355, "l": 0.84, "petals": 14, "deep": 1.9, "both": true},
     {
-      "i": "gear", "n": "gear_nose", "name": "Landing gear", "at": [0, 1.72, 4.72], "to": [0, 0.23, 4.58], "r": 0.05, "tyre": [0.23, 0.14, 0.12],
-      "axis": [1, 0, 0], "range": [0, -95.3677], "both": false, "lamp": true, "wheels": 2, "apart": 0.27, "stays": [[0.42, 0]]
+      "i": "gear", "n": "gear_nose", "name": "Landing gear", "at": [0, 2.02, 4.72], "to": [0, 0.23, 4.58], "r": 0.05, "tyre": [0.23, 0.14, 0.12],
+      "axis": [1, 0, 0], "range": [0, -95.4], "both": false, "lamp": true, "wheels": 2, "apart": 0.27, "stays": [[0.42, 0]]
     },
     {
       "i": "lid", "n": "gear_nose_door", "name": "Landing gear doors", "hull": "f", "v": "b", "at": [0, 5.5433], "size": [0.5, 1.9466], "r": 0.05,
@@ -178,7 +178,7 @@
     },
     {
       "i": "gear", "n": "gear_main", "name": "Landing gear", "at": [1.02, 1.8, -1.42], "to": [1.05, 0.405, -1.5], "r": 0.07,
-      "tyre": [0.405, 0.26, 0.21], "axis": [1, 0, 0], "range": [0, -93.2822], "stays": [[0.42, 0]]
+      "tyre": [0.405, 0.26, 0.21], "axis": [1, 0, 0], "range": [0, -99.3], "stays": [[0.42, 0]]
     },
     {
       "i": "lid", "n": "gear_main_door", "name": "Landing gear doors", "hull": "t", "v": "b", "at": [1.02, -0.5587], "size": [0.48, 2.0226], "r": 0.05,

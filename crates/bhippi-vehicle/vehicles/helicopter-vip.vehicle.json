@@ -176,20 +176,20 @@
     },
     {"i": "hull", "n": "k", "on": "bulge", "rings": [-0.625, -0.86, -1.98, -2.315], "lines": [2, 8], "cap": [false, false], "q": 0.05, "e": "gjff"},
     {
-      "i": "lid", "n": "gear_main_door", "name": "Landing gear doors", "hull": "k", "v": "b", "at": [1.1, -1.42], "size": [0.24, 0.84], "r": 0.05,
+      "i": "lid", "n": "gear_main_door", "name": "Landing gear doors", "hull": "k", "v": "b", "at": [1.1, -1.63], "size": [0.24, 1.26], "r": 0.05,
       "hinge": "i", "open": 84, "range": [0, 84], "thick": 0.022, "bay": [0.4, "tone1"]
     },
     {
-      "i": "gear", "n": "gear_main", "name": "Landing gear", "at": [1.1, 1.12, -1.12], "to": [1.1, 0.26, -1.28], "r": 0.05, "tyre": [0.25, 0.16, 0.13],
-      "kind": "lever", "range": [0, 70]
+      "i": "gear", "n": "gear_main", "name": "Landing gear", "at": [1.1, 0.96, -1.12], "to": [1.1, 0.26, -1.28], "r": 0.05, "tyre": [0.25, 0.16, 0.13],
+      "kind": "lever", "range": [0, 91]
     },
     {
-      "i": "lid", "n": "gear_nose_door", "name": "Landing gear doors", "hull": "n", "v": "b", "at": [0, 3.66], "size": [0.4, 0.98], "r": 0.07,
+      "i": "lid", "n": "gear_nose_door", "name": "Landing gear doors", "hull": "n", "v": "b", "at": [0, 3.575], "size": [0.4, 1.15], "r": 0.07,
       "hinge": "x", "open": 86, "range": [0, 86], "thick": 0.024, "bay": [0.4, "tone1"]
     },
     {
-      "i": "gear", "n": "gear_nose", "name": "Landing gear", "at": [0, 1, 4.02], "to": [0, 0.21, 3.98], "r": 0.04, "tyre": [0.21, 0.12, 0.1],
-      "wheels": 2, "apart": 0.2, "axis": [1, 0, 0], "range": [0, 86], "both": false, "lamp": true
+      "i": "gear", "n": "gear_nose", "name": "Landing gear", "at": [0, 0.88, 4.02], "to": [0, 0.21, 3.98], "r": 0.04, "tyre": [0.21, 0.12, 0.1],
+      "wheels": 2, "apart": 0.2, "axis": [1, 0, 0], "range": [0, 95], "both": false, "lamp": true
     },
     {"i": "lining", "hull": "n", "line": ["b"], "m": "tone6", "deep": 0.05, "floor": 0.86, "ends": [4.7378, 2.06]},
     {"i": "shelf", "y": [1.5, 1.4], "ends": [4.6978, 3.62], "deep": 0.05, "m": "trim"},

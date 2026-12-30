@@ -99,12 +99,12 @@
     {"i": "store", "kind": "tank", "at": [5.38, 1.47, 1.62], "r": 0.185, "l": 2.75, "m": "paint", "m2": "paint2"},
     {"i": "light", "kind": "nav", "at": [5.545, 1.49, 1.05], "dir": [0.92, 0, 0.38], "size": [0.1, 0.05, 0.035], "both": true},
     {
-      "i": "gear", "n": "gear_main", "name": "Landing gear", "at": [2.44, 1.17, 0.26], "to": [2.44, 0.27, 0.3], "axis": [0.0428, 0.0444, 0.9981],
-      "range": [0, 94.8], "r": 0.04, "tyre": [0.27, 0.15, 0.14], "m": "tone1", "rim": "tone1", "stays": [[0.42, 0]]
+      "i": "gear", "n": "gear_main", "name": "Landing gear", "at": [2.44, 1.21, 0.26], "to": [2.44, 0.27, 0.3], "axis": [0.0428, 0.0444, 0.9981],
+      "range": [0, 97.8], "r": 0.04, "tyre": [0.27, 0.15, 0.14], "m": "tone1", "rim": "tone1", "stays": [[0.42, 0]]
     },
     {
-      "i": "gear", "n": "gear_nose", "name": "Landing gear", "at": [0, 1.24, 3.38], "to": [0, 0.24, 3.46], "r": 0.034, "tyre": [0.24, 0.14, 0.12],
-      "axis": [1, 0, 0], "range": [0, 94.5739], "both": false, "lamp": true, "m": "tone1", "kind": "fork"
+      "i": "gear", "n": "gear_nose", "name": "Landing gear", "at": [0, 1.28, 3.38], "to": [0, 0.24, 3.46], "r": 0.034, "tyre": [0.24, 0.14, 0.12],
+      "axis": [1, 0, 0], "range": [0, 112.6], "both": false, "lamp": true, "m": "tone1", "kind": "fork"
     },
     {
       "i": "lid", "n": "gear_nose_door", "name": "Landing gear doors", "hull": "c", "v": "b", "at": [0, 2.7984], "size": [0.32, 1.4032], "r": 0.05,

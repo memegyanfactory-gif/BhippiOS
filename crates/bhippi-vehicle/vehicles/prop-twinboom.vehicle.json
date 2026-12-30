@@ -47,12 +47,12 @@
       "surf": [{"n": "elevator", "name": "Elevators", "a": [0.0208, 0.925], "c": [0.6, 0.6], "range": [-26, 20]}], "nav": false
     },
     {
-      "i": "gear", "n": "gear_main", "name": "Landing gear", "at": [2.42, 1.86, -0.56], "to": [2.42, 0.38, -0.4], "r": 0.06,
-      "tyre": [0.38, 0.22, 0.21], "kind": "fork", "axis": [1, 0, 0], "range": [0, 95], "m": "tone1", "rim": "tone1"
+      "i": "gear", "n": "gear_main", "name": "Landing gear", "at": [2.42, 2.06, -0.56], "to": [2.42, 0.38, -0.4], "r": 0.06,
+      "tyre": [0.38, 0.22, 0.21], "kind": "fork", "axis": [1, 0, 0], "range": [0, 92], "m": "tone1", "rim": "tone1"
     },
     {
-      "i": "gear", "n": "gear_nose", "name": "Landing gear", "at": [0, 1.62, 1.62], "to": [0, 0.28, 1.76], "r": 0.046, "tyre": [0.28, 0.17, 0.15],
-      "axis": [1, 0, 0], "range": [0, 95.9645], "both": false, "lamp": true, "m": "tone1", "kind": "fork"
+      "i": "gear", "n": "gear_nose", "name": "Landing gear", "at": [0, 1.66, 1.62], "to": [0, 0.28, 1.76], "r": 0.046, "tyre": [0.28, 0.17, 0.15],
+      "axis": [1, 0, 0], "range": [0, 111], "both": false, "lamp": true, "m": "tone1", "kind": "fork"
     },
     {
       "i": "lid", "n": "gear_nose_door", "name": "Landing gear doors", "hull": "f", "v": "b", "at": [0, 0.8464], "size": [0.36, 1.8473], "r": 0.05,

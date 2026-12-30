@@ -149,20 +149,20 @@
     },
     {"i": "hull", "n": "k", "on": "bulge", "rings": [-0.365, -0.72, -2.42, -2.915], "lines": [2, 8], "cap": [false, false], "q": 0.06, "e": "gjff"},
     {
-      "i": "lid", "n": "gear_main_door", "name": "Landing gear doors", "hull": "k", "v": "b", "at": [1.34, -1.66], "size": [0.32, 1.14], "r": 0.05,
+      "i": "lid", "n": "gear_main_door", "name": "Landing gear doors", "hull": "k", "v": "b", "at": [1.34, -1.84], "size": [0.32, 1.5], "r": 0.05,
       "hinge": "i", "open": 84, "range": [0, 84], "thick": 0.024, "bay": [0.46, "tone1"]
     },
     {
       "i": "gear", "n": "gear_main", "name": "Landing gear", "at": [1.34, 1.3, -1.24], "to": [1.34, 0.33, -1.46], "r": 0.062,
-      "tyre": [0.33, 0.2, 0.17], "kind": "lever", "range": [0, 70]
+      "tyre": [0.33, 0.2, 0.17], "kind": "lever", "range": [0, 79]
     },
     {
-      "i": "lid", "n": "gear_nose_door", "name": "Landing gear doors", "hull": "n", "v": "b", "at": [0, 4.62], "size": [0.44, 1.08], "r": 0.07,
+      "i": "lid", "n": "gear_nose_door", "name": "Landing gear doors", "hull": "n", "v": "b", "at": [0, 4.48], "size": [0.44, 1.36], "r": 0.07,
       "hinge": "x", "open": 86, "range": [0, 86], "thick": 0.026, "bay": [0.42, "tone1"]
     },
     {
-      "i": "gear", "n": "gear_nose", "name": "Landing gear", "at": [0, 1.2, 5.02], "to": [0, 0.25, 4.97], "r": 0.05, "tyre": [0.25, 0.14, 0.13],
-      "wheels": 2, "apart": 0.24, "axis": [1, 0, 0], "range": [0, 86], "both": false, "lamp": true
+      "i": "gear", "n": "gear_nose", "name": "Landing gear", "at": [0, 1.1, 5.02], "to": [0, 0.25, 4.97], "r": 0.05, "tyre": [0.25, 0.14, 0.13],
+      "wheels": 2, "apart": 0.24, "axis": [1, 0, 0], "range": [0, 95], "both": false, "lamp": true
     },
     {"i": "lining", "hull": "n", "line": ["b"], "m": "tone6", "deep": 0.05, "floor": 1.06, "ends": [6, 3.14]},
     {"i": "shelf", "y": [1.92, 1.86], "ends": [5.9536, 5.44], "deep": 0.05, "m": "trim"},

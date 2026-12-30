@@ -138,6 +138,19 @@ A range of a hundred turrets is one kit (below), not a hundred copies.
 tail; what was its top looks ahead. All words, lamps, axes and views turn along. For rockets, boosters, capsules, and for
 saucers, which are nothing but a very short, very wide hull.
 
+## Room for wheels
+
+Nothing that does not turn with a wheel may stand inside its tyre: not at rest, not steered, not while a gear folds.
+
+- **Cars:** `lock` on an axle (degrees) gives its well room for the tyre turned that far; the page turns front wheels by up to
+  34. The lining stays over the tyre by itself where the skin is low. Splitters, dive planes and pipes are yours to keep clear.
+- **Landing gear** (`gear` in `air`): `at` is the hinge, `to` the middle of the wheels. The leg stands beside a single tyre or
+  between a pair by itself, a bogie's beam and rods too. `range` is how far it folds; `trim` turns a bogie level again on
+  the way (the opposite of `range` for one that folds to the front or the rear).
+- Its doors open further than `open` if the wheels need it to get past, and ribs and pipes in the bay leave out what folds in.
+- Once up, wheels lie between the outer skin and the cabin's floor: that takes twice their radius if they stay upright, `apart`
+  and their width if they lie flat. Raise the hinge or turn a little further if a tyre comes through a door.
+
 ## Wear: `wear`
 
 Nothing leaves the maker spotless. Grime in corners, streaks below what stands out, chipped edges, rust, faded tops,
