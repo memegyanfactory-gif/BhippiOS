@@ -236,11 +236,11 @@ stands in `FLEET.md`. 419 pieces now.
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
 | prop-trainer | Ostrel T2 | Single propeller plane | 172,907 | 11.3 m |
-| airliner | Halden 180 | Twin-engine airliner, cabin and cockpit | 427,697 | 37.8 m |
+| airliner | Halden 180 | Twin-engine airliner, cabin and cockpit | 428,301 | 37.8 m |
 | airliner-regional | Halden 90 | Regional jet | 333,946 | 37.2 m |
 | airliner-double | Colossa 800 | Double-deck airliner | 812,747 | 80.7 m |
-| airliner-wide | Halden 900 | Wide-body airliner | 559,762 | 65.5 m |
-| airliner-tanker | Halden T7 | Tanker plane | 425,882 | 51.7 m |
+| airliner-wide | Halden 900 | Wide-body airliner | 560,366 | 65.5 m |
+| airliner-tanker | Halden T7 | Tanker plane | 426,486 | 51.7 m |
 | airliner-radar | Argus 30 | Radar plane | 369,927 | 44.8 m |
 | prop-warbird | Brannoc V | Fighter of the 1940s | 129,734 | 11.1 m |
 | prop-biplane | Meadowlark 31 | Biplane of the 1930s, two open cockpits | 110,997 | 9.4 m |
@@ -258,8 +258,8 @@ stands in `FLEET.md`. 419 pieces now.
 | prop-mail | Night Mail M7 | Mail plane of the 1930s | 110,905 | 12.5 m |
 | prop-ultralight | Breeze 2 | Ultralight | 90,803 | 9.7 m |
 | prop-twin | Duet 6 | Light twin | 220,780 | 11.4 m |
-| prop-liner30 | Meridian 3 | Three-engined airliner of the 1930s | 312,977 | 21.5 m |
-| prop-flyingboat | Coral 24 | Flying boat | 297,848 | 25.3 m |
+| prop-liner30 | Meridian 3 | Three-engined airliner of the 1930s | 313,581 | 21.5 m |
+| prop-flyingboat | Coral 24 | Flying boat | 298,452 | 25.3 m |
 | prop-cargo | Ox 40 | Four-engined transport | 377,434 | 31.9 m |
 | prop-bomber | Halberd B4 | Heavy bomber of the 1940s | 371,270 | 29.0 m |
 | prop-cadet | Cadet 2 | Light trainer | 127,368 | 10.3 m |
