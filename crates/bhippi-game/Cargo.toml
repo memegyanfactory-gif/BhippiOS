@@ -26,6 +26,7 @@ bhippi-vehicle.workspace = true
 # Make the pieces of a world from a file (G3.54).
 bhippi-building.workspace = true
 bhippi-plant.workspace = true
+bhippi-updater.workspace = true
 serde_json.workspace = true
 serde.workspace = true
 # Agent tools on Bhippi's MCP server (G2.18).

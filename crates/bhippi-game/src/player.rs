@@ -70,6 +70,8 @@ pub struct PlayerHost {
     pub restarts: u32,
     /// Events produced by the host itself (crash reports), served first.
     pending: Vec<Event>,
+    /// Makes the models that worlds from a file lack, while they run here.
+    pieces: Option<crate::pieces::Maker>,
 }
 
 fn start(
@@ -147,6 +149,7 @@ impl PlayerHost {
             restarts_in_a_row: 0,
             restarts: 0,
             pending: Vec::new(),
+            pieces: None,
         };
         match host.recv(Duration::from_secs(10)) {
             Some(Event::Ready { .. }) => Ok(host),
@@ -163,7 +166,7 @@ impl PlayerHost {
         if let Command::Load { project, .. } = &command {
             // A world from a file comes without its models.
             if self.options.mode == Mode::Editor {
-                crate::pieces::start(project);
+                crate::pieces::Maker::open(&mut self.pieces, project);
             }
             self.last_load = Some(command.clone());
         }

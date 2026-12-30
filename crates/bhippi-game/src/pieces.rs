@@ -1,19 +1,24 @@
-//! Makes the models a world from a file stands on (engine plan G3.54). A
-//! project holds the world's file only; the program carries what its pieces
-//! are made from. They are made while the game already runs, each with its
-//! versions for farther off, and come in by themselves. What was made once is
-//! kept on this PC for the next project.
+//! Makes the models a world from a file stands on (engine plan G3.54, G3.56).
+//! A project holds the world's file only; the program carries what its pieces
+//! are made from. What shows from where somebody is gets its model while the
+//! game already runs, the nearest first, each with its versions for farther
+//! off, and comes in by itself. What was made once is kept on this PC for the
+//! next project.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
+use std::time::Duration;
 
-use bhippi_engine::land::{Land, Landscape};
+use bhippi_engine::land::{Land, Landscape, MAKING, WANTED};
 use bhippi_formats::far;
 
+use crate::library::Library;
 use crate::library_vehicles;
-use crate::packed::{BUILDINGS, PLANTS, VEHICLES};
+use crate::packed::{self, BUILDINGS, PLANTS, VEHICLES};
+
+pub mod online;
 
 /// Sides of their largest pictures in pixels: a world has a hundred of them.
 const PICTURES: u32 = 1024;
@@ -75,30 +80,39 @@ struct Wanted {
     to: PathBuf,
 }
 
-/// What the worlds of a project lack, the ones first that show the most where
-/// a person begins.
-fn wanted(root: &Path) -> Vec<Wanted> {
+/// Whether a piece shows from so many metres off: it is worth its model when
+/// it is nearer than a dozen times its size.
+fn shows(id: &str, metres: f32) -> bool {
+    static SIZES: LazyLock<HashMap<String, f32>> = LazyLock::new(|| {
+        let largest = |size: [f32; 3]| size.into_iter().fold(0.0, f32::max);
+        let all = Library::open(None, None);
+        all.items().filter_map(|(_, i)| Some((i.id.clone(), largest(i.size_m?)))).collect()
+    });
+    metres < 30.0 + 12.0 * SIZES.get(id).copied().unwrap_or(8.0)
+}
+
+/// What the worlds of a project lack around somebody, the ones first that show
+/// the most. Where that is the running game notes (`WANTED`); before it has,
+/// it is where a person begins. `whole`: all they lack, wherever it stands.
+fn wanted(root: &Path, worlds: &[Landscape], whole: bool) -> Vec<Wanted> {
     let mut out: Vec<Wanted> = Vec::new();
-    for of in worlds(root) {
-        let Ok(land) = Land::load(root, &of.file) else { continue };
-        let from = land.views.first().map_or([0.0; 3], |v| v.at);
-        // How near the nearest one is, and how many there are.
-        let mut near: HashMap<&str, (f32, usize)> = HashMap::new();
-        let mut put = |id, [x, _, z]: [f32; 3]| {
-            let n = near.entry(id).or_insert((f32::MAX, 0));
-            *n = (n.0.min((x - from[0]).hypot(z - from[2])), n.1 + 1);
+    for of in worlds {
+        let folder = root.join(&of.pieces);
+        let noted = std::fs::read_to_string(folder.join(WANTED)).ok().filter(|_| !whole);
+        let near: Vec<(String, f32)> = if let Some(noted) = noted {
+            let line = |l: &str| l.rsplit_once(' ').map(|(id, m)| (id.into(), m.parse().ok()));
+            noted.lines().filter_map(line).filter_map(|(id, m)| Some((id, m?))).collect()
+        } else {
+            let Ok(land) = Land::load(root, &of.file) else { continue };
+            let from = land.views.first().map_or([0.0; 3], |v| v.at);
+            let all: Vec<String> = land.pieces().into_iter().map(String::from).collect();
+            land.nearest(from, &all).into_iter().map(|(id, m)| (id.to_string(), m)).collect()
         };
-        for set in &land.sets {
-            set.at.iter().for_each(|seat| put(set.id.as_str(), seat.at));
-        }
-        land.moving.iter().for_each(|way| put(way.id.as_str(), way.at(way.start).0));
-        let far = |id: &str| near.get(id).map_or(f32::MAX, |(d, n)| d / (*n as f32).sqrt());
-        let mut missing: Vec<&str> = land.pieces();
-        missing.sort_by(|a, b| far(a).total_cmp(&far(b)));
-        for id in missing {
-            let to = root.join(&of.pieces).join(format!("{id}.glb"));
-            if !to.is_file() && !out.iter().any(|w| w.to == to) {
-                out.push(Wanted { id: id.to_string(), to });
+        for (id, metres) in near {
+            let to = folder.join(format!("{id}.glb"));
+            let new = !id.contains(['/', '\\', ':']) && !out.iter().any(|w| w.to == to);
+            if new && (whole || shows(&id, metres)) && !to.is_file() {
+                out.push(Wanted { id, to });
             }
         }
     }
@@ -139,7 +153,31 @@ fn put(bytes: &[u8], to: &Path) -> std::io::Result<()> {
     std::fs::rename(&part, to)
 }
 
-/// Makes one piece, or gets it from what is kept.
+/// A piece from the website with its versions for farther off (`files`): the
+/// finished one when it is on this PC already, else the one for a world.
+fn finished(id: &str) -> Option<Vec<(String, Vec<u8>)>> {
+    let from = online::here(id).or_else(|| online::light(id))?;
+    let mut made = far::versions(&mut bhippi_formats::read(&from).ok()?).ok()?;
+    made.push(std::fs::read(from).ok()?);
+    Some(files(id).into_iter().zip(made).collect())
+}
+
+/// Makes a piece with its versions for farther off (`files`).
+fn whole_piece(id: &str, pictures: u32) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let bytes = make(id, pictures)?;
+    // The reader goes by a file's ending.
+    let name = format!("bhippi-piece-{}-{id}.glb", std::process::id());
+    let whole = std::env::temp_dir().join(name);
+    let read = std::fs::write(&whole, &bytes)
+        .map_err(|e| e.to_string())
+        .and_then(|()| bhippi_formats::read(&whole).map_err(|e| e.to_string()));
+    let _ = std::fs::remove_file(&whole);
+    let mut made = far::versions(&mut read?)?;
+    made.push(bytes);
+    Ok(files(id).into_iter().zip(made).collect())
+}
+
+/// Makes one piece, or gets it from what is kept or from the website.
 fn one(wanted: &Wanted, kept: Option<&Path>) -> Result<(), String> {
     let into = wanted.to.parent().ok_or("a piece lies in a folder")?;
     std::fs::create_dir_all(into).map_err(|e| e.to_string())?;
@@ -155,19 +193,14 @@ fn one(wanted: &Wanted, kept: Option<&Path>) -> Result<(), String> {
             return Ok(());
         }
     }
-    let bytes = make(&wanted.id, PICTURES)?;
-    // The reader goes by a file's ending.
-    let whole = into.join(format!(".{}.whole.glb", wanted.id));
-    let read = std::fs::write(&whole, &bytes)
-        .map_err(|e| e.to_string())
-        .and_then(|()| bhippi_formats::read(&whole).map_err(|e| e.to_string()));
-    let _ = std::fs::remove_file(&whole);
-    let mut made = far::versions(&mut read?)?;
-    made.push(bytes);
+    let made = match finished(&wanted.id) {
+        Some(made) => made,
+        None => whole_piece(&wanted.id, PICTURES)?,
+    };
     let mut to: Vec<&Path> = vec![into];
     to.extend(kept.filter(|k| std::fs::create_dir_all(k).is_ok()));
     for folder in to {
-        for (name, bytes) in names.iter().zip(&made) {
+        for (name, bytes) in &made {
             if let Err(e) = put(bytes, &folder.join(name))
                 && folder == into
             {
@@ -178,67 +211,201 @@ fn one(wanted: &Wanted, kept: Option<&Path>) -> Result<(), String> {
     Ok(())
 }
 
-/// Projects whose pieces are being made.
-static BUSY: Mutex<Option<HashSet<PathBuf>>> = Mutex::new(None);
-
-/// Starts to make what the worlds of a project lack, below other work and
-/// where the user sees and can stop it. Does nothing for a project without
-/// one, and when it is at it already.
-pub fn start(root: &Path) {
-    let root = root.to_path_buf();
-    let work = move || {
-        let wanted = wanted(&root);
-        if wanted.is_empty() {
-            return;
-        }
-        let busy = |f: &dyn Fn(&mut HashSet<PathBuf>) -> bool| {
-            f(BUSY.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default())
-        };
-        if !busy(&|b| b.insert(root.clone())) {
-            return;
-        }
-        for (id, e) in all(&wanted) {
-            // The game shows all others; who looks for this one finds why.
-            let note = format!("{id}: {e}\n");
-            let _ = std::fs::write(root.join("world").join(format!("{id}.missing.txt")), note);
-        }
-        busy(&|b| b.remove(&root));
-    };
-    let _ = std::thread::Builder::new().name("pieces".into()).spawn(work);
+fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
+    of.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Makes them, a few at a time; tells what went wrong.
-fn all(wanted: &[Wanted]) -> Vec<(String, String)> {
-    let work = bhippi_governor::begin(format!("Make {} models of the world", wanted.len()));
-    let _in = work.enter();
-    let kept = kept();
-    if let Some(kept) = &kept {
-        tidy(kept);
+/// The models being made at this moment, for whichever game.
+static AT_IT: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+
+/// Making what the worlds of a project lack.
+struct Job<'a> {
+    root: &'a Path,
+    worlds: &'a [Landscape],
+    whole: bool,
+    /// What could not be made: it is not tried again.
+    failed: &'a Mutex<HashSet<PathBuf>>,
+    /// Nobody waits for it any longer.
+    over: &'a AtomicBool,
+}
+
+impl Job<'_> {
+    /// Tells the running game how many are still to come (`MAKING`).
+    fn tell(&self, left: usize) {
+        for of in self.worlds {
+            let folder = self.root.join(&of.pieces);
+            let _ = std::fs::create_dir_all(&folder);
+            let _ = std::fs::write(folder.join(MAKING), left.to_string());
+        }
     }
-    let (next, done) = (AtomicUsize::new(0), AtomicUsize::new(0));
-    let failed = Mutex::new(Vec::new());
-    let handle = bhippi_governor::current();
-    let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
-    let workers = bhippi_governor::threads((cores / 3).clamp(1, 3)).clamp(1, 3);
-    let worker = || {
-        let _in = handle.as_ref().map(|h| h.enter());
-        while bhippi_governor::breathe().is_ok() {
-            let Some(of) = wanted.get(next.fetch_add(1, Ordering::Relaxed)) else { return };
-            // A maker that stops must not take the others with it.
-            let made = std::panic::AssertUnwindSafe(|| one(of, kept.as_deref()));
-            let made = std::panic::catch_unwind(made).unwrap_or(Err("its maker stopped".into()));
-            if let Err(e) = made {
-                failed.lock().unwrap_or_else(|e| e.into_inner()).push((of.id.clone(), e));
+
+    fn left(&self) -> Vec<Wanted> {
+        let mut left = wanted(self.root, self.worlds, self.whole);
+        let failed = lock(self.failed);
+        left.retain(|w| !failed.contains(&w.to));
+        left
+    }
+
+    /// The one to be made next, and how many are left with it. Somebody may
+    /// have gone somewhere else since the last one.
+    fn next(&self) -> Option<(Wanted, usize)> {
+        let mut at_it = lock(&AT_IT);
+        let left = self.left();
+        let many = left.len();
+        self.tell(many);
+        let next = left.into_iter().find(|w| !at_it.contains(&w.to))?;
+        at_it.insert(next.to.clone());
+        Some((next, many))
+    }
+
+    /// Makes them, a few at a time, until nothing is left; tells what went
+    /// wrong. `None`: the user has stopped it.
+    fn run(&self) -> Option<Vec<(String, String)>> {
+        let work = bhippi_governor::begin(if self.whole {
+            "Make all models of the world"
+        } else {
+            "Make the models around you"
+        });
+        let _in = work.enter();
+        let kept = kept();
+        if let Some(kept) = &kept {
+            tidy(kept);
+        }
+        let (done, stopped) = (AtomicUsize::new(0), AtomicBool::new(false));
+        let wrong = Mutex::new(Vec::new());
+        let handle = bhippi_governor::current();
+        let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
+        let workers = bhippi_governor::threads((cores / 3).clamp(1, 3)).clamp(1, 3);
+        let worker = || {
+            let _in = handle.as_ref().map(|h| h.enter());
+            while !self.over.load(Ordering::Relaxed) {
+                if bhippi_governor::breathe().is_err() {
+                    return stopped.store(true, Ordering::Relaxed);
+                }
+                let Some((of, left)) = self.next() else { return };
+                // A maker that stops must not take the others with it.
+                let made = std::panic::AssertUnwindSafe(|| one(&of, kept.as_deref()));
+                let made = std::panic::catch_unwind(made);
+                lock(&AT_IT).remove(&of.to);
+                let made = made.unwrap_or(Err("its maker stopped".into()));
+                if let Err(e) = made
+                    && bhippi_governor::breathe().is_ok()
+                {
+                    lock(self.failed).insert(of.to);
+                    lock(&wrong).push((of.id, e));
+                }
+                let done = done.fetch_add(1, Ordering::Relaxed) + 1;
+                bhippi_governor::progress(done, done + left - 1);
             }
-            bhippi_governor::progress(done.fetch_add(1, Ordering::Relaxed) + 1, wanted.len());
+        };
+        std::thread::scope(|s| {
+            for _ in 0..workers {
+                s.spawn(worker);
+            }
+        });
+        self.tell(0);
+        (!stopped.into_inner()).then(|| wrong.into_inner().unwrap_or_else(|e| e.into_inner()))
+    }
+}
+
+/// Gives the worlds of a project the models they lack around whoever is in
+/// them, for as long as it is held: below other work, and where the user sees
+/// and can stop it.
+pub struct Maker {
+    root: PathBuf,
+    over: Arc<AtomicBool>,
+    /// The project was opened once more: its scenes may have changed.
+    again: Arc<AtomicBool>,
+}
+
+impl Drop for Maker {
+    fn drop(&mut self) {
+        self.over.store(true, Ordering::Relaxed);
+    }
+}
+
+impl Maker {
+    /// A project is opened: goes on with the one that is at it already.
+    pub fn open(this: &mut Option<Self>, root: &Path) {
+        match this {
+            Some(m) if m.root == root => m.again.store(true, Ordering::Relaxed),
+            _ => *this = Some(Self::start(root)),
         }
-    };
-    std::thread::scope(|s| {
-        for _ in 0..workers {
-            s.spawn(worker);
-        }
-    });
-    failed.into_inner().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn start(root: &Path) -> Self {
+        let out = Self { root: root.into(), over: Arc::default(), again: Arc::new(true.into()) };
+        let (root, over, again) = (out.root.clone(), out.over.clone(), out.again.clone());
+        let work = move || {
+            let (mut of, failed) = (Vec::new(), Mutex::default());
+            let clean = |of: &[Landscape]| {
+                for (w, note) in of.iter().flat_map(|w| [(w, WANTED), (w, MAKING)]) {
+                    let _ = std::fs::remove_file(root.join(&w.pieces).join(note));
+                }
+            };
+            while !over.load(Ordering::Relaxed) {
+                if again.swap(false, Ordering::Relaxed) {
+                    of = worlds(&root);
+                    // Where somebody was the last time says nothing now.
+                    clean(&of);
+                }
+                let job =
+                    Job { root: &root, worlds: &of, whole: false, failed: &failed, over: &over };
+                if job.left().is_empty() {
+                    // Tells the game that somebody is here to make them.
+                    if of.iter().any(|w| !root.join(&w.pieces).join(MAKING).is_file()) {
+                        job.tell(0);
+                    }
+                    std::thread::sleep(Duration::from_secs(1));
+                    continue;
+                }
+                let Some(wrong) = job.run() else { break };
+                for (id, e) in wrong {
+                    let _ = std::fs::write(told(&root, &id), format!("{id}: {e}\n"));
+                }
+            }
+            clean(&of);
+        };
+        let _ = std::thread::Builder::new().name("pieces".into()).spawn(work);
+        out
+    }
+}
+
+/// Who looks for a piece that could not be made finds why.
+fn told(root: &Path, id: &str) -> PathBuf {
+    root.join("world").join(format!("{id}.missing.txt"))
+}
+
+/// Makes every model the worlds of a project lack.
+fn whole(root: &Path) {
+    let worlds = worlds(root);
+    let (failed, over) = (Mutex::default(), AtomicBool::new(false));
+    let job = Job { root, worlds: &worlds, whole: true, failed: &failed, over: &over };
+    for (id, e) in job.run().into_iter().flatten() {
+        let _ = std::fs::write(told(root, &id), format!("{id}: {e}\n"));
+    }
+    for of in &worlds {
+        let _ = std::fs::remove_file(root.join(&of.pieces).join(MAKING));
+    }
+}
+
+/// How many models the worlds of a project lack, wherever they stand, but for
+/// those that cannot be made. A game that goes to others needs them all, as
+/// nobody makes them there: if there are any they are made now, beside other
+/// work.
+pub fn finish(root: &Path) -> usize {
+    static AT_IT: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+    let lacks = wanted(root, &worlds(root), true);
+    let left = lacks.iter().filter(|w| !told(root, &w.id).is_file()).count();
+    if left > 0 && lock(&AT_IT).insert(root.into()) {
+        let root = root.to_path_buf();
+        let work = move || {
+            whole(&root);
+            lock(&AT_IT).remove(&root);
+        };
+        let _ = std::thread::Builder::new().name("pieces".into()).spawn(work);
+    }
+    left
 }
 
 #[cfg(test)]
@@ -246,12 +413,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_world_gets_what_it_lacks_and_the_next_one_gets_it_at_once() {
+    fn a_world_gets_what_shows_and_the_next_one_gets_it_at_once() {
         let dir = std::env::temp_dir().join(format!("bhippi-world-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let world = r#"{"size":[80,80],"views":[{"n":"One","at":[0,2,0],"to":[0,2,9]}],"sets":[
+        let world = r#"{"size":[2400,80],"views":[{"n":"One","at":[0,2,0],"to":[0,2,9]}],"sets":[
             {"id":"stump","at":[[30,null,0]]},{"id":"nobody-knows-it","at":[[0,null,0]]},
-            {"id":"post-box","at":[[2,null,0]]}]}"#;
+            {"id":"post-box","at":[[2,null,0]]},{"id":"stone-boulder-s","at":[[900,null,0]]}]}"#;
         let scene = r#"{"version":1,"entities":[{"id":1,"name":"World","components":{
             "landscape":{"file":"world/town.json","pieces":"assets/pieces"}}}]}"#;
         let project = |name: &str| {
@@ -262,11 +429,17 @@ mod tests {
             }
             root
         };
+        let lacks = |root: &Path| -> Vec<String> {
+            wanted(root, &worlds(root), false).into_iter().map(|w| w.id).collect()
+        };
+        let run = |root: &Path| {
+            let (failed, over) = (Mutex::default(), AtomicBool::new(false));
+            let worlds = worlds(root);
+            Job { root, worlds: &worlds, whole: false, failed: &failed, over: &over }.run().unwrap()
+        };
         let one = project("one");
-        let lacks = wanted(&one);
-        let ids: Vec<&str> = lacks.iter().map(|w| w.id.as_str()).collect();
-        assert_eq!(ids, ["nobody-knows-it", "post-box", "stump"], "the nearest first");
-        let failed = all(&lacks);
+        assert_eq!(lacks(&one), ["nobody-knows-it", "post-box", "stump"], "the nearest first");
+        let failed = run(&one);
         assert_eq!(failed.len(), 1, "{failed:?}");
         assert!(failed[0].1.contains("no piece `nobody-knows-it`"), "{failed:?}");
         let there = |root: &Path, id: &str| {
@@ -276,15 +449,29 @@ mod tests {
             })
         };
         assert!(there(&one, "post-box") && there(&one, "stump"));
-        assert_eq!(wanted(&one).len(), 1);
+        assert_eq!(lacks(&one).len(), 1);
         // Nothing half made lies about.
-        let left = std::fs::read_dir(one.join("assets/pieces")).unwrap().count();
+        let left = std::fs::read_dir(one.join("assets/pieces")).unwrap().flatten();
+        let left = left.filter(|e| e.file_name() != MAKING).count();
         assert_eq!(left, 2 * files("x").len());
+        // Somebody has gone over there, where one more stands.
+        std::fs::write(one.join("assets/pieces").join(WANTED), "stone-boulder-s 4\nstump 870")
+            .unwrap();
+        assert_eq!(lacks(&one), ["stone-boulder-s"]);
         let two = project("two");
         let started = std::time::Instant::now();
-        all(&wanted(&two));
+        run(&two);
         assert!(started.elapsed().as_secs_f32() < 2.0, "kept from the first time");
         assert!(there(&two, "post-box") && there(&two, "stump"));
+        // A game that goes to others needs every model.
+        assert_eq!(finish(&two), 2);
+        let long = started + Duration::from_secs(300);
+        while finish(&two) > 0 {
+            assert!(std::time::Instant::now() < long);
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert!(there(&two, "stone-boulder-s"));
+        assert!(told(&two, "nobody-knows-it").is_file());
         std::fs::remove_dir_all(&dir).ok();
         std::fs::remove_dir_all(kept().unwrap().parent().unwrap()).ok();
     }

@@ -754,8 +754,12 @@ impl GameTools {
             ),
             tool(
                 "scene_read",
-                "A scene file as JSON.",
-                json!({ "file": s("scenes/main.scene.json") }),
+                "A scene file as JSON, or with `near` what one can use round a place, in world metres: seats, beds, cover, climbs and finds with the way one looks there, doors, windows and drawers.",
+                json!({
+                    "file": s("scenes/main.scene.json"),
+                    "near": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+                    "reach": { "type": "number", "description": "Metres, 10" },
+                }),
                 &["file"],
             ),
             tool(
@@ -1143,6 +1147,15 @@ impl GameTools {
                         .fix("Finish what is named, or ask the user to lower the QA level in Settings."));
                     }
                 }
+                let left = crate::pieces::finish(&root);
+                if left > 0 {
+                    return Err(EngineError::new(
+                        "models_to_come",
+                        "world",
+                        format!("The world still lacks {left} models. They are being made now."),
+                    )
+                    .fix("Export once they are there, or take out of the world what it does not need."));
+                }
                 let program = std::env::current_exe()
                     .map_err(|e| EngineError::new("export_failed", "", e.to_string()))?;
                 let out = args
@@ -1227,7 +1240,13 @@ impl GameTools {
                 let file = need_str(args, "file")?;
                 let text = std::fs::read_to_string(inside(&root, file)?)
                     .map_err(|e| EngineError::new("read_failed", file, e.to_string()))?;
-                Ok(ToolOutput::text(text))
+                match args.get("near").filter(|n| !n.is_null()) {
+                    Some(near) => {
+                        let reach = args.get("reach").and_then(Value::as_f64).unwrap_or(10.0);
+                        crate::project::usable(&root, &text, file, near, reach as f32).map(ok)
+                    }
+                    None => Ok(ToolOutput::text(text)),
+                }
             }
             "scene_add_entity" | "scene_set_component" | "scene_remove_entity" => {
                 let file = need_str(args, "file")?;

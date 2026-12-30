@@ -5,8 +5,9 @@
 use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 
+use bhippi_engine::places::{self, On};
 use bhippi_engine::render::probes;
-use bhippi_engine::world::{EngineError, load_scene, save_scene};
+use bhippi_engine::world::{EngineError, Name, load_scene, save_scene};
 use serde_json::{Value, json};
 
 /// Writes `game.json`, the folders and a start scene. Refuses to overwrite.
@@ -391,6 +392,57 @@ pub fn edit_scene(
     Ok(count)
 }
 
+/// What one can use round a place of a scene: `near` is [x, y, z] in metres.
+pub fn usable(
+    root: &Path,
+    text: &str,
+    file: &str,
+    near: &Value,
+    reach: f32,
+) -> Result<Value, EngineError> {
+    /// More than this says little.
+    const MOST: usize = 60;
+    let numbers = near.as_array().map(|a| a.iter().filter_map(Value::as_f64).collect::<Vec<_>>());
+    let Some([x, y, z]) = numbers.as_deref() else {
+        let told = "`near` is a place in the world: [x, y, z] in metres.";
+        return Err(EngineError::new("bad_argument", "near", told));
+    };
+    let at = [*x as f32, *y as f32, *z as f32];
+    let world = load_scene(text, &bhippi_engine::registry(), file)?;
+    let on = |on: &On| match on {
+        On::Piece(piece) => json!(piece),
+        On::Entity(e) => json!({
+            "id": world.stable_id(*e).map(|i| i.0), "name": world.get::<Name>(*e).map(|n| &n.0)
+        }),
+    };
+    let short = |v: f32| (f64::from(v) * 100.0).round() / 100.0;
+    let found = places::near(&world, root, at, reach, None);
+    let opens = places::opens(&world, root, at, reach);
+    let all = json!({ "places": found.len(), "opens": opens.len() });
+    let found: Vec<Value> = found
+        .iter()
+        .take(MOST)
+        .map(|f| {
+            json!({ "kind": f.place.kind, "at": f.place.at.map(short), "yaw": f.place.yaw.round(),
+                "distance": short(f.distance), "on": on(&f.on) })
+        })
+        .collect();
+    let opens: Vec<Value> = opens
+        .iter()
+        .take(MOST)
+        .map(|(of, o)| {
+            json!({ "label": o.label, "part": o.part, "at": o.at.map(short), "ends": o.ends,
+                "on": on(of) })
+        })
+        .collect();
+    Ok(json!({
+        "near": at, "reach": reach, "all": all, "places": found, "opens": opens,
+        "next": "`yaw` is the way one looks there: 0 along +z, 90 along +x. A script finds the same \
+                 with engine.places.near and engine.moves.near, and opens a part with \
+                 engine.moves.set(id, part, one of its ends).",
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -400,6 +452,56 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    /// The seat of a chair in the scene and its drawer, where they are.
+    #[test]
+    fn a_scene_tells_what_one_can_use_round_a_place() {
+        use bhippi_formats::glb_scene::{
+            Scene, SceneMaterial, SceneMesh, SceneMotion, SceneNode, SceneView, write_scene,
+        };
+        let root = dir("usable");
+        create(&root, "Room", "3d").unwrap();
+        let mesh = SceneMesh {
+            positions: vec![[0.0, 0.5, 0.0], [0.0, 0.5, 0.4], [0.4, 0.5, 0.0]],
+            normals: vec![[0.0, 1.0, 0.0]; 3],
+            indices: vec![0, 1, 2],
+            ..SceneMesh::default()
+        };
+        let (at, to) = ([0.0, 0.45, 0.1], [0.0, 0.45, 1.1]);
+        let motion = SceneMotion {
+            kind: "slide",
+            axis: [0.0, 0.0, 1.0],
+            range: [0.0, 0.3],
+            name: "Drawer".into(),
+        };
+        let part = |name: &str| SceneNode {
+            name: name.into(),
+            meshes: vec![mesh.clone()],
+            ..SceneNode::default()
+        };
+        let glb = write_scene(&Scene {
+            name: "chair".into(),
+            materials: vec![SceneMaterial::default()],
+            nodes: vec![part("body"), SceneNode { motion: Some(motion), ..part("box") }],
+            views: vec![SceneView { name: "@sit".into(), at, to }],
+            ..Scene::default()
+        });
+        std::fs::write(root.join("assets/chair.glb"), glb.unwrap()).unwrap();
+        let add = json!({ "file": MAIN, "name": "Chair", "components": {
+            "transform": { "translation": [5.0, 0.0, 0.0] },
+            "mesh": { "model": "assets/chair.glb" } } });
+        edit_scene(&root, &root.join(MAIN), MAIN, "scene_add_entity", &add).unwrap();
+        let text = std::fs::read_to_string(root.join(MAIN)).unwrap();
+        let near = usable(&root, &text, MAIN, &json!([4.0, 0.0, 0.0]), 3.0).unwrap();
+        assert_eq!(near["all"], json!({ "places": 1, "opens": 1 }), "{near}");
+        assert_eq!(near["places"][0]["kind"], "sit");
+        assert_eq!(near["places"][0]["at"], json!([5.0, 0.45, 0.1]));
+        assert_eq!(near["places"][0]["on"]["name"], "Chair");
+        assert_eq!(near["opens"][0]["part"], "box");
+        let far = usable(&root, &text, MAIN, &json!([40.0, 0.0, 0.0]), 3.0).unwrap();
+        assert_eq!(far["all"], json!({ "places": 0, "opens": 0 }));
+        assert!(usable(&root, &text, MAIN, &json!("here"), 3.0).is_err());
     }
 
     #[test]
