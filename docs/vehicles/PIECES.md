@@ -1,7 +1,7 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 408 pieces now.
+stands in `FLEET.md`. 415 pieces now.
 
 ## Race and sports cars (`sports`): 33
 
@@ -72,7 +72,7 @@ stands in `FLEET.md`. 408 pieces now.
 | hatch-school | Clover Learner | Driving-school car | 245,438 | 4.0 m |
 | robotaxi | Errand One | Self-driving taxi | 255,928 | 4.7 m |
 
-## SUVs and off-roaders (`offroad`): 15
+## SUVs and off-roaders (`offroad`): 18
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -83,6 +83,9 @@ stands in `FLEET.md`. 408 pieces now.
 | suv-coupe | Altara C | Coupe SUV | 274,712 | 5.0 m |
 | suv-electric | Aeon X | Electric SUV | 270,315 | 4.8 m |
 | suv-police | Warden 9 Highway | Highway patrol SUV | 290,119 | 5.2 m |
+| offroad-1980s | Bastion 280 | Boxy 4x4 wagon of the 1980s | 266,873 | 4.9 m |
+| offroad-expedition | Bastion Far North | Expedition 4x4 with a roof tent | 303,289 | 5.9 m |
+| offroad-safari | Bastion Savanna | Open safari car | 232,517 | 4.9 m |
 | dune-buggy | Surfbird 66 | Dune buggy | 171,868 | 3.8 m |
 | sand-rail | Dust Devil V8 | Sand rail | 197,649 | 4.3 m |
 | quad | Bramble 700 | Quad | 151,477 | 2.3 m |
@@ -190,7 +193,7 @@ stands in `FLEET.md`. 408 pieces now.
 | bicycle-high | Meridian 52 | High wheel bicycle of 1885 | 40,216 | 1.7 m |
 | bicycle-child | Pip 16 | Child's bicycle | 93,394 | 1.3 m |
 
-## Tanks and army (`army`): 28
+## Tanks and army (`army`): 30
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -222,8 +225,10 @@ stands in `FLEET.md`. 408 pieces now.
 | army-rockets | Hailstorm | Rocket launcher truck | 203,226 | 7.6 m |
 | army-command | Council | Command truck 6x6 | 270,276 | 9.0 m |
 | army-radar | Owl | Radar truck 8x8 | 269,955 | 10.5 m |
+| army-missile | Obelisk | Missile truck 8x8 | 211,662 | 12.2 m |
+| army-transporter | Behemoth | Tank transporter | 384,692 | 16.7 m |
 
-## Planes (`planes`): 25
+## Planes (`planes`): 27
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -252,6 +257,8 @@ stands in `FLEET.md`. 408 pieces now.
 | prop-twin | Duet 6 | Light twin | 220,780 | 11.4 m |
 | prop-liner30 | Meridian 3 | Three-engined airliner of the 1930s | 312,977 | 21.5 m |
 | prop-flyingboat | Coral 24 | Flying boat | 297,848 | 25.3 m |
+| prop-bomber | Halberd B4 | Heavy bomber of the 1940s | 370,666 | 29.0 m |
+| prop-cadet | Cadet 2 | Light trainer | 126,764 | 10.3 m |
 
 ## Fighter jets (`jets`): 22
 
@@ -426,10 +433,10 @@ stands in `FLEET.md`. 408 pieces now.
 | cruiser-missile | Paladin | Missile cruiser | 286,032 | 177.2 m |
 | destroyer-stealth | Umbra | Stealth destroyer | 144,162 | 185.2 m |
 | corvette-sea | Skua | Corvette | 125,316 | 79.2 m |
-| patrol-cutter | Guardian | Coast guard cutter | 180,554 | 105.5 m |
-| minehunter | Dragonet | Minehunter | 120,870 | 57.2 m |
-| carrier-heli | Albatross | Helicopter carrier | 319,427 | 216.3 m |
-| ship-landing | Rampart | Landing ship | 273,728 | 184.7 m |
+| patrol-cutter | Guardian | Coast guard cutter | 181,029 | 105.5 m |
+| minehunter | Dragonet | Minehunter | 121,184 | 57.2 m |
+| carrier-heli | Albatross | Helicopter carrier | 318,497 | 216.3 m |
+| ship-landing | Rampart | Landing ship | 274,089 | 184.7 m |
 | sub-attack | Moray | Attack submarine | 113,357 | 109.2 m |
 | sub-missile | Abyssal | Missile submarine | 147,681 | 171.7 m |
 | sub-1943 | Silverfin | Submarine of the 1940s | 100,972 | 95.2 m |
