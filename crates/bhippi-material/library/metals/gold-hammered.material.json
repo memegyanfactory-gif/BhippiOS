@@ -1,0 +1,21 @@
+{
+  "format": "bhippi-material",
+  "version": 1,
+  "name": "Gold, hammered",
+  "kind": "metals",
+  "family": "gold",
+  "order": 30,
+  "about": "Sheet gold beaten over a stake, blow beside blow, then polished.",
+  "metal": "gold",
+  "rough": 0.11,
+  "pattern": { "draw": "hammered", "size": 0.0085, "deep": 0.00042, "much": 0.5, "seed": 4 },
+  "weather": { "porous": 0.0, "beads": 0.7, "dirt": 0.3, "mohs": 2.5, "rust": "none" },
+  "density": 19283,
+  "show": { "piece": "bowl" },
+  "from": {
+    "rough": "[unverified] set by eye beside photographs",
+    "pattern": "[unverified] size and depth by eye beside photographs",
+    "density": "Wikipedia, infobox of the element, density at 20 °C",
+    "weather": "Wikipedia, Hardnesses of the elements (data page), Mohs"
+  }
+}

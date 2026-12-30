@@ -1,0 +1,33 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Old planks",
+ "kind": "woods",
+ "about": "Grey boards that have lain in the rain for years.",
+ "order": 310,
+ "layers": [
+  {
+   "surface": "wood_planks",
+   "colors": {
+    "light": "#8b8073",
+    "dark": "#544a40",
+    "knot": "#29221c"
+   },
+   "set": {
+    "splits": 0.6,
+    "grain": 0.8,
+    "gap": 0.5
+   }
+  },
+  {
+   "surface": "dirt",
+   "mask": {
+    "amount": 0.05,
+    "hollows": 0.5,
+    "noise": 0.9,
+    "noise_size": 0.8,
+    "contrast": 0.5
+   }
+  }
+ ]
+}

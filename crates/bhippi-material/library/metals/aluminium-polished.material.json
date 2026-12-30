@@ -1,0 +1,20 @@
+{
+  "format": "bhippi-material",
+  "version": 1,
+  "name": "Aluminium, polished",
+  "kind": "metals",
+  "family": "aluminium",
+  "order": 230,
+  "about": "Polished sheet: nearly as bright as silver, a touch bluer, always with fine scratches.",
+  "words": ["trailer", "aircraft"],
+  "metal": "aluminium",
+  "rough": 0.11,
+  "weather": { "porous": 0.0, "beads": 0.7, "dirt": 0.3, "mohs": 2.75, "rust": "aluminium" },
+  "density": 2699,
+  "show": { "piece": "bowl" },
+  "from": {
+    "rough": "[unverified] set by eye beside photographs",
+    "density": "Wikipedia, infobox of the element, density at 20 °C",
+    "weather": "Wikipedia, Hardnesses of the elements (data page), Mohs"
+  }
+}

@@ -1,0 +1,31 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Raw concrete",
+ "kind": "masonry",
+ "about": "Poured concrete with air holes and run-down dirt.",
+ "order": 510,
+ "layers": [
+  {
+   "surface": "concrete",
+   "set": {
+    "boards": 0.0,
+    "cracks_": 0.4
+   }
+  },
+  {
+   "surface": "grime",
+   "size": 1.8,
+   "colors": {
+    "main": "#3a352d"
+   },
+   "mask": {
+    "amount": 0.2,
+    "noise": 1,
+    "noise_size": 1.4,
+    "streaks": 0.9,
+    "contrast": 0.7
+   }
+  }
+ ]
+}

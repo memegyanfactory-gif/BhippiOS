@@ -1,0 +1,20 @@
+{
+  "format": "bhippi-material",
+  "version": 1,
+  "name": "Copper, polished",
+  "kind": "metals",
+  "family": "copper",
+  "order": 120,
+  "about": "Fresh copper: rose, not orange, and pink towards the edge.",
+  "words": ["pot", "pipe", "still"],
+  "metal": "copper",
+  "rough": 0.08,
+  "weather": { "porous": 0.0, "beads": 0.7, "dirt": 0.3, "mohs": 3, "rust": "copper" },
+  "density": 8935,
+  "show": { "piece": "bowl" },
+  "from": {
+    "rough": "[unverified] set by eye beside photographs",
+    "density": "Wikipedia, infobox of the element, density at 20 °C",
+    "weather": "Wikipedia, Hardnesses of the elements (data page), Mohs"
+  }
+}

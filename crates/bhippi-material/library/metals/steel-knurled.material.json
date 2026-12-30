@@ -1,0 +1,21 @@
+{
+  "format": "bhippi-material",
+  "version": 1,
+  "name": "Steel, knurled",
+  "kind": "metals",
+  "family": "steel",
+  "order": 500,
+  "about": "Rolled into small pyramids so that a hand holds it.",
+  "words": ["grip", "handle", "tool"],
+  "metal": "stainless",
+  "rough": 0.24,
+  "pattern": { "draw": "knurled", "size": 0.0024, "deep": 0.00045, "much": 0.5, "seed": 2 },
+  "weather": { "porous": 0.0, "beads": 0.7, "dirt": 0.6, "mohs": 5.5, "rust": "none" },
+  "density": 7930,
+  "show": { "piece": "vase" },
+  "from": {
+    "rough": "[unverified] set by eye beside photographs",
+    "pattern": "[unverified] size and depth by eye beside photographs",
+    "density": "[unverified]"
+  }
+}

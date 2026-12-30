@@ -1,0 +1,27 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Dusty black plastic",
+ "kind": "plastics",
+ "about": "Grained plastic, scuffed at the edges, dust on top.",
+ "order": 910,
+ "show": {
+  "size": 0.22
+ },
+ "layers": [
+  {
+   "surface": "plastic"
+  },
+  {
+   "surface": "dust",
+   "mask": {
+    "amount": -0.25,
+    "up": 0.8,
+    "hollows": 0.6,
+    "noise": 0.8,
+    "noise_size": 0.15,
+    "contrast": 0.9
+   }
+  }
+ ]
+}

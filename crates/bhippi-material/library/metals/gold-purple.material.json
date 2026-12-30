@@ -1,0 +1,15 @@
+{
+  "format": "bhippi-material",
+  "version": 1,
+  "name": "Purple gold",
+  "kind": "metals",
+  "family": "gold",
+  "order": 80,
+  "about": "Gold and aluminium, two atoms to one: brittle, and really purple.",
+  "metal": "purple-gold",
+  "rough": 0.14,
+  "weather": { "porous": 0.0, "beads": 0.7, "dirt": 0.3, "mohs": 4, "rust": "none" },
+  "density": 7700,
+  "show": { "piece": "cog" },
+  "from": { "rough": "[unverified] set by eye beside photographs", "density": "[unverified]" }
+}

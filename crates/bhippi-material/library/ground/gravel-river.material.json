@@ -1,0 +1,17 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "River gravel",
+ "kind": "ground",
+ "about": "Stones rounded by water, sand between them.",
+ "order": 600,
+ "show": {
+  "rise": 1,
+  "shape": "sphere"
+ },
+ "layers": [
+  {
+   "surface": "gravel"
+  }
+ ]
+}

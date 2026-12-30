@@ -15,8 +15,8 @@
   window.vehicleData = (id, text) => { const f = waiting.get(id); waiting.delete(id); if (f) f(text); };
   // A file that does not arrive, or is being written anew, is asked for again.
   const fetchCar = (entry, n = 0) => new Promise((ok, no) => {
-    const s = document.createElement('script'); s.src = entry.file + (n ? '?' + n : ''); s.async = true; waiting.set(entry.id, ok);
-    const more = (why) => { s.remove(); if (!waiting.delete(entry.id)) return; if (n < 3) setTimeout(() => fetchCar(entry, n + 1).then(ok, no), 300 * (n + 1)); else no(new Error(why)); };
+    const s = document.createElement('script'), id = entry.holds || entry.id; s.src = entry.file + (n ? '?' + n : ''); s.async = true; waiting.set(id, ok);
+    const more = (why) => { s.remove(); if (!waiting.delete(id)) return; if (n < 3) setTimeout(() => fetchCar(entry, n + 1).then(ok, no), 300 * (n + 1)); else no(new Error(why)); };
     s.onload = () => more('The file of this vehicle holds something else.'); s.onerror = () => more('The file ' + entry.file + ' is missing.');
     document.head.append(s);
   });
@@ -72,7 +72,7 @@
         await before; if (!wanted()) throw new Error('passed over');
         const come = BV.openPiece(e, (im, px) => { this.g.sharpen(im, px); this.wake(true); }), over = () => { if (wanted()) return; come.stop(); if (car) car.free(); throw new Error('passed over'); }; this.stops.set(id, come.stop); let car = null;
         try {
-          const glb = await come.shape; over(); car = new BV.Car(this.g, glb, e); car.stop = come.stop; await come.pictures; over(); car.dress(glb); this.wake(); const tree = await come.tree; over(); car.setTree(tree); this.cars.set(id, car); performance.mark('ready');
+          const glb = await come.shape; over(); car = new BV.Car(this.g, glb, e); car.stop = come.stop; await come.pictures; over(); car.dress(glb); this.wake(); const tree = await come.tree; over(); if (e.look && BV.lookOn) { await BV.lookOn(car, e); over(); } car.setTree(tree); this.cars.set(id, car); performance.mark('ready');
         } finally { this.stops.delete(id); }
         return car;
       })();

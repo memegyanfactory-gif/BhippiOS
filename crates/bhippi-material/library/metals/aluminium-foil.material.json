@@ -1,0 +1,22 @@
+{
+  "format": "bhippi-material",
+  "version": 1,
+  "name": "Aluminium foil, crumpled",
+  "kind": "metals",
+  "family": "aluminium",
+  "order": 260,
+  "about": "Kitchen foil, crumpled and pulled flat again.",
+  "words": ["kitchen", "wrap"],
+  "metal": "aluminium",
+  "rough": 0.16,
+  "pattern": { "draw": "crumpled", "size": 0.013, "deep": 0.0011, "much": 0.5, "seed": 2 },
+  "weather": { "porous": 0.0, "beads": 0.7, "dirt": 0.3, "mohs": 2.75, "rust": "aluminium" },
+  "density": 2699,
+  "show": { "piece": "bowl" },
+  "from": {
+    "rough": "[unverified] set by eye beside photographs",
+    "pattern": "[unverified] size and depth by eye beside photographs",
+    "density": "Wikipedia, infobox of the element, density at 20 °C",
+    "weather": "Wikipedia, Hardnesses of the elements (data page), Mohs"
+  }
+}

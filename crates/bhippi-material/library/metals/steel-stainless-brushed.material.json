@@ -1,0 +1,23 @@
+{
+  "format": "bhippi-material",
+  "version": 1,
+  "name": "Stainless steel, brushed",
+  "kind": "metals",
+  "family": "steel",
+  "order": 430,
+  "about": "Fridge doors, lifts, sinks: a line finish that drags every light out into a stripe.",
+  "words": ["kitchen", "lift", "fridge"],
+  "metal": "stainless",
+  "rough": 0.29,
+  "brush": { "much": 0.82, "round": true },
+  "pattern": { "draw": "brushed", "size": 0.0005, "deep": 0.000003, "much": 0.6, "seed": 3 },
+  "weather": { "porous": 0.0, "beads": 0.7, "dirt": 0.3, "mohs": 5.5, "rust": "none" },
+  "density": 7930,
+  "show": { "piece": "vase" },
+  "from": {
+    "rough": "[unverified] set by eye beside photographs",
+    "pattern": "[unverified] size and depth by eye beside photographs",
+    "brush": "[unverified] set by eye beside photographs",
+    "density": "[unverified]"
+  }
+}

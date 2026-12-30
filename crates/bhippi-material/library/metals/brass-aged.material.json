@@ -1,0 +1,29 @@
+{
+  "format": "bhippi-material",
+  "version": 1,
+  "name": "Brass, aged",
+  "kind": "metals",
+  "family": "brass",
+  "order": 190,
+  "about": "A door handle nobody polishes: brown and dull, still bright where hands go.",
+  "words": ["antique", "old"],
+  "metal": "brass",
+  "rough": 0.2,
+  "pattern": {
+    "draw": "tarnished",
+    "size": 0.022,
+    "deep": 0.000002,
+    "much": 0.62,
+    "colors": [[0.135, 0.078, 0.03]],
+    "roughs": [0.48],
+    "seed": 21
+  },
+  "weather": { "porous": 0.0, "beads": 0.7, "dirt": 0.5, "mohs": 3, "rust": "copper" },
+  "density": 8530,
+  "show": { "piece": "goblet" },
+  "from": {
+    "rough": "[unverified] set by eye beside photographs",
+    "pattern": "[unverified] size and depth by eye beside photographs",
+    "density": "[unverified]"
+  }
+}

@@ -1,0 +1,32 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Old brick wall",
+ "kind": "masonry",
+ "about": "Fired bricks in lime mortar, soot, salt and a little green.",
+ "order": 500,
+ "show": {
+  "rise": 1,
+  "shape": "sphere"
+ },
+ "layers": [
+  {
+   "surface": "brick",
+   "set": {
+    "old": 0.7,
+    "joint": 0.6
+   }
+  },
+  {
+   "surface": "grime",
+   "size": 1.6,
+   "mask": {
+    "amount": 0.25,
+    "noise": 0.9,
+    "noise_size": 1.2,
+    "streaks": 0.6,
+    "contrast": 0.6
+   }
+  }
+ ]
+}

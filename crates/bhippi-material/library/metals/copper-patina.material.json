@@ -1,0 +1,30 @@
+{
+  "format": "bhippi-material",
+  "version": 1,
+  "name": "Copper, green patina",
+  "kind": "metals",
+  "family": "copper",
+  "order": 160,
+  "about": "A copper roof after decades of rain: green salts that run down in streaks over brown oxide.",
+  "words": ["verdigris", "roof", "statue", "dome"],
+  "metal": "copper",
+  "rough": 0.5,
+  "pattern": {
+    "draw": "patina",
+    "size": 0.02,
+    "deep": 0.00012,
+    "much": 0.78,
+    "colors": [[0.085, 0.036, 0.022], [0.235, 0.455, 0.37]],
+    "roughs": [0.5, 0.92],
+    "seed": 3
+  },
+  "weather": { "porous": 0.35, "beads": 0.2, "dirt": 0.6, "mohs": 3, "rust": "copper" },
+  "density": 8935,
+  "show": { "piece": "vase" },
+  "from": {
+    "rough": "[unverified] set by eye beside photographs",
+    "pattern": "[unverified] size and depth by eye beside photographs",
+    "density": "Wikipedia, infobox of the element, density at 20 °C",
+    "weather": "Wikipedia, Hardnesses of the elements (data page), Mohs"
+  }
+}

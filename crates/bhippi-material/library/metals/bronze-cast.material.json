@@ -1,0 +1,30 @@
+{
+  "format": "bhippi-material",
+  "version": 1,
+  "name": "Bronze, cast",
+  "kind": "metals",
+  "family": "bronze",
+  "order": 210,
+  "about": "Statue bronze as it leaves the foundry's brush: a grainy skin, brown wax in its hollows, rubbed bright on what stands out.",
+  "words": ["statue", "bell", "sculpture"],
+  "metal": "red-brass",
+  "rough": 0.3,
+  "pattern": {
+    "draw": "cast",
+    "size": 0.0011,
+    "deep": 0.00016,
+    "much": 0.95,
+    "colors": [[0.052, 0.026, 0.014]],
+    "roughs": [0.55],
+    "seed": 7
+  },
+  "weather": { "porous": 0.0, "beads": 0.7, "dirt": 0.5, "mohs": 3, "rust": "copper" },
+  "density": 8800,
+  "show": { "piece": "vase" },
+  "from": {
+    "rough": "[unverified] set by eye beside photographs",
+    "pattern": "[unverified] size and depth by eye beside photographs",
+    "density": "[unverified]",
+    "metal": "[unverified] copper with tin was not found; copper with 15 % zinc stands in for it"
+  }
+}

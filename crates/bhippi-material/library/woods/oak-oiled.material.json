@@ -1,0 +1,26 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Oiled oak",
+ "kind": "woods",
+ "about": "Oak boards rubbed with oil: open pores and bright rays.",
+ "order": 300,
+ "layers": [
+  {
+   "surface": "wood",
+   "colors": {
+    "light": "#b98d5c",
+    "dark": "#8a5f36",
+    "knot": "#3a2412"
+   },
+   "set": {
+    "rings": 0.65,
+    "wild": 0.4,
+    "knots": 0.08,
+    "pores": 0.8,
+    "flecks": 0.5,
+    "contrast": 0.55
+   }
+  }
+ ]
+}

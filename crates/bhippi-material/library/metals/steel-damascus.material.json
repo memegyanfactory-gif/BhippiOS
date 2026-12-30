@@ -1,0 +1,29 @@
+{
+  "format": "bhippi-material",
+  "version": 1,
+  "name": "Damascus steel",
+  "kind": "metals",
+  "family": "steel",
+  "order": 480,
+  "about": "Two steels folded over and over, twisted, ground and etched: the layers lie open like the lines of a map.",
+  "words": ["knife", "sword", "blade"],
+  "metal": "iron",
+  "rough": 0.24,
+  "pattern": {
+    "draw": "damascus",
+    "size": 0.0042,
+    "deep": 0.000012,
+    "much": 0.5,
+    "colors": [[0.085, 0.085, 0.092]],
+    "roughs": [0.46],
+    "seed": 4
+  },
+  "weather": { "porous": 0.0, "beads": 0.7, "dirt": 0.3, "mohs": 6, "rust": "iron" },
+  "density": 7850,
+  "show": { "piece": "ingot" },
+  "from": {
+    "rough": "[unverified] set by eye beside photographs",
+    "pattern": "[unverified] size and depth by eye beside photographs",
+    "density": "[unverified]"
+  }
+}

@@ -1,0 +1,43 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Hammered copper",
+ "kind": "metals",
+ "about": "Copper beaten by hand, dark in the hollows, with a little green.",
+ "order": 110,
+ "layers": [
+  {
+   "surface": "metal_hammered",
+   "colors": {
+    "main": [
+     0.955,
+     0.638,
+     0.538
+    ],
+    "deep": "#5a2c1a"
+   },
+   "set": {
+    "polish": 0.72,
+    "aged": 0.45
+   }
+  },
+  {
+   "surface": "dust",
+   "colors": {
+    "main": "#4f8f78",
+    "dark": "#3b6e60"
+   },
+   "set": {
+    "clouds": 1,
+    "crumbs": 0.1
+   },
+   "mask": {
+    "amount": -0.15,
+    "hollows": 0.8,
+    "noise": 0.9,
+    "noise_size": 0.12,
+    "contrast": 0.4
+   }
+  }
+ ]
+}

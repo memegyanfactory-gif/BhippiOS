@@ -1,0 +1,20 @@
+{
+  "format": "bhippi-material",
+  "version": 1,
+  "name": "Tungsten",
+  "kind": "metals",
+  "family": "tungsten",
+  "order": 600,
+  "about": "Dark, very heavy and very hard; polished it looks like a mirror in the shade.",
+  "words": ["ring", "dart", "filament"],
+  "metal": "tungsten",
+  "rough": 0.14,
+  "weather": { "porous": 0.0, "beads": 0.7, "dirt": 0.3, "mohs": 7.5, "rust": "none" },
+  "density": 19254,
+  "show": { "piece": "cog" },
+  "from": {
+    "rough": "[unverified] set by eye beside photographs",
+    "density": "Wikipedia, infobox of the element, density at 20 °C",
+    "weather": "Wikipedia, Hardnesses of the elements (data page), Mohs"
+  }
+}

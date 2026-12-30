@@ -1,0 +1,29 @@
+{
+  "format": "bhippi-material",
+  "version": 1,
+  "name": "Gold leaf on red clay",
+  "kind": "metals",
+  "family": "gold",
+  "order": 40,
+  "about": "Leaves of a tenth of a micrometre laid on red clay size and burnished; they lap over one another, wrinkle and tear, and the clay looks through.",
+  "words": ["gilding", "frame", "icon", "temple"],
+  "metal": "gold",
+  "rough": 0.23,
+  "pattern": {
+    "draw": "leaf",
+    "size": 0.08,
+    "deep": 0.000005,
+    "much": 0.5,
+    "colors": [[0.21, 0.035, 0.018]],
+    "seed": 3
+  },
+  "weather": { "porous": 0.0, "beads": 0.7, "dirt": 0.3, "mohs": 2.5, "rust": "none" },
+  "density": 1900,
+  "show": { "piece": "vase" },
+  "from": {
+    "rough": "[unverified] set by eye beside photographs",
+    "pattern": "[unverified] size and depth by eye beside photographs",
+    "density": "[unverified] clay and wood below, not the leaf",
+    "weather": "Wikipedia, Hardnesses of the elements (data page), Mohs"
+  }
+}

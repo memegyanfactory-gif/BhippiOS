@@ -1,0 +1,21 @@
+{
+  "format": "bhippi-material",
+  "version": 1,
+  "name": "Steel, heat tinted",
+  "kind": "metals",
+  "family": "steel",
+  "order": 460,
+  "about": "Heated from one side: a film of oxide grows, from straw through purple to blue, thicker where it was hotter.",
+  "words": ["exhaust", "weld", "temper", "heat"],
+  "metal": "iron",
+  "rough": 0.17,
+  "film": { "nm": [18, 84], "index": "hematite", "by": "heat" },
+  "weather": { "porous": 0.0, "beads": 0.7, "dirt": 0.3, "mohs": 6, "rust": "iron" },
+  "density": 7850,
+  "show": { "piece": "goblet" },
+  "from": {
+    "rough": "[unverified] set by eye beside photographs",
+    "density": "[unverified]",
+    "film": "[unverified] thickness by eye after the colours; index: table of hematite"
+  }
+}

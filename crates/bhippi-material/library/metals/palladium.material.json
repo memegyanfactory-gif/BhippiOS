@@ -1,0 +1,19 @@
+{
+  "format": "bhippi-material",
+  "version": 1,
+  "name": "Palladium",
+  "kind": "metals",
+  "family": "platinum",
+  "order": 580,
+  "about": "Platinum's lighter sister, a little darker and warmer.",
+  "metal": "palladium",
+  "rough": 0.1,
+  "weather": { "porous": 0.0, "beads": 0.7, "dirt": 0.3, "mohs": 4.75, "rust": "none" },
+  "density": 12007,
+  "show": { "piece": "goblet" },
+  "from": {
+    "rough": "[unverified] set by eye beside photographs",
+    "density": "Wikipedia, infobox of the element, density at 20 °C",
+    "weather": "Wikipedia, Hardnesses of the elements (data page), Mohs"
+  }
+}

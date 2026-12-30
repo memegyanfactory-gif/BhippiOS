@@ -1,0 +1,21 @@
+{
+  "format": "bhippi-material",
+  "version": 1,
+  "name": "Titanium, anodised",
+  "kind": "metals",
+  "family": "titanium",
+  "order": 550,
+  "about": "No dye: the voltage sets how thick its clear oxide grows, and the thickness sets the colour.",
+  "words": ["rainbow", "jewellery"],
+  "metal": "titanium",
+  "rough": 0.16,
+  "film": { "nm": [24, 190], "index": "titania", "by": "height" },
+  "weather": { "porous": 0.0, "beads": 0.7, "dirt": 0.3, "mohs": 6, "rust": "none" },
+  "density": 4502,
+  "show": { "piece": "goblet" },
+  "from": {
+    "rough": "[unverified] set by eye beside photographs",
+    "density": "Wikipedia, infobox of the element, density at 20 °C",
+    "film": "physicallybased.info, Titanium, anodized: 20 to 300 nm; index: table of titania films"
+  }
+}

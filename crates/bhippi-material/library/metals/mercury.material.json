@@ -1,0 +1,20 @@
+{
+  "format": "bhippi-material",
+  "version": 1,
+  "name": "Mercury",
+  "kind": "metals",
+  "family": "mercury",
+  "order": 640,
+  "about": "The metal that is liquid in a warm room: a perfect mirror.",
+  "words": ["liquid", "quicksilver", "thermometer"],
+  "metal": "mercury",
+  "rough": 0.0,
+  "weather": { "porous": 0.0, "beads": 1.0, "dirt": 0.0, "mohs": 0, "rust": "none" },
+  "density": 13546,
+  "show": { "piece": "bowl" },
+  "from": {
+    "rough": "a liquid's surface is smooth",
+    "density": "Wikipedia, infobox of the element, density at 20 °C",
+    "weather": "a liquid"
+  }
+}

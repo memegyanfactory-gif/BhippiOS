@@ -1,0 +1,15 @@
+{
+  "format": "bhippi-material",
+  "version": 1,
+  "name": "Electrum",
+  "kind": "metals",
+  "family": "gold",
+  "order": 60,
+  "about": "Gold and silver, half and half, as the oldest coins had it: pale yellow.",
+  "metal": "electrum",
+  "rough": 0.1,
+  "weather": { "porous": 0.0, "beads": 0.7, "dirt": 0.3, "mohs": 2.5, "rust": "none" },
+  "density": 14900,
+  "show": { "piece": "goblet" },
+  "from": { "rough": "[unverified] set by eye beside photographs", "density": "[unverified]" }
+}

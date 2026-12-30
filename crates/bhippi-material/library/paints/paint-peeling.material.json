@@ -1,0 +1,48 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Peeling paint on wood",
+ "kind": "paints",
+ "about": "Old blue-green paint on boards, cracked, curled and fallen off.",
+ "order": 220,
+ "show": {
+  "size": 0.45
+ },
+ "layers": [
+  {
+   "surface": "wood",
+   "size": 0.5,
+   "colors": {
+    "light": "#a88c6c",
+    "dark": "#6b5139"
+   },
+   "set": {
+    "rings": 0.5,
+    "relief": 0.8
+   }
+  },
+  {
+   "surface": "paint_old",
+   "size": 0.32,
+   "mask": {
+    "amount": 1,
+    "edges": -0.8,
+    "noise": 0.5,
+    "noise_size": 0.3,
+    "contrast": 0.05
+   },
+   "blend": {
+    "lift": 0.25
+   }
+  },
+  {
+   "surface": "grime",
+   "mask": {
+    "amount": 0.1,
+    "hollows": 0.8,
+    "noise": 0.6,
+    "contrast": 0.8
+   }
+  }
+ ]
+}

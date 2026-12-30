@@ -1,0 +1,31 @@
+{
+  "format": "bhippi-material",
+  "version": 1,
+  "name": "Rust",
+  "kind": "metals",
+  "family": "iron",
+  "order": 390,
+  "about": "Nothing bare is left: layers of rust, crumbly and dry.",
+  "words": ["old", "wreck", "rust"],
+  "metal": "iron",
+  "rough": 0.5,
+  "pattern": {
+    "draw": "rusty",
+    "size": 0.028,
+    "deep": 0.00045,
+    "much": 1.0,
+    "colors": [[0.235, 0.076, 0.022], [0.075, 0.026, 0.013]],
+    "roughs": [0.96],
+    "seed": 9
+  },
+  "weather": { "porous": 0.6, "beads": 0.0, "dirt": 0.9, "mohs": 4, "rust": "iron" },
+  "density": 7874,
+  "show": { "piece": "cog" },
+  "from": {
+    "rough": "[unverified] set by eye beside photographs",
+    "pattern": "[unverified] size and depth by eye beside photographs",
+    "density": "Wikipedia, infobox of the element, density at 20 °C",
+    "weather": "Wikipedia, Hardnesses of the elements (data page), Mohs",
+    "color": "physicallybased.info, Rust (measured) lies between both"
+  }
+}

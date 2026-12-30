@@ -1,0 +1,30 @@
+{
+  "format": "bhippi-material",
+  "version": 1,
+  "name": "Aluminium, sand cast",
+  "kind": "metals",
+  "family": "aluminium",
+  "order": 250,
+  "about": "An engine housing out of the sand mould: grainy, grey and dull.",
+  "words": ["engine", "housing", "gearbox"],
+  "metal": "aluminium",
+  "rough": 0.48,
+  "pattern": {
+    "draw": "cast",
+    "size": 0.001,
+    "deep": 0.00013,
+    "much": 0.45,
+    "colors": [[0.4, 0.4, 0.4]],
+    "roughs": [0.62],
+    "seed": 2
+  },
+  "weather": { "porous": 0.0, "beads": 0.7, "dirt": 0.6, "mohs": 2.75, "rust": "aluminium" },
+  "density": 2699,
+  "show": { "piece": "cog" },
+  "from": {
+    "rough": "[unverified] set by eye beside photographs",
+    "pattern": "[unverified] size and depth by eye beside photographs",
+    "density": "Wikipedia, infobox of the element, density at 20 °C",
+    "weather": "Wikipedia, Hardnesses of the elements (data page), Mohs"
+  }
+}

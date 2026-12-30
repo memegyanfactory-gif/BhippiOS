@@ -1,0 +1,22 @@
+{
+  "format": "bhippi-material",
+  "version": 1,
+  "name": "Steel, galvanised",
+  "kind": "metals",
+  "family": "steel",
+  "order": 450,
+  "about": "Dipped in molten zinc, which set in flowers: each one shines its own way.",
+  "words": ["duct", "bucket", "lamp post", "zinc"],
+  "metal": "zinc",
+  "rough": 0.34,
+  "pattern": { "draw": "spangle", "size": 0.012, "deep": 0.000012, "much": 0.5, "seed": 7 },
+  "weather": { "porous": 0.0, "beads": 0.7, "dirt": 0.5, "mohs": 2.5, "rust": "none" },
+  "density": 7850,
+  "show": { "piece": "ingot" },
+  "from": {
+    "rough": "[unverified] set by eye beside photographs",
+    "pattern": "[unverified] size and depth by eye beside photographs",
+    "density": "[unverified]",
+    "weather": "Wikipedia, Hardnesses of the elements (data page), Mohs"
+  }
+}

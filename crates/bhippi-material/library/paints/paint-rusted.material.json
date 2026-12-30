@@ -1,0 +1,60 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Rusted painted steel",
+ "kind": "paints",
+ "about": "Yellow machine paint, chipped at the edges and eaten by rust from below.",
+ "order": 210,
+ "layers": [
+  {
+   "surface": "rust",
+   "size": 0.6
+  },
+  {
+   "surface": "paint",
+   "colors": {
+    "main": "#c98a14"
+   },
+   "set": {
+    "shine": 0.55,
+    "peel": 0.4,
+    "specks": 0.3
+   },
+   "mask": {
+    "amount": 0.98,
+    "edges": -0.95,
+    "hollows": -0.35,
+    "noise": 1,
+    "noise_size": 0.42,
+    "contrast": 0.06
+   },
+   "blend": {
+    "lift": 0.35
+   }
+  },
+  {
+   "surface": "scratches",
+   "size": 0.45,
+   "colors": {
+    "main": "#8a4a26"
+   },
+   "set": {
+    "much": 0.35
+   },
+   "mask": {
+    "amount": 0.8
+   }
+  },
+  {
+   "surface": "grime",
+   "mask": {
+    "amount": 0.15,
+    "hollows": 0.9,
+    "foot": 0.35,
+    "noise": 0.7,
+    "noise_size": 0.5,
+    "contrast": 0.7
+   }
+  }
+ ]
+}

@@ -1,0 +1,14 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "White marble",
+ "kind": "stones",
+ "about": "White marble from the mountain: grey veins, soft clouds, polished.",
+ "order": 400,
+ "layers": [
+  {
+   "surface": "marble",
+   "size": 0.6
+  }
+ ]
+}

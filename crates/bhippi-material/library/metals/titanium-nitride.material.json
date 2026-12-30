@@ -1,0 +1,20 @@
+{
+  "format": "bhippi-material",
+  "version": 1,
+  "name": "Titanium nitride",
+  "kind": "metals",
+  "family": "titanium",
+  "order": 560,
+  "about": "The gold on drills and cutters, harder than any steel.",
+  "words": ["drill", "cutter", "coating"],
+  "metal": "titanium-nitride",
+  "rough": 0.17,
+  "weather": { "porous": 0.0, "beads": 0.7, "dirt": 0.3, "mohs": 9, "rust": "none" },
+  "density": 5400,
+  "show": { "piece": "cog" },
+  "from": {
+    "rough": "[unverified] set by eye beside photographs",
+    "density": "[unverified]",
+    "weather": "[unverified]"
+  }
+}

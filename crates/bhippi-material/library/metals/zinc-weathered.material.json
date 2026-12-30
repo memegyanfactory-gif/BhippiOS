@@ -1,0 +1,30 @@
+{
+  "format": "bhippi-material",
+  "version": 1,
+  "name": "Zinc, weathered",
+  "kind": "metals",
+  "family": "zinc",
+  "order": 630,
+  "about": "Roofs and counters: a matt grey skin of its own carbonate.",
+  "words": ["roof", "counter", "gutter"],
+  "metal": "zinc",
+  "rough": 0.55,
+  "pattern": {
+    "draw": "tarnished",
+    "size": 0.028,
+    "deep": 0.000002,
+    "much": 0.8,
+    "colors": [[0.24, 0.255, 0.275]],
+    "roughs": [0.68],
+    "seed": 10
+  },
+  "weather": { "porous": 0.1, "beads": 0.7, "dirt": 0.6, "mohs": 2.5, "rust": "none" },
+  "density": 7140,
+  "show": { "piece": "vase" },
+  "from": {
+    "rough": "[unverified] set by eye beside photographs",
+    "pattern": "[unverified] size and depth by eye beside photographs",
+    "density": "Wikipedia, infobox of the element, density at 20 °C",
+    "weather": "Wikipedia, Hardnesses of the elements (data page), Mohs"
+  }
+}

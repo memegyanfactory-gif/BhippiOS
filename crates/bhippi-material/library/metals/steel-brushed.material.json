@@ -1,0 +1,20 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Brushed steel",
+ "kind": "metals",
+ "about": "Stainless steel off the belt: fine lines one way, a stray scratch, finger marks.",
+ "order": 120,
+ "layers": [
+  {
+   "surface": "metal_brushed",
+   "colors": {
+    "main": [
+     0.562,
+     0.565,
+     0.578
+    ]
+   }
+  }
+ ]
+}

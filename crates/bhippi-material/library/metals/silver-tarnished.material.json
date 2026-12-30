@@ -1,0 +1,30 @@
+{
+  "format": "bhippi-material",
+  "version": 1,
+  "name": "Silver, tarnished",
+  "kind": "metals",
+  "family": "silver",
+  "order": 110,
+  "about": "Silver left in the cupboard: sulphur from the air turns it yellow, then brown, then black, first where nobody wipes.",
+  "words": ["old", "antique"],
+  "metal": "silver",
+  "rough": 0.16,
+  "pattern": {
+    "draw": "tarnished",
+    "size": 0.021,
+    "deep": 0.000001,
+    "much": 0.55,
+    "colors": [[0.085, 0.055, 0.036]],
+    "roughs": [0.36],
+    "seed": 6
+  },
+  "weather": { "porous": 0.0, "beads": 0.7, "dirt": 0.3, "mohs": 2.5, "rust": "silver" },
+  "density": 10503,
+  "show": { "piece": "goblet" },
+  "from": {
+    "rough": "[unverified] set by eye beside photographs",
+    "pattern": "[unverified] size and depth by eye beside photographs",
+    "density": "Wikipedia, infobox of the element, density at 20 °C",
+    "weather": "Wikipedia, Hardnesses of the elements (data page), Mohs"
+  }
+}

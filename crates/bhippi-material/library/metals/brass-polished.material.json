@@ -1,0 +1,16 @@
+{
+  "format": "bhippi-material",
+  "version": 1,
+  "name": "Brass, polished",
+  "kind": "metals",
+  "family": "brass",
+  "order": 170,
+  "about": "Seven parts copper, three parts zinc, polished: greener and paler than gold.",
+  "words": ["instrument", "handle", "lamp"],
+  "metal": "brass",
+  "rough": 0.09,
+  "weather": { "porous": 0.0, "beads": 0.7, "dirt": 0.3, "mohs": 3, "rust": "copper" },
+  "density": 8530,
+  "show": { "piece": "goblet" },
+  "from": { "rough": "[unverified] set by eye beside photographs", "density": "[unverified]" }
+}

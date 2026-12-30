@@ -1,0 +1,22 @@
+{
+  "format": "bhippi-material",
+  "version": 1,
+  "name": "Brass, brushed",
+  "kind": "metals",
+  "family": "brass",
+  "order": 180,
+  "about": "Brass with a line finish, as on fittings and clocks.",
+  "metal": "brass",
+  "rough": 0.28,
+  "brush": { "much": 0.75, "round": true },
+  "pattern": { "draw": "brushed", "size": 0.0005, "deep": 0.000003, "much": 0.5, "seed": 5 },
+  "weather": { "porous": 0.0, "beads": 0.7, "dirt": 0.3, "mohs": 3, "rust": "copper" },
+  "density": 8530,
+  "show": { "piece": "vase" },
+  "from": {
+    "rough": "[unverified] set by eye beside photographs",
+    "pattern": "[unverified] size and depth by eye beside photographs",
+    "brush": "[unverified] set by eye beside photographs",
+    "density": "[unverified]"
+  }
+}

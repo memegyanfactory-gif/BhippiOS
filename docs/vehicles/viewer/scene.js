@@ -887,10 +887,11 @@
 
     // Draws the car's pieces; `pass` 0 solid, 1 what glass lets through, 2 what it gives back.
     pieces(car, prog, pass, mode, roomy) {
-      const g = this.g, gl = g.gl, room = roomy && car.tight && car.steer ? roomy() : null; gl.bindVertexArray(car.all); let group = null, now = prog;
+      const g = this.g, gl = g.gl, room = roomy && car.tight && car.steer ? roomy() : null; gl.bindVertexArray(car.all); let group = null, now = prog, laid = null;
       for (const q of car.list) {
-        const m = car.mats[q.mat], clear = m.clear && mode !== 1; if (clear !== pass > 0 || (m.clear && !clear && this.sits)) continue;
-        const by = room && q.inside ? room : prog; if (by !== now) { now = by; group = null; g.use(now); }
+        const m = car.mats[q.mat], look = this.looked && car.looks ? car.looks.get(q.mat) : null, clear = !look && m.clear && mode !== 1; if (clear !== pass > 0 || (m.clear && !clear && !look && this.sits)) continue;
+        const by = look ? this.looked : room && q.inside ? room : prog; if (by !== now) { now = by; group = null; laid = null; g.use(now); }
+        if (look && look !== laid) { laid = look; look.bind(); g.put(now, look.values(car.real || 1, car.hi[1] - car.lo[1], car.fine)); }
         if (q.group !== group) { group = q.group; const t = car.turned(group); g.put(now, { uAnim: group.anim, uWas: group.was || SAME, uHub: t === null ? NOWHERE : group.round.hub, uHubT: t || 0 }); if (t !== null) g.put(now, { uHubA: group.round.axle }); }
         for (const k in m.tex) if (m.tex[k]) g.bind(k, m.tex[k]);
         g.put(now, { uM: m.u, uSoft: car.dentN && (m.surface === 1 || m.surface === 2 || m.surface === 3) && !group.wheel && !group.belt ? 1 : 0, uBelt: BV.Belt.told(q), uPearl: car.pearl && car.coats.has(q.mat) ? car.pearl : [0, 0, 0, 0], uIn: q.inside ? 1 : 0, uTraced: q.lamp && mode === 0 && !this.low ? 1 : 0, uShineK: clear ? 0.1 : 1, uAxle: m.turned && (group.wheel || group.move) ? [...group.at, 1] : NOWHERE });
@@ -901,6 +902,12 @@
       }
       if (now !== prog) g.use(prog);
       gl.disable(gl.CULL_FACE);
+    }
+
+    // Materials of the library that lie on some of its parts (matlook.js).
+    looksNow(car, values, fs) {
+      this.looked = null; if (!car.looks || !BV.Look) return; const g = this.g, all = new Set(car.looks.values()); for (const l of all) { if (!l.ready()) return; l.refresh(l.quick); }
+      BV.FRAMES.into(car); this.looked = g.use(g.program(S.lookV, fs, {}), values);
     }
 
     // One more sample of the picture. The first is shown at once; the rest
@@ -917,7 +924,7 @@
       // Water: the sky and the deep come first, then what stands in it, seen
       // through the surface that is laid over it.
       if (car.water && !flat) { gl.depthMask(false); sky(); if (above) this.under(q); gl.depthMask(true); }
-      const p = g.use(g.program(S.carV, S.carF, all), values); this.pieces(car, p, 0, mode, () => { const r = this.houses(car, all, values); g.use(p); return r; }); if (mode === 0) this.sparks(car, values, false);
+      this.looksNow(car, values, S.lookF); const p = g.use(g.program(S.carV, S.carF, all), values); this.pieces(car, p, 0, mode, () => { const r = this.houses(car, all, values); g.use(p); return r; }); if (mode === 0) this.sparks(car, values, false);
       if (car.tight) g.warm(S.carV, S.carF, { ROOM: 1, ...sea });
       gl.depthMask(false);
       if (flat) {
@@ -967,7 +974,7 @@
     // The vehicle upside down, for a floor or water that mirrors it.
     mirrored(car, { g, gl, w, h, sea, values, shade }) {
       g.bind('tMirror', null); g.into(this.fMir, Math.max(1, w >> 1), Math.max(1, h >> 1)); gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); shade();
-      const p = g.use(g.program(S.carV, S.mirrorF, sea), { ...values, uMirror: -1, uCheap: 1, uMode: 0 }); gl.frontFace(gl.CW); this.low = true; this.pieces(car, p, 0, 0); this.low = false; gl.frontFace(gl.CCW); g.mips(this.mir);
+      const low = { ...values, uMirror: -1, uCheap: 1, uMode: 0 }; this.looksNow(car, low, S.lookMirrorF); const p = g.use(g.program(S.carV, S.mirrorF, sea), low); gl.frontFace(gl.CW); this.low = true; this.pieces(car, p, 0, 0); this.low = false; gl.frontFace(gl.CCW); g.mips(this.mir);
     }
     // Deep water, before anything stands in it.
     under({ g, gl, sea, values }) { g.use(g.program(S.floorV, S.deepF, sea), values); gl.bindVertexArray(g.empty); gl.drawArrays(gl.TRIANGLES, 0, 6); }

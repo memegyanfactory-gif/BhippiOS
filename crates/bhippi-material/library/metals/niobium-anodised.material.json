@@ -1,0 +1,22 @@
+{
+  "format": "bhippi-material",
+  "version": 1,
+  "name": "Niobium, anodised",
+  "kind": "metals",
+  "family": "niobium",
+  "order": 660,
+  "about": "Like titanium, with cleaner colours: its oxide is clearer.",
+  "words": ["rainbow", "coin", "jewellery"],
+  "metal": "niobium",
+  "rough": 0.14,
+  "film": { "nm": [30, 210], "index": "niobia", "by": "height" },
+  "weather": { "porous": 0.0, "beads": 0.7, "dirt": 0.3, "mohs": 6, "rust": "none" },
+  "density": 8582,
+  "show": { "piece": "vase" },
+  "from": {
+    "rough": "[unverified] set by eye beside photographs",
+    "density": "Wikipedia, infobox of the element, density at 20 °C",
+    "weather": "Wikipedia, Hardnesses of the elements (data page), Mohs",
+    "film": "[unverified] thickness by eye after the colours; index: table of niobia films"
+  }
+}

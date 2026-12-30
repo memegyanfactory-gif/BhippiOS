@@ -1,0 +1,30 @@
+{
+ "format": "bhippi-building",
+ "version": 1,
+ "name": "Cube",
+ "kind": "Shape for materials",
+ "category": "shapes",
+ "order": 90003,
+ "about": "A cube with soft edges.",
+ "parts": [
+  {
+   "t": "box",
+   "at": [
+    0,
+    0.13,
+    0
+   ],
+   "size": [
+    0.26,
+    0.26,
+    0.26
+   ],
+   "r": 0.012,
+   "m": "subject"
+  }
+ ],
+ "mats": {
+  "subject": "#b9b9b9/0.5"
+ },
+ "wear": "new"
+}

@@ -1,0 +1,17 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Brown leather",
+ "kind": "leather",
+ "about": "Full grain cowhide, creased and rubbed bright.",
+ "order": 800,
+ "show": {
+  "shape": "cloth",
+  "size": 0.3
+ },
+ "layers": [
+  {
+   "surface": "leather"
+  }
+ ]
+}

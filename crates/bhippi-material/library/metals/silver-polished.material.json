@@ -1,0 +1,20 @@
+{
+  "format": "bhippi-material",
+  "version": 1,
+  "name": "Silver, polished",
+  "kind": "metals",
+  "family": "silver",
+  "order": 90,
+  "about": "The best mirror among the metals: it gives back more than nine tenths of all light, a little warmer than chrome.",
+  "words": ["cutlery", "jewellery"],
+  "metal": "silver",
+  "rough": 0.06,
+  "weather": { "porous": 0.0, "beads": 0.7, "dirt": 0.3, "mohs": 2.5, "rust": "silver" },
+  "density": 10503,
+  "show": { "piece": "goblet" },
+  "from": {
+    "rough": "[unverified] set by eye beside photographs",
+    "density": "Wikipedia, infobox of the element, density at 20 °C",
+    "weather": "Wikipedia, Hardnesses of the elements (data page), Mohs"
+  }
+}

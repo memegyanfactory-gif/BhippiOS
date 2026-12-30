@@ -1,0 +1,21 @@
+{
+  "format": "bhippi-material",
+  "version": 1,
+  "name": "Silver, hammered",
+  "kind": "metals",
+  "family": "silver",
+  "order": 100,
+  "about": "A silver bowl beaten by hand, every blow a small hollow mirror.",
+  "metal": "silver",
+  "rough": 0.12,
+  "pattern": { "draw": "hammered", "size": 0.0095, "deep": 0.00045, "much": 0.5, "seed": 9 },
+  "weather": { "porous": 0.0, "beads": 0.7, "dirt": 0.3, "mohs": 2.5, "rust": "silver" },
+  "density": 10503,
+  "show": { "piece": "bowl" },
+  "from": {
+    "rough": "[unverified] set by eye beside photographs",
+    "pattern": "[unverified] size and depth by eye beside photographs",
+    "density": "Wikipedia, infobox of the element, density at 20 °C",
+    "weather": "Wikipedia, Hardnesses of the elements (data page), Mohs"
+  }
+}

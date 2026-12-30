@@ -1,0 +1,17 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Natural linen",
+ "kind": "cloth",
+ "about": "Uneven flax yarns, woven one over one.",
+ "order": 700,
+ "show": {
+  "shape": "cloth",
+  "size": 0.12
+ },
+ "layers": [
+  {
+   "surface": "weave"
+  }
+ ]
+}

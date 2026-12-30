@@ -1,0 +1,20 @@
+{
+  "format": "bhippi-material",
+  "version": 1,
+  "name": "Chrome",
+  "kind": "metals",
+  "family": "chromium",
+  "order": 510,
+  "about": "Bumpers and taps: hard, cold and blue among the white metals.",
+  "words": ["bumper", "tap", "plated"],
+  "metal": "chromium",
+  "rough": 0.04,
+  "weather": { "porous": 0.0, "beads": 0.7, "dirt": 0.3, "mohs": 8.5, "rust": "none" },
+  "density": 7850,
+  "show": { "piece": "bowl" },
+  "from": {
+    "rough": "[unverified] set by eye beside photographs",
+    "density": "[unverified] the steel below",
+    "weather": "Wikipedia, Hardnesses of the elements (data page), Mohs"
+  }
+}
