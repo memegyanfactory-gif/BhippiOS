@@ -1,0 +1,28 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Lace",
+ "kind": "cloth",
+ "family": "lace",
+ "about": "Flowers of close stitches in a fine net.",
+ "order": 736,
+ "layers": [
+  {
+   "surface": "lace",
+   "set": {
+    "flowers": 2,
+    "mesh": 46,
+    "thread_": 0.2
+   },
+   "colors": {
+    "main": "#dfdbd2",
+    "second": "#ebe8e1"
+   },
+   "size": 0.16
+  }
+ ],
+ "show": {
+  "shape": "cloth",
+  "size": 0.16
+ }
+}

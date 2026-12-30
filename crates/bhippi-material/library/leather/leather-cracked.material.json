@@ -1,0 +1,47 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Old cracked leather",
+ "kind": "leather",
+ "family": "grain",
+ "about": "An armchair of ninety years: dry, cracked, the colour gone from the ridges.",
+ "order": 803,
+ "layers": [
+  {
+   "surface": "leather",
+   "set": {
+    "grain": 110,
+    "relief": 0.8,
+    "wrinkles": 0.75,
+    "old": 0.75,
+    "worn": 0.85,
+    "tones": 0.9,
+    "shine": 0.35,
+    "scuffs": 0.5
+   },
+   "colors": {
+    "main": "#4b2f22",
+    "deep": "#1c100a",
+    "worn": "#9b7857"
+   },
+   "size": 0.22,
+   "deep": 0.0009,
+   "vary": 0.3
+  },
+  {
+   "surface": "dust",
+   "mask": {
+    "amount": -0.25,
+    "up": 0.5,
+    "hollows": 0.7,
+    "noise": 0.85,
+    "noise_size": 0.12,
+    "contrast": 0.9
+   }
+  }
+ ],
+ "show": {
+  "shape": "ball",
+  "size": 0.3
+ }
+}

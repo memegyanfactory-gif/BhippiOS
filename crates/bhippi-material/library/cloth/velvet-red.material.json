@@ -1,0 +1,36 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Red velvet",
+ "kind": "cloth",
+ "family": "pile",
+ "about": "Short dense pile, dark straight on and bright at the rim.",
+ "order": 783,
+ "layers": [
+  {
+   "surface": "pile_cut",
+   "set": {
+    "tufts": 240,
+    "tuft_": 0.12,
+    "stroke": 0.75,
+    "mixed": 0.15,
+    "fine_": 1
+   },
+   "colors": {
+    "main": "#43151a",
+    "second": "#56222a",
+    "dark": "#1f0a0d"
+   },
+   "size": 0.18,
+   "deep": 0.0006,
+   "look": {
+    "sheen": 0.75,
+    "sheen_color": "#a8696b"
+   }
+  }
+ ],
+ "show": {
+  "shape": "cloth",
+  "size": 0.35
+ }
+}

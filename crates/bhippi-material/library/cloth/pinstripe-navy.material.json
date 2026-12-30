@@ -1,0 +1,37 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Pinstripe suiting",
+ "kind": "cloth",
+ "family": "coloured",
+ "about": "Fine navy wool twill with a chalky thread every centimetre.",
+ "order": 746,
+ "layers": [
+  {
+   "surface": "weave_check",
+   "set": {
+    "pattern": 3,
+    "plan": 4,
+    "repeats": 12,
+    "threads_": 312,
+    "fuzz": 0.2,
+    "mixed": 0.35,
+    "slub": 0.25,
+    "full": 1.02
+   },
+   "colors": {
+    "main": "#23293a",
+    "second": "#9ba1ac"
+   },
+   "size": 0.12,
+   "deep": 0.0004,
+   "look": {
+    "sheen": 0.22
+   }
+  }
+ ],
+ "show": {
+  "shape": "cloth",
+  "size": 0.3
+ }
+}

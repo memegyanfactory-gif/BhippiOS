@@ -1,0 +1,30 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Net",
+ "kind": "cloth",
+ "family": "lace",
+ "about": "A plain honeycomb net, stiff and thin.",
+ "order": 737,
+ "layers": [
+  {
+   "surface": "lace",
+   "set": {
+    "flowers": 0,
+    "mesh": 34,
+    "thread_": 0.17,
+    "uneven": 0.12
+   },
+   "colors": {
+    "main": "#c9c4c6",
+    "second": "#d6d2d3"
+   },
+   "size": 0.08,
+   "deep": 0.0004
+  }
+ ],
+ "show": {
+  "shape": "cloth",
+  "size": 0.09
+ }
+}

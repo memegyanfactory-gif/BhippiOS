@@ -1,0 +1,36 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Suede",
+ "kind": "leather",
+ "family": "suede",
+ "about": "The rough side of the hide, stroked this way and that.",
+ "order": 806,
+ "layers": [
+  {
+   "surface": "felt",
+   "set": {
+    "fluff": 0.12,
+    "fine_": 1,
+    "stroke": 1.0,
+    "pills": 0,
+    "mixed": 0.25
+   },
+   "colors": {
+    "main": "#7b5b40",
+    "light": "#a58562",
+    "dark": "#4b3423"
+   },
+   "size": 0.09,
+   "deep": 0.00035,
+   "look": {
+    "sheen": 0.55,
+    "sheen_color": "#d8b893"
+   }
+  }
+ ],
+ "show": {
+  "shape": "cloth",
+  "size": 0.35
+ }
+}

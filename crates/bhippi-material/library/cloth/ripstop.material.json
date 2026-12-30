@@ -1,0 +1,39 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Ripstop nylon",
+ "kind": "cloth",
+ "family": "technical",
+ "about": "Thin tent cloth, squares of stronger thread in it.",
+ "order": 750,
+ "layers": [
+  {
+   "surface": "weave_print",
+   "set": {
+    "print_": 1,
+    "repeats": 1,
+    "pattern": 0,
+    "threads_": 300,
+    "ripstop": 14,
+    "slub": 0.12,
+    "washed": 0
+   },
+   "colors": {
+    "main": "#5c6455",
+    "second": "#5c6455"
+   },
+   "size": 0.1,
+   "deep": 0.0003,
+   "rough": -0.36,
+   "look": {
+    "sheen": 0,
+    "coat": 0.25,
+    "coat_rough": 0.3
+   }
+  }
+ ],
+ "show": {
+  "shape": "cloth",
+  "size": 0.25
+ }
+}

@@ -1,0 +1,27 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Bread crust",
+ "kind": "food",
+ "family": "baked",
+ "about": "A rustic loaf: dark blisters, pale cracks, flour.",
+ "order": 900,
+ "layers": [
+  {
+   "surface": "crust",
+   "set": {
+    "baked": 0.6,
+    "blisters": 0.7,
+    "cracks_": 0.35,
+    "crumbly": 0.5,
+    "flour": 0.28,
+    "shine": 0.35
+   },
+   "size": 0.2
+  }
+ ],
+ "show": {
+  "shape": "sphere",
+  "size": 0.22
+ }
+}

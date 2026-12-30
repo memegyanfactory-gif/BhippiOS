@@ -1,0 +1,50 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Dragon scales",
+ "kind": "skin",
+ "family": "scales",
+ "about": "Thick keeled plates, dark red, scratched and pale at the rims.",
+ "order": 878,
+ "layers": [
+  {
+   "surface": "scales",
+   "set": {
+    "count": 12,
+    "pattern_": 1,
+    "marks": 2,
+    "tones": 0.7,
+    "keel": 1,
+    "growth": 1,
+    "shine": 0.45,
+    "edge_": 0.8,
+    "point_": 0.85,
+    "tall": 0.7
+   },
+   "colors": {
+    "main": "#5b2a22",
+    "second": "#3b1d1a",
+    "third": "#24110f",
+    "deep": "#0d0807",
+    "rim": "#a08063"
+   },
+   "size": 0.5,
+   "deep": 0.012
+  },
+  {
+   "surface": "dust",
+   "mask": {
+    "amount": -0.3,
+    "up": 0.4,
+    "hollows": 0.8,
+    "noise": 0.9,
+    "noise_size": 0.2,
+    "contrast": 0.9
+   }
+  }
+ ],
+ "show": {
+  "shape": "sphere",
+  "size": 0.6
+ }
+}

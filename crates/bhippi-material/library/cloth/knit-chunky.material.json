@@ -1,0 +1,33 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Chunky knit",
+ "kind": "cloth",
+ "family": "knitted",
+ "about": "Thick cream wool with cables that cross each other.",
+ "order": 764,
+ "layers": [
+  {
+   "surface": "knit",
+   "set": {
+    "columns": 36,
+    "cable": 1,
+    "fuzz": 0.5,
+    "mixed": 0.3,
+    "plies": 0.8,
+    "uneven": 0.4
+   },
+   "colors": {
+    "main": "#cfc3ab",
+    "second": "#e6decb",
+    "dark": "#776a53"
+   },
+   "size": 0.22,
+   "deep": 0.007
+  }
+ ],
+ "show": {
+  "shape": "cloth",
+  "size": 0.42
+ }
+}

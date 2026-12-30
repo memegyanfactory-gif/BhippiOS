@@ -1,0 +1,31 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Crumpled paper",
+ "kind": "paper",
+ "family": "sheet",
+ "about": "A sheet that was a ball of paper a moment ago.",
+ "order": 882,
+ "layers": [
+  {
+   "surface": "paper",
+   "set": {
+    "crumple": 1,
+    "folds": 5,
+    "fibres": 0.15,
+    "stains": 0,
+    "tooth": 0.4
+   },
+   "colors": {
+    "main": "#dedad1",
+    "crease": "#ece9e2"
+   },
+   "size": 0.24,
+   "deep": 0.013
+  }
+ ],
+ "show": {
+  "shape": "ball",
+  "size": 0.3
+ }
+}

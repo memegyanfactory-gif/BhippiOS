@@ -1,0 +1,27 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Damask",
+ "kind": "cloth",
+ "family": "silk",
+ "about": "Flowers in old gold; the same thread shines in the pattern and is dull in the ground.",
+ "order": 733,
+ "layers": [
+  {
+   "surface": "jacquard",
+   "set": {
+    "across_": 2,
+    "shine": 0.75
+   },
+   "colors": {
+    "main": "#a58a55",
+    "ground": "#84693d",
+    "line": "#c4ae7c"
+   }
+  }
+ ],
+ "show": {
+  "shape": "cloth",
+  "size": 0.55
+ }
+}

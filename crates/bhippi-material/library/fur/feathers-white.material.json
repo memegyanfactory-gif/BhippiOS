@@ -1,0 +1,22 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "White feathers",
+ "kind": "fur",
+ "family": "feathers",
+ "about": "Goose feathers, lying over each other.",
+ "order": 860,
+ "layers": [
+  {
+   "surface": "feathers",
+   "set": {
+    "count": 9
+   },
+   "size": 0.34
+  }
+ ],
+ "show": {
+  "shape": "cloth",
+  "size": 0.5
+ }
+}

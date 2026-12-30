@@ -1,0 +1,33 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Dyed linen",
+ "kind": "cloth",
+ "family": "woven",
+ "about": "Linen in washed slate blue; light and dark threads.",
+ "order": 702,
+ "layers": [
+  {
+   "surface": "weave",
+   "set": {
+    "threads_x": 150,
+    "threads_y": 140,
+    "full": 0.92,
+    "slub": 0.6,
+    "tones": 0.6,
+    "fuzz": 0.3,
+    "worn": 0.35
+   },
+   "colors": {
+    "warp": "#4a5c6e",
+    "weft": "#566a7c",
+    "worn": "#8b9aa6"
+   },
+   "vary": 0.12
+  }
+ ],
+ "show": {
+  "shape": "cloth",
+  "size": 0.2
+ }
+}

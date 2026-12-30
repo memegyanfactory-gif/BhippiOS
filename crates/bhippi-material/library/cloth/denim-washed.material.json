@@ -1,0 +1,30 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Washed denim",
+ "kind": "cloth",
+ "family": "denim",
+ "about": "Stonewashed jeans cloth, pale on the high places.",
+ "order": 711,
+ "layers": [
+  {
+   "surface": "denim",
+   "set": {
+    "washed": 0.62,
+    "streaks": 0.6,
+    "mottle": 0.7,
+    "fuzz": 0.3
+   },
+   "colors": {
+    "warp": "#34495f",
+    "weft": "#b4babd",
+    "worn": "#8fa2b2"
+   },
+   "vary": 0.25
+  }
+ ],
+ "show": {
+  "shape": "cloth",
+  "size": 0.22
+ }
+}

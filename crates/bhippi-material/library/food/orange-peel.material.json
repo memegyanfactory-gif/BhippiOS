@@ -1,0 +1,18 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Orange peel",
+ "kind": "food",
+ "family": "fruit",
+ "about": "Waxed skin of an orange, small pits all over.",
+ "order": 910,
+ "layers": [
+  {
+   "surface": "peel"
+  }
+ ],
+ "show": {
+  "shape": "sphere",
+  "size": 0.075
+ }
+}

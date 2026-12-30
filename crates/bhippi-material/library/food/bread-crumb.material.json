@@ -1,0 +1,36 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Bread crumb",
+ "kind": "food",
+ "family": "baked",
+ "about": "The inside of a white loaf.",
+ "order": 901,
+ "layers": [
+  {
+   "surface": "porous",
+   "set": {
+    "big": 11,
+    "many": 0.75,
+    "fine_": 0.7,
+    "stretch": 0.35,
+    "ragged": 0.7
+   },
+   "colors": {
+    "main": "#d8c5a0",
+    "deep": "#a98d5f",
+    "light": "#e8dabb"
+   },
+   "size": 0.1,
+   "deep": 0.004,
+   "look": {
+    "scatter": 0.35,
+    "scatter_color": "#ffd9a8"
+   }
+  }
+ ],
+ "show": {
+  "shape": "cube",
+  "size": 0.12
+ }
+}

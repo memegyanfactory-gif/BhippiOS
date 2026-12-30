@@ -1,0 +1,43 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Worn denim",
+ "kind": "cloth",
+ "family": "denim",
+ "about": "Old jeans: pale on every edge, dirt in the folds.",
+ "order": 713,
+ "layers": [
+  {
+   "surface": "denim",
+   "set": {
+    "washed": 0.45,
+    "streaks": 0.7,
+    "mottle": 1,
+    "fuzz": 0.4,
+    "creased": 0.8
+   },
+   "colors": {
+    "warp": "#2b3b4e",
+    "weft": "#a3a8a9",
+    "worn": "#8c9dab"
+   },
+   "vary": 0.5
+  },
+  {
+   "surface": "grime",
+   "size": 0.5,
+   "mask": {
+    "amount": -0.15,
+    "foot": 0.7,
+    "hollows": 0.5,
+    "noise": 0.95,
+    "noise_size": 0.22,
+    "contrast": 0.9
+   }
+  }
+ ],
+ "show": {
+  "shape": "cloth",
+  "size": 0.3
+ }
+}

@@ -1,0 +1,35 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Boucle",
+ "kind": "cloth",
+ "family": "pile",
+ "about": "Curled cream wool, a sofa cloth.",
+ "order": 782,
+ "layers": [
+  {
+   "surface": "loops",
+   "set": {
+    "count": 30,
+    "order": 0,
+    "thick": 0.21,
+    "bow": 1.1,
+    "layers_": 9,
+    "fuzz": 0.6,
+    "plies": 0.7,
+    "mixed": 0.25
+   },
+   "colors": {
+    "main": "#d6cebf",
+    "second": "#bfb5a3",
+    "dark": "#6d6353"
+   },
+   "size": 0.12,
+   "deep": 0.004
+  }
+ ],
+ "show": {
+  "shape": "cloth",
+  "size": 0.3
+ }
+}

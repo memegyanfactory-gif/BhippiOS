@@ -1,0 +1,35 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Black car seat leather",
+ "kind": "leather",
+ "family": "grain",
+ "about": "Even pressed grain, dull black.",
+ "order": 801,
+ "layers": [
+  {
+   "surface": "leather",
+   "set": {
+    "grain": 120,
+    "even": 0.9,
+    "relief": 0.75,
+    "wrinkles": 0.05,
+    "worn": 0.08,
+    "tones": 0.15,
+    "shine": 0.5,
+    "scuffs": 0.06
+   },
+   "colors": {
+    "main": "#1c1c1d",
+    "deep": "#0b0b0c",
+    "worn": "#333334"
+   },
+   "size": 0.14,
+   "deep": 0.0009
+  }
+ ],
+ "show": {
+  "shape": "ball",
+  "size": 0.22
+ }
+}

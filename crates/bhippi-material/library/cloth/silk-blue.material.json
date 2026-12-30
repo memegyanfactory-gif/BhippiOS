@@ -1,0 +1,45 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Silk",
+ "kind": "cloth",
+ "family": "silk",
+ "about": "Thin silk, plain woven, light and dark with every fold.",
+ "order": 731,
+ "layers": [
+  {
+   "surface": "weave",
+   "set": {
+    "pattern": 0,
+    "threads_x": 320,
+    "threads_y": 250,
+    "full": 1.02,
+    "slub": 0.45,
+    "tones": 0.25,
+    "twist_": 0.2,
+    "fuzz": 0,
+    "worn": 0,
+    "shine": 1,
+    "clouds": 0.2
+   },
+   "colors": {
+    "warp": "#263a4c",
+    "weft": "#3a5267",
+    "worn": "#7d97ad"
+   },
+   "size": 0.07,
+   "deep": 0.00012,
+   "rough": -0.14,
+   "look": {
+    "ior": 1.95,
+    "aniso": 0.35,
+    "sheen": 0.18,
+    "sheen_color": "#a9b8c4"
+   }
+  }
+ ],
+ "show": {
+  "shape": "cloth",
+  "size": 0.35
+ }
+}

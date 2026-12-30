@@ -1,0 +1,50 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Elephant skin",
+ "kind": "skin",
+ "family": "hide",
+ "about": "Grey hide in deep wrinkles, dust in every one.",
+ "order": 874,
+ "layers": [
+  {
+   "surface": "hide_plates",
+   "set": {
+    "count": 13,
+    "jumble": 1,
+    "fine_": 0.85,
+    "shine": 0.12,
+    "dome": 0.75,
+    "wide": 0.1,
+    "pits": 0.2,
+    "flank": 0,
+    "tones": 0.5,
+    "tall": 0.75
+   },
+   "colors": {
+    "main": "#6b6560",
+    "second": "#57514c",
+    "deep": "#2f2a26",
+    "high": "#8b847b"
+   },
+   "size": 0.5,
+   "deep": 0.007,
+   "vary": 0.25
+  },
+  {
+   "surface": "dust",
+   "mask": {
+    "amount": -0.2,
+    "up": 0.6,
+    "hollows": 0.8,
+    "noise": 0.9,
+    "noise_size": 0.3,
+    "contrast": 0.9
+   }
+  }
+ ],
+ "show": {
+  "shape": "sphere",
+  "size": 0.6
+ }
+}

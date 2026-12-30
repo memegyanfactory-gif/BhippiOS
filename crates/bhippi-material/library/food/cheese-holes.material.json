@@ -1,0 +1,28 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Cheese with holes",
+ "kind": "food",
+ "family": "dairy",
+ "about": "Waxy yellow cheese, cut smooth.",
+ "order": 904,
+ "layers": [
+  {
+   "surface": "cheese",
+   "set": {
+    "holes": 0.7,
+    "crumbly": 0.06,
+    "crystals": 0.05,
+    "damp": 0.6
+   },
+   "colors": {
+    "main": "#d9b45e",
+    "light": "#e6cb8b"
+   }
+  }
+ ],
+ "show": {
+  "shape": "cube",
+  "size": 0.2
+ }
+}

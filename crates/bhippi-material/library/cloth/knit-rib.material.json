@@ -1,0 +1,32 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Rib knit",
+ "kind": "cloth",
+ "family": "knitted",
+ "about": "Two up, one down: a jumper cuff in soft wool.",
+ "order": 762,
+ "layers": [
+  {
+   "surface": "knit",
+   "set": {
+    "columns": 54,
+    "ribs": 2,
+    "fuzz": 0.45,
+    "mixed": 0.25,
+    "plies": 0.5
+   },
+   "colors": {
+    "main": "#5c6a63",
+    "second": "#8b978f",
+    "dark": "#28302c"
+   },
+   "size": 0.12,
+   "deep": 0.0022
+  }
+ ],
+ "show": {
+  "shape": "cloth",
+  "size": 0.25
+ }
+}

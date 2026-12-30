@@ -1,0 +1,31 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Bath sponge",
+ "kind": "food",
+ "family": "sponge",
+ "about": "Yellow sponge, holes of every size.",
+ "order": 918,
+ "layers": [
+  {
+   "surface": "porous",
+   "set": {
+    "big": 9,
+    "many": 0.7,
+    "fine_": 0.8,
+    "ragged": 0.35
+   },
+   "colors": {
+    "main": "#cfa24a",
+    "deep": "#8a6120",
+    "light": "#dfbf76"
+   },
+   "size": 0.1,
+   "deep": 0.005
+  }
+ ],
+ "show": {
+  "shape": "cube",
+  "size": 0.12
+ }
+}

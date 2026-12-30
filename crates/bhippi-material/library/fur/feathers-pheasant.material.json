@@ -1,0 +1,33 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Barred feathers",
+ "kind": "fur",
+ "family": "feathers",
+ "about": "Brown feathers with dark bars and pale rims.",
+ "order": 861,
+ "layers": [
+  {
+   "surface": "feathers",
+   "set": {
+    "count": 11,
+    "bars": 0.85,
+    "rims": 0.7,
+    "wild": 0.2,
+    "splits": 0.25,
+    "downy": 0.3
+   },
+   "colors": {
+    "main": "#8a6743",
+    "tip": "#c9ab7f",
+    "root": "#6e6152",
+    "bar": "#2e2219"
+   },
+   "size": 0.3
+  }
+ ],
+ "show": {
+  "shape": "cloth",
+  "size": 0.45
+ }
+}

@@ -1,0 +1,36 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Cow hide",
+ "kind": "fur",
+ "family": "fur",
+ "about": "Short smooth hair, white with brown patches.",
+ "order": 850,
+ "layers": [
+  {
+   "surface": "fur",
+   "set": {
+    "count": 44,
+    "long_": 0.62,
+    "wide": 0.26,
+    "hair_": 8,
+    "wild": 0.25,
+    "patches": 0.55,
+    "patch_size": 2,
+    "shine": 0.6
+   },
+   "colors": {
+    "main": "#5b3a22",
+    "tip": "#80583a",
+    "root": "#2a190f",
+    "second": "#ddd5c6"
+   },
+   "size": 0.4,
+   "deep": 0.0014
+  }
+ ],
+ "show": {
+  "shape": "cloth",
+  "size": 0.5
+ }
+}

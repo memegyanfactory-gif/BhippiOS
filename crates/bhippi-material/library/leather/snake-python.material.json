@@ -1,0 +1,37 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Python",
+ "kind": "leather",
+ "family": "exotic",
+ "about": "Diamonds of brown and black in small smooth scales.",
+ "order": 813,
+ "layers": [
+  {
+   "surface": "scales",
+   "set": {
+    "count": 46,
+    "pattern_": 1,
+    "marks": 2,
+    "tones": 0.35,
+    "keel": 0.1,
+    "shine": 0.55,
+    "edge_": 0.35,
+    "point_": 0.45
+   },
+   "colors": {
+    "main": "#a3967a",
+    "second": "#6a5238",
+    "third": "#231a12",
+    "deep": "#1a150f",
+    "rim": "#c6bb9f"
+   },
+   "size": 0.16,
+   "deep": 0.0009
+  }
+ ],
+ "show": {
+  "shape": "cloth",
+  "size": 0.3
+ }
+}

@@ -1,0 +1,22 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Chocolate",
+ "kind": "food",
+ "family": "sweets",
+ "about": "Dark chocolate in pieces.",
+ "order": 908,
+ "layers": [
+  {
+   "surface": "chocolate",
+   "set": {
+    "across_": 3,
+    "tall_": 5
+   }
+  }
+ ],
+ "show": {
+  "shape": "cube",
+  "size": 0.17
+ }
+}

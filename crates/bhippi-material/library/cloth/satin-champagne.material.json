@@ -1,0 +1,44 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Satin",
+ "kind": "cloth",
+ "family": "silk",
+ "about": "Eight threads over, one under: smooth and shining one way.",
+ "order": 730,
+ "layers": [
+  {
+   "surface": "weave",
+   "set": {
+    "pattern": 6,
+    "threads_x": 320,
+    "threads_y": 240,
+    "full": 1.05,
+    "slub": 0.1,
+    "tones": 0.1,
+    "twist_": 0.2,
+    "fuzz": 0,
+    "worn": 0,
+    "shine": 1,
+    "clouds": 0.2
+   },
+   "colors": {
+    "warp": "#8c7558",
+    "weft": "#806a4e",
+    "worn": "#a8906e"
+   },
+   "size": 0.07,
+   "deep": 0.0001,
+   "rough": -0.2,
+   "look": {
+    "ior": 2.1,
+    "aniso": 0.6,
+    "sheen": 0.12
+   }
+  }
+ ],
+ "show": {
+  "shape": "cloth",
+  "size": 0.35
+ }
+}

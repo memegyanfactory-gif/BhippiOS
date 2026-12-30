@@ -1,0 +1,37 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Hessian",
+ "kind": "cloth",
+ "family": "woven",
+ "about": "Coarse jute sackcloth; one sees through between the threads.",
+ "order": 725,
+ "layers": [
+  {
+   "surface": "weave",
+   "set": {
+    "pattern": 0,
+    "threads_x": 44,
+    "threads_y": 40,
+    "full": 0.74,
+    "slub": 0.8,
+    "tones": 0.7,
+    "fuzz": 0.6,
+    "worn": 0.1,
+    "twist_": 1.0,
+    "open_": 1
+   },
+   "colors": {
+    "warp": "#7c6a4e",
+    "weft": "#877459",
+    "worn": "#a99879"
+   },
+   "deep": 0.0012,
+   "vary": 0.15
+  }
+ ],
+ "show": {
+  "shape": "cloth",
+  "size": 0.2
+ }
+}

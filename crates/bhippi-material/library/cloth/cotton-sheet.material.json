@@ -1,0 +1,36 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Bed sheet",
+ "kind": "cloth",
+ "family": "woven",
+ "about": "Plain white cotton, washed many times.",
+ "order": 705,
+ "layers": [
+  {
+   "surface": "weave",
+   "set": {
+    "pattern": 0,
+    "threads_x": 280,
+    "threads_y": 240,
+    "full": 0.98,
+    "slub": 0.3,
+    "tones": 0.16,
+    "fuzz": 0.12,
+    "worn": 0.05,
+    "clouds": 0.35
+   },
+   "colors": {
+    "warp": "#dedcd8",
+    "weft": "#e4e2de",
+    "worn": "#ebeae7"
+   },
+   "size": 0.1,
+   "vary": 0.06
+  }
+ ],
+ "show": {
+  "shape": "cloth",
+  "size": 0.35
+ }
+}

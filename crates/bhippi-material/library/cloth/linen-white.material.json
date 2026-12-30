@@ -1,0 +1,33 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "White linen",
+ "kind": "cloth",
+ "family": "woven",
+ "about": "Washed white linen with thick and thin threads.",
+ "order": 701,
+ "layers": [
+  {
+   "surface": "weave",
+   "set": {
+    "threads_x": 160,
+    "threads_y": 150,
+    "full": 0.92,
+    "slub": 0.55,
+    "tones": 0.28,
+    "fuzz": 0.3,
+    "worn": 0.1
+   },
+   "colors": {
+    "warp": "#dcd8cf",
+    "weft": "#e2ded5",
+    "worn": "#ebe8e1"
+   },
+   "vary": 0.06
+  }
+ ],
+ "show": {
+  "shape": "cloth",
+  "size": 0.2
+ }
+}

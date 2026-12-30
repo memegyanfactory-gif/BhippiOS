@@ -1,0 +1,29 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Striped wallpaper",
+ "kind": "paper",
+ "family": "printed",
+ "about": "Broad stripes in cream and blue grey, a little faded.",
+ "order": 891,
+ "layers": [
+  {
+   "surface": "wallpaper",
+   "set": {
+    "stripes": 6,
+    "pressed": 0.25,
+    "sheen_": 0.7,
+    "old": 0.3
+   },
+   "colors": {
+    "main": "#b7b3a3",
+    "print_": "#8794a0",
+    "line": "#d9d2bd"
+   }
+  }
+ ],
+ "show": {
+  "shape": "panel",
+  "size": 0.8
+ }
+}

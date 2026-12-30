@@ -1,0 +1,32 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Red tartan",
+ "kind": "cloth",
+ "family": "coloured",
+ "about": "A woollen sett of red, green and navy with fine yellow lines.",
+ "order": 742,
+ "layers": [
+  {
+   "surface": "weave_check",
+   "set": {
+    "pattern": 3,
+    "plan": 2,
+    "repeats": 2,
+    "threads_": 256
+   },
+   "colors": {
+    "main": "#7b2226",
+    "second": "#22382c",
+    "third": "#1b2030",
+    "fourth": "#bfa869"
+   },
+   "size": 0.2,
+   "vary": 0.08
+  }
+ ],
+ "show": {
+  "shape": "cloth",
+  "size": 0.4
+ }
+}

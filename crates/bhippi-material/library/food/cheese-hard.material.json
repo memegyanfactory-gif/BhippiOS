@@ -1,0 +1,29 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Hard cheese",
+ "kind": "food",
+ "family": "dairy",
+ "about": "Broken from the wheel, crumbly, white crystals in it.",
+ "order": 905,
+ "layers": [
+  {
+   "surface": "cheese",
+   "set": {
+    "holes": 0.04,
+    "crumbly": 0.9,
+    "crystals": 0.8,
+    "damp": 0.25
+   },
+   "colors": {
+    "main": "#d2b06a",
+    "light": "#e2cb94"
+   },
+   "deep": 0.006
+  }
+ ],
+ "show": {
+  "shape": "ball",
+  "size": 0.16
+ }
+}

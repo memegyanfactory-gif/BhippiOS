@@ -1,0 +1,37 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Sheepskin",
+ "kind": "fur",
+ "family": "fur",
+ "about": "Dense curled wool, cream, a little darker at the root.",
+ "order": 854,
+ "layers": [
+  {
+   "surface": "fur",
+   "set": {
+    "count": 17,
+    "long_": 0.62,
+    "wide": 0.34,
+    "hair_": 16,
+    "wild": 3.1,
+    "curl": 1.4,
+    "shine": 0.2
+   },
+   "colors": {
+    "main": "#cfc0a5",
+    "tip": "#e3d8c3",
+    "root": "#9c8a6c"
+   },
+   "size": 0.32,
+   "deep": 0.006,
+   "look": {
+    "sheen": 0.4
+   }
+  }
+ ],
+ "show": {
+  "shape": "cloth",
+  "size": 0.45
+ }
+}

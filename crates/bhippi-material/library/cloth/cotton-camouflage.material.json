@@ -1,0 +1,33 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Camouflage cloth",
+ "kind": "cloth",
+ "family": "technical",
+ "about": "Woodland print on cotton ripstop, faded.",
+ "order": 751,
+ "layers": [
+  {
+   "surface": "weave_print",
+   "set": {
+    "print_": 0,
+    "repeats": 5,
+    "threads_": 700,
+    "ripstop": 80,
+    "washed": 0.55
+   },
+   "colors": {
+    "main": "#7b7657",
+    "second": "#4b563c",
+    "third": "#564535",
+    "fourth": "#262723"
+   },
+   "size": 0.55,
+   "deep": 0.0004
+  }
+ ],
+ "show": {
+  "shape": "cloth",
+  "size": 0.6
+ }
+}

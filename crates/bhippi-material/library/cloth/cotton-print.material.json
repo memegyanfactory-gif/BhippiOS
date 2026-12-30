@@ -1,0 +1,32 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Printed cotton",
+ "kind": "cloth",
+ "family": "woven",
+ "about": "Small flowers on a cream ground.",
+ "order": 707,
+ "layers": [
+  {
+   "surface": "weave_print",
+   "set": {
+    "print_": 2,
+    "repeats": 9,
+    "pattern": 0,
+    "threads_": 440,
+    "washed": 0.25
+   },
+   "colors": {
+    "main": "#d9d2c0",
+    "second": "#8e4a44",
+    "third": "#4d6176",
+    "fourth": "#66724f"
+   },
+   "size": 0.2
+  }
+ ],
+ "show": {
+  "shape": "cloth",
+  "size": 0.3
+ }
+}

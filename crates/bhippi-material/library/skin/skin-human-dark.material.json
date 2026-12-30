@@ -1,0 +1,35 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Dark skin",
+ "kind": "skin",
+ "family": "skin",
+ "about": "Deep brown skin with a soft shine.",
+ "order": 871,
+ "layers": [
+  {
+   "surface": "skin",
+   "set": {
+    "freckles": 0.12,
+    "veins": 0.05,
+    "oily": 0.7,
+    "blush": 0.45,
+    "lines_": 0.7
+   },
+   "colors": {
+    "main": "#6b4635",
+    "red": "#54291f",
+    "brown": "#33201a",
+    "blue": "#4b4550"
+   },
+   "vary": 0.12,
+   "look": {
+    "scatter": 0.3
+   }
+  }
+ ],
+ "show": {
+  "shape": "sphere",
+  "size": 0.12
+ }
+}

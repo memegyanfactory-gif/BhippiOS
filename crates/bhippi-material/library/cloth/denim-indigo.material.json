@@ -1,0 +1,30 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Indigo denim",
+ "kind": "cloth",
+ "family": "denim",
+ "about": "Raw blue denim, three threads over one.",
+ "order": 710,
+ "layers": [
+  {
+   "surface": "denim",
+   "set": {
+    "washed": 0.06,
+    "streaks": 0.5,
+    "mottle": 0.3,
+    "fuzz": 0.15
+   },
+   "colors": {
+    "warp": "#1d2839",
+    "weft": "#7f8890",
+    "worn": "#566a80"
+   },
+   "vary": 0.15
+  }
+ ],
+ "show": {
+  "shape": "cloth",
+  "size": 0.22
+ }
+}

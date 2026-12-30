@@ -1,0 +1,36 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Corduroy",
+ "kind": "cloth",
+ "family": "pile",
+ "about": "Ribs of cut pile, rubbed light on top.",
+ "order": 785,
+ "layers": [
+  {
+   "surface": "pile_cut",
+   "set": {
+    "ribs": 44,
+    "tufts": 110,
+    "groove": 0.24,
+    "stroke": 0.3,
+    "worn": 0.55,
+    "fine_": 0.8
+   },
+   "colors": {
+    "main": "#6a553c",
+    "second": "#8d765a",
+    "dark": "#372a1d"
+   },
+   "size": 0.14,
+   "deep": 0.0014,
+   "look": {
+    "sheen": 0.4
+   }
+  }
+ ],
+ "show": {
+  "shape": "cloth",
+  "size": 0.25
+ }
+}

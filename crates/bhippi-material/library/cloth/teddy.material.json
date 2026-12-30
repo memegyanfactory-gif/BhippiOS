@@ -1,0 +1,39 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Teddy cloth",
+ "kind": "cloth",
+ "family": "pile",
+ "about": "Thick curled fleece, warm white.",
+ "order": 786,
+ "layers": [
+  {
+   "surface": "loops",
+   "set": {
+    "count": 19,
+    "order": 0,
+    "thick": 0.25,
+    "bow": 1.5,
+    "layers_": 8,
+    "fuzz": 0.8,
+    "plies": 0.35,
+    "mixed": 0.35,
+    "long_": 0.95
+   },
+   "colors": {
+    "main": "#c3b195",
+    "second": "#d8cab2",
+    "dark": "#7a674e"
+   },
+   "size": 0.13,
+   "deep": 0.006,
+   "look": {
+    "sheen": 0.5
+   }
+  }
+ ],
+ "show": {
+  "shape": "cloth",
+  "size": 0.35
+ }
+}

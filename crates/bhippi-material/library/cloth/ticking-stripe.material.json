@@ -1,0 +1,31 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Ticking",
+ "kind": "cloth",
+ "family": "woven",
+ "about": "Mattress cloth with blue stripes.",
+ "order": 708,
+ "layers": [
+  {
+   "surface": "weave_print",
+   "set": {
+    "print_": 3,
+    "repeats": 8,
+    "pattern": 2,
+    "threads_": 420,
+    "washed": 0.35
+   },
+   "colors": {
+    "main": "#d6cfbe",
+    "second": "#3c4c63",
+    "third": "#3c4c63"
+   },
+   "size": 0.18
+  }
+ ],
+ "show": {
+  "shape": "cloth",
+  "size": 0.3
+ }
+}

@@ -1,0 +1,33 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Houndstooth",
+ "kind": "cloth",
+ "family": "coloured",
+ "about": "Black and cream wool, four threads and four.",
+ "order": 744,
+ "layers": [
+  {
+   "surface": "weave_check",
+   "set": {
+    "pattern": 3,
+    "plan": 3,
+    "repeats": 12,
+    "threads_": 96,
+    "fuzz": 0.6,
+    "mixed": 0.3,
+    "slub": 0.4
+   },
+   "colors": {
+    "main": "#d5cdbd",
+    "second": "#26251f"
+   },
+   "size": 0.12,
+   "deep": 0.0009
+  }
+ ],
+ "show": {
+  "shape": "cloth",
+  "size": 0.3
+ }
+}

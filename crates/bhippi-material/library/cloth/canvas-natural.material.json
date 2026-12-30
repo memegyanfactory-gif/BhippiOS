@@ -1,0 +1,36 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Cotton canvas",
+ "kind": "cloth",
+ "family": "woven",
+ "about": "Stout unbleached canvas, two threads together.",
+ "order": 720,
+ "layers": [
+  {
+   "surface": "weave",
+   "set": {
+    "pattern": 0,
+    "threads_x": 110,
+    "threads_y": 96,
+    "full": 1.0,
+    "slub": 0.4,
+    "tones": 0.35,
+    "fuzz": 0.35,
+    "worn": 0.15,
+    "twist_": 0.7
+   },
+   "colors": {
+    "warp": "#c4b698",
+    "weft": "#cbbea2",
+    "worn": "#ddd3be"
+   },
+   "vary": 0.1,
+   "deep": 0.0006
+  }
+ ],
+ "show": {
+  "shape": "cloth",
+  "size": 0.2
+ }
+}

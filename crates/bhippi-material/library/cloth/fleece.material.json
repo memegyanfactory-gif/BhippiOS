@@ -1,0 +1,35 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Fleece",
+ "kind": "cloth",
+ "family": "felt",
+ "about": "Brushed soft on both sides, small knots all over.",
+ "order": 772,
+ "layers": [
+  {
+   "surface": "felt",
+   "set": {
+    "fluff": 1,
+    "fine_": 0.25,
+    "pills": 1,
+    "stroke": 0.4,
+    "mixed": 0.2
+   },
+   "colors": {
+    "main": "#4f6172",
+    "light": "#7d8e9d",
+    "dark": "#2f3b47"
+   },
+   "size": 0.12,
+   "deep": 0.0022,
+   "look": {
+    "sheen": 0.6
+   }
+  }
+ ],
+ "show": {
+  "shape": "cloth",
+  "size": 0.25
+ }
+}

@@ -3,15 +3,31 @@
  "version": 2,
  "name": "Natural linen",
  "kind": "cloth",
- "about": "Uneven flax yarns, woven one over one.",
+ "family": "woven",
+ "about": "Uneven flax threads, woven one over one.",
  "order": 700,
- "show": {
-  "shape": "cloth",
-  "size": 0.12
- },
  "layers": [
   {
-   "surface": "weave"
+   "surface": "weave",
+   "set": {
+    "threads_x": 150,
+    "threads_y": 140,
+    "full": 0.9,
+    "slub": 0.62,
+    "tones": 0.5,
+    "fuzz": 0.35,
+    "worn": 0.12
+   },
+   "colors": {
+    "warp": "#9d907a",
+    "weft": "#a99c86",
+    "worn": "#c9beab"
+   },
+   "vary": 0.12
   }
- ]
+ ],
+ "show": {
+  "shape": "cloth",
+  "size": 0.2
+ }
 }

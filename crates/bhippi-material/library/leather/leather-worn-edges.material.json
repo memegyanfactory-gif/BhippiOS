@@ -1,0 +1,59 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Leather, worn at the edges",
+ "kind": "leather",
+ "family": "grain",
+ "about": "A dark bag, bare and pale at its edges.",
+ "order": 804,
+ "layers": [
+  {
+   "surface": "leather",
+   "set": {
+    "grain": 140,
+    "relief": 0.55,
+    "wrinkles": 0.35,
+    "worn": 0.35,
+    "tones": 0.6,
+    "shine": 0.55,
+    "scuffs": 0.4
+   },
+   "colors": {
+    "main": "#33241d",
+    "deep": "#150d09",
+    "worn": "#6b4c37"
+   },
+   "size": 0.2,
+   "vary": 0.25
+  },
+  {
+   "surface": "leather",
+   "set": {
+    "grain": 200,
+    "relief": 0.35,
+    "wrinkles": 0.2,
+    "worn": 0.9,
+    "tones": 1.0,
+    "shine": 0.35,
+    "scuffs": 1.0
+   },
+   "colors": {
+    "main": "#8b6546",
+    "deep": "#5a3c26",
+    "worn": "#b18f6c"
+   },
+   "size": 0.16,
+   "mask": {
+    "amount": -0.15,
+    "edges": 1.2,
+    "noise": 0.75,
+    "noise_size": 0.05,
+    "contrast": 0.35
+   }
+  }
+ ],
+ "show": {
+  "shape": "ball",
+  "size": 0.32
+ }
+}

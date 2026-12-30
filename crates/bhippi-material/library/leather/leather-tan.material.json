@@ -1,0 +1,35 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Tan saddle leather",
+ "kind": "leather",
+ "family": "grain",
+ "about": "Thick vegetable tanned leather, smooth, darker where it was handled.",
+ "order": 802,
+ "layers": [
+  {
+   "surface": "leather",
+   "set": {
+    "grain": 190,
+    "relief": 0.32,
+    "wrinkles": 0.25,
+    "worn": 0.25,
+    "tones": 0.7,
+    "shine": 0.74,
+    "scuffs": 0.45
+   },
+   "colors": {
+    "main": "#74502f",
+    "deep": "#3f2614",
+    "worn": "#93704c"
+   },
+   "size": 0.24,
+   "deep": 0.0004,
+   "vary": 0.3
+  }
+ ],
+ "show": {
+  "shape": "ball",
+  "size": 0.3
+ }
+}

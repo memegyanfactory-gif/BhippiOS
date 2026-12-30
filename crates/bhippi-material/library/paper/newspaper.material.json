@@ -1,0 +1,19 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Newspaper",
+ "kind": "paper",
+ "family": "printed",
+ "about": "Columns, headlines and grey pictures; nothing can be read.",
+ "order": 888,
+ "layers": [
+  {
+   "surface": "newsprint",
+   "size": 0.34
+  }
+ ],
+ "show": {
+  "shape": "cloth",
+  "size": 0.55
+ }
+}

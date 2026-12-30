@@ -1,0 +1,36 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Green velvet",
+ "kind": "cloth",
+ "family": "pile",
+ "about": "Bottle green velvet with the marks of a hand.",
+ "order": 784,
+ "layers": [
+  {
+   "surface": "pile_cut",
+   "set": {
+    "tufts": 240,
+    "tuft_": 0.12,
+    "stroke": 1.0,
+    "mixed": 0.15,
+    "fine_": 1
+   },
+   "colors": {
+    "main": "#17291f",
+    "second": "#24392d",
+    "dark": "#09120d"
+   },
+   "size": 0.18,
+   "deep": 0.0006,
+   "look": {
+    "sheen": 0.75,
+    "sheen_color": "#7f988a"
+   }
+  }
+ ],
+ "show": {
+  "shape": "cloth",
+  "size": 0.35
+ }
+}

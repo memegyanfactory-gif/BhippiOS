@@ -1,0 +1,31 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Grey board",
+ "kind": "paper",
+ "family": "card",
+ "about": "Pressed waste paper with flecks of every colour.",
+ "order": 886,
+ "layers": [
+  {
+   "surface": "paper",
+   "set": {
+    "fibres": 0.9,
+    "flecks": 1,
+    "tooth": 1,
+    "stains": 0.12
+   },
+   "colors": {
+    "main": "#a09c95",
+    "fibre": "#5a5650",
+    "crease": "#b5b1aa"
+   },
+   "size": 0.14,
+   "deep": 0.0005
+  }
+ ],
+ "show": {
+  "shape": "cube",
+  "size": 0.2
+ }
+}

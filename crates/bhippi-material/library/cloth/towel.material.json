@@ -1,0 +1,35 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Terry towel",
+ "kind": "cloth",
+ "family": "pile",
+ "about": "Loops of soft cotton close together.",
+ "order": 780,
+ "layers": [
+  {
+   "surface": "loops",
+   "set": {
+    "count": 44,
+    "order": 0.2,
+    "thick": 0.17,
+    "bow": 1.0,
+    "layers_": 9,
+    "fuzz": 0.4,
+    "plies": 0.6,
+    "mixed": 0.1
+   },
+   "colors": {
+    "main": "#c9d3d6",
+    "second": "#b6c3c8",
+    "dark": "#6f7f86"
+   },
+   "size": 0.09,
+   "deep": 0.0024
+  }
+ ],
+ "show": {
+  "shape": "cloth",
+  "size": 0.25
+ }
+}

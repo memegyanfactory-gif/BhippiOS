@@ -1,0 +1,22 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Oriental rug",
+ "kind": "cloth",
+ "family": "carpet",
+ "about": "Knotted wool: octagons in ivory, navy and rust on worn red.",
+ "order": 792,
+ "layers": [
+  {
+   "surface": "rug",
+   "set": {
+    "guls": 3,
+    "knots": 260
+   }
+  }
+ ],
+ "show": {
+  "shape": "cloth",
+  "size": 0.9
+ }
+}

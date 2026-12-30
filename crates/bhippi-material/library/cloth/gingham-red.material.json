@@ -1,0 +1,35 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Red gingham",
+ "kind": "cloth",
+ "family": "coloured",
+ "about": "White and red squares, woven, not printed.",
+ "order": 740,
+ "layers": [
+  {
+   "surface": "weave_check",
+   "set": {
+    "pattern": 0,
+    "plan": 1,
+    "repeats": 8,
+    "threads_": 320,
+    "full": 0.98,
+    "slub": 0.25,
+    "mixed": 0.05,
+    "fuzz": 0.12
+   },
+   "colors": {
+    "main": "#8f2b30",
+    "second": "#dfdbd3"
+   },
+   "look": {
+    "sheen": 0.1
+   }
+  }
+ ],
+ "show": {
+  "shape": "cloth",
+  "size": 0.3
+ }
+}

@@ -1,0 +1,27 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Brocade",
+ "kind": "cloth",
+ "family": "silk",
+ "about": "Crimson flowers with gold lines woven in.",
+ "order": 734,
+ "layers": [
+  {
+   "surface": "jacquard",
+   "set": {
+    "across_": 2,
+    "shine": 0.6
+   },
+   "colors": {
+    "main": "#6d232c",
+    "ground": "#3f141b",
+    "line": "#a9864f"
+   }
+  }
+ ],
+ "show": {
+  "shape": "cloth",
+  "size": 0.55
+ }
+}

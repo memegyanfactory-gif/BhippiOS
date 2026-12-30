@@ -1,0 +1,32 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Corrugated card",
+ "kind": "paper",
+ "family": "card",
+ "about": "The open waves of packing card.",
+ "order": 885,
+ "layers": [
+  {
+   "surface": "paper",
+   "set": {
+    "flutes": 28,
+    "open_": 1,
+    "fibres": 0.7,
+    "flecks": 0.4,
+    "tooth": 0.6
+   },
+   "colors": {
+    "main": "#a88a62",
+    "fibre": "#735636",
+    "crease": "#c0a47c"
+   },
+   "size": 0.2,
+   "deep": 0.0032
+  }
+ ],
+ "show": {
+  "shape": "cube",
+  "size": 0.2
+ }
+}

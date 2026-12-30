@@ -1,0 +1,21 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Candle wax",
+ "kind": "food",
+ "family": "wax",
+ "about": "Drops that ran down and set.",
+ "order": 914,
+ "layers": [
+  {
+   "surface": "wax",
+   "set": {
+    "runs": 0.7
+   }
+  }
+ ],
+ "show": {
+  "shape": "sphere",
+  "size": 0.14
+ }
+}

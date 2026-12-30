@@ -1,0 +1,37 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Herringbone tweed",
+ "kind": "cloth",
+ "family": "coloured",
+ "about": "Brown and oat wool in rows that turn at every inch, flecked.",
+ "order": 748,
+ "layers": [
+  {
+   "surface": "weave_check",
+   "set": {
+    "pattern": 4,
+    "plan": 0,
+    "repeats": 4,
+    "threads_": 160,
+    "fuzz": 0.7,
+    "mixed": 0.8,
+    "nubs": 0.1,
+    "slub": 0.5
+   },
+   "colors": {
+    "main": "#968a74",
+    "second": "#2d2723",
+    "nub": "#74503a",
+    "fourth": "#5d6250"
+   },
+   "size": 0.16,
+   "deep": 0.0008,
+   "vary": 0.08
+  }
+ ],
+ "show": {
+  "shape": "cloth",
+  "size": 0.3
+ }
+}

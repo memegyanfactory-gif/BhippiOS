@@ -1,0 +1,38 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Cotton poplin",
+ "kind": "cloth",
+ "family": "woven",
+ "about": "Fine smooth shirt cloth.",
+ "order": 704,
+ "layers": [
+  {
+   "surface": "weave",
+   "set": {
+    "pattern": 0,
+    "threads_x": 300,
+    "threads_y": 200,
+    "full": 1.0,
+    "slub": 0.22,
+    "tones": 0.22,
+    "fuzz": 0.08,
+    "worn": 0.05,
+    "twist_": 0.4,
+    "shine": 0.15
+   },
+   "colors": {
+    "warp": "#93a5b8",
+    "weft": "#a7b6c6",
+    "worn": "#c0cbd6"
+   },
+   "look": {
+    "sheen": 0.1
+   }
+  }
+ ],
+ "show": {
+  "shape": "cloth",
+  "size": 0.25
+ }
+}

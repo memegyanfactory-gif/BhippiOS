@@ -1,0 +1,40 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Patent leather",
+ "kind": "leather",
+ "family": "grain",
+ "about": "Black under thick clear lacquer.",
+ "order": 807,
+ "layers": [
+  {
+   "surface": "leather",
+   "set": {
+    "grain": 90,
+    "even": 0.2,
+    "relief": 0.28,
+    "wrinkles": 0.5,
+    "worn": 0,
+    "tones": 0.1,
+    "shine": 0.7,
+    "scuffs": 0.1
+   },
+   "colors": {
+    "main": "#131314",
+    "deep": "#070707",
+    "worn": "#222223"
+   },
+   "size": 0.24,
+   "deep": 0.0005,
+   "look": {
+    "coat": 1,
+    "coat_rough": 0.03,
+    "coat_bump": 0.15
+   }
+  }
+ ],
+ "show": {
+  "shape": "ball",
+  "size": 0.25
+ }
+}

@@ -1,0 +1,30 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Grey felt",
+ "kind": "cloth",
+ "family": "felt",
+ "about": "Wool pressed to a thick cloth; every fibre lies another way.",
+ "order": 770,
+ "layers": [
+  {
+   "surface": "felt",
+   "set": {
+    "fluff": 0.45,
+    "fine_": 0.5,
+    "pills": 0.2,
+    "mixed": 0.5
+   },
+   "colors": {
+    "main": "#67666a",
+    "light": "#a5a3a2",
+    "dark": "#313135"
+   },
+   "size": 0.09
+  }
+ ],
+ "show": {
+  "shape": "cloth",
+  "size": 0.2
+ }
+}

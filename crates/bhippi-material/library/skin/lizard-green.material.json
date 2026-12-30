@@ -1,0 +1,38 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Lizard skin",
+ "kind": "skin",
+ "family": "scales",
+ "about": "Small round beads in greens and browns.",
+ "order": 876,
+ "layers": [
+  {
+   "surface": "hide_plates",
+   "set": {
+    "count": 46,
+    "jumble": 0.55,
+    "fine_": 0,
+    "shine": 0.55,
+    "dome": 1,
+    "wide": 0.1,
+    "pits": 0,
+    "flank": 0.3,
+    "tones": 0.9,
+    "tall": 0.95
+   },
+   "colors": {
+    "main": "#6b7a3c",
+    "second": "#38472a",
+    "deep": "#1a2013",
+    "high": "#a3aa66"
+   },
+   "size": 0.11,
+   "deep": 0.0011
+  }
+ ],
+ "show": {
+  "shape": "sphere",
+  "size": 0.12
+ }
+}

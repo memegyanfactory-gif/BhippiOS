@@ -1,0 +1,23 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "White paper",
+ "kind": "paper",
+ "family": "sheet",
+ "about": "Writing paper, close by: cloudy and a little rough.",
+ "order": 880,
+ "layers": [
+  {
+   "surface": "paper",
+   "set": {
+    "fibres": 0.18,
+    "stains": 0,
+    "tooth": 0.35
+   }
+  }
+ ],
+ "show": {
+  "shape": "panel",
+  "size": 0.21
+ }
+}

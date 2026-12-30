@@ -1,0 +1,18 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Damask wallpaper",
+ "kind": "paper",
+ "family": "printed",
+ "about": "Sage green flowers, raised and faintly shining.",
+ "order": 890,
+ "layers": [
+  {
+   "surface": "wallpaper"
+  }
+ ],
+ "show": {
+  "shape": "panel",
+  "size": 0.9
+ }
+}

@@ -1,0 +1,30 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Black denim",
+ "kind": "cloth",
+ "family": "denim",
+ "about": "Black warp over a grey weft, going grey where it is rubbed.",
+ "order": 712,
+ "layers": [
+  {
+   "surface": "denim",
+   "set": {
+    "washed": 0.28,
+    "streaks": 0.55,
+    "mottle": 0.45,
+    "fuzz": 0.3
+   },
+   "colors": {
+    "warp": "#17181a",
+    "weft": "#5d5f61",
+    "worn": "#4c4f52"
+   },
+   "vary": 0.15
+  }
+ ],
+ "show": {
+  "shape": "cloth",
+  "size": 0.22
+ }
+}

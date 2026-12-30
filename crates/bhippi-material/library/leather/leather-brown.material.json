@@ -3,15 +3,32 @@
  "version": 2,
  "name": "Brown leather",
  "kind": "leather",
- "about": "Full grain cowhide, creased and rubbed bright.",
+ "family": "grain",
+ "about": "Full grain cowhide, rubbed bright where hands go.",
  "order": 800,
- "show": {
-  "shape": "cloth",
-  "size": 0.3
- },
  "layers": [
   {
-   "surface": "leather"
+   "surface": "leather",
+   "set": {
+    "grain": 120,
+    "relief": 0.75,
+    "wrinkles": 0.5,
+    "worn": 0.14,
+    "tones": 0.28,
+    "shine": 0.72,
+    "scuffs": 0.12
+   },
+   "colors": {
+    "main": "#46301f",
+    "deep": "#1f130c",
+    "worn": "#6d4c34"
+   },
+   "size": 0.2,
+   "vary": 0.12
   }
- ]
+ ],
+ "show": {
+  "shape": "cloth",
+  "size": 0.42
+ }
 }

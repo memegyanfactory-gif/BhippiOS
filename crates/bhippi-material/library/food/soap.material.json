@@ -1,0 +1,30 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Soap",
+ "kind": "food",
+ "family": "wax",
+ "about": "Marbled soap, worn smooth by hands.",
+ "order": 916,
+ "layers": [
+  {
+   "surface": "wax",
+   "set": {
+    "runs": 0,
+    "marbled": 0.75,
+    "dents_": 0.5,
+    "scuffs": 0.5,
+    "shine": 0.45
+   },
+   "colors": {
+    "main": "#cfd3bd",
+    "second": "#9fae93",
+    "dirt": "#8b8a72"
+   }
+  }
+ ],
+ "show": {
+  "shape": "ball",
+  "size": 0.14
+ }
+}

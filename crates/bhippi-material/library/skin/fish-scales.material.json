@@ -1,0 +1,44 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Fish scales",
+ "kind": "skin",
+ "family": "scales",
+ "about": "Wet silver scales with a dark rim, blue and gold in their shine.",
+ "order": 877,
+ "layers": [
+  {
+   "surface": "scales",
+   "set": {
+    "count": 24,
+    "pattern_": 0,
+    "tones": 0.45,
+    "keel": 0,
+    "growth": 0.9,
+    "shine": 0.9,
+    "edge_": 0.0,
+    "point_": 0,
+    "tall": 0.72
+   },
+   "colors": {
+    "main": "#8e979b",
+    "second": "#5f6b70",
+    "third": "#30393d",
+    "deep": "#2b3236",
+    "rim": "#454f55"
+   },
+   "size": 0.12,
+   "deep": 0.0007,
+   "look": {
+    "ior": 1.9,
+    "film": 340,
+    "coat": 1,
+    "coat_rough": 0.06
+   }
+  }
+ ],
+ "show": {
+  "shape": "sphere",
+  "size": 0.16
+ }
+}

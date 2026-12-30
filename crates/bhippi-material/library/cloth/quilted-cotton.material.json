@@ -1,0 +1,26 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Quilted cotton",
+ "kind": "cloth",
+ "family": "quilted",
+ "about": "Two cloths and wadding, sewn in diamonds.",
+ "order": 755,
+ "layers": [
+  {
+   "surface": "quilted",
+   "set": {
+    "diamonds": 3
+   },
+   "colors": {
+    "main": "#5b675b",
+    "thread": "#98a093"
+   },
+   "size": 0.22
+  }
+ ],
+ "show": {
+  "shape": "cloth",
+  "size": 0.42
+ }
+}

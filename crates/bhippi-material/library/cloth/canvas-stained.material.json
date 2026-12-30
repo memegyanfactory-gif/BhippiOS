@@ -1,0 +1,50 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Old canvas",
+ "kind": "cloth",
+ "family": "woven",
+ "about": "Tent canvas that has seen rain, mud and years.",
+ "order": 721,
+ "layers": [
+  {
+   "surface": "weave",
+   "set": {
+    "pattern": 0,
+    "threads_x": 150,
+    "threads_y": 132,
+    "full": 1.0,
+    "slub": 0.45,
+    "tones": 0.45,
+    "fuzz": 0.4,
+    "worn": 0.35,
+    "twist_": 0.7,
+    "clouds": 0.8
+   },
+   "colors": {
+    "warp": "#8f866c",
+    "weft": "#978e74",
+    "worn": "#bdb497"
+   },
+   "size": 0.13,
+   "deep": 0.0008,
+   "vary": 0.3
+  },
+  {
+   "surface": "grime",
+   "size": 0.9,
+   "mask": {
+    "amount": 0.05,
+    "hollows": 0.6,
+    "foot": 0.45,
+    "noise": 0.95,
+    "noise_size": 0.35,
+    "contrast": 0.8
+   }
+  }
+ ],
+ "show": {
+  "shape": "cloth",
+  "size": 0.4
+ }
+}

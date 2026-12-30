@@ -1,0 +1,37 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Quilted leather",
+ "kind": "leather",
+ "family": "sewn",
+ "about": "Diamonds sewn over padding with a strong thread.",
+ "order": 809,
+ "layers": [
+  {
+   "surface": "leather",
+   "set": {
+    "grain": 150,
+    "even": 0.7,
+    "relief": 0.6,
+    "wrinkles": 0.12,
+    "worn": 0.15,
+    "tones": 0.3,
+    "shine": 0.55,
+    "scuffs": 0.08,
+    "quilt": 3
+   },
+   "colors": {
+    "main": "#6e4a31",
+    "deep": "#35200f",
+    "worn": "#8f6848",
+    "thread": "#b99a72"
+   },
+   "size": 0.22,
+   "deep": 0.009
+  }
+ ],
+ "show": {
+  "shape": "ball",
+  "size": 0.4
+ }
+}

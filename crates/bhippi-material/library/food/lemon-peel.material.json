@@ -1,0 +1,29 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Lemon peel",
+ "kind": "food",
+ "family": "fruit",
+ "about": "Yellow, bigger pits, a green cloud.",
+ "order": 911,
+ "layers": [
+  {
+   "surface": "peel",
+   "set": {
+    "pits_n": 36,
+    "pitted": 0.7,
+    "tones": 0.45
+   },
+   "colors": {
+    "main": "#d9b32e",
+    "second": "#b9ac3a",
+    "pit": "#bd9220",
+    "scar": "#8d7a48"
+   }
+  }
+ ],
+ "show": {
+  "shape": "sphere",
+  "size": 0.065
+ }
+}

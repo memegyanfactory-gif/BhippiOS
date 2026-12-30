@@ -1,0 +1,40 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Crocodile",
+ "kind": "leather",
+ "family": "exotic",
+ "about": "Glossy plates, big in the middle and small at the sides.",
+ "order": 812,
+ "layers": [
+  {
+   "surface": "hide_plates",
+   "set": {
+    "count": 9,
+    "jumble": 0.32,
+    "fine_": 0.18,
+    "shine": 0.8,
+    "dome": 0.65,
+    "wide": 0.09,
+    "pits": 0.15,
+    "flank": 0.7
+   },
+   "colors": {
+    "main": "#3f281a",
+    "second": "#2a190f",
+    "deep": "#0f0805",
+    "high": "#6a4830"
+   },
+   "size": 0.26,
+   "deep": 0.0026,
+   "look": {
+    "coat": 0.5,
+    "coat_rough": 0.12
+   }
+  }
+ ],
+ "show": {
+  "shape": "ball",
+  "size": 0.34
+ }
+}

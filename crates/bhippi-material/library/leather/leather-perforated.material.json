@@ -1,0 +1,36 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Perforated leather",
+ "kind": "leather",
+ "family": "sewn",
+ "about": "Car seat leather with rows of small holes.",
+ "order": 808,
+ "layers": [
+  {
+   "surface": "leather",
+   "set": {
+    "grain": 110,
+    "even": 0.9,
+    "relief": 0.6,
+    "wrinkles": 0,
+    "worn": 0.08,
+    "tones": 0.15,
+    "shine": 0.5,
+    "scuffs": 0.05,
+    "holes": 16
+   },
+   "colors": {
+    "main": "#3a2c25",
+    "deep": "#17100d",
+    "worn": "#5b463a"
+   },
+   "size": 0.11,
+   "deep": 0.0008
+  }
+ ],
+ "show": {
+  "shape": "ball",
+  "size": 0.16
+ }
+}

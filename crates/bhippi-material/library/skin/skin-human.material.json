@@ -1,0 +1,29 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Human skin",
+ "kind": "skin",
+ "family": "skin",
+ "about": "Fair skin: a net of fine lines, pores, red below it.",
+ "order": 870,
+ "layers": [
+  {
+   "surface": "skin",
+   "set": {
+    "freckles": 0.25,
+    "veins": 0.25,
+    "oily": 0.45
+   },
+   "colors": {
+    "main": "#cda58b",
+    "red": "#b8705f",
+    "brown": "#7e5440"
+   },
+   "vary": 0.12
+  }
+ ],
+ "show": {
+  "shape": "sphere",
+  "size": 0.12
+ }
+}

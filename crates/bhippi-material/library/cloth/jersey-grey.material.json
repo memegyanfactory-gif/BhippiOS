@@ -1,0 +1,38 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Grey jersey",
+ "kind": "cloth",
+ "family": "knitted",
+ "about": "Fine knitted cotton, light and dark fibres spun together.",
+ "order": 760,
+ "layers": [
+  {
+   "surface": "knit",
+   "set": {
+    "columns": 120,
+    "tall": 0.8,
+    "fat": 1.0,
+    "uneven": 0.25,
+    "plies": 0.35,
+    "fuzz": 0.25,
+    "mixed": 0.55
+   },
+   "colors": {
+    "main": "#8d8d8c",
+    "second": "#c2c1be",
+    "dark": "#4c4c4c"
+   },
+   "size": 0.1,
+   "deep": 0.0004,
+   "vary": 0.08,
+   "look": {
+    "sheen": 0.14
+   }
+  }
+ ],
+ "show": {
+  "shape": "cloth",
+  "size": 0.25
+ }
+}

@@ -1,0 +1,37 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Cut pile carpet",
+ "kind": "cloth",
+ "family": "carpet",
+ "about": "Soft wool carpet with the marks of feet.",
+ "order": 791,
+ "layers": [
+  {
+   "surface": "loops",
+   "set": {
+    "count": 62,
+    "order": 0,
+    "thick": 0.19,
+    "long_": 0.52,
+    "bow": 0.7,
+    "layers_": 9,
+    "fuzz": 0.35,
+    "plies": 1,
+    "mixed": 0.35
+   },
+   "colors": {
+    "main": "#837a6c",
+    "second": "#9c9180",
+    "dark": "#4d463c"
+   },
+   "size": 0.2,
+   "deep": 0.003,
+   "vary": 0.3
+  }
+ ],
+ "show": {
+  "shape": "ball",
+  "size": 0.35
+ }
+}
