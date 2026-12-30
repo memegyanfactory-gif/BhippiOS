@@ -1,0 +1,8 @@
+{
+  "about": "A cushion: lies flat, its middle at the origin, pinched at its corners",
+  "with": {"w": 0.45, "d": 0.45, "t": 0.15, "m": "cloth2", "k": 8},
+  "parts": [
+    {"t": "sheet", "p": [{"t": "repeat", "n": "=k+1", "as": "j", "parts": [{"t": "repeat", "n": "=k+1", "as": "i", "parts": [["=w/2*(2*i/k-1)*(1-0.10*(1-(2*j/k-1)^2))", "=1*t/2*(max(0,1-(2*i/k-1)^2)*max(0,1-(2*j/k-1)^2))^0.42", "=d/2*(2*j/k-1)*(1-0.10*(1-(2*i/k-1)^2))"]]}]}], "thick": 0, "m": "$m", "row": "=k+1"},
+    {"t": "sheet", "p": [{"t": "repeat", "n": "=k+1", "as": "j", "parts": [{"t": "repeat", "n": "=k+1", "as": "i", "parts": [["=w/2*(2*i/k-1)*(1-0.10*(1-(2*j/k-1)^2))", "=-1*t/2*(max(0,1-(2*i/k-1)^2)*max(0,1-(2*j/k-1)^2))^0.42", "=-d/2*(2*j/k-1)*(1-0.10*(1-(2*i/k-1)^2))"]]}]}], "thick": 0, "m": "$m", "row": "=k+1"}
+  ]
+}
