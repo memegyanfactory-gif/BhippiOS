@@ -2,7 +2,9 @@
 //! material can be shown, and what a renderer is told is what the page tells
 //! its own shader.
 
-use bhippi_material::{Library, Material, check::check, material::LAYERS, measured, photo, told};
+use bhippi_material::{
+    Library, Material, Onto, check::check, material::LAYERS, measured, photo, told,
+};
 use serde_json::{Value, json};
 
 fn page() -> Value {
@@ -30,8 +32,8 @@ fn every_surface_compiles() {
     assert_eq!(library.refused, Vec::<String>::new());
     assert!(library.surfaces.len() > 100, "{}", library.surfaces.len());
     let mut bad = Vec::new();
-    for id in library.surfaces.keys() {
-        let source = library.paint(id).unwrap();
+    let sources = library.surfaces.keys().map(|id| (id.as_str(), library.paint(id).unwrap()));
+    for (id, source) in sources.chain([("noise", library.noise())]) {
         let read = naga::front::glsl::Frontend::default()
             .parse(&naga::ShaderStage::Fragment.into(), &source)
             .map_err(|e| e.emit_to_string(&source));
@@ -55,7 +57,8 @@ fn every_material_is_good_and_makes_its_table() {
     let mut bad = Vec::new();
     for (id, m) in &library.materials {
         bad.extend(check(library, m).into_iter().map(|e| format!("{id}: {e}")));
-        let t = told(library, m, true);
+        let t = told(library, m, Onto::Any);
+        assert!(!t.own, "{id}: nothing is known of a model's map");
         let shown = m.layers.iter().filter(|l| !l.off).count();
         assert_eq!(t.tiles.len(), shown.min(LAYERS), "{id}");
         assert!(t.table.iter().flatten().all(|x| x.is_finite()), "{id}");
@@ -83,8 +86,9 @@ fn the_table_is_the_pages() {
     for m in page["materials"].as_array().unwrap() {
         let id = m["id"].as_str().unwrap();
         let spec = Material::read(id, &m["spec"].to_string()).unwrap();
-        for (own, theirs) in [(false, &m["plain"]), (true, &m["own"])] {
-            let t = told(&library, &spec, own);
+        let on = [(Onto::Any, "any"), (Onto::Shape, "shape"), (Onto::Mapped, "mapped")];
+        for (on, theirs) in on.map(|(on, name)| (on, &m["on"][name])) {
+            let t = told(&library, &spec, on);
             same(id, t.table.into_iter().flatten(), &theirs["table"]);
             assert_eq!(t.glass.is_some(), !theirs["glass"].is_null(), "{id}");
             if let Some(g) = t.glass {
@@ -212,11 +216,12 @@ fn a_material_is_found_by_words() {
     let ids = |words, kind| -> Vec<&str> {
         library.find(words, kind).iter().map(|m| m.id.as_str()).collect()
     };
-    assert!(ids("rusty iron", "").contains(&"iron-rusty"));
+    assert!(ids("brushed steel", "").contains(&"steel-brushed"));
+    assert!(ids("polished", "metals").contains(&"gold-polished"));
     assert!(ids("bricks", "")[0].contains("brick"));
     assert!(ids("", "gems").len() > 10);
     assert!(ids("nothing-like-this", "").is_empty());
     assert_eq!(library.kinds().values().sum::<usize>(), library.materials.len());
-    let e = library.material("iron-rusti").unwrap_err();
-    assert!(e.contains("iron-rusty"), "{e}");
+    let e = library.material("steel-brushd").unwrap_err();
+    assert!(e.contains("steel-brushed"), "{e}");
 }

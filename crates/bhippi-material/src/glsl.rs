@@ -2,8 +2,9 @@
 //! (naga, as wgpu has it). The page's painter (`docs/vehicles/viewer/matgl.js`)
 //! says the same in GLSL ES 3.
 //!
-//! Group 0: 0 what is set (`Told`), 1 to 3 the photograph's pictures, 4 how
-//! they are read. Three pictures come out: colour and how open it is; height,
+//! Group 0: 0 what is set (`Told`: settings, colours, then the surface's own
+//! size in metres and one over the picture's side), 1 to 3 the photograph's
+//! pictures, 4 how they are read. Three pictures come out: colour and how open it is; height,
 //! roughness, metal and what is there; glow, shine and slopes.
 
 use crate::surface::Surface;
@@ -23,15 +24,35 @@ void main(){vec2 p=gl_FragCoord.xy;vec4 a=vec4(0);vec4 b=vec4(0);vec4 c=vec4(0);
  o0=a*.25;o1=b*.25;o2=c*.25;}
 ";
 
+/// Clouds, streaks, fine grain and blots. Every value comes as often as any
+/// other: half a slider covers half the place.
+const NOISE: &str = "
+void main(){vec2 u=gl_FragCoord.xy*uPaint.y;float a=fb(bend(u,ivec2(3),3,.6,3),ivec2(3),6,.62,5);float b=sat(.5+.55*fbm(u+vec2(0,.01*gn(u,ivec2(5),7)),ivec2(14,3),6,.66,9)+.25*fbm(u,ivec2(60,5),3,.6,11));float c=fb(u,ivec2(30),4,.74,13);float d=sat(max(spots(bend(u,ivec2(20),2,.4,15),ivec2(11),.5,.15,17),spots(u+.3,ivec2(29),.5,.2,19)));
+ a=smoothstep(.0,1.,sat((a-.5)*1.35+.5));b=sat((b-.5)*1.25+.5);c=sat((c-.5)*1.3+.5);o0=vec4(a,b,c,d);}
+";
+
+/// What stands before every program: its pictures and what it is told.
+fn head(pictures: usize) -> String {
+    let mut out = String::from("#version 450\n");
+    for i in 0..pictures {
+        out.push_str(&format!("layout(location={i})out vec4 o{i};"));
+    }
+    out.push_str(
+        "\nlayout(set=0,binding=0)uniform Told{vec4 uS[8];vec4 uC[6];vec4 uPaint;};\n\
+         #define uSize uPaint.x\n",
+    );
+    out
+}
+
+/// The program of the noise that masks are made of: one picture, four kinds.
+pub fn noise(tools: &str) -> String {
+    [&head(1), tools, NOISE].concat()
+}
+
 /// The whole program. `parts` are the helpers that it needs, one after the
 /// other.
 pub fn paint(tools: &str, parts: &[&str], s: &Surface) -> String {
-    let mut out = String::from(
-        "#version 450\n\
-         layout(location=0)out vec4 o0;layout(location=1)out vec4 o1;layout(location=2)out vec4 o2;\n\
-         layout(set=0,binding=0)uniform Told{vec4 uS[8];vec4 uC[6];vec4 uPaint;};\n\
-         #define uSize uPaint.x\n",
-    );
+    let mut out = head(3);
     out.push_str(tools);
     if let Some(p) = &s.picture {
         let [r, g, b] = p.mean;

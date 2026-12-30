@@ -45,6 +45,19 @@ pub struct Told {
     pub own: bool,
 }
 
+/// What a material is laid on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Onto {
+    /// Any model. Nothing is known of the map it has, so what would follow
+    /// one is laid from three sides like all else.
+    #[default]
+    Any,
+    /// A shape made to show materials on.
+    Shape,
+    /// One whose map lies in metres: cloth and boards follow it.
+    Mapped,
+}
+
 /// Red, green, blue and one more number.
 fn with([r, g, b]: Light, a: f64) -> [f32; 4] {
     [r, g, b, a].map(|x| x as f32)
@@ -100,9 +113,8 @@ fn tile(l: &Layer, s: &Surface, deep: f64, size: f64) -> Tile {
     }
 }
 
-/// The table of a material on a model; `own`: the model has a map that cloth
-/// and boards may follow.
-pub fn told(library: &Library, m: &Material, own: bool) -> Told {
+/// The table of a material on what it is laid on.
+pub fn told(library: &Library, m: &Material, on: Onto) -> Told {
     let shown = m.layers.iter().filter(|l| !l.off);
     let shown: Vec<(&Layer, &Surface)> =
         shown.filter_map(|l| Some((l, library.surfaces.get(&l.surface)?))).take(LAYERS).collect();
@@ -122,9 +134,10 @@ pub fn told(library: &Library, m: &Material, own: bool) -> Told {
         let (sin, cos) = l.turn.unwrap_or(0.0).to_radians().sin_cos();
         let lies = match (l.lay, s.lay) {
             (Some(lay), _) => lay,
-            (None, Some(Lay::Up | Lay::Grain | Lay::Own)) if own => Lay::Own,
+            (None, Some(Lay::Up | Lay::Grain | Lay::Own)) if on == Onto::Mapped => Lay::Own,
             (None, lay) => lay.unwrap_or_default(),
         };
+        let lies = if on == Onto::Any && lies == Lay::Own { Lay::Up } else { lies };
         let way = match lies {
             Lay::Any | Lay::Up => 0.0,
             Lay::Grain => 1.0,

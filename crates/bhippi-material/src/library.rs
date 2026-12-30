@@ -116,6 +116,11 @@ impl Library {
         Ok(glsl::paint(&self.tools, &parts.collect::<Result<Vec<_>, _>>()?, s))
     }
 
+    /// The program that paints the noise the masks are made of.
+    pub fn noise(&self) -> String {
+        glsl::noise(&self.tools)
+    }
+
     /// The materials that go with every one of these words, the best first;
     /// all of a shelf when there are none.
     pub fn find(&self, words: &str, kind: &str) -> Vec<&Material> {
