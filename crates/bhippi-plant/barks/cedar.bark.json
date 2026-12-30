@@ -1,0 +1,14 @@
+{
+  "format": "bhippi-bark",
+  "name": "Cedar",
+  "wide": 0.9,
+  "plates": [0.045, 0.1],
+  "wander": 0.018,
+  "crack": 0.26,
+  "deep": 0.013,
+  "cross": 0.4,
+  "color": "#756b5f",
+  "second": "#5c534a",
+  "crack_color": "#28211a",
+  "twig": "#84725a"
+}

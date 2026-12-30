@@ -1,0 +1,22 @@
+{
+  "format": "bhippi-leaf",
+  "name": "Larch needles",
+  "whole": [
+    [[-0.025, 0], [0.025, 0], [0.021, 0.86], [-0.021, 0.86]]
+  ],
+  "stalk": [0, 0],
+  "fold": 0,
+  "curl": 10,
+  "veins": "line",
+  "vein_n": 1,
+  "vein_angle": 30,
+  "vein": "#8aa070",
+  "through": [0.14, 0.18, 0.05],
+  "under": 0.2,
+  "rough": 0.45,
+  "spring": ["#a4c456", "#8fb34a"],
+  "summer": ["#7d9f4c", "#638640"],
+  "autumn": ["#d9a838", "#c08a2c"],
+  "late": ["#b07a30", "#8a5c28"],
+  "evergreen": false
+}

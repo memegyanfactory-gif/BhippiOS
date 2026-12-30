@@ -1,0 +1,13 @@
+{
+  "format": "bhippi-bark",
+  "name": "Eucalyptus",
+  "wide": 1.6,
+  "color": "#8f7f6e",
+  "second": "#a99c8a",
+  "peel": [0.3, 0.8],
+  "peel_colors": ["#ddd5c2", "#c9bca4", "#b0aca0", "#e6dfd0", "#cfc0ac"],
+  "fibre": 0.35,
+  "rough": 0.62,
+  "grain": 0.5,
+  "twig": "#a5684c"
+}

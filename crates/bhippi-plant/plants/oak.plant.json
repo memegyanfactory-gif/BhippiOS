@@ -1,0 +1,16 @@
+{
+  "format": "bhippi-plant", "version": 1,
+  "name": "English oak", "kind": "Broadleaf tree", "category": "broadleaf", "order": 40100,
+  "about": "An old oak in a meadow: a short heavy trunk, crooked limbs that reach far out, a crown wider than it is high.",
+  "habit": "spread", "seed": 8, "age": 0.8, "height": 13.5,
+  "crown": {"shape": "dome", "width": 16, "from": 0.17, "full": 0.8, "lumps": 0.95, "billows": 30, "shell": 0.5},
+  "trunk": {"r": 0.58, "taper": 0.6, "lean": 3, "bend": 10, "flare": 0.75, "roots": 7, "fork": 0.30},
+  "branches": [
+    {"n": 9, "angle": [28, 80], "length": 0.80, "up": 0.10, "gnarl": 0.9},
+    {"n": 6, "angle": [35, 65], "length": 0.8, "up": 0.15, "gnarl": 1.0},
+    {"up": 0.10, "gnarl": 0.5}
+  ],
+  "bark": "oak",
+  "leaf": {"kind": "oak", "size": 0.108, "n": 520000, "per": 9, "shoot": 0.48, "twigs": 5, "way": "alternate", "angle": 62, "droop": 0.18, "sky": 0.6, "fine": 0.016},
+  "season": "summer", "wind": 1.0
+}

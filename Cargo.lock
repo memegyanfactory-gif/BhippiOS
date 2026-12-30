@@ -1218,6 +1218,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "bhippi-plant"
+version = "0.1.47"
+dependencies = [
+ "base64 0.22.1",
+ "bhippi-formats",
+ "bhippi-vehicle",
+ "flate2",
+ "image",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "bhippi-player"
 version = "0.1.47"
 dependencies = [

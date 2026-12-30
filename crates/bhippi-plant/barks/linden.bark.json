@@ -1,0 +1,14 @@
+{
+  "format": "bhippi-bark",
+  "name": "Linden",
+  "wide": 0.9,
+  "plates": [0.028, 0.24],
+  "wander": 0.022,
+  "crack": 0.24,
+  "deep": 0.011,
+  "color": "#80786b",
+  "second": "#69624f",
+  "crack_color": "#332c23",
+  "moss": 0.3,
+  "twig": "#76564a"
+}

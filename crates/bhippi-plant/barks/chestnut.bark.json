@@ -1,0 +1,15 @@
+{
+  "format": "bhippi-bark",
+  "name": "Horse chestnut",
+  "wide": 1.0,
+  "plates": [0.07, 0.14],
+  "wander": 0.02,
+  "crack": 0.16,
+  "deep": 0.01,
+  "flakes": 0.7,
+  "color": "#83756a",
+  "second": "#665a50",
+  "crack_color": "#30271f",
+  "moss": 0.2,
+  "twig": "#6b574a"
+}

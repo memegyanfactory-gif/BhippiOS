@@ -1,0 +1,13 @@
+{
+  "format": "bhippi-bark",
+  "name": "Cherry",
+  "wide": 0.8,
+  "color": "#6d4c45",
+  "second": "#563a38",
+  "crack_color": "#2a1c1a",
+  "marks": [20, 0.06, 0.006, 0.75],
+  "marks_color": "#a78c78",
+  "rough": 0.5,
+  "grain": 0.4,
+  "twig": "#6a4338"
+}

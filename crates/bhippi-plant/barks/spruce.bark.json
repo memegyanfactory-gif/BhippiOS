@@ -1,0 +1,14 @@
+{
+  "format": "bhippi-bark",
+  "name": "Spruce",
+  "wide": 0.8,
+  "plates": [0.026, 0.036],
+  "wander": 0.01,
+  "crack": 0.2,
+  "deep": 0.006,
+  "flakes": 0.7,
+  "color": "#7f6e62",
+  "second": "#665348",
+  "crack_color": "#33271f",
+  "twig": "#8a6a4c"
+}

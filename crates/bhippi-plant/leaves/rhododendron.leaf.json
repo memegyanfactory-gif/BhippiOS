@@ -1,0 +1,23 @@
+{
+  "format": "bhippi-leaf",
+  "name": "Rhododendron",
+  "half": [
+    [[0, 0], [0.1, 0.16], [0.17, 0.52], [0, 0.52]],
+    [[0, 0.52], [0.17, 0.52], [0.12, 0.84], [0, 1]]
+  ],
+  "stalk": [0.12, 0.04],
+  "fold": 14,
+  "curl": 30,
+  "veins": "feather",
+  "vein_n": 11,
+  "vein_angle": 58,
+  "spring": ["#9cb556", "#84a146"],
+  "summer": ["#4a7236", "#34592a"],
+  "autumn": ["#4a6a34", "#3a5529"],
+  "late": ["#566634", "#43522b"],
+  "vein": "#a2b876",
+  "through": [0.136, 0.198, 0.043],
+  "under": 0.6,
+  "rough": 0.28,
+  "evergreen": true
+}

@@ -1,0 +1,22 @@
+{
+  "format": "bhippi-leaf",
+  "name": "Fir needles",
+  "whole": [
+    [[-0.05, 0], [0.05, 0], [0.042, 0.86], [-0.042, 0.86]]
+  ],
+  "stalk": [0, 0],
+  "fold": 0,
+  "curl": 10,
+  "veins": "line",
+  "vein_n": 1,
+  "vein_angle": 30,
+  "vein": "#8aa070",
+  "through": [0.06, 0.09, 0.03],
+  "under": 0.2,
+  "rough": 0.32,
+  "spring": ["#7f9a48", "#6d8a40"],
+  "summer": ["#44663c", "#2c4a2b"],
+  "autumn": ["#44663c", "#2c4a2b"],
+  "late": ["#44663c", "#2c4a2b"],
+  "evergreen": true
+}

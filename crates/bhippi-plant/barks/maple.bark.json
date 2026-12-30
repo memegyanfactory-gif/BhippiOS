@@ -1,0 +1,15 @@
+{
+  "format": "bhippi-bark",
+  "name": "Maple",
+  "wide": 0.9,
+  "plates": [0.034, 0.19],
+  "wander": 0.016,
+  "crack": 0.28,
+  "deep": 0.01,
+  "cross": 0.35,
+  "color": "#887d6f",
+  "second": "#6e6558",
+  "crack_color": "#352c23",
+  "moss": 0.25,
+  "twig": "#7a5c47"
+}

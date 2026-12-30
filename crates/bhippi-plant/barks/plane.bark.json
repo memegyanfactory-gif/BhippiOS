@@ -1,0 +1,12 @@
+{
+  "format": "bhippi-bark",
+  "name": "Plane",
+  "wide": 1.4,
+  "color": "#7b7565",
+  "second": "#69634f",
+  "peel": [0.17, 0.78],
+  "peel_colors": ["#c2b795", "#9fa07d", "#d5cdb0", "#84826a", "#b3a987"],
+  "rough": 0.7,
+  "grain": 0.5,
+  "twig": "#85775c"
+}

@@ -1,0 +1,15 @@
+{
+  "format": "bhippi-bark",
+  "name": "Upper bark of a Scots pine",
+  "wide": 0.9,
+  "plates": [0.05, 0.07],
+  "wander": 0.016,
+  "crack": 0.1,
+  "deep": 0.003,
+  "flakes": 0.9,
+  "color": "#c4824f",
+  "second": "#a8683c",
+  "crack_color": "#6b4027",
+  "rough": 0.75,
+  "twig": "#b08a58"
+}

@@ -1,0 +1,15 @@
+{
+  "format": "bhippi-bark",
+  "name": "Apple",
+  "wide": 0.8,
+  "plates": [0.034, 0.048],
+  "wander": 0.014,
+  "crack": 0.2,
+  "deep": 0.007,
+  "flakes": 0.8,
+  "color": "#877b71",
+  "second": "#6b5f57",
+  "crack_color": "#352b24",
+  "moss": 0.35,
+  "twig": "#6a4c40"
+}

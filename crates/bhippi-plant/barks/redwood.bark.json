@@ -1,0 +1,14 @@
+{
+  "format": "bhippi-bark",
+  "name": "Redwood",
+  "wide": 1.8,
+  "plates": [0.11, 0.8],
+  "wander": 0.05,
+  "crack": 0.42,
+  "deep": 0.055,
+  "fibre": 1.0,
+  "color": "#95604a",
+  "second": "#744634",
+  "crack_color": "#2e1913",
+  "twig": "#7c5a42"
+}

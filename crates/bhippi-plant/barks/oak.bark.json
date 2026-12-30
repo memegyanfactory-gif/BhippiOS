@@ -1,0 +1,6 @@
+{
+  "format": "bhippi-bark", "name": "Oak",
+  "wide": 1.0, "plates": [0.050, 0.26], "wander": 0.030, "crack": 0.34, "deep": 0.022, "cross": 0.5, "fibre": 0.35,
+  "color": "#8b8071", "second": "#6f6557", "crack_color": "#2a221a", "moss": 0.35, "moss_color": "#66713f",
+  "rough": 0.92, "twig": "#6d6152"
+}

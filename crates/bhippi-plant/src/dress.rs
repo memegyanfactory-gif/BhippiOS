@@ -1,0 +1,241 @@
+//! Puts leaves, flowers and fruit on the shoots.
+
+use std::f64::consts::TAU;
+
+use crate::grow::{Grown, Shoot};
+use crate::leaf::{Blade, LOOKS, Stand, blade};
+use crate::math::*;
+use crate::mesh::{Mesh, Sway};
+use crate::spec::*;
+use crate::spray::{Card, Spray};
+
+/// A straight thin stem of a few quads.
+#[allow(clippy::too_many_arguments)]
+pub fn stem(to: &mut Mesh, a: V, b: V, r: [f64; 2], n: usize, sway: [Sway; 2], tile: f64) {
+    let d = (b - a).unit();
+    let x = beside(d);
+    let y = d.cross(x);
+    let base = to.p.len() as u32;
+    let long = (b - a).len();
+    for (k, (p, r)) in [(a, r[0]), (b, r[1])].into_iter().enumerate() {
+        for j in 0..=n {
+            let o = (j % n) as f64 / n as f64 * TAU;
+            let w = x * o.cos() + y * o.sin();
+            to.point(p + w * r, w, [j as f64 / n as f64, -(k as f64) * long / tile], sway[k]);
+        }
+    }
+    let m = n as u32 + 1;
+    for j in 0..n as u32 {
+        to.q.push([base + j, base + j + 1, base + m + j + 1, base + m + j]);
+    }
+}
+
+/// How many leaves are there in a season, and which row of the picture each
+/// one takes, by its own number.
+pub fn season(s: &Spec, l: &LeafSpec, own: f64) -> Option<usize> {
+    match s.season.as_str() {
+        "spring" => (own < 0.86).then_some(0),
+        "autumn" if !l.evergreen => (own > 0.10).then_some(if own < 0.38 { 3 } else { 2 }),
+        "winter" if !l.evergreen => None,
+        _ => Some(1),
+    }
+}
+
+/// Where a side twig leaves its shoot, and how long it is beside it.
+fn twig_at(k: usize, n: usize) -> f64 {
+    0.12 + 0.70 * (k as f64 + 0.3) / n.max(1) as f64
+}
+
+fn twig_long(t: f64) -> f64 {
+    0.22 + 0.55 * (1.0 - t)
+}
+
+impl Leaves {
+    /// About how many leaves a shoot has with its side twigs.
+    pub fn on_shoot(&self) -> f64 {
+        let more: f64 = (0..self.twigs).map(|k| twig_long(twig_at(k, self.twigs))).sum();
+        (self.per.max(1) as f64 * (1.0 + more)).max(1.0)
+    }
+}
+
+pub struct Dress<'a> {
+    pub s: &'a Spec,
+    pub l: &'a LeafSpec,
+    blades: Vec<Blade>,
+}
+
+/// What the leaves of a plant go into.
+#[derive(Default)]
+pub struct Green {
+    /// Leaves cut out of quads.
+    pub leaf: Mesh,
+    /// Shoots as pictures with holes.
+    pub spray: Mesh,
+    /// How many leaves both are.
+    pub n: usize,
+}
+
+impl<'a> Dress<'a> {
+    pub fn new(s: &'a Spec, l: &'a LeafSpec) -> Dress<'a> {
+        let blades = [(0.6, 0.4), (1.0, 1.0), (1.5, 0.7), (0.8, 1.7), (1.2, -0.3), (1.0, 1.3)]
+            .iter()
+            .map(|(f, c)| blade(l, l.fold * f, l.curl * c))
+            .collect();
+        Dress { s, l, blades }
+    }
+
+    /// Leaves on all shoots. `far`: at most so many pictures and nothing
+    /// else, each as much larger as there are fewer.
+    pub fn shoots(
+        &self,
+        g: &Grown,
+        spray: &Spray,
+        far: Option<usize>,
+        to: &mut Green,
+        thin: &mut Mesh,
+    ) {
+        let mut rng = Rng::part(self.s.seed, 8);
+        if let Some(most) = far {
+            let all = g.shoots.len().max(1);
+            let each = (all as f64 / most as f64).max(1.0);
+            let scale = each.sqrt().min(3.2) * 1.12;
+            let mut k = 0.0;
+            while (k as usize) < all {
+                self.card(&g.shoots[k as usize], spray, scale, 0.0, &mut to.spray, &mut rng);
+                k += each;
+            }
+            return;
+        }
+        // Those one may stand beside are cut out: outside and low.
+        let low = |sh: &Shoot| {
+            let some = hash((sh.at.x * 997.0) as i64, (sh.at.z * 997.0) as i64, 3);
+            sh.at.y - 5.0 * sh.seen - 1.4 * some
+        };
+        let mut order: Vec<f64> = g.shoots.iter().map(low).collect();
+        order.sort_by(f64::total_cmp);
+        let share = (order.len() as f64 * self.s.leaf.fine) as usize;
+        let edge = order.get(share).copied().unwrap_or(f64::MAX);
+        for sh in &g.shoots {
+            if low(sh) < edge {
+                to.n += self.shoot(sh, Y, &mut to.leaf, thin, &mut rng);
+            } else {
+                self.card(sh, spray, 1.0, 0.42, &mut to.spray, &mut rng);
+                to.n += spray.leaves;
+            }
+        }
+    }
+
+    fn card(&self, sh: &Shoot, spray: &Spray, scale: f64, fold: f64, to: &mut Mesh, rng: &mut Rng) {
+        let o = &self.s.leaf;
+        let own = rng.next();
+        let (a, b, c) = (rng.near(), rng.near(), rng.near());
+        let light = (1.0 - sh.seen) * 2.0 + 1.6 * rng.next();
+        let Some(row) = season(self.s, self.l, own) else { return };
+        let want = Y * (0.25 + o.sky) + sh.out * 0.8 + v(a, b, c) * (0.8 * (1.15 - o.sky));
+        let card = Card {
+            at: sh.at,
+            way: sh.dir,
+            up: want.across(sh.dir).unit(),
+            scale: scale * sh.long / o.shoot,
+            fold: if c > 0.3 { -fold } else { fold },
+            droop: o.droop * 0.4,
+            look: ((light * LOOKS as f64 / 3.0) as usize).min(LOOKS - 1),
+            row,
+        };
+        spray.put(to, &card, Sway { own, ..sh.sway }, sh.out, 0.62);
+    }
+
+    /// One shoot with its side twigs and its leaves; how many. `sky`: where up
+    /// is.
+    pub fn shoot(
+        &self,
+        sh: &Shoot,
+        sky: V,
+        leaf: &mut Mesh,
+        thin: &mut Mesh,
+        rng: &mut Rng,
+    ) -> usize {
+        let o = &self.s.leaf;
+        let mut n = self.twig(sh, sky, leaf, thin, rng);
+        let flat = sh.dir.cross(sky.across(sh.dir).unit());
+        for k in 0..o.twigs {
+            let t = twig_at(k, o.twigs);
+            let a = (o.fork + rng.near() * 9.0).to_radians();
+            let side = flat * if k % 2 == 0 { 1.0 } else { -1.0 } + sky * (0.22 * rng.near());
+            let one = Shoot {
+                at: sh.at + sh.dir * (sh.long * t),
+                dir: (sh.dir * a.cos() + side.unit() * a.sin()).unit(),
+                long: sh.long * twig_long(t) * rng.from(0.85, 1.15),
+                hangs: false,
+                ..*sh
+            };
+            n += self.twig(&one, sky, leaf, thin, rng);
+        }
+        n
+    }
+
+    fn twig(&self, sh: &Shoot, sky: V, leaf: &mut Mesh, thin: &mut Mesh, rng: &mut Rng) -> usize {
+        if !sh.hangs {
+            let r = (sh.long * 0.010).clamp(0.0011, 0.004);
+            let end = sh.at + sh.dir * sh.long;
+            stem(thin, sh.at, end, [r, r * 0.5], 3, [sh.sway; 2], 0.2);
+        }
+        let mut n = 0;
+        let o = &self.s.leaf;
+        let per = ((o.per as f64 * sh.long / o.shoot).round() as usize).max(1);
+        let x = beside(sh.dir);
+        let turned = rng.next() * TAU;
+        for k in 0..per {
+            let (t, round) = match o.way.as_str() {
+                // Two at each knot, each pair across the last.
+                "opposite" => {
+                    let knot = k / 2;
+                    let knots = per.div_ceil(2);
+                    (
+                        (knot as f64 + 1.0) / knots as f64,
+                        knot as f64 * 1.571 + (k % 2) as f64 * 3.1416,
+                    )
+                }
+                // Left and right in one plane.
+                "flat" => ((k as f64 + 0.7) / per as f64, (k % 2) as f64 * 3.1416),
+                // Whorls on short knobs (larch, cedar).
+                "tufts" => {
+                    let knots = (per / 14).max(1);
+                    let k = k as f64;
+                    (((k / 14.0).floor() + 0.6) / knots as f64, k * 2.399_963)
+                }
+                // Long needles round the young end (pine).
+                "brush" => (0.30 + 0.70 * (k as f64 + 1.0) / per as f64, k as f64 * 2.399_963),
+                "rosette" => (0.72 + 0.28 * (k as f64 + 1.0) / per as f64, k as f64 * 2.399_963),
+                _ => ((k as f64 + 0.8) / per as f64, k as f64 * 2.399_963),
+            };
+            let own = rng.next();
+            let (a, b, c, e) = (rng.near(), rng.near(), rng.next(), rng.near());
+            let Some(row) = season(self.s, self.l, own) else { continue };
+            let end = !sh.hangs && k + 1 == per && o.way != "opposite";
+            let at = sh.at + sh.dir * (sh.long * t.min(1.0));
+            let side = if o.way == "flat" {
+                // The plane lies towards the sky.
+                let flat = sh.dir.cross((sky + sh.out * 0.3).across(sh.dir).unit());
+                turn(flat, sh.dir, round + a * 0.25)
+            } else {
+                turn(x, sh.dir, turned + round + a * 0.3)
+            };
+            let open = if end { 0.15 } else { (o.angle + 14.0 * b).to_radians() };
+            let mut way = sh.dir * open.cos() + side * open.sin();
+            way = (way - sky * (o.droop * 1.1) + sh.out * 0.18).unit();
+            let want = sky * (0.35 + o.sky) + sh.out * 0.55 + v(a, b, e) * (0.75 * (1.1 - o.sky));
+            let up = want.across(way).unit();
+            let size = o.size * (0.80 + 0.36 * c) * if end { 0.85 } else { 1.0 };
+            // In the sun paler, in the shade dark.
+            let light = (1.0 - sh.seen) * 2.2 + 1.4 * rng.next() - 0.25 * up.dot(sky);
+            let look = (light.max(0.0) * LOOKS as f64 / 3.0) as usize;
+            let one = &self.blades[(own * 6.0) as usize % self.blades.len()];
+            let stand = Stand { at, way, up, size };
+            let sway = Sway { own, ..sh.sway };
+            one.put(leaf, &stand, look.min(LOOKS - 1), row, sway, sh.out, 0.38);
+            n += 1;
+        }
+        n
+    }
+}

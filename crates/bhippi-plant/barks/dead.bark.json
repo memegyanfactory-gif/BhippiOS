@@ -1,0 +1,15 @@
+{
+  "format": "bhippi-bark",
+  "name": "Weathered wood",
+  "wide": 0.8,
+  "plates": [0.016, 0.42],
+  "wander": 0.012,
+  "crack": 0.2,
+  "deep": 0.005,
+  "fibre": 0.9,
+  "color": "#a29a8e",
+  "second": "#867e73",
+  "crack_color": "#4a433b",
+  "rough": 0.88,
+  "twig": "#8d857a"
+}

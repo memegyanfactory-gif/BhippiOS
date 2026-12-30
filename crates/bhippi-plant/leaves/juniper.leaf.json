@@ -1,0 +1,22 @@
+{
+  "format": "bhippi-leaf",
+  "name": "Juniper scales",
+  "whole": [
+    [[-0.1, 0], [0.1, 0], [0.084, 0.86], [-0.084, 0.86]]
+  ],
+  "stalk": [0, 0],
+  "fold": 0,
+  "curl": 4,
+  "veins": "line",
+  "vein_n": 1,
+  "vein_angle": 30,
+  "vein": "#8aa070",
+  "through": [0.06, 0.09, 0.03],
+  "under": 0.2,
+  "rough": 0.45,
+  "spring": ["#7f9a48", "#6d8a40"],
+  "summer": ["#5f7d5a", "#476548"],
+  "autumn": ["#5f7d5a", "#476548"],
+  "late": ["#5f7d5a", "#476548"],
+  "evergreen": true
+}

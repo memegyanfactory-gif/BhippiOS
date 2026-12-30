@@ -1,0 +1,22 @@
+{
+  "format": "bhippi-leaf",
+  "name": "Hazel",
+  "half": [
+    [[0, 0.06], [0.3, 0.0], [0.46, 0.36], [0, 0.48]],
+    [[0, 0.48], [0.46, 0.36], [0.37, 0.74], [0, 1]]
+  ],
+  "stalk": [0.15, 0.03],
+  "fold": 12,
+  "curl": 26,
+  "veins": "feather",
+  "vein_n": 7,
+  "vein_angle": 45,
+  "spring": ["#a5bd56", "#8fab49"],
+  "summer": ["#5e863a", "#466b2d"],
+  "autumn": ["#d6b43e", "#bb9232"],
+  "late": ["#a07a32", "#7a5a2c"],
+  "vein": "#aec47e",
+  "through": [0.285, 0.372, 0.074],
+  "under": 0.25,
+  "rough": 0.5
+}

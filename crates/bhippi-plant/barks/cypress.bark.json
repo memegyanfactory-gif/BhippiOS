@@ -1,0 +1,14 @@
+{
+  "format": "bhippi-bark",
+  "name": "Cypress",
+  "wide": 0.9,
+  "plates": [0.022, 0.34],
+  "wander": 0.016,
+  "crack": 0.28,
+  "deep": 0.008,
+  "fibre": 0.9,
+  "color": "#85715f",
+  "second": "#6b5949",
+  "crack_color": "#33271e",
+  "twig": "#6f6a45"
+}

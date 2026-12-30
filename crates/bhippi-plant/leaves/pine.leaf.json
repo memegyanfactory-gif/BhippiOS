@@ -1,0 +1,22 @@
+{
+  "format": "bhippi-leaf",
+  "name": "Pine needles",
+  "whole": [
+    [[-0.017, 0], [0.017, 0], [0.014280000000000001, 0.86], [-0.014280000000000001, 0.86]]
+  ],
+  "stalk": [0, 0],
+  "fold": 0,
+  "curl": 16,
+  "veins": "line",
+  "vein_n": 1,
+  "vein_angle": 30,
+  "vein": "#8aa070",
+  "through": [0.06, 0.09, 0.03],
+  "under": 0.2,
+  "rough": 0.45,
+  "spring": ["#7f9a48", "#6d8a40"],
+  "summer": ["#5f7c4c", "#456339"],
+  "autumn": ["#5f7c4c", "#456339"],
+  "late": ["#5f7c4c", "#456339"],
+  "evergreen": true
+}

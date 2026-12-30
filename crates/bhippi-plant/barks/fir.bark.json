@@ -1,0 +1,13 @@
+{
+  "format": "bhippi-bark",
+  "name": "Fir",
+  "wide": 1.0,
+  "color": "#8d8a82",
+  "second": "#76736b",
+  "marks": [16, 0.026, 0.007, 0.45],
+  "marks_color": "#a9a69c",
+  "rough": 0.75,
+  "grain": 0.7,
+  "moss": 0.15,
+  "twig": "#8b7a63"
+}

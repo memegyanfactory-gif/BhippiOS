@@ -1,0 +1,14 @@
+{
+  "format": "bhippi-bark",
+  "name": "Date palm",
+  "wide": 0.9,
+  "plates": [0.15, 0.11],
+  "wander": 0.008,
+  "crack": 0.3,
+  "deep": 0.045,
+  "fibre": 0.8,
+  "color": "#86745d",
+  "second": "#6a5a47",
+  "crack_color": "#2c2219",
+  "twig": "#8d8a55"
+}

@@ -1,0 +1,22 @@
+{
+  "format": "bhippi-leaf",
+  "name": "Bamboo",
+  "half": [
+    [[0, 0], [0.075, 0.1], [0.062, 0.62], [0, 1]]
+  ],
+  "stalk": [0.03, 0.012],
+  "fold": 10,
+  "curl": 30,
+  "veins": "line",
+  "vein_n": 5,
+  "vein_angle": 30,
+  "spring": ["#a3b95a", "#90aa4e"],
+  "summer": ["#75994a", "#5d823d"],
+  "autumn": ["#7c9448", "#66803e"],
+  "late": ["#a39a50", "#867f44"],
+  "vein": "#b8c98a",
+  "through": [0.285, 0.36, 0.087],
+  "under": 0.4,
+  "rough": 0.4,
+  "evergreen": true
+}

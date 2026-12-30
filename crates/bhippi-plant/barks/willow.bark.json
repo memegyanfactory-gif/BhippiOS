@@ -1,0 +1,14 @@
+{
+  "format": "bhippi-bark",
+  "name": "Willow",
+  "wide": 1.0,
+  "plates": [0.06, 0.26],
+  "wander": 0.05,
+  "crack": 0.4,
+  "deep": 0.028,
+  "color": "#8a7d6c",
+  "second": "#6e6353",
+  "crack_color": "#2d251c",
+  "moss": 0.35,
+  "twig": "#a19a4e"
+}

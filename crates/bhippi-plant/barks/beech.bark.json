@@ -1,0 +1,13 @@
+{
+  "format": "bhippi-bark",
+  "name": "Beech",
+  "wide": 1.2,
+  "color": "#93958d",
+  "second": "#7c7f75",
+  "marks": [8, 0.07, 0.003, 0.4],
+  "marks_color": "#5c5e57",
+  "moss": 0.3,
+  "rough": 0.72,
+  "grain": 0.35,
+  "twig": "#6f6257"
+}

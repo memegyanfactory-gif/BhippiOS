@@ -1,0 +1,12 @@
+{
+  "format": "bhippi-bark",
+  "name": "Coconut palm",
+  "wide": 0.7,
+  "color": "#958c80",
+  "second": "#7c7367",
+  "crack_color": "#453d34",
+  "rings": [9, 0.006],
+  "fibre": 0.45,
+  "rough": 0.85,
+  "twig": "#8c8a4a"
+}

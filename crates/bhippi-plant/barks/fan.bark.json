@@ -1,0 +1,12 @@
+{
+  "format": "bhippi-bark",
+  "name": "Fan palm",
+  "wide": 0.8,
+  "color": "#87786a",
+  "second": "#6c5f53",
+  "crack_color": "#3a3027",
+  "rings": [12, 0.004],
+  "fibre": 1.0,
+  "rough": 0.9,
+  "twig": "#7f8a48"
+}

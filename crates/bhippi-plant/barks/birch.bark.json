@@ -1,0 +1,14 @@
+{
+  "format": "bhippi-bark",
+  "name": "Silver birch",
+  "wide": 0.9,
+  "color": "#dedad1",
+  "second": "#cbc5b8",
+  "crack_color": "#2b2724",
+  "marks": [24, 0.034, 0.0045, 0.9],
+  "marks_color": "#38312b",
+  "peel": [0.2, 0.13],
+  "peel_colors": ["#2c2724", "#4a4038"],
+  "rough": 0.62,
+  "twig": "#5d3d30"
+}

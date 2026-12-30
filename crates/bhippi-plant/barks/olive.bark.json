@@ -1,0 +1,15 @@
+{
+  "format": "bhippi-bark",
+  "name": "Olive",
+  "wide": 0.8,
+  "plates": [0.03, 0.075],
+  "wander": 0.03,
+  "crack": 0.32,
+  "deep": 0.013,
+  "cross": 0.6,
+  "color": "#968f82",
+  "second": "#766f63",
+  "crack_color": "#352e26",
+  "moss": 0.12,
+  "twig": "#9a968a"
+}

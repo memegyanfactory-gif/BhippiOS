@@ -1,0 +1,22 @@
+{
+  "format": "bhippi-leaf",
+  "name": "Olive",
+  "half": [
+    [[0, 0], [0.095, 0.26], [0.1, 0.68], [0, 1]]
+  ],
+  "stalk": [0.05, 0.03],
+  "fold": 12,
+  "curl": 10,
+  "veins": "feather",
+  "vein_n": 9,
+  "vein_angle": 30,
+  "spring": ["#8d9c62", "#7d8f58"],
+  "summer": ["#6f8052", "#5a6d46"],
+  "autumn": ["#6f8052", "#5a6d46"],
+  "late": ["#6f8052", "#5a6d46"],
+  "vein": "#b7bf9a",
+  "through": [0.124, 0.161, 0.05],
+  "under": 1.1,
+  "rough": 0.4,
+  "evergreen": true
+}

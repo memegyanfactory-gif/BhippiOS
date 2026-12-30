@@ -1,0 +1,14 @@
+{
+  "format": "bhippi-bark",
+  "name": "Larch",
+  "wide": 1.0,
+  "plates": [0.06, 0.12],
+  "wander": 0.022,
+  "crack": 0.18,
+  "deep": 0.016,
+  "flakes": 0.9,
+  "color": "#94705c",
+  "second": "#735547",
+  "crack_color": "#33231b",
+  "twig": "#b39a6a"
+}

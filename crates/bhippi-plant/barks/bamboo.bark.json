@@ -1,0 +1,12 @@
+{
+  "format": "bhippi-bark",
+  "name": "Bamboo",
+  "wide": 0.4,
+  "color": "#8f9c4e",
+  "second": "#7b8a3f",
+  "crack_color": "#4e5428",
+  "fibre": 0.25,
+  "rough": 0.35,
+  "grain": 0.2,
+  "twig": "#8a964c"
+}

@@ -1,0 +1,18 @@
+[package]
+name = "bhippi-plant"
+description = "The plant maker (engine plan G3.52): trees, bushes, hedges, palms, climbers, flowers and grasses from a settings file each: how it grows, its leaf, its bark, age, season and chance. All of it our own work. No UI, no GPU."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bhippi-formats.workspace = true
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+base64 = "0.22"
+bhippi-vehicle.workspace = true
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }

@@ -1,0 +1,22 @@
+{
+  "format": "bhippi-leaf",
+  "name": "Boxwood",
+  "half": [
+    [[0, 0], [0.27, 0.2], [0.27, 0.72], [0, 0.98]]
+  ],
+  "stalk": [0.04, 0.05],
+  "fold": 10,
+  "curl": 12,
+  "veins": "feather",
+  "vein_n": 9,
+  "vein_angle": 55,
+  "spring": ["#a0bc4a", "#8cab3f"],
+  "summer": ["#4f7a30", "#3a6127"],
+  "autumn": ["#4f7430", "#3e5f29"],
+  "late": ["#5a7030", "#475d2a"],
+  "vein": "#8fae58",
+  "through": [0.186, 0.26, 0.05],
+  "under": 0.5,
+  "rough": 0.32,
+  "evergreen": true
+}

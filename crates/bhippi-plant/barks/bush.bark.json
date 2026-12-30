@@ -1,0 +1,13 @@
+{
+  "format": "bhippi-bark",
+  "name": "Bush",
+  "wide": 0.5,
+  "plates": [0.018, 0.08],
+  "wander": 0.01,
+  "crack": 0.22,
+  "deep": 0.004,
+  "color": "#8a7a68",
+  "second": "#6e6052",
+  "crack_color": "#3a3027",
+  "twig": "#7a6850"
+}

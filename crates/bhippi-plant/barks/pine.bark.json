@@ -1,0 +1,14 @@
+{
+  "format": "bhippi-bark",
+  "name": "Scots pine",
+  "wide": 1.0,
+  "plates": [0.08, 0.17],
+  "wander": 0.03,
+  "crack": 0.2,
+  "deep": 0.024,
+  "flakes": 1.0,
+  "color": "#96745d",
+  "second": "#7a5f4e",
+  "crack_color": "#33241b",
+  "twig": "#9c7650"
+}
