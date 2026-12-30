@@ -277,36 +277,52 @@ fn tire(t: &Tire, rows: &[Row], kind: &str, text: &str, way: f64) -> Geo {
     let words: Vec<&str> = text.split('|').collect();
     for (k, w) in words.iter().enumerate() {
         let (ribbons, long) = font::ribbons(w, 0.17, 0.12);
-        let mid = (k as f64 + 0.25) * TAU / words.len().max(1) as f64;
-        for l in &ribbons {
-            let put = |q: [f64; 2]| {
+        // Beside the top, where the picture of the tyre has its seam.
+        let mid = (k as f64 + 0.25) * TAU / words.len().max(1) as f64 + 1.1;
+        for l in ribbons.iter().filter(|l| l.len() > 1) {
+            let put = |q: [f64; 2], up: f64| {
                 let rr = r + q[1] * high;
                 // Read from outside, letters run clockwise.
                 let a = mid + (q[0] - long / 2.0) * way * high / (r + high / 2.0);
-                polar(t.side_x(rr) + 0.0011, rr, a)
+                polar(t.side_x(rr) + up, rr, a)
             };
-            if l.len() > 1 {
-                // In short pieces: a long straight one would sink into the
-                // side, which bulges between its ends.
-                let mut fine = vec![l[0]];
-                for w in l.windows(2) {
-                    let long = (0..2)
-                        .map(|k| (w[1][k][0] - w[0][k][0]).hypot(w[1][k][1] - w[0][k][1]))
-                        .fold(0.0, f64::max);
-                    let n = (long * high / 0.007).ceil().clamp(1.0, 12.0);
-                    fine.extend((1..=n as usize).map(|i| {
-                        let t = i as f64 / n;
-                        [0, 1].map(|k| [0, 1].map(|d| mix(w[0][k][d], w[1][k][d], t)))
-                    }));
-                }
-                let l = &fine;
-                let s = grid(l.len() - 1, 1, Mat::Letter, |i, j| put(l[i][j]));
-                let s = s.facing(X).laid(|p| {
-                    let r = (p.y * p.y + p.z * p.z).sqrt();
-                    [p.z.atan2(p.y).rem_euclid(TAU) * t.r, outer_side - (r - t.rim)]
-                });
-                g.add_same(s);
+            // In short pieces: a long straight one would sink into the side,
+            // which bulges between its ends.
+            let mut fine = vec![l[0]];
+            for w in l.windows(2) {
+                let long = (0..2)
+                    .map(|k| (w[1][k][0] - w[0][k][0]).hypot(w[1][k][1] - w[0][k][1]))
+                    .fold(0.0, f64::max);
+                let n = (long / 0.21).ceil().clamp(1.0, 8.0);
+                fine.extend((1..=n as usize).map(|i| {
+                    let t = i as f64 / n;
+                    [0, 1].map(|k| [0, 1].map(|d| mix(w[0][k][d], w[1][k][d], t)))
+                }));
             }
+            // Cast into the rubber: a flat top with slanting sides.
+            let up = 0.0009 + high * 0.022;
+            let ends = fine.len() - 1;
+            let mut s = grid(ends, 3, Mat::Letter, |i, j| {
+                let [a, b] = fine[i];
+                let q = [0, 1].map(|d| mix(a[d], b[d], [0.0, 0.16, 0.84, 1.0][j]));
+                put(q, if j == 0 || j == 3 { -0.0006 } else { up })
+            });
+            // Its two ends are closed as well.
+            for (i, out) in [(0, -1.0), (ends, 1.0)] {
+                let [a, b] = fine[i];
+                let d = [0, 1].map(|d| (b[d] - a[d]) * 0.16);
+                let out = [d[1] * out, -d[0] * out];
+                s.add(grid(1, 1, Mat::Letter, |x, y| {
+                    let q = [0, 1].map(|d| mix(a[d], b[d], [0.16, 0.84][x]));
+                    let q = if y == 0 { q } else { [q[0] + out[0], q[1] + out[1]] };
+                    put(q, if y == 0 { up } else { -0.0006 })
+                }));
+            }
+            let s = s.facing(X).laid(|p| {
+                let r = (p.y * p.y + p.z * p.z).sqrt();
+                [p.z.atan2(p.y).rem_euclid(TAU) * t.r, outer_side - (r - t.rim)]
+            });
+            g.add_same(s);
         }
     }
     g

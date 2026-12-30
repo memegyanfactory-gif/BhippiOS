@@ -182,3 +182,22 @@ soot, tyre marks on landing decks. That is painted into two pictures, both in th
   vehicle shares the one 0 to 1 square.
 - The `occlusionTexture`, when there is one, uses the same map: red is how much sky light reaches the place, green how
   exposed an edge is (0 flat, 1 sharp edge, where paint chips first), blue how much mud the wheels throw there.
+
+## Tiles of true size
+
+The brick of a wall, the slates of a roof: their colour, roughness and relief
+are tiles that lie by the **second** UVs, so one brick is as large on every
+wall. It is plain glTF: `TEXCOORD_1` in the mesh, `"texCoord": 1` in the
+material's `baseColorTexture`, `metallicRoughnessTexture` and `normalTexture`.
+The second UVs count tiles: metres along and up, divided by the tile's width.
+The relief's tangents go by the same UVs.
+
+By the first UVs lie, as on every piece, the sky light (`occlusionTexture`), the
+game's live wear, and what weather left: `extras.dynamic.stain` of the material,
+`{ "index": <texture> }`, a colour picture. The base colour is multiplied by it
+as linear light and divided by 0.8, so that 0.8 (231 of 255) is a clean place,
+less is dirt and more is bleached. A program that does not know it shows a clean
+wall.
+
+`extras.dynamic.paint` is the colour the tiles were drawn in: another colour for
+the material is `baseColorFactor` = the new one divided by this, as with paint.

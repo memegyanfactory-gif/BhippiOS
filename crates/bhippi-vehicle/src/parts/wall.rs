@@ -741,6 +741,205 @@ pub(crate) fn mold(s: &Mold, mat: &dyn Fn(&str) -> Result<Mat, String>) -> Resul
     Ok(g.shaded(s.sharp).turned(s.rot).at(V::of(s.at)))
 }
 
+/// A frame round an opening, or what fills it: window frames, panes, casings,
+/// door panels, hood moulds. It is drawn as an opening in a wall is: its
+/// origin is the middle of the opening's foot, it looks to `+z`.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Rim {
+    pub at: P3,
+    pub rot: P3,
+    pub w: f64,
+    pub h: f64,
+    pub arch: f64,
+    pub point: bool,
+    pub round: bool,
+    /// Its section, `[out, away from the opening]`, from the opening's side
+    /// round. Below 0 it stands in the opening.
+    pub s: Vec<P2>,
+    /// Its foot is open: a door's casing.
+    pub open: bool,
+    /// What fills it: glass, wood; empty: nothing. `pane` says where that
+    /// begins, as the section does; left out: at the section's first point.
+    pub fill: String,
+    pub pane: Option<P2>,
+    /// Its back is so far behind its front.
+    pub thick: f64,
+    pub m: String,
+    pub sharp: f64,
+    pub uv: P2,
+    pub both: bool,
+}
+
+impl Default for Rim {
+    fn default() -> Self {
+        Self {
+            at: [0.0; 3],
+            rot: [0.0; 3],
+            w: 1.0,
+            h: 1.0,
+            arch: 0.0,
+            point: false,
+            round: false,
+            s: Vec::new(),
+            open: false,
+            fill: String::new(),
+            pane: None,
+            thick: 0.004,
+            m: "tone1".into(),
+            sharp: 32.0,
+            uv: [0.0; 2],
+            both: false,
+        }
+    }
+}
+
+impl Rim {
+    /// Its line from the left foot over the top to the right one, or round.
+    fn line(&self) -> Vec<P2> {
+        let half = self.w / 2.0;
+        let turns = |angle: f64, r: f64| {
+            // Fine enough that nobody sees corners, near or on a large arch.
+            ((angle.abs() / 0.27).max(angle.abs() * r / 0.22).ceil() as usize).clamp(2, 40)
+        };
+        let round = |c: P2, a: f64, b: f64, from: f64, to: f64| -> Vec<P2> {
+            let n = turns(to - from, a.max(b));
+            (0..=n)
+                .map(|k| {
+                    let (s, k) = mix(from, to, k as f64 / n as f64).sin_cos();
+                    [c[0] + a * s, c[1] + b * k]
+                })
+                .collect()
+        };
+        let pi = std::f64::consts::PI;
+        if self.round {
+            // From its foot up the left side.
+            let mut p = round([0.0, self.h / 2.0], half, self.h / 2.0, pi, 3.0 * pi);
+            p.pop();
+            return p;
+        }
+        let mut p = vec![[-half, 0.0]];
+        let up = |q: P2| [q[0], q[1] + self.h];
+        if self.arch <= 0.004 {
+            p.push([-half, self.h]);
+            p.push([half, self.h]);
+        } else if self.point {
+            let r = (half * half + self.arch * self.arch) / (2.0 * half);
+            let top = ((half - r) / r).clamp(-1.0, 1.0).asin();
+            // Each side is a piece of a circle round a place on the spring line.
+            let left = round([r - half, 0.0], r, r, -pi / 2.0, top);
+            p.extend(left.iter().map(|q| up(*q)));
+            p.extend(left.iter().rev().skip(1).map(|q| up([-q[0], q[1]])));
+        } else if self.arch > half * 1.001 {
+            p.extend(round([0.0, 0.0], half, self.arch, -pi / 2.0, pi / 2.0).into_iter().map(up));
+        } else {
+            let r = (half * half + self.arch * self.arch) / (2.0 * self.arch);
+            let a = (half / r).clamp(-1.0, 1.0).asin();
+            p.extend(round([0.0, self.arch - r], r, r, -a, a).into_iter().map(up));
+        }
+        p.push([half, 0.0]);
+        p
+    }
+}
+
+/// A line moved away from what it goes round, its corners mitred.
+fn moved(p: &[P2], closed: bool, away: f64) -> Vec<P2> {
+    let n = p.len();
+    let way = |a: P2, b: P2| {
+        let l = (b[0] - a[0]).hypot(b[1] - a[1]).max(1e-9);
+        [(b[0] - a[0]) / l, (b[1] - a[1]) / l]
+    };
+    (0..n)
+        .map(|i| {
+            let after = (closed || i + 1 < n).then(|| way(p[i], p[(i + 1) % n]));
+            let before = (closed || i > 0).then(|| way(p[(i + n - 1) % n], p[i]));
+            let (a, b) = match (before, after) {
+                (Some(a), Some(b)) => (a, b),
+                (Some(a), None) | (None, Some(a)) => (a, a),
+                _ => ([1.0, 0.0], [1.0, 0.0]),
+            };
+            // To the left of the way.
+            let m = [-(a[1] + b[1]), a[0] + b[0]];
+            let l = (m[0] * m[0] + m[1] * m[1]).sqrt().max(1e-9);
+            let m = [m[0] / l, m[1] / l];
+            let along = (m[0] * -a[1] + m[1] * a[0]).max(0.2);
+            [p[i][0] + m[0] * away / along, p[i][1] + m[1] * away / along]
+        })
+        .collect()
+}
+
+pub(crate) fn rim(s: &Rim, mat: &dyn Fn(&str) -> Result<Mat, String>) -> Result<Geo, String> {
+    if s.w < 0.002 || s.h + s.arch < 0.002 {
+        return Err(format!("a rim round an opening {} by {}", s.w, s.h));
+    }
+    let line = s.line();
+    let mut g = Geo::default();
+    if s.s.len() > 1 {
+        g = mold(
+            &Mold {
+                p: line.iter().map(|p| [p[0], p[1], 0.0]).collect(),
+                s: s.s.clone(),
+                closed: !s.open,
+                face: Some([0.0, 0.0, 1.0]),
+                sharp: s.sharp,
+                m: s.m.clone(),
+                uv: s.uv,
+                ..Mold::default()
+            },
+            mat,
+        )?;
+    }
+    if !s.fill.is_empty() {
+        let m = mat(&s.fill)?;
+        let [z, away] = s.pane.or(s.s.first().copied()).unwrap_or_default();
+        let mut p = moved(&line, !s.open, away);
+        if s.open {
+            // It ends at the foot, however wide it is.
+            let n = p.len();
+            (p[0][1], p[n - 1][1]) = (0.0, 0.0);
+        }
+        // Column by column: the points above, and below them.
+        let n = p.len();
+        let columns: Vec<(P2, P2)> = if s.round {
+            let half = n / 2;
+            (0..=half).map(|k| (p[(half / 2 + k) % n], p[(half / 2 + n - k) % n])).collect()
+        } else {
+            p[1..n - 1].iter().map(|q| (*q, [q[0], p[0][1]])).collect()
+        };
+        for (z, front) in [(z, true), (z - s.thick, false)] {
+            if !front && s.thick <= 0.0 {
+                continue;
+            }
+            let mut one = Geo::default();
+            for (a, b) in &columns {
+                for q in [b, a] {
+                    one.vert(v(q[0], q[1], z), [q[0] + s.uv[0], q[1] + s.uv[1]], 0);
+                }
+            }
+            for k in 0..columns.len() as u32 - 1 {
+                let [a, b, c, d] = [2 * k, 2 * k + 2, 2 * k + 3, 2 * k + 1];
+                let same = |i: u32, j: u32| (one.p[i as usize] - one.p[j as usize]).len() < 1e-6;
+                let mut q: Vec<u32> = Vec::new();
+                for i in [a, b, c, d] {
+                    if !q.iter().any(|j| same(i, *j)) {
+                        q.push(i);
+                    }
+                }
+                if !front {
+                    q.reverse();
+                }
+                match q.as_slice() {
+                    [a, b, c, d] => one.quad([*a, *b, *c, *d], m),
+                    [a, b, c] => one.quad([*a, *b, *c, *c], m),
+                    _ => {}
+                }
+            }
+            g.add(one.shaded(30.0));
+        }
+    }
+    Ok(g.turned(s.rot).at(V::of(s.at)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -931,5 +1130,43 @@ mod tests {
         assert!(g.p.iter().any(|p| p.x.abs() < 1e-9 && (p.y - 1.75).abs() < 1e-9));
         assert_eq!(open(&g, |p| p.z < 1e-6), 0);
         assert!(g.q.iter().all(|q| g.face_normal(*q).unit().z > -1e-6));
+    }
+
+    #[test]
+    fn a_rim_follows_its_opening_and_its_pane_fills_it() {
+        let arch = |s: Vec<P2>, open: bool| Rim {
+            w: 1.2,
+            h: 1.8,
+            arch: 0.6,
+            s,
+            open,
+            fill: "glass".into(),
+            pane: Some([-0.02, -0.05]),
+            ..Rim::default()
+        };
+        let s = arch(vec![[-0.05, 0.0], [-0.05, -0.05], [0.0, -0.05], [0.0, 0.0]], false);
+        let g = rim(&s, &mat).unwrap();
+        let pi = std::f64::consts::PI;
+        let whole = 1.2 * 1.8 + pi * 0.36 / 2.0;
+        let pane = 1.1 * 1.75 + pi * 0.55 * 0.55 / 2.0;
+        // Its front, and the pane in it.
+        let front = area(&g, |n| n.z > 0.99);
+        assert!((front - whole).abs() < 0.02, "{front} is not {whole}");
+        let glass = g.q.iter().zip(&g.m).filter(|(_, m)| **m == Mat::Glass);
+        let glass: f64 = glass.map(|(q, _)| g.face_normal(*q).len() / 2.0).sum();
+        assert!((glass - 2.0 * pane).abs() < 0.03, "{glass} is not twice {pane}");
+        // Open below: no moulding on the threshold, the pane goes down to it.
+        let g = rim(&arch(vec![[0.0, 0.0], [0.03, 0.0], [0.03, 0.1], [0.0, 0.1]], true), &mat).unwrap();
+        let (lo, hi) = g.p.iter().fold((9.0f64, -9.0f64), |a, p| (a.0.min(p.x), a.1.max(p.x)));
+        assert!((lo + 0.7).abs() < 1e-6 && (hi - 0.7).abs() < 1e-6);
+        assert!(g.p.iter().all(|p| p.y > -1e-9));
+        // Round and pointed ones close too.
+        for (point, round, a) in [(false, true, 0.0), (true, false, 0.9), (false, false, 0.12), (false, false, 0.0)] {
+            let s = Rim { point, round, arch: a, w: 1.0, h: 1.0, s: vec![[0.0, 0.0], [0.02, 0.0], [0.02, 0.05]], fill: "wood".into(), ..Rim::default() };
+            let g = rim(&s, &mat).unwrap();
+            let n = area(&g, |n| n.z > 0.99);
+            let hole = if round { pi / 4.0 } else { 1.0 };
+            assert!(n > hole, "{n}");
+        }
     }
 }

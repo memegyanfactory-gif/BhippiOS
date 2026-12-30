@@ -33,6 +33,8 @@ pub enum Style {
 struct Tri {
     n: [V; 3],
     uv: [[f32; 2]; 3],
+    /// Where tiles of true size lie.
+    tile: [[f32; 2]; 3],
     mat: u32,
     /// The edge between its last and first corner is a quad's fold.
     fold: u8,
@@ -70,6 +72,9 @@ struct Mat {
     /// What is left of the lacquer, roughness, metal; and how often the
     /// picture repeats.
     worn: Option<(usize, f64)>,
+    /// Its pictures are tiles of true size, and what weather left on them.
+    tiled: bool,
+    stain: Option<usize>,
 }
 
 fn rgb(c: [f32; 3]) -> V {
@@ -163,6 +168,7 @@ impl Studio {
                     tris.push(Tri {
                         n: c.map(|i| way(own, pick(&mesh.normals, i))),
                         uv: c.map(|i| mesh.uvs.get(i as usize).copied().unwrap_or_default()),
+                        tile: c.map(|i| mesh.uvs2.get(i as usize).copied().unwrap_or_default()),
                         mat: mesh.material as u32,
                         fold: if second { 2 } else { 0 },
                     });
@@ -221,6 +227,8 @@ impl Studio {
                     .normal_texture
                     .and_then(&mut picture)
                     .map(|i| (i, f64::from(m.normal_scale))),
+                tiled: m.tiled,
+                stain: m.stain_texture.and_then(&mut picture),
             })
             .collect();
         let (size, mid) = (hi - lo, (lo + hi) * 0.5);
@@ -285,21 +293,25 @@ impl Studio {
     /// The material's colour here, with its picture.
     fn color(&self, t: &Tri, w: [f64; 3], m: &Mat) -> V {
         let Some((pic, times)) = m.pic else { return m.color };
-        let px = self.pixel(pic, t, w, times);
+        let px = self.pixel(pic, t, w, times, m.tiled);
         let line = |b: f64| b.powf(2.2);
-        v(m.color.x * line(px[0]), m.color.y * line(px[1]), m.color.z * line(px[2]))
+        let c = v(m.color.x * line(px[0]), m.color.y * line(px[1]), m.color.z * line(px[2]));
+        let Some(stain) = m.stain else { return c };
+        let px = self.pixel(stain, t, w, 1.0, false).map(|b| line(b) / 0.8);
+        v(c.x * px[0], c.y * px[1], c.z * px[2])
     }
 
     /// What it gives off by itself: a screen shows its picture.
     fn glow(&self, t: &Tri, w: [f64; 3], m: &Mat) -> V {
         let Some((pic, times)) = m.lit else { return m.glow };
-        let px = self.pixel(pic, t, w, times).map(|b| b.powf(2.2));
+        let px = self.pixel(pic, t, w, times, false).map(|b| b.powf(2.2));
         v(m.glow.x * px[0], m.glow.y * px[1], m.glow.z * px[2])
     }
 
-    fn pixel(&self, pic: usize, t: &Tri, w: [f64; 3], times: f64) -> [f64; 3] {
+    fn pixel(&self, pic: usize, t: &Tri, w: [f64; 3], times: f64, tile: bool) -> [f64; 3] {
         let (wide, high, px) = &self.pics[pic];
-        let at = |k: usize| (0..3).map(|c| f64::from(t.uv[c][k]) * w[c]).sum::<f64>() * times;
+        let uv = if tile { &t.tile } else { &t.uv };
+        let at = |k: usize| (0..3).map(|c| f64::from(uv[c][k]) * w[c]).sum::<f64>() * times;
         let place = |a: f64, n: usize| ((a.rem_euclid(1.0) * n as f64) as usize).min(n - 1);
         let i = (place(at(1), *high) * wide + place(at(0), *wide)) * 3;
         [px[i], px[i + 1], px[i + 2]].map(|b| f64::from(b) / 255.0)
@@ -308,7 +320,8 @@ impl Studio {
     /// The normal with the material's relief on it.
     fn rough(&self, t: &Tri, c: [V; 3], w: [f64; 3], m: &Mat, n: V) -> V {
         let Some((pic, much)) = m.bump else { return n };
-        let uv = |i: usize, k: usize| f64::from(t.uv[i][k] - t.uv[0][k]);
+        let own = if m.tiled { &t.tile } else { &t.uv };
+        let uv = |i: usize, k: usize| f64::from(own[i][k] - own[0][k]);
         let (e1, e2) = (c[1] - c[0], c[2] - c[0]);
         let (u1, v1, u2, v2) = (uv(1, 0), uv(1, 1), uv(2, 0), uv(2, 1));
         let area = u1 * v2 - u2 * v1;
@@ -319,7 +332,7 @@ impl Studio {
         let along = (along - n * n.dot(along)).unit();
         let down = (e2 * u1 - e1 * u2) * (1.0 / area);
         let down = (down - n * n.dot(down)).unit();
-        let b = self.pixel(pic, t, w, 1.0).map(|c| c * 2.0 - 1.0);
+        let b = self.pixel(pic, t, w, 1.0, m.tiled).map(|c| c * 2.0 - 1.0);
         // Rows of a picture run down, its green is up.
         (along * (b[0] * much) - down * (b[1] * much) + n * b[2]).unit()
     }
@@ -404,7 +417,7 @@ impl Studio {
             return mirror * f + (through * (1.0 - m.alpha) + body) * (1.0 - f);
         }
         let [coat, rough, metal] = m.worn.map_or([m.coat, m.rough, m.metal], |(i, times)| {
-            let [c, r, b] = self.pixel(i, t, hit.w, times);
+            let [c, r, b] = self.pixel(i, t, hit.w, times, m.tiled);
             [c * m.coat, r * m.rough, b * m.metal]
         });
         let l = self.light(q, n);

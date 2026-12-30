@@ -1,0 +1,17 @@
+[package]
+name = "bhippi-building"
+description = "The building maker (engine plan G3.50): houses, towers, shops, halls and castles from a settings file each: a style, blocks, modules with formulas. It works out walls, openings, roofs, rooms and stairs, and the vehicle maker models them. All of it our own work. No UI, no GPU."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bhippi-vehicle.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+base64 = "0.22"
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }

@@ -1,6 +1,6 @@
 # How trees and bushes are made
 
-Plan: G3.51 in `docs/game-engine-plan.md`. The list of pieces: `PLANTS.md`. The quality bar is a photo of the real plant, and quads.
+Plan: G3.52 in `docs/game-engine-plan.md`. The list of pieces: `PLANTS.md`. The quality bar is a photo of the real plant, and quads.
 
 A plant is a settings file: how it **grows** (trunk, orders of branches, crown), its **leaf**, its **bark**, flowers and fruit, and a seed. The crate `bhippi-plant` grows it and writes the model. Every part can be exchanged: another leaf, another bark, more age, another season, another seed, so one file is a whole wood.
 
@@ -31,7 +31,7 @@ Metres, `y` up, the foot of the trunk at the origin.
 ```
 
 - **Mesh:** trunk and branches are tubes of quads whose number of sides falls with their radius; a branch grows out of its parent with a collar, no hard seam; roots flare out. Leaves are real surfaces (quads, bent along the middle, outline cut in the mesh), no pictures of leaves on cards near by. Needles stand on twigs of quads.
-- **Levels:** `near` as above, `middle` (a quarter of the leaves, larger), `far` (crossed pictures taken from the model itself), in one file as `MSFT_lod` or as three files; decided in G3.51e and written here.
+- **Levels:** `near` as above, `middle` (a quarter of the leaves, larger), `far` (crossed pictures taken from the model itself), in one file as `MSFT_lod` or as three files; decided in G3.52 and written here.
 - **Season:** `spring summer autumn winter` change colours, leaves fall by chance numbers of their own, blossom and fruit come and go, snow lies on top. It can be changed live without making the plant again.
 - **Wind:** each point carries how far it is along the trunk, the branch and the leaf, and a phase; engine and page bend it with these. Off means exactly still.
 - **Knobs:** `age`, `height`, `width`, `full`, `leaf`, `bark`, `season`, `seed`, `wind`.

@@ -32,6 +32,7 @@ fn no_file_has_a_makers_name_in_it() {
         positions: positions.clone(),
         normals: normals.clone(),
         uvs: vec![[0.0; 2]; 3],
+        uvs2: Vec::new(),
         indices: indices.clone(),
         material: 0,
     };

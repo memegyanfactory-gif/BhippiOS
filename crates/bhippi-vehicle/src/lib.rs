@@ -30,6 +30,7 @@ mod readout;
 mod screens;
 mod seams;
 mod shop;
+pub mod skins;
 pub mod spec;
 mod stance;
 mod tree;
@@ -211,6 +212,7 @@ pub fn shape(spec: &Spec, master: &str) -> Result<Vehicle, String> {
                 positions: p.iter().map(|p| p.f32()).collect(),
                 normals: n.iter().map(|p| p.f32()).collect(),
                 uvs: vec![[0.0; 2]; p.len()],
+                uvs2: Vec::new(),
                 indices: t.into_iter().flatten().collect(),
                 material: 0,
             }],
@@ -799,6 +801,7 @@ fn shape_of(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
         }
         Part::Wall(w) => pair(parts::wall::wall(w, &m)?, w.both),
         Part::Mold(w) => pair(parts::wall::mold(w, &m)?, w.both),
+        Part::Rim(w) => pair(parts::wall::rim(w, &m)?, w.both),
         Part::Many { parts, at, scale } => {
             let ways = |a: &[f64; 4]| [X, Y, Z].map(|w| turn(w, Y, a[3].to_radians()));
             let places: Vec<Stand> =
@@ -2240,6 +2243,9 @@ pub fn make_at(spec: &Spec, most: u32) -> Result<Vehicle, String> {
 
 /// A material with a picture that is repeated.
 fn repeats(spec: &Spec, m: Mat) -> bool {
+    if tiled(spec, m).is_some() {
+        return false;
+    }
     spec.skin.contains_key(m.name())
         || matches!(
             m,
@@ -2262,6 +2268,32 @@ fn repeats(spec: &Spec, m: Mat) -> bool {
                 | Mat::Satin
                 | Mat::Steel
         )
+}
+
+/// A clean place in the picture of what weather left on a surface of true
+/// size, as linear light: it can darken, and bleach too.
+const CLEAN_STAIN: f32 = 0.8;
+
+/// Whether a material has a surface of true size (`skins.rs`), and whether
+/// that is stone, on which nothing chips or rusts.
+fn tiled(spec: &Spec, m: Mat) -> Option<bool> {
+    spec.skin.get(m.name()).and_then(|s| skins::is(s.split(':').next().unwrap_or("")))
+}
+
+/// A skin as a settings file names it: `rivets`, `brick:0.8`,
+/// `brick:1:#b9b1a5` with its second colour.
+fn skin_named(s: &str) -> Result<(&str, f64, Option<[f32; 3]>), String> {
+    let mut all = s.split(':');
+    let name = all.next().unwrap_or("");
+    let times = match all.next() {
+        Some(t) => t.parse().map_err(|_| format!("skin {name}: {t} is no number"))?,
+        None => 1.0f64,
+    };
+    let second = match all.next() {
+        Some(c) => Some(hex(c).ok_or_else(|| format!("skin {name}: {c} is not a colour"))?),
+        None => None,
+    };
+    Ok((name, times.max(0.01), second))
 }
 
 const SKIN_NAMES: [&str; 13] = [
@@ -2584,6 +2616,13 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>, limit: u32) -> Result<Vehicle, St
         let hits = bake::Hits::new(fine, &lies);
         let skin = |m: Mat| {
             let s = clean(m).unwrap_or_default();
+            // Tiles of true size have their colour elsewhere: here goes only
+            // what the weather does to it.
+            if let Some(stone) = tiled(spec, m) {
+                let grey = f64::from(CLEAN_STAIN);
+                let rough = if stone { 0.95 } else { 0.5 };
+                return wear::Skin { color: [grey; 3], rough, metal: 0.0, coat: 1.0 };
+            }
             wear::Skin {
                 color: [0, 1, 2].map(|c| f64::from(s.base_color[c])),
                 rough: f64::from(s.roughness),
@@ -2627,12 +2666,65 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>, limit: u32) -> Result<Vehicle, St
         }
     }
     let mut tiles: HashMap<&'static str, usize> = HashMap::new();
+    // Colour, roughness and relief of each surface of true size, how wide it
+    // is; the last two are the same in every colour.
+    let mut faces_of: HashMap<String, [usize; 3]> = HashMap::new();
+    let mut metric: Vec<f64> = vec![0.0; keys.len()];
     let mut materials: Vec<SceneMaterial> = vec![SceneMaterial::default(); keys.len()];
     let mut tiling: Vec<f64> = vec![1.0; keys.len()];
     for ((m, inside, half, small), at) in &keys {
         let metres = if *small == 0 { metres } else { metres / (f64::from(*small) * 1e-6) };
         let mut s = mats::base(*m);
         tint(spec, *m, &mut s)?;
+        if tiled(spec, *m).is_some() {
+            let (name, times, second) = skin_named(&spec.skin[m.name()])?;
+            let a = [0, 1, 2].map(|k| s.base_color[k]);
+            let own = format!("{name} {a:?} {second:?}");
+            let wide = skins::wide(name);
+            let set = match faces_of.get(&own) {
+                Some(set) => *set,
+                None => {
+                    let made = skins::make(name, a, second, limit as usize)?;
+                    let mut add = |what: &str, bytes: Vec<u8>| {
+                        let name = format!("{name}_{what}");
+                        textures.push(SceneTexture { name, bytes, mime: "image/jpeg" });
+                        textures.len() - 1
+                    };
+                    let color = add("color", made.color);
+                    let set = match faces_of.get(name) {
+                        Some([_, r, n]) => [color, *r, *n],
+                        None => [color, add("rough_metal", made.rough), add("normal", made.normal)],
+                    };
+                    faces_of.insert(name.into(), set);
+                    faces_of.insert(own, set);
+                    set
+                }
+            };
+            s.base_color_texture = Some(set[0]);
+            s.metal_rough_texture = Some(set[1]);
+            s.normal_texture = Some(set[2]);
+            s.paint = Some(a);
+            s.base_color = [1.0; 4];
+            (s.metallic, s.roughness, s.normal_scale) = (1.0, 1.0, 1.0);
+            s.clearcoat = 0.0;
+            if *inside {
+                s.name = format!("{}_in", s.name);
+                s.surface = "none";
+                tiling[*at] = 1.0 / (wide * times);
+            } else {
+                // What a game throws at it stays on it; nothing scratches it
+                // down to metal.
+                s.surface = if s.surface == "none" { "none" } else { "rubber" };
+                s.tiled = true;
+                metric[*at] = 1.0 / (wide * times);
+                if s.surface != "none" {
+                    s.occlusion_texture = Some(0);
+                    s.stain_texture = livery_at.filter(|_| !ways.none);
+                }
+            }
+            materials[*at] = s;
+            continue;
+        }
         // How wide the material's own picture is, in metres.
         let mut tile = |name: &'static str,
                         make: &dyn Fn() -> Result<Vec<u8>, String>|
@@ -2863,6 +2955,9 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>, limit: u32) -> Result<Vehicle, St
                     let mapped = place.used && !p.inside && materials[at].surface != "none";
                     let uv = if mapped { place.uv(g.uv[i]) } else { g.uv[i] };
                     mesh.uvs.push([(uv[0] * tiling[at]) as f32, (uv[1] * tiling[at]) as f32]);
+                    if metric[at] > 0.0 {
+                        mesh.uvs2.push(g.uv[i].map(|c| (c * metric[at]) as f32));
+                    }
                     on.extend(p.belt.as_ref().map(|b| b.link(g.isl[i])));
                     mesh.positions.len() as u32 - 1
                 })
@@ -2885,6 +2980,9 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>, limit: u32) -> Result<Vehicle, St
             parts.into_values().map(|p| (p.0, p.2)).unzip();
         facts.vertices += meshes.iter().map(|m| m.positions.len()).sum::<usize>();
         let parent = p.of.as_ref().and_then(|of| pieces[..k].iter().position(|p| p.name == *of));
+        // The same once more: its meshes are written once.
+        let like = p.as_piece.filter(|i| *i < k && p.belt.is_none() && nodes[*i].meshes == meshes);
+        let meshes = if like.is_some() { Vec::new() } else { meshes };
         let find = |name: &String| {
             (pieces.iter().position(|o| o.name == *name))
                 .ok_or_else(|| format!("node {}: there is no node {name}", p.name))
@@ -2901,6 +2999,7 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>, limit: u32) -> Result<Vehicle, St
             parent,
             translation: (p.at - parent.map_or(V::default(), |i| pieces[i].at)).f32(),
             meshes,
+            like,
             motion: p.motion.clone(),
             aim: p.aim.as_ref().map(aim).transpose()?,
             follow: p.follow.as_ref().map(follow).transpose()?,

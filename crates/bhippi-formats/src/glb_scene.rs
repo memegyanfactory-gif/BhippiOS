@@ -73,7 +73,18 @@ pub struct SceneMaterial {
     /// Which lamp it is, when it gives light. `emissive` stays what programs
     /// show that know nothing of lamps.
     pub lamp: Option<SceneLamp>,
+    /// Its colour, roughness and relief are tiles of true size, brick after
+    /// brick, and lie by the mesh's second UVs; its sky light and its stain
+    /// lie by the first ones.
+    pub tiled: bool,
+    /// What weather left on a tiled one: its colour times this picture, where
+    /// [`CLEAN`] of 255 is a clean place.
+    pub stain_texture: Option<usize>,
 }
+
+/// The value of a clean place in a `stain_texture` as it is stored: 0.8 once
+/// it is linear, so that weather can bleach as well as darken.
+pub const CLEAN: u8 = 231;
 
 /// What a lamp of a vehicle can do: "Lamps" in `docs/vehicles/CONTRACT.md`.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -141,6 +152,8 @@ impl Default for SceneMaterial {
             wear_uv: 1.0,
             paint: None,
             lamp: None,
+            tiled: false,
+            stain_texture: None,
         }
     }
 }
@@ -155,6 +168,9 @@ pub struct SceneMesh {
     pub normals: Vec<[f32; 3]>,
     /// One per position, or none.
     pub uvs: Vec<[f32; 2]>,
+    /// The second ones, for materials that are `tiled`: one per position, or
+    /// none.
+    pub uvs2: Vec<[f32; 2]>,
     pub indices: Vec<u32>,
     pub material: usize,
 }
@@ -169,6 +185,9 @@ pub struct SceneNode {
     pub translation: [f32; 3],
     /// Written as one mesh with a primitive each.
     pub meshes: Vec<SceneMesh>,
+    /// It looks like an earlier node, whose meshes are used once more; it has
+    /// none of its own then.
+    pub like: Option<usize>,
     /// How it moves, when it does.
     pub motion: Option<SceneMotion>,
     /// It turns about its own origin so that it keeps pointing at a place on
@@ -394,7 +413,22 @@ pub fn write_scene(scene: &Scene) -> Result<Vec<u8>, String> {
             nodes.push(out);
             continue;
         }
+        if let Some(k) = node.like {
+            let Some(mesh) = nodes.get(k).filter(|_| node.meshes.is_empty()).map(|n: &Value| &n["mesh"])
+            else {
+                return Err(format!("node `{}` is like no earlier one", node.name));
+            };
+            if !mesh.is_null() {
+                out["mesh"] = mesh.clone();
+            }
+            nodes.push(out);
+            continue;
+        }
         for mesh in &node.meshes {
+            let tiled = scene.materials.get(mesh.material).is_some_and(|m| m.tiled);
+            if tiled && mesh.uvs2.is_empty() {
+                return Err(format!("mesh `{}`: a tiled material needs second UVs", mesh.name));
+            }
             primitives.push(primitive(mesh, scene.materials.len(), &mut bin, &mut accessors)?);
         }
         if !primitives.is_empty() {
@@ -596,8 +630,9 @@ fn bound(on: &[u16], bin: &mut Binary, accessors: &mut Vec<Value>) -> (Value, Va
     (joints, weights)
 }
 
-fn slots(m: &SceneMaterial) -> [Option<usize>; 6] {
+fn slots(m: &SceneMaterial) -> [Option<usize>; 7] {
     [
+        m.stain_texture,
         m.base_color_texture,
         m.metal_rough_texture,
         m.clearcoat_texture,
@@ -634,9 +669,17 @@ fn material(
         return Err(format!("material `{}` has a value that is not a number", m.name));
     }
     let picture = |t: usize| json!({ "index": place[t] });
+    // One that lies by the second UVs, where there are tiles.
+    let tile = |t: usize| {
+        let mut out = picture(t);
+        if m.tiled {
+            out["texCoord"] = json!(1);
+        }
+        out
+    };
     // A picture with a measure of its own.
     let mut scaled = |t: usize, by: f32| {
-        let mut out = picture(t);
+        let mut out = tile(t);
         if (by - 1.0).abs() > 1e-9 {
             let s = short(by);
             out["extensions"] = json!({ "KHR_texture_transform": { "scale": [s, s] } });
@@ -657,7 +700,7 @@ fn material(
     let coat = m.clearcoat_texture.map(|t| scaled(t, m.metal_rough_uv));
     let mut out = json!({ "name": m.name, "pbrMetallicRoughness": pbr });
     if let Some(t) = m.normal_texture {
-        out["normalTexture"] = picture(t);
+        out["normalTexture"] = tile(t);
         if (m.normal_scale - 1.0).abs() > 1e-6 {
             out["normalTexture"]["scale"] = short(m.normal_scale);
         }
@@ -716,8 +759,11 @@ fn material(
         out["doubleSided"] = json!(true);
     }
     let plain = m.surface == "none" && m.flakes <= 0.0 && (m.wear_uv - 1.0).abs() <= 1e-9;
-    if !plain || m.lamp.is_some() || m.paint.is_some() {
+    if !plain || m.lamp.is_some() || m.paint.is_some() || m.stain_texture.is_some() {
         let mut own = json!({ "surface": m.surface, "wear_uv": short(m.wear_uv) });
+        if let Some(t) = m.stain_texture {
+            own["stain"] = picture(t);
+        }
         if m.flakes > 0.0 {
             own["flakes"] = short(m.flakes);
             own["flake_size_mm"] = short((m.flake_size * 1e7).round() / 1e4);
@@ -780,7 +826,8 @@ fn primitive(
     if n == 0 || mesh.indices.is_empty() {
         return wrong("it has no faces");
     }
-    if mesh.normals.len() != n || !(mesh.uvs.is_empty() || mesh.uvs.len() == n) {
+    let fits = |uvs: &Vec<[f32; 2]>| uvs.is_empty() || uvs.len() == n;
+    if mesh.normals.len() != n || !fits(&mesh.uvs) || !fits(&mesh.uvs2) {
         return wrong("normals and UVs must match the positions");
     }
     if !mesh.indices.len().is_multiple_of(3) || mesh.indices.iter().any(|i| *i as usize >= n) {
@@ -790,7 +837,8 @@ fn primitive(
         return wrong("there is no such material");
     }
     let all = mesh.positions.as_flattened().iter().chain(mesh.normals.as_flattened());
-    if all.chain(mesh.uvs.as_flattened()).any(|v| !v.is_finite()) {
+    let uvs = mesh.uvs.as_flattened().iter().chain(mesh.uvs2.as_flattened());
+    if all.chain(uvs).any(|v| !v.is_finite()) {
         return wrong("a value is not a number");
     }
     let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
@@ -816,6 +864,12 @@ fn primitive(
     if !mesh.uvs.is_empty() {
         attributes["TEXCOORD_0"] = json!(add(json!({
             "bufferView": bin.floats(&mesh.uvs), "componentType": 5126, "count": n,
+            "type": "VEC2",
+        })));
+    }
+    if !mesh.uvs2.is_empty() {
+        attributes["TEXCOORD_1"] = json!(add(json!({
+            "bufferView": bin.floats(&mesh.uvs2), "componentType": 5126, "count": n,
             "type": "VEC2",
         })));
     }

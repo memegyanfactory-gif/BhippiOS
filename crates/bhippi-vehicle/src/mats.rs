@@ -121,6 +121,54 @@ mats! {
     Tone16 = "tone16",
     Tone17 = "tone17",
     Tone18 = "tone18",
+    // Colours by the dozen: a building names its materials by what they are
+    // for, and its maker hands these out.
+    Tone19 = "tone19",
+    Tone20 = "tone20",
+    Tone21 = "tone21",
+    Tone22 = "tone22",
+    Tone23 = "tone23",
+    Tone24 = "tone24",
+    Tone25 = "tone25",
+    Tone26 = "tone26",
+    Tone27 = "tone27",
+    Tone28 = "tone28",
+    Tone29 = "tone29",
+    Tone30 = "tone30",
+    Tone31 = "tone31",
+    Tone32 = "tone32",
+    Tone33 = "tone33",
+    Tone34 = "tone34",
+    Tone35 = "tone35",
+    Tone36 = "tone36",
+    Tone37 = "tone37",
+    Tone38 = "tone38",
+    Tone39 = "tone39",
+    Tone40 = "tone40",
+    Tone41 = "tone41",
+    Tone42 = "tone42",
+    Tone43 = "tone43",
+    Tone44 = "tone44",
+    Tone45 = "tone45",
+    Tone46 = "tone46",
+    Tone47 = "tone47",
+    Tone48 = "tone48",
+    Tone49 = "tone49",
+    Tone50 = "tone50",
+    Tone51 = "tone51",
+    Tone52 = "tone52",
+    Tone53 = "tone53",
+    Tone54 = "tone54",
+    Tone55 = "tone55",
+    Tone56 = "tone56",
+    Tone57 = "tone57",
+    Tone58 = "tone58",
+    Tone59 = "tone59",
+    Tone60 = "tone60",
+    Tone61 = "tone61",
+    Tone62 = "tone62",
+    Tone63 = "tone63",
+    Tone64 = "tone64",
 }
 
 type Gives = &'static [(&'static str, [f32; 3])];
@@ -419,6 +467,54 @@ pub(crate) fn base(m: Mat) -> SceneMaterial {
         Mat::Tone16 => flat(m, [0.10, 0.22, 0.09], 0.0, 0.52, "paint"),
         Mat::Tone17 => flat(m, [0.62, 0.30, 0.04], 0.0, 0.52, "paint"),
         Mat::Tone18 => flat(m, [0.20, 0.13, 0.08], 0.0, 0.52, "paint"),
+        Mat::Tone19
+        | Mat::Tone20
+        | Mat::Tone21
+        | Mat::Tone22
+        | Mat::Tone23
+        | Mat::Tone24
+        | Mat::Tone25
+        | Mat::Tone26
+        | Mat::Tone27
+        | Mat::Tone28
+        | Mat::Tone29
+        | Mat::Tone30
+        | Mat::Tone31
+        | Mat::Tone32
+        | Mat::Tone33
+        | Mat::Tone34
+        | Mat::Tone35
+        | Mat::Tone36
+        | Mat::Tone37
+        | Mat::Tone38
+        | Mat::Tone39
+        | Mat::Tone40
+        | Mat::Tone41
+        | Mat::Tone42
+        | Mat::Tone43
+        | Mat::Tone44
+        | Mat::Tone45
+        | Mat::Tone46
+        | Mat::Tone47
+        | Mat::Tone48
+        | Mat::Tone49
+        | Mat::Tone50
+        | Mat::Tone51
+        | Mat::Tone52
+        | Mat::Tone53
+        | Mat::Tone54
+        | Mat::Tone55
+        | Mat::Tone56
+        | Mat::Tone57
+        | Mat::Tone58
+        | Mat::Tone59
+        | Mat::Tone60
+        | Mat::Tone61
+        | Mat::Tone62
+        | Mat::Tone63
+        | Mat::Tone64 => {
+            flat(m, [0.50, 0.49, 0.47], 0.0, 0.60, "paint")
+        }
         Mat::Brass => flat(m, [0.890, 0.690, 0.340], 1.0, 0.26, "metal"),
         Mat::Copper => flat(m, [0.926, 0.721, 0.504], 1.0, 0.28, "metal"),
         // Insulation of a spacecraft: gold behind clear film, all creases.

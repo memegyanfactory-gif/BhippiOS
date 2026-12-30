@@ -822,6 +822,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "bhippi-building"
+version = "0.1.47"
+dependencies = [
+ "base64 0.22.1",
+ "bhippi-vehicle",
+ "flate2",
+ "image",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "bhippi-character"
 version = "0.1.47"
 dependencies = [

@@ -159,6 +159,7 @@ impl Warp<'_> {
             Part::House(h) => self.at(&mut h.at),
             Part::Wall(w) => self.at(&mut w.at),
             Part::Mold(w) => self.at(&mut w.at),
+            Part::Rim(w) => self.at(&mut w.at),
             Part::Many { at, .. } => {
                 for a in at {
                     let mut p = [a[0], a[1], a[2]];

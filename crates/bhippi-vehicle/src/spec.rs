@@ -1449,6 +1449,8 @@ pub enum Part {
     Wall(crate::parts::wall::Wall),
     /// A moulding along the walls: cornice, plinth, gutter, skirting.
     Mold(crate::parts::wall::Mold),
+    /// A frame round an opening, and what fills it: windows, panes, panels.
+    Rim(crate::parts::wall::Rim),
     /// The same parts at many places, `[x, y, z, yaw]`. More than eight of
     /// them share their places in the pictures.
     Many {
