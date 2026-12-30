@@ -120,6 +120,8 @@ pub const NAMES: &[&str] = &[
     "bitumen",
     "sedum",
     "concrete",
+    "concrete_old",
+    "concrete_broken",
     "concrete_board",
     "concrete_panel",
     "concrete_rib",
@@ -144,6 +146,7 @@ pub const NAMES: &[&str] = &[
     "asphalt_coarse",
     "road_paint",
     "earth",
+    "turf",
     "sand",
     "snow",
     "tatami",
@@ -169,6 +172,10 @@ pub const NAMES: &[&str] = &[
     "cloth_plush",
     "hide",
     "wicker",
+    "fired_clay",
+    "rubber_old",
+    "straw",
+    "zinc",
     "burlap",
     "tarpaulin",
     "awning",
@@ -190,9 +197,21 @@ pub const NAMES: &[&str] = &[
     "moss",
 ];
 
-/// Whether it is grown stone, moss or the ground, that nobody built.
+/// Whether it is grown stone, moss or the ground, that nobody built, or so old
+/// that it weathers like them.
 pub(crate) fn grown(name: &str) -> bool {
-    name.starts_with("rock_") || matches!(name, "pebble" | "moss" | "earth" | "sand" | "snow")
+    name.starts_with("rock_")
+        || matches!(
+            name,
+            "concrete_old"
+                | "concrete_broken"
+                | "pebble"
+                | "moss"
+                | "earth"
+                | "turf"
+                | "sand"
+                | "snow"
+        )
 }
 
 fn kind(name: &str) -> Option<Kind> {
@@ -261,6 +280,12 @@ fn kind(name: &str) -> Option<Kind> {
         "bitumen" => stone(2.0, "#1a1a1b", false, bitumen),
         "sedum" => stone(1.8, "#6b3b2a", true, sedum),
         "concrete" => stone(3.0, "#57544e", false, concrete),
+        "concrete_old" => stone(2.0, "#77705f", true, concrete_old),
+        "concrete_broken" => stone(1.2, "#6f6a5f", true, concrete_broken),
+        "fired_clay" => stone(0.8, "#4a2b24", false, fired_clay),
+        "straw" => stone(1.1, "#8f7135", true, straw),
+        "zinc" => metal(1.4, "#7a4526", zinc),
+        "rubber_old" => stone(0.8, "#4c463f", false, rubber_old),
         "concrete_board" => stone(2.4, "#57544e", true, concrete_board),
         "concrete_panel" => stone(3.6, "#4d4a45", true, concrete_panel),
         "concrete_rib" => stone(1.2, "#4d4a45", false, concrete_rib),
@@ -291,7 +316,8 @@ fn kind(name: &str) -> Option<Kind> {
         "asphalt_fine" => stone(2.4, "#232324", true, |o| chips(o, 0.0074, 0.42, 0.7, 103.0)),
         "asphalt_coarse" => stone(2.4, "#33302c", true, |o| chips(o, 0.0160, 0.62, 1.5, 203.0)),
         "road_paint" => stone(2.4, "#6b6d6e", true, road_paint),
-        "earth" => stone(2.4, "#3a2c1d", false, earth),
+        "turf" => stone(1.2, "#a08e55", true, turf),
+        "earth" => stone(1.8, "#3a2c1d", false, earth),
         "sand" => stone(2.4, "#a08a62", false, sand),
         "snow" => stone(3.0, "#c6d2e0", false, snow),
         "tatami" => stone(1.8, "#25331f", true, tatami),
@@ -566,7 +592,42 @@ fn slopes2(x: f64, y: f64, wide: i64, seed: f64) -> f64 {
     mix(mix(at(0, 0), at(1, 0), e(tx)), mix(at(0, 1), at(1, 1), e(tx)), e(ty))
 }
 
+/// What a place lies in: how far its edge is in metres, a number of its own,
+/// one that it shares with the neighbour behind that edge, and where its middle
+/// is, in shares of its size.
+struct Cell {
+    edge: f64,
+    own: f64,
+    pair: f64,
+    to: [f64; 2],
+}
+
 impl On {
+    /// Pieces of about this size round points strewn about.
+    fn cells(&self, x: f64, y: f64, size: [f64; 2], seed: f64) -> Cell {
+        let n = size.map(|s| (self.wide / s).round().max(2.0));
+        let (u, w) = (x / self.wide * n[0], y / self.wide * n[1]);
+        let from = [(u - 0.5).floor(), (w - 0.5).floor()];
+        let mut best = [(f64::MAX, [0.0; 2], 0.0); 2];
+        for (j, i) in (-1..=2).flat_map(|j| (-1..=2).map(move |i| (j, i))) {
+            let c = [from[0] + f64::from(i), from[1] + f64::from(j)];
+            let h = |k: f64| hash(c[0].rem_euclid(n[0]), c[1].rem_euclid(n[1]), seed + k);
+            let to = [c[0] + 0.08 + 0.84 * h(0.125) - u, c[1] + 0.08 + 0.84 * h(0.25) - w];
+            let me = (to[0] * to[0] + to[1] * to[1], to, h(0.375));
+            if me.0 < best[0].0 {
+                best = [me, best[0]];
+            } else if me.0 < best[1].0 {
+                best[1] = me;
+            }
+        }
+        let [a, b] = best;
+        let way = [b.1[0] - a.1[0], b.1[1] - a.1[1]];
+        let long = way[0].hypot(way[1]).max(1e-9);
+        let way = way.map(|c| c / long);
+        let mid = 0.5 * ((a.1[0] + b.1[0]) * way[0] + (a.1[1] + b.1[1]) * way[1]);
+        let steep = (way[0] * n[0]).hypot(way[1] * n[1]) / self.wide;
+        Cell { edge: mid.max(0.0) / steep, own: a.2, pair: ((a.2 + b.2) * 7.0).fract(), to: a.1 }
+    }
     /// Clouds for grown things, as wide as high, 0 to 1.
     fn w(&self, grain: f64, octaves: u32, seed: f64) -> f64 {
         let mut n = ((self.wide / grain).round() as i64).max(1);
@@ -730,6 +791,39 @@ impl On {
         }
         (edge, id, own)
     }
+    /// Cracks that drying tears into wood, 0 to 1: along its fibres, each of
+    /// them `long` metres or less and `broad` at its widest, a point at both
+    /// ends. In rows `apart`; `share` of the places there have one.
+    fn checks(&self, long: f64, apart: f64, broad: f64, share: f64, seed: f64) -> f64 {
+        let (nx, ny) = ((self.wide / long).round().max(1.0), (self.wide / apart).round().max(1.0));
+        let (cx, cy) = (self.wide / nx, self.wide / ny);
+        // The fibres bend slowly, and a crack goes with them.
+        let y = self.y
+            + (self.n(0.55, 0.30, 2, seed + 50.0) - 0.5) * 0.050
+            + (self.n(0.045, 0.30, 2, seed + 60.0) - 0.5) * 0.0030;
+        let mut most = 0.0f64;
+        for j in -1..=1 {
+            let b = (y / cy).floor() + f64::from(j);
+            let row = b.rem_euclid(ny);
+            let x = self.x - hash(row, 7.0, seed) * cx;
+            for i in -1..=1 {
+                let a = (x / cx).floor() + f64::from(i);
+                let h = |k: f64| hash(a.rem_euclid(nx), row, seed + k);
+                if h(1.0) > share {
+                    continue;
+                }
+                let half = cx * mix(0.14, 0.50, h(2.0).powf(1.5));
+                let t = (x - (a + mix(0.35, 0.65, h(3.0))) * cx) / half;
+                if t.abs() >= 1.0 {
+                    continue;
+                }
+                let at = (b + h(4.0)) * cy;
+                let wide = broad * mix(0.30, 1.0, h(5.0)) * (1.0 - t * t).powf(0.7);
+                most = most.max(1.0 - smooth(0.25 * wide, 0.5 * wide + 0.0004, (y - at).abs()));
+            }
+        }
+        most
+    }
     /// Grain of wood that runs along x (`up`: along y) in a board of its own.
     fn grain(&self, up: bool, own: f64) -> (f64, f64) {
         let (l, s) = if up { (self.y, self.x) } else { (self.x, self.y) };
@@ -839,14 +933,17 @@ fn english(o: &On) -> Px {
 }
 
 fn laid(o: &On, u: &Unit, age: f64, painted: bool) -> Px {
-    let wob = (o.n(0.022, 0.022, 2, 1.0) - 0.5) * (0.0024 + 0.0052 * age);
+    let wob = (o.n(0.022, 0.022, 2, 1.0) - 0.5) * (0.0022 + 0.0014 * age)
+        + (o.n(0.0065, 0.0065, 2, 2.0) - 0.5) * 0.0030 * age;
     let d = u.edge(0.010) + wob;
     // Corners knocked off, a few of them badly.
-    let lost = smooth(0.60, 0.80, o.n(0.045, 0.045, 2, 4.0)) * (0.0015 + 0.0085 * age * u.r(8.0));
-    let on = smooth(0.0, 0.0038 + 0.0030 * age, d - lost);
+    let lost = smooth(0.58, 0.74, o.n(0.030, 0.030, 3, 4.0));
+    let lost = lost * (0.0015 + 0.0130 * age * u.r(8.0).powi(2));
+    let on = smooth(0.0, 0.0030 + 0.0014 * age, d - lost);
     let (grain, mottle) = (o.g(0.0036, 5.0), o.n(0.035, 0.020, 3, 6.0));
     let pit = o.bits(0.011, 0.16 + 0.25 * age, [0.0014, 0.0042], 7.0).0.max(0.0);
-    let k = 0.74 + 0.46 * u.r(1.0) + 0.26 * (mottle - 0.5) + 0.20 * (grain - 0.5);
+    let drag = o.n(0.060, 0.0026, 2, 17.0) - 0.5;
+    let k = 0.74 + 0.46 * u.r(1.0) + 0.26 * (mottle - 0.5) + 0.20 * (grain - 0.5) + 0.14 * drag;
     let mut c = warm(mul(o.a, k), (u.r(3.0) - 0.5) * 1.5);
     // Some lay nearer the fire: darker, with a blue in them.
     if u.r(2.0) > 0.88 - 0.05 * age {
@@ -857,12 +954,22 @@ fn laid(o: &On, u: &Unit, age: f64, painted: bool) -> Px {
     let bloom = smooth(0.62, 0.86, o.n(0.16, 0.10, 3, 9.0)) * 0.20 * age;
     c = blend(c, [0.58, 0.55, 0.50], bloom);
     c = mul(c, 1.0 - 0.45 * pit);
+    // On an old wall frost took the face off some, and soot lies in clouds.
+    let ruin = smooth(0.60, 0.80, age);
+    let mut gone = 0.0;
+    if ruin > 0.0 && u.r(11.0) < 0.13 {
+        gone = ruin * smooth(0.40, 0.48, o.n(0.075, 0.045, 4, 21.0));
+        c = blend(c, mul(o.a, 1.16 + 0.60 * (grain - 0.5)), 0.70 * gone);
+    }
+    let soot = ruin * smooth(0.42, 0.74, o.n(0.60, 0.80, 4, 25.0));
+    c = mul(c, 1.0 - 0.36 * soot);
     let sand = o.g(0.0024, 12.0);
     let mut mortar = mul(o.b, 0.78 + 0.34 * sand + 0.26 * (o.n(0.10, 0.05, 2, 13.0) - 0.5));
-    mortar = blend(mortar, mul(o.a, 0.8), 0.05 + 0.10 * age);
+    mortar = mul(blend(mortar, mul(o.a, 0.8), 0.05 + 0.10 * age), 1.0 - 0.44 * soot);
     let deep = 0.0042 + 0.0034 * age * o.n(0.12, 0.08, 2, 15.0);
     let h = on * (deep + (u.r(4.0) - 0.5) * 0.0018 + u.tilt(0.0022))
         + on * ((grain - 0.5) * 0.0010 + (mottle - 0.5) * 0.0016 - 0.0022 * pit)
+        - on * gone * (0.0052 - 0.0060 * (o.n(0.012, 0.012, 3, 23.0) - 0.5))
         + (1.0 - on) * (sand - 0.5) * 0.0011;
     if painted {
         let worn = smooth(0.70, 0.80, o.n(0.09, 0.07, 4, 19.0) + 0.10 * (1.0 - on));
@@ -1365,10 +1472,9 @@ fn shingles(o: &On, high: f64, mean: f64, thick: f64) -> Px {
 fn beam(o: &On) -> Px {
     // Old oak as it stands in a frame: grain along x, long cracks.
     let (g, pore) = o.grain(false, 0.3);
-    let split = {
-        let n = o.at(o.x, o.y + (o.n(0.4, 0.1, 2, 91.0) - 0.5) * 0.02, 0.60, 0.050, 3, 93.0) - 0.5;
-        (1.0 - (n.abs() / 0.010).min(1.0)) * smooth(0.52, 0.66, o.n(0.5, 0.09, 2, 95.0))
-    };
+    let split = o
+        .checks(0.45, 0.030, 0.0042, 0.55, 93.0)
+        .max(0.7 * o.checks(0.15, 0.011, 0.0016, 0.40, 95.0));
     let axe = o.n(0.11, 0.05, 2, 97.0);
     let c = blend(mul(o.a, 1.10), o.b, 0.62 * g + 0.20 * pore);
     let c = mul(c, (0.88 + 0.24 * axe) * (1.0 - 0.75 * split));
@@ -1377,10 +1483,9 @@ fn beam(o: &On) -> Px {
 
 fn log(o: &On) -> Px {
     let (g, _) = o.grain(false, 0.6);
-    let split = {
-        let n = o.n(0.60, 0.070, 3, 93.0) - 0.5;
-        (1.0 - (n.abs() / 0.012).min(1.0)) * smooth(0.50, 0.62, o.n(0.4, 0.12, 2, 95.0))
-    };
+    let split = o
+        .checks(0.60, 0.060, 0.0060, 0.60, 93.0)
+        .max(0.7 * o.checks(0.20, 0.018, 0.0020, 0.40, 95.0));
     let knot = o.bits(0.20, 0.20, [0.012, 0.030], 97.0).0.max(0.0);
     let peel = smooth(0.62, 0.72, o.n(0.20, 0.060, 4, 99.0));
     let c = blend(mul(o.a, 1.06), blend(o.a, o.b, 0.7), 0.5 * g);
@@ -1390,15 +1495,41 @@ fn log(o: &On) -> Px {
 }
 
 fn bark(o: &On) -> Px {
-    // Ridges that run up and meet.
-    let w = (o.n(0.11, 0.24, 2, 1.0) - 0.5) * 0.09;
-    let q = o.at(o.x + w, o.y, 0.040, 0.20, 3, 3.0);
-    let ridge = 1.0 - ((q - 0.5).abs() * 7.0).min(1.0);
-    let plate = o.n(0.030, 0.050, 3, 7.0);
-    let h =
-        0.020 * (1.0 - ridge.powf(1.4)) + 0.006 * (plate - 0.5) + 0.002 * (o.g(0.004, 9.0) - 0.5);
-    let c = blend(mul(o.a, 0.80 + 0.45 * plate), o.b, 0.85 * ridge);
-    px(h, c, 0.95)
+    // Ridges that run up, part and join again, furrows between them, cracks
+    // that cut them into blocks, and each block leans its own way.
+    let (gx, gy, deep) = (0.030, 0.19, 0.0120);
+    let chip = o.cells(o.x, o.y, [gx * 0.34, gx * 0.62], 6.0);
+    let crumb = o.cells(o.x, o.y, [gx * 0.13, gx * 0.20], 7.0);
+    let x = o.x
+        + (o.n(gx * 4.0, gy * 1.3, 3, 5.0) - 0.5) * 0.034
+        + (chip.own - 0.5) * gx * 0.24
+        + (crumb.own - 0.5) * gx * 0.11
+        + (o.n(gx * 0.6, gy * 0.2, 1, 8.0) - 0.5) * gx * 0.30;
+    let y = o.y
+        + (o.n(gx * 1.35, gy * 4.0, 1, 9.0) - 0.5) * gy * 0.22
+        + (o.n(gx * 3.0, gy * 0.8, 1, 10.0) - 0.5) * gy * 0.3;
+    let c = o.cells(x, y, [gx, gy], 11.0);
+    // Where a furrow is closed, two ridges are one.
+    let open = smooth(0.24, 0.54, c.pair);
+    let half = 0.30 * gx * mix(0.30, 1.25, open) * (0.45 + 1.1 * o.n(gx * 1.4, gy * 0.28, 1, 12.0));
+    let round = |edge: f64, wide: f64| 1.0 - (1.0 - (edge / wide).min(1.0)).powi(2);
+    let wall = round(c.edge, half);
+    let up = wall * mix(0.62, 1.0, round(c.edge, gx * 0.55));
+    let k = o.cells(x + c.own * 7.3, y + c.own * 13.7, [gx * 1.5, 0.060], 23.0);
+    let wide = gx * 0.10 * (0.4 + 1.2 * o.n(gx * 0.6, gx * 0.4, 1, 24.0));
+    let cut = (1.0 - (k.edge / wide).min(1.0)).powf(1.5) * smooth(0.30, 0.55, k.pair);
+    let lean = k.to[1] * (k.own - 0.35) * 1.6 + k.to[0] * ((k.own * 37.0).fract() - 0.5) * 1.5;
+    let grit = o.g(0.0024, 31.0);
+    let h = mix(-deep * mix(0.2, 1.0, open), (c.own - 0.5) * deep * 0.45, up)
+        + up * deep * 0.16 * (chip.own - 0.5 + 0.8 * chip.to[1] * (chip.own - 0.3))
+        + up * deep * (0.42 * (k.own - 0.5) + 0.55 * lean.clamp(-0.6, 0.6) - 0.62 * cut)
+        + 0.0009 * (grit - 0.5);
+    let up = up * (1.0 - 0.80 * cut);
+    let tone = 0.80 + 0.40 * (k.own - 0.5) + 0.34 * (grit - 0.5) + 0.24 * (chip.own - 0.5);
+    let back = mul(o.a, tone + 0.50 * (o.n(0.22, 0.40, 3, 33.0) - 0.5));
+    let c = blend(mul(o.b, 0.42 + 0.50 * grit), back, smooth(0.10, 0.85, up));
+    let (c, _) = lichen(o, c, 0.10, 41.0);
+    px(h, c, 0.94)
 }
 
 fn bamboo(o: &On) -> Px {
@@ -1671,6 +1802,128 @@ fn concrete(o: &On) -> Px {
         mul(c, 1.0 - 0.55 * hole),
         0.80 + 0.12 * mid,
     )
+}
+
+/// Concrete where it broke: stones that stick out of rough mortar.
+fn concrete_broken(o: &On) -> Px {
+    let lump = o.n(0.075, 0.075, 5, 61.0);
+    let (z, id) = o.heaped(0.0175, 63.0);
+    let sand = o.g(0.0032, 65.0);
+    let up = smooth(0.40, 0.56, z + 0.25 * (lump - 0.5));
+    let own = mul(blend(o.a, o.b, (id * 17.0).fract()), 0.66 + 0.62 * id);
+    let own = warm(own, 1.3 * ((id * 71.0).fract() - 0.4));
+    let dust = mul(o.a, 0.78 + 0.36 * sand + 0.50 * (lump - 0.5));
+    let h = 0.016 * (lump - 0.5) + 0.0009 * (sand - 0.5) + 0.0042 * up * z.max(0.0);
+    px(h, blend(dust, own, 0.80 * up), 0.94)
+}
+
+/// The skin of one brick or pot: sand in the clay, marks of the wire that cut
+/// it, pores, smoke of the kiln in the second colour.
+fn fired_clay(o: &On) -> Px {
+    let (big, mid) = (o.n(0.17, 0.17, 4, 1.0), o.n(0.030, 0.030, 3, 3.0));
+    let drag = o.n(0.075, 0.0024, 2, 5.0);
+    let sand = o.g(0.0022, 7.0);
+    let pit = smooth(0.05, 0.40, o.bits(0.011, 0.40, [0.0006, 0.0028], 9.0).0);
+    let lime = smooth(0.10, 0.50, o.bits(0.019, 0.24, [0.0004, 0.0017], 11.0).0);
+    let c = mul(o.a, 0.84 + 0.34 * (mid - 0.5) + 0.20 * (drag - 0.5) + 0.26 * sand);
+    let c = blend(c, o.b, 0.62 * smooth(0.52, 0.72, big));
+    let c = mul(blend(c, [0.55, 0.45, 0.36], 0.55 * lime), 1.0 - 0.50 * pit);
+    let h = (mid - 0.5) * 0.0018 + (drag - 0.5) * 0.0008 + (sand - 0.5) * 0.0004 - 0.0024 * pit;
+    px(h, c, 0.90)
+}
+
+/// Straw pressed into a bale: stalks that lie on each other, most of them
+/// nearly along x, dark where one looks in between.
+fn straw(o: &On) -> Px {
+    let n = [(o.wide / 0.060).round().max(6.0), (o.wide / 0.0120).round().max(8.0)];
+    let (u, w) = ((o.x / o.wide * n[0]).floor(), (o.y / o.wide * n[1]).floor());
+    let mut p = px(-0.004, mul(blend(o.b, o.a, 0.3), 0.26 + 0.20 * o.g(0.004, 31.0)), 0.95);
+    for (dy, dx) in (-3..=3).flat_map(|dy| (-2..=2).map(move |dx| (dy, dx))) {
+        let (a, b) = (u + f64::from(dx), w + f64::from(dy));
+        for k in 0..6 {
+            let h = |q: f64| hash(a.rem_euclid(n[0]), b.rem_euclid(n[1]), q + 12.0 * f64::from(k));
+            let d = [o.x - (a + h(1.0)) * o.wide / n[0], o.y - (b + h(2.0)) * o.wide / n[1]];
+            // One in eight lies across the others.
+            let lean = (h(3.0) - 0.5) * if h(4.0) > 0.86 { 1.20 } else { 0.62 };
+            let (s, c) = lean.sin_cos();
+            let half = mix(0.014, 0.064, h(5.0).powi(2));
+            let along = (d[0] * c + d[1] * s) / half;
+            if along.abs() >= 1.0 {
+                continue;
+            }
+            let bow = (h(6.0) - 0.5) * 0.009 * (1.0 - along * along);
+            let across = (d[1] * c - d[0] * s - bow) / mix(0.0009, 0.0026, h(7.0));
+            if across.abs() >= 1.0 {
+                continue;
+            }
+            let high = h(8.0) + 0.10 * along * (h(9.0) - 0.5);
+            let z = 0.0065 * high + 0.0011 * (1.0 - across * across).sqrt() - 0.004;
+            if z <= p.h {
+                continue;
+            }
+            let c = blend(o.a, o.b, 0.80 * h(10.0).powi(2));
+            let c = blend(c, [grey(c); 3], 0.40 * (h(10.0) * 17.0).fract());
+            // Threads along it, a joint here and there, hollow at its end.
+            let thread = 0.92 + 0.16 * hash(((across + 1.0) * 3.0).floor(), a + 7.0 * b, 5.0);
+            let joint = (along - 2.7 + 5.4 * h(11.0)).abs() * half;
+            let joint = 1.0 - 0.30 * (1.0 - smooth(0.0003, 0.0016, joint));
+            let end = 1.0 - 0.50 * smooth(0.0022, 0.0012, (1.0 - along.abs()) * half);
+            let tone = (0.30 + 0.78 * high) * thread * joint * end * mix(0.80, 1.16, h(9.0));
+            p = px(z, mul(c, tone), 0.60);
+        }
+    }
+    p
+}
+
+/// Zinc on steel: crystals that shine each its own way, dull and pale where
+/// rain stood, the second colour where the zinc is gone.
+fn zinc(o: &On) -> Px {
+    let (jx, jy) = (o.n(0.009, 0.009, 2, 1.0) - 0.5, o.n(0.009, 0.009, 2, 2.0) - 0.5);
+    let k = o.cells(o.x + jx * 0.010, o.y + jy * 0.010, [0.015, 0.015], 3.0);
+    let big = 0.55 * o.n(0.50, 0.50, 4, 5.0) + 0.45 * o.n(0.050, 0.10, 4, 7.0);
+    let pale = smooth(0.47, 0.60, big);
+    let run = smooth(0.52, 0.76, o.n(0.028, 0.9, 3, 9.0));
+    let gone =
+        smooth(0.655, 0.700, 0.5 * o.n(0.30, 0.30, 4, 13.0) + 0.5 * o.n(0.045, 0.060, 5, 15.0));
+    let c = mul(o.a, (0.86 + 0.28 * k.own) * (0.95 + 0.10 * o.g(0.003, 11.0)));
+    let c = blend(c, warm([0.43; 3], 0.10), 0.50 * pale);
+    let c = mul(c, 1.0 - 0.26 * run);
+    let c = blend(c, mul(o.b, 0.62 + 0.76 * o.g(0.005, 17.0)), 0.90 * gone);
+    let r = mix(0.36 + 0.16 * (k.own * 13.0).fract(), 0.64, pale);
+    px(0.0002 * (k.own - 0.5) - 0.0005 * gone, c, mix(r, 0.92, gone))
+}
+
+/// Rubber after years in the yard: gone grey and brown, full of fine cracks.
+fn rubber_old(o: &On) -> Px {
+    let (big, mid) = (o.n(0.24, 0.24, 4, 1.0), o.n(0.045, 0.045, 4, 3.0));
+    let net = |grain: f64, seed: f64| 1.0 - smooth(0.002, 0.020, (o.w(grain, 3, seed) - 0.5).abs());
+    let net = net(0.013, 5.0).max(net(0.022, 7.0)) * smooth(0.42, 0.62, big);
+    let c = blend(o.a, o.b, smooth(0.30, 0.78, 0.55 * big + 0.45 * mid));
+    let c = mul(c, 0.88 + 0.24 * o.g(0.0030, 9.0));
+    px((mid - 0.5) * 0.0008 - 0.0008 * net, mul(c, 1.0 - 0.50 * net), 0.88)
+}
+
+/// Concrete that stood in the rain for a lifetime: its skin is gone in
+/// patches and shows the stones in it, dark runs, lichen, cracks like hairs.
+fn concrete_old(o: &On) -> Px {
+    let base = concrete(o);
+    let (big, mid) = (o.n(0.60, 0.60, 5, 41.0), o.n(0.11, 0.11, 4, 43.0));
+    let bare = smooth(0.50, 0.60, 0.62 * big + 0.38 * mid);
+    let (z, id) = o.heaped(0.0125, 45.0);
+    let own = mul(blend(o.a, o.b, (id * 17.0).fract()), 0.62 + 0.75 * id);
+    let own = warm(own, 1.3 * ((id * 71.0).fract() - 0.4));
+    let up = smooth(0.18, 0.44, z);
+    let sand = o.g(0.0034, 47.0);
+    let mortar = mul(o.b, 0.80 + 0.45 * sand);
+    let c = blend(mul(base.c, 0.90 + 0.20 * sand), blend(mortar, own, up), bare);
+    let h = base.h + (sand - 0.5) * 0.0007 + bare * (0.0040 * z.max(0.0) - 0.0034);
+    // Cracks go where they like.
+    let q = [o.n(0.22, 0.22, 4, 51.0) - 0.5, o.n(0.31, 0.31, 4, 53.0) - 0.5];
+    let crack = (1.0 - smooth(0.0, 0.0040, q[0].abs())) * smooth(0.06, 0.16, q[1]);
+    let run = smooth(0.50, 0.72, o.n(0.075, 1.1, 4, 55.0)) * smooth(0.40, 0.62, big);
+    let c = mul(c, (1.0 - 0.62 * crack) * (1.0 - 0.42 * run));
+    let (c, crust) = lichen(o, c, 0.8, 57.0);
+    px(h - 0.0022 * crack + 0.0008 * crust, c, 0.92)
 }
 
 fn concrete_board(o: &On) -> Px {
@@ -2019,13 +2272,84 @@ fn road_paint(o: &On) -> Px {
     Px { r: mix(0.64, was.r, bare), ..px(h, c, 0.0) }.near(was.to)
 }
 
+/// Bare ground: crumbs and clods, some gravel trodden into it, a straw or two.
 fn earth(o: &On) -> Px {
     let (big, mid) = (o.n(0.5, 0.5, 5, 1.0), o.n(0.05, 0.05, 4, 5.0));
-    let (near, id) = o.bits(0.10, 0.45, [0.008, 0.026], 7.0);
-    let on = smooth(0.0, 0.25, near);
-    let c = blend(mul(o.a, 0.7 + 0.7 * mid), mul(o.b, 0.8 + 0.4 * mid), smooth(0.35, 0.7, big));
-    let c = blend(c, mul([0.34, 0.31, 0.27], 0.6 + 0.8 * id), on);
-    px((big - 0.5) * 0.05 + (mid - 0.5) * 0.014 + 0.012 * near.max(0.0).sqrt(), c, 0.95)
+    let (clod, crumb) = (o.broken(0.030, 0.030, 21.0), o.broken(0.0085, 0.0085, 23.0));
+    let (fine, dry) = (o.g(0.0022, 9.0), smooth(0.35, 0.7, big));
+    let c = blend(mul(o.a, 0.74 + 0.62 * mid), mul(o.b, 0.80 + 0.45 * mid), dry);
+    let c = mul(c, 0.80 + 0.26 * fine + 14.0 * (crumb - 0.002));
+    let mut p = px(
+        (big - 0.5) * 0.05 + (mid - 0.5) * 0.014 + clod * 0.42 + crumb * 0.55 + fine * 0.0006,
+        c,
+        0.95,
+    );
+    // Stones lie where the ground is worn, half sunk in it and dusty.
+    let many = smooth(0.30, 0.62, o.n(0.30, 0.30, 3, 27.0));
+    for (grain, share, r, seed) in
+        [(0.016, 0.30, [0.0022, 0.0062], 7.0), (0.060, 0.26, [0.006, 0.019], 11.0)]
+    {
+        let (near, id) = o.bits(grain, share * (0.25 + 0.95 * many), r, seed);
+        if near > 0.0 {
+            let on = smooth(0.04, 0.26, near + 0.08 * (fine - 0.5));
+            // Of the ground's own colour, some darker, some twice as light.
+            let own = grey(o.a) * (0.62 + 1.15 * id * id);
+            let grey = warm([own; 3], 0.2 + (id * 9.0).fract());
+            let own = blend(grey, p.c, 0.34);
+            p.c = blend(p.c, mul(own, 0.82 + 0.30 * fine), on);
+            p.h += r[1] * 0.42 * near.sqrt() * on;
+        }
+    }
+    p
+}
+
+/// Short grass seen from above: blades that lie over each other, dead ones
+/// (the second colour) under them, bare ground where nothing grows.
+fn turf(o: &On) -> Px {
+    let (cell, long) = (0.023, 0.047);
+    let n = (o.wide / cell).round().max(4.0);
+    let step = o.wide / n;
+    let (u, w) = ((o.x / step).floor(), (o.y / step).floor());
+    let lush = o.n(0.45, 0.45, 4, 3.0);
+    let low = mul(blend(o.b, [0.085, 0.062, 0.036], 0.62), 0.30 + 0.35 * o.g(0.006, 31.0));
+    let mut p = px(0.0, low, 0.95);
+    for (dy, dx) in (-3..=3).flat_map(|dy| (-3..=3).map(move |dx| (dy, dx))) {
+        let (a, b) = ((u + f64::from(dx)).rem_euclid(n), (w + f64::from(dy)).rem_euclid(n));
+        for k in 0..11 {
+            let h = |q: f64| hash(a, b, q + 10.0 * f64::from(k));
+            let at = [u + f64::from(dx) + h(1.0), w + f64::from(dy) + h(2.0)].map(|c| c * step);
+            // A tuft leans together, its blades go apart.
+            let turn = TAU * (0.75 * hash(a, b, 99.0) + 0.45 * h(3.0));
+            let l = long * mix(0.45, 1.0, h(4.0)) * (0.65 + 0.6 * lush);
+            let d = [o.x - at[0], o.y - at[1]];
+            if d[0].hypot(d[1]) > l * 1.02 {
+                continue;
+            }
+            let (s, c) = turn.sin_cos();
+            let along = (d[0] * c + d[1] * s) / l;
+            if !(0.0..1.0).contains(&along) {
+                continue;
+            }
+            let bend = 0.16 * (h(5.0) - 0.5) * l * 4.0 * along * (1.0 - along);
+            let across = (d[1] * c - d[0] * s - bend).abs();
+            let half = mix(0.0011, 0.0023, h(6.0)) * (1.0 - along).powf(0.55);
+            if across > half {
+                continue;
+            }
+            // It rises from its foot and hangs over at its tip.
+            let up = 0.004 + 0.016 * h(7.0) * (along * PI * 0.8).sin() + 0.002 * h(8.0);
+            let h_ = up + 0.0010 * (1.0 - (across / half).powi(2));
+            if h_ > p.h {
+                let dead = smooth(0.66, 0.82, h(9.0) + 0.55 * (0.55 - lush));
+                let green = mul(o.a, 0.62 + 0.75 * h(8.0));
+                let c = blend(green, mul(o.b, 0.75 + 0.5 * h(8.0)), dead);
+                // Lighter towards the tip, dark down at the foot, a pale rib.
+                let c = mul(c, (0.50 + 0.72 * along) * (0.55 + 26.0 * up));
+                p = px(h_, mul(c, if across < half * 0.22 { 1.14 } else { 1.0 }), 0.72);
+            }
+        }
+    }
+    p
 }
 
 fn sand(o: &On) -> Px {

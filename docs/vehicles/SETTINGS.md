@@ -76,7 +76,8 @@ lamp_reverse lamp_turn lamp_marker` and the joined ones; `lamp_nav_red` (left), 
 `lamp_nav_white` (tail, mast); `lamp_window` (a lit room behind a pane: ships, airliners, trains);
 `lamp_flash_blue _red _amber _white` (emergency lights, strobes, beacons: `lamp_flash_red@0.5` flashes half a round
 later); `lamp_engine`, `lamp_engine2` (inside nozzles and thrusters: dark until the engine runs). `colors` changes their
-light: `"lamp_engine": "#40ff90"`, and that of strips in a cabin: `"glow": "#ffe9d0"`.
+light: `"lamp_engine": "#40ff90"`, and that of strips in a cabin: `"glow": "#ffe9d0"`. A colour for `screen`, `avionics` or
+`readout` switches those displays off, as in a wreck: `"screen": "#1c1816/0.9"`.
 
 **Skin**: a fine relief over a material: `"skin": {"paint": "flush"}`; `"plates:0.5"` is half as large. There are `rivets`
 (round heads: old aircraft, buses, trains), `flush` (sunk rivets: jets, airliners), `plates` (a ship's welded side),
@@ -88,8 +89,13 @@ light: `"lamp_engine": "#40ff90"`, and that of strips in a cabin: `"glow": "#ffe
 second colour; in a building's `mats` it is `"rust #64473a/0.93 #8c4c2a"`. All names stand in `NAMES` in `src/skins.rs`: walls,
 roofs, floors, wood, cloth, stone and ground. For things in the open: `rust` (burnt or bare steel, fresh rust in the second
 colour), `burlap` (sacks), `tarpaulin` (a dense weave: flags, covers), `awning` (stripes of both colours, 0.1 m wide), `gravel`
-(broken stones of 1 to 2 cm) and `ballast` (of 3 to 6 cm). Beams, trunks and stones of up to 0.7 m each show another part of
-the picture, so a row of them does not repeat.
+(broken stones of 1 to 2 cm), `ballast` (of 3 to 6 cm), `earth` (crumbs, clods and half-sunk pebbles; the second colour is
+damp soil), `turf` (short grass seen from above, dead blades in the second colour), `concrete_old` (rained on for a
+lifetime: its skin gone in patches down to the stones in it, dark runs, lichen, hair cracks), `concrete_broken` (where it
+broke: stones in rough mortar), `fired_clay` (one brick or pot; smoke of the kiln in the second colour), `rubber_old` (tyres
+from the yard), `straw` (stalks along x, for bales) and `zinc` (galvanised sheet: crystals, dull patches, rust in the second
+colour). Beams, trunks and stones of up to 0.7 m, and all that is of `concrete_old`, each show another part of the picture,
+so a row of them does not repeat.
 
 **Livery** is painted from sides: `area`, line `p` with `w`, `text` (its middle lies at `at`; `turn`: degrees, 90 stands it upright on a rocket's side), `disc`, `check`, `stripe [width, slant]`, `star` (points;
 `disc` is its radius), `camo [patch size, share, any number]`, `pixel` for square camouflage; `v` left out: from everywhere.

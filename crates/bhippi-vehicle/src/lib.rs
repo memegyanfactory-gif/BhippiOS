@@ -3307,6 +3307,10 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>, limit: u32) -> Result<Vehicle, St
                 s.base_color_texture = Some(tile("wood_color", &maps::wood)?);
                 wide = 0.30;
             }
+            // With a colour of its own a screen is dead, as in a burnt wreck.
+            Mat::Screen | Mat::Avionics | Mat::Readout if spec.colors.contains_key(m.name()) => {
+                s.emissive = [0.0; 3];
+            }
             Mat::Screen => {
                 let glow = mats::base(Mat::Glow).emissive.map(f64::from);
                 s.emissive_texture = Some(tile("screens", &|| screens::picture(glow))?);
@@ -3463,8 +3467,8 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>, limit: u32) -> Result<Vehicle, St
         let g = &p.geo;
         let from = p.as_piece.unwrap_or(k);
         let moved = |m: Mat| match spec.skin.get(m.name()).and_then(|s| s.split(':').next()) {
-            Some("beam" | "log" | "bark") => f64::MAX,
-            Some(s) if s.starts_with("rock_") || s == "concrete" => 0.7,
+            Some("beam" | "log" | "bark" | "concrete_old") => f64::MAX,
+            Some(s) if s.starts_with("rock_") || s.starts_with("concrete") => 0.7,
             _ => 0.0,
         };
         let sawn = g.sawn(moved);
