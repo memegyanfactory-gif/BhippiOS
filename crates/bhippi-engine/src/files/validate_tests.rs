@@ -153,6 +153,39 @@ fn each_mistake_gives_one_actionable_error() {
     std::fs::remove_dir_all(&root).ok();
 }
 
+/// Materials of the library on things: what is wrong with one is told, and
+/// the pictures that one is painted from are missed, or in use.
+#[test]
+fn looks_are_checked_with_their_pictures() {
+    let library = bhippi_material::Library::built_in();
+    let painted = library.materials.values().find(|m| !library.photographs(m).is_empty()).unwrap();
+    let root = project("looks");
+    let scene = |looks: &str| {
+        let text = format!(
+            r#"{{ "version": 1, "entities": [{{ "id": 1, "name": "ball", "components": {{
+             "mesh": {{ "primitive": "sphere" }}, "looks": {{ "parts": [{looks}] }} }} }}] }}"#
+        );
+        write(&root, "scenes/ball.scene.json", &text);
+        validate_project(&root, &crate::registry(), &Migrations::new()).errors
+    };
+    let errors =
+        scene(r#"{ "look": "steel-brush" }, { "look": "steel-brushed", "set": { "no.word": 1 } }"#);
+    let told: Vec<_> = errors.iter().map(|e| (e.code.as_str(), e.location.as_str())).collect();
+    let at = |i: usize| format!("scenes/ball.scene.json: ball/looks/parts/{i}");
+    assert_eq!(told, [("bad_look", at(0).as_str()), ("bad_look", at(1).as_str())], "{errors:#?}");
+    assert!(errors[0].message.contains("steel-brushed"), "{}", errors[0].message);
+    let photo = format!(r#"{{ "look": "{}" }}"#, painted.id);
+    let errors = scene(&photo);
+    assert!(errors.len() >= 3 && errors.iter().all(|e| e.code == "missing_file"), "{errors:#?}");
+    for at in library.photographs(painted).into_iter().flat_map(crate::looks::pictures_of) {
+        write(&root, &at, "a picture");
+    }
+    assert_eq!(scene(&photo), []);
+    let unused = scene(r#"{ "look": "steel-brushed" }"#);
+    assert!(unused.len() >= 3 && unused.iter().all(|e| e.code == "unused_asset"), "{unused:#?}");
+    std::fs::remove_dir_all(&root).ok();
+}
+
 #[test]
 fn layout_rules() {
     let root = project("layout");

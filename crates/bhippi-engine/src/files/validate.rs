@@ -61,8 +61,8 @@ fn beside_the_game(name: &str, app: bool) -> bool {
 }
 
 /// The folders under `assets/`.
-const ASSET_FOLDERS: [&str; 7] =
-    ["models", "textures", "audio", "sprites", "tiles", "fonts", "light"];
+const ASSET_FOLDERS: [&str; 8] =
+    ["models", "textures", "audio", "sprites", "tiles", "fonts", "light", "materials"];
 
 /// Faults that leave the game whole: an asset nothing uses, a file in an
 /// unknown folder or with an untidy name. `game_validate` reports them, and
@@ -422,7 +422,12 @@ pub fn validate_project(root: &Path, registry: &Registry, migrations: &Migration
             FileKind::Scene => {
                 let read = super::prefab::from_project(root);
                 match super::prefab::load(&text, registry, path, &read) {
-                    Ok(world) => errors.extend(crate::anim::check(&world, &mut rigs, path)),
+                    Ok(world) => {
+                        errors.extend(crate::anim::check(&world, &mut rigs, path));
+                        let (wrong, pictures) = crate::looks::check(&world, root, path);
+                        errors.extend(wrong);
+                        mentioned.extend(pictures.into_iter().map(|p| p + "\n"));
+                    }
                     Err(e) => errors.push(e),
                 }
             }

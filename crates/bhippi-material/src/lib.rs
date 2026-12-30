@@ -21,7 +21,7 @@ pub mod surface;
 mod told;
 pub mod tone;
 
-pub use library::{Library, Photo, photo};
+pub use library::{Library, PHOTO, Photo, photo};
 pub use material::{Layer, Material};
 pub use surface::Surface;
 pub use told::{Onto, ROWS, Tile, Told, color_of, look_of, told};

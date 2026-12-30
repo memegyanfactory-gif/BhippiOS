@@ -24,6 +24,8 @@ pub struct Library {
 
 /// The colour, the shape and the touch of a photograph, as JPEG files.
 pub type Photo = [Cow<'static, [u8]>; 3];
+/// What those files are called.
+pub const PHOTO: [&str; 3] = ["color.jpg", "shape.jpg", "touch.jpg"];
 
 impl Library {
     /// The one that lies in the program.
@@ -168,6 +170,15 @@ impl Library {
         found.into_iter().map(|(_, m)| m).collect()
     }
 
+    /// The photographs that a material's layers are painted from.
+    pub fn photographs(&self, m: &Material) -> Vec<&str> {
+        let of = |s: &str| Some(self.surfaces.get(s)?.picture.as_ref()?.name.as_str());
+        let mut out: Vec<&str> = m.layers.iter().filter_map(|l| of(&l.surface)).collect();
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
     /// The shelves, and how many materials stand on each.
     pub fn kinds(&self) -> BTreeMap<&str, usize> {
         let mut out = BTreeMap::new();
@@ -178,10 +189,11 @@ impl Library {
     }
 }
 
-/// A photograph that lies in the program.
+/// A photograph that lies in the program: with the feature `pictures` only.
 pub fn photo(name: &str) -> Option<Photo> {
-    let one = |part: &str| packed::bytes(&format!("pictures/{name}/{part}.jpg")).map(Cow::Borrowed);
-    Some([one("color")?, one("shape")?, one("touch")?])
+    let one = |file: &str| packed::bytes(&format!("pictures/{name}/{file}")).map(Cow::Borrowed);
+    let [color, shape, touch] = PHOTO.map(one);
+    Some([color?, shape?, touch?])
 }
 
 /// The names most like one that is not there: at most three.

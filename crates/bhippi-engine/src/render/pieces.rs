@@ -329,7 +329,9 @@ impl GameRenderer {
     /// being read, or pieces of the world are still to be made.
     pub fn awaits(&self) -> bool {
         let missing = |p: &Pieces| p.kinds.iter().any(|k| k.awaited);
-        self.loading() || self.pieces.as_ref().is_some_and(missing)
+        self.loading()
+            || self.pieces.as_ref().is_some_and(missing)
+            || self.layers.as_ref().is_some_and(|l| l.grows)
     }
 
     /// Looks which world there is, and which versions of its pieces this eye
@@ -729,6 +731,7 @@ impl GameRenderer {
                         dented: false,
                         glass: part.glass,
                         shiny: part.shiny,
+                        look: None,
                     });
                 }
             }

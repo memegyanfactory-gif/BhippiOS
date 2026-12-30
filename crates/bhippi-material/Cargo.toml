@@ -6,6 +6,11 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+# Packs the photographs that some surfaces are painted from, 28 MB. A game has
+# those that it needs in its own folder.
+pictures = []
+
 [dependencies]
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 serde.workspace = true

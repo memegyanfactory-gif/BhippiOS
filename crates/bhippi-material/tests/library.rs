@@ -54,7 +54,7 @@ fn every_surface_compiles() {
 fn every_material_is_good_and_makes_its_table() {
     let library = Library::built_in();
     assert!(library.materials.len() > 400, "{}", library.materials.len());
-    let mut bad = Vec::new();
+    let (mut bad, mut photographs) = (Vec::new(), 0);
     for (id, m) in &library.materials {
         bad.extend(check(library, m).into_iter().map(|e| format!("{id}: {e}")));
         let t = told(library, m, Onto::Any);
@@ -63,11 +63,10 @@ fn every_material_is_good_and_makes_its_table() {
         assert_eq!(t.tiles.len(), shown.min(LAYERS), "{id}");
         assert!(t.table.iter().flatten().all(|x| x.is_finite()), "{id}");
         assert!(t.tiles.iter().all(|t| t.size > 0.0 && t.own > 0.0), "{id}");
-        for s in m.layers.iter().filter_map(|l| library.surfaces[&l.surface].picture.as_ref()) {
-            assert!(
-                photo(&s.name).is_some_and(|p| p.iter().all(|p| p.starts_with(b"\xff\xd8"))),
-                "{id}"
-            );
+        for name in library.photographs(m) {
+            photographs += 1;
+            let whole = |p: bhippi_material::Photo| p.iter().all(|p| p.starts_with(b"\xff\xd8"));
+            assert_eq!(photo(name).map(whole), cfg!(feature = "pictures").then_some(true), "{id}");
         }
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));

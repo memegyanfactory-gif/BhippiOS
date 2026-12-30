@@ -4,12 +4,13 @@ use std::collections::HashMap;
 
 use super::paint::Kind;
 use super::{
-    GameRenderer, M4, MeshRenderer, Morphed, ObjectU, Primitive, V3, math, objects_buffer,
+    GameRenderer, M4, MeshRenderer, Morphed, ObjectU, Primitive, V3, looks, math, objects_buffer,
     objects_group, paint, palette_buffer, posing, round, screen, vertex_buffer,
 };
 use crate::anim::{self, Parts};
 use crate::lamps::{self, Lamps};
 use crate::land::close::Stands;
+use crate::looks::Looks;
 use crate::moves;
 use crate::wear::{self, Marks, Wear};
 use std::sync::Arc;
@@ -60,6 +61,8 @@ pub(super) struct Draw {
     /// Light goes through it, or it mirrors what is around it.
     pub glass: bool,
     pub shiny: bool,
+    /// The material of the library on it: its number in `Layers`.
+    pub look: Option<u32>,
 }
 
 pub(super) struct Scene {
@@ -108,6 +111,13 @@ impl GameRenderer {
         self.frames += 1;
         let any_wear = !two_d && world.query::<Wear>().next().is_some();
         let any_lamps = !two_d && world.query::<Lamps>().next().is_some();
+        // Materials of the library on parts. Out of `self`: the models are
+        // read while it is asked.
+        let any_looks = !two_d && world.query::<Looks>().next().is_some();
+        let mut layers = self.layers.take().filter(|_| any_looks);
+        if any_looks {
+            layers.get_or_insert_with(|| looks::Layers::new(&self.maker, &self.project)).begin();
+        }
         // The entities with marks on them, and their models.
         let mut worn: Vec<(Entity, String)> = Vec::new();
         // The kinds of painted things there are.
@@ -132,7 +142,12 @@ impl GameRenderer {
                         continue;
                     }
                     let marked = world.get::<Marks>(e).is_some_and(|m| m.count > 0);
-                    let (file, own) = self.for_distance(&file, &world_m, (eye, height), marked);
+                    let looks = world.get::<Looks>(e);
+                    let (file, own) = match looks {
+                        // Its parts are named in the file itself.
+                        Some(_) => (Arc::from(file.as_str()), true),
+                        None => self.for_distance(&file, &world_m, (eye, height), marked),
+                    };
                     by_distance |= !own;
                     self.load_model(&file);
                     let Some(Some(model)) = self.models.get(&*file) else { continue };
@@ -288,8 +303,17 @@ impl GameRenderer {
                             Some(_) => has & !paint::HAS_DENTS | paint::IS_COPY,
                             None => has,
                         };
+                        let on = |looks: &Looks| {
+                            let laid = looks.on(mat.map_or("", |m| m.name.as_str()))?;
+                            let shut =
+                                part.material.filter(|_| mat.is_some_and(|m| m.shut.is_some()));
+                            let guide = shut.map(|i| (file.clone(), i));
+                            let about = round(part.bounds, &m);
+                            layers.as_mut()?.ask(laid, guide, about, (eye, height))
+                        };
+                        let look = looks.and_then(on);
                         ids.push(world.stable_id(e));
-                        object_data.push(ObjectU {
+                        let mut object = ObjectU {
                             lamp: [r, g, b, lit],
                             maps: mat.map_or([1.0, 0.0, 0.0, 0.0], |m| m.rough),
                             clean,
@@ -310,14 +334,20 @@ impl GameRenderer {
                             skin: [first, ids.len() as u32, clear, thick],
                             soft: mat
                                 .map_or([0.0; 4], |m| [m.soft[0], m.soft[1], m.soft[2], m.cutoff]),
-                        });
+                        };
+                        if look.is_some() {
+                            let stands = looks::stands(model.bounds, &world_m);
+                            let thick = screen::glass(1.0, 1.0, part.bounds, &m)[1];
+                            looks::tell(&mut object, stands, finish, part.copy.is_some(), thick);
+                        }
+                        object_data.push(object);
                         draws.push(Draw {
                             entity: e,
                             group: group + part.copy.map_or(i, |(first, _)| first),
                             object: before + object_data.len() as u32 - 1,
                             id: ids.len() as u32 - 1,
-                            blend: color[3] < 0.999,
-                            cut: mat.is_some_and(|m| m.cutoff > 0.0),
+                            blend: color[3] < 0.999 && look.is_none(),
+                            cut: mat.is_some_and(|m| m.cutoff > 0.0) && look.is_none(),
                             shadow: mr.cast_shadows,
                             at,
                             depth: 0.0,
@@ -328,19 +358,24 @@ impl GameRenderer {
                             seen: true,
                             painted: finish.is_some(),
                             marked,
-                            dented: marked && dents && part.copy.is_none(),
+                            dented: marked && dents && part.copy.is_none() && look.is_none(),
                             glass: false,
                             shiny: false,
+                            look,
                         });
                     }
                 } else if let Some(p) = mr.primitive {
                     let s = &mr.surface;
                     let color = math::linear4(s.color);
                     let bounds = self.shapes.get(&p).map(|s| s.parts[0].bounds);
-                    let [clear, thick] =
-                        screen::glass(s.transmission, s.ior, bounds.unwrap_or_default(), &world_m);
+                    let bounds = bounds.unwrap_or_default();
+                    let [clear, thick] = screen::glass(s.transmission, s.ior, bounds, &world_m);
+                    let look = world.get::<Looks>(e).and_then(|looks| {
+                        let about = round(bounds, &world_m);
+                        layers.as_mut()?.ask(looks.on("")?, None, about, (eye, height))
+                    });
                     ids.push(world.stable_id(e));
-                    object_data.push(ObjectU {
+                    let mut object = ObjectU {
                         model: world_m,
                         normal: math::transpose(&math::invert(&world_m)),
                         color,
@@ -359,7 +394,13 @@ impl GameRenderer {
                         lamp: [0.0, 0.0, 0.0, paint::NO_LAMP],
                         maps: [1.0, 0.0, 0.0, 0.0],
                         clean: [0.0; 4],
-                    });
+                    };
+                    if look.is_some() {
+                        let stands = looks::stands(bounds, &world_m);
+                        let thick = screen::glass(1.0, 1.0, bounds, &world_m)[1];
+                        looks::tell(&mut object, stands, None, false, thick);
+                    }
+                    object_data.push(object);
                     let group = *shape_groups.entry(p).or_insert_with(|| {
                         groups.push(Group {
                             model: None,
@@ -374,7 +415,7 @@ impl GameRenderer {
                         group,
                         object: before + object_data.len() as u32 - 1,
                         id: ids.len() as u32 - 1,
-                        blend: color[3] < 0.999,
+                        blend: color[3] < 0.999 && look.is_none(),
                         cut: false,
                         shadow: mr.cast_shadows,
                         at,
@@ -389,10 +430,12 @@ impl GameRenderer {
                         dented: false,
                         glass: false,
                         shiny: false,
+                        look,
                     });
                 }
             }
         }
+        self.layers = layers;
         self.morphed.retain(|_, m| m.frame == self.frames);
         self.paint_marks(world, worn);
         for kind in Kind::ALL {

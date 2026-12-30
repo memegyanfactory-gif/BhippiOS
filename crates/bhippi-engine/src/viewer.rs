@@ -1442,7 +1442,7 @@ fn vertices_of(
 const LARGE_TEXTURE: u64 = 512 * 512;
 
 /// Video memory this process may still take under the load limit.
-fn video_room() -> u64 {
+pub(crate) fn video_room() -> u64 {
     let limit = std::env::var(crate::control::LOAD_LIMIT_ENV)
         .ok()
         .and_then(|v| v.parse().ok())

@@ -596,6 +596,7 @@ mod tests {
                         | ("animation", "/shapes")
                         | ("parts", "/moved")
                         | ("moves", "/to")
+                        | ("looks", "/parts")
                         | ("tilemap", "/tiles" | "/solid")
                         | ("sprite", "/grid")
                 );

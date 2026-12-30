@@ -22,6 +22,7 @@ mod geometry;
 mod glare;
 mod ground;
 mod lamps;
+mod looks;
 mod maker;
 pub mod math;
 mod outline;
@@ -298,6 +299,8 @@ fn around(positions: &[V3]) -> views::Bounds {
 }
 
 struct GpuMaterial {
+    /// As its file calls it: how `looks` names the parts.
+    name: String,
     color: [f32; 4],
     metallic: f32,
     roughness: f32,
@@ -328,6 +331,9 @@ struct GpuMaterial {
     /// The maps themselves, for a material that wears: an entity's wear map
     /// goes with them.
     views: Option<[wgpu::TextureView; 6]>,
+    /// Its map of what is shut in: where a material of the library has its
+    /// hollows and edges from.
+    shut: Option<wgpu::TextureView>,
 }
 
 /// The bind group of a baked grid: its four volumes, and those on their own.
@@ -573,6 +579,8 @@ pub struct GameRenderer {
     /// wear.
     painted: paint::Painted,
     wear: wear::WearMaps,
+    /// Made when something has a material of the library on it.
+    layers: Option<looks::Layers>,
     linear: wgpu::Sampler,
     pixel: wgpu::Sampler,
     sky: wgpu::RenderPipeline,
@@ -1249,6 +1257,7 @@ impl GameRenderer {
             maker,
             painted: Default::default(),
             wear: Default::default(),
+            layers: None,
             linear,
             pixel,
             sky,
@@ -1928,12 +1937,14 @@ impl GameRenderer {
 
         // ---- meshes ----
         // Only the camera moved: what there is to draw is known.
-        let known = self.scene.take().filter(|s| look.keep && !anew && !s.by_distance);
+        let outgrown = self.layers.as_ref().is_some_and(|l| l.outgrown((&look.eye, h)));
+        let known = self.scene.take().filter(|s| look.keep && !anew && !s.by_distance && !outgrown);
         let mut scene = match known {
             Some(scene) => scene,
             None => {
                 let mut scene = self.gather(world, two_d.is_some(), dark, (&look.eye, h));
                 self.find_special(world, &mut scene, atmosphere);
+                self.ready_looks(&mut scene, atmosphere);
                 scene
             }
         };
@@ -2018,6 +2029,7 @@ impl GameRenderer {
                     let like = first.group == d.group
                         && first.blend == d.blend
                         && first.skinned == d.skinned
+                        && first.look == d.look
                         && glass[row.start as usize] == glass[i]
                         && first.morphed.is_none()
                         && d.morphed.is_none()
@@ -2679,14 +2691,24 @@ impl GameRenderer {
                     let (pipeline, by_tiles) = into.map_or((pipeline, by_tiles), |(with, _)| {
                         (with.pipeline(kind, glass[first], d.painted), d.painted && d.tiled)
                     });
+                    // A material of the library is drawn its own way.
+                    let laid = d
+                        .look
+                        .filter(|_| lit && pick.is_none())
+                        .and_then(|_| self.layers.as_ref()?.with(d, g, into.is_some()));
+                    let (pipeline, by_tiles) =
+                        laid.as_ref().map_or((pipeline, by_tiles), |l| (l.pipeline, false));
                     if piped.replace(pipeline) != Some(pipeline) {
                         pass.set_pipeline(pipeline);
                     }
-                    let maps = self.maps_of(d, g);
+                    let maps = laid.as_ref().map_or_else(|| self.maps_of(d, g), |l| l.group);
                     if mapped.replace(maps) != Some(maps) {
                         pass.set_bind_group(2, maps, &[]);
                     }
                     self.bind_vertices(&mut pass, part, d, by_tiles);
+                    if let Some(frames) = laid.and_then(|l| l.frames) {
+                        pass.set_vertex_buffer(1 + u32::from(d.skinned), frames.slice(..));
+                    }
                     pass.draw_indexed(0..part.count, 0, row);
                 }
                 if let Some(g) = land.take() {
