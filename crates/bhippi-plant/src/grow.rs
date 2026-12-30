@@ -387,8 +387,8 @@ pub fn colonise(n: &mut Nodes, mut goals: Vec<V>, step: f64, kill: f64, o: &Orde
     let mut from = 0;
     for turn in 0..260 {
         for (g, near) in goals.iter().zip(&mut near) {
-            for i in from..n.p.len() {
-                let d = *g - n.p[i];
+            for (i, p) in n.p.iter().enumerate().skip(from) {
+                let d = *g - *p;
                 let d = d.dot(d);
                 if d < near.1 {
                     *near = (i, d);

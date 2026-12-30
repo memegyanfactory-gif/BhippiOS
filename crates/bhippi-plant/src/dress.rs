@@ -1,6 +1,6 @@
 //! Puts leaves, flowers and fruit on the shoots.
 
-use std::f64::consts::TAU;
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use crate::flowers::turned;
 use crate::grow::Shoot;
@@ -104,6 +104,10 @@ impl<'a> Dress<'a> {
         thin: &mut Mesh,
     ) {
         let mut rng = Rng::part(self.s.seed, 8);
+        if self.s.season == "winter" && !self.l.evergreen && !self.l.petal {
+            self.bare(all, far, thin, &mut rng);
+            return;
+        }
         if let Some(most) = far {
             let each = (all.len() as f64 / most as f64).max(1.0);
             let scale = each.sqrt().min(3.2) * 1.12;
@@ -132,6 +136,45 @@ impl<'a> Dress<'a> {
                 self.card(sh, spray, 1.0, o_fold, &mut to.spray, &mut rng);
                 to.n += spray.leaves;
             }
+        }
+    }
+
+    /// Winter: only the twigs, as narrow strips, for there are very many.
+    fn bare(&self, all: &[Shoot], far: Option<usize>, to: &mut Mesh, rng: &mut Rng) {
+        let o = self.o;
+        let most = far.unwrap_or(62_000);
+        let each = (all.len() as f64 / most as f64).max(1.0);
+        let more = if far.is_some() { 0 } else { most / all.len().max(1) };
+        let sides = more.saturating_sub(1).min(o.twigs);
+        let wide = 0.0026 * each.sqrt().min(3.0);
+        let mut strip = |at: V, dir: V, long: f64, wide: f64, sway: Sway, rng: &mut Rng| {
+            let side = turn(beside(dir), dir, rng.next() * TAU);
+            let end = at + dir * long - Y * (o.droop * 0.35 * long);
+            let up = side.cross(dir);
+            let up = if up.y < 0.0 { up * -1.0 } else { up };
+            let base = to.p.len() as u32;
+            for (p, w) in [(at, wide), (end, wide * 0.45)] {
+                for x in [-1.0, 1.0] {
+                    let n = (up + side * (x * 0.8)).unit();
+                    to.point(p + side * (x * w), n, [0.5 + 0.02 * x, 0.5], sway);
+                }
+            }
+            to.q.push([base, base + 1, base + 3, base + 2]);
+        };
+        let mut k = 0.0;
+        while (k as usize) < all.len() {
+            let sh = &all[k as usize];
+            strip(sh.at, sh.dir, sh.long, wide, sh.sway, rng);
+            let flat = beside(sh.dir);
+            for i in 0..sides {
+                let t = twig_at(i, sides);
+                let a = (o.fork + rng.near() * 13.0).to_radians();
+                let way = turn(flat, sh.dir, i as f64 * 2.4 + rng.near());
+                let dir = (sh.dir * a.cos() + way * a.sin()).unit();
+                let long = sh.long * twig_long(t) * rng.from(0.7, 1.1);
+                strip(sh.at + sh.dir * (sh.long * t), dir, long, wide * 0.7, sh.sway, rng);
+            }
+            k += each;
         }
     }
 
@@ -260,11 +303,11 @@ impl<'a> Dress<'a> {
                     let knots = per.div_ceil(2);
                     (
                         (knot as f64 + 1.0) / knots as f64,
-                        knot as f64 * 1.571 + (k % 2) as f64 * 3.1416,
+                        (knot % 4) as f64 * FRAC_PI_2 + (k % 2) as f64 * PI,
                     )
                 }
                 // Left and right in one plane.
-                "flat" => ((k as f64 + 0.7) / per as f64, (k % 2) as f64 * 3.1416),
+                "flat" => ((k as f64 + 0.7) / per as f64, (k % 2) as f64 * PI),
                 // Whorls on short knobs (larch, cedar).
                 "tufts" => {
                     let knots = (per / 14).max(1);

@@ -58,7 +58,7 @@ The oak as it is:
 | `tiers` | spruce, fir, cedar, larch, redwood | boughs in rounds along one trunk; `branches[0].step` from round to round, `branches[1].step` from side twig to side twig |
 | `fronds` | palms, fern, banana | `frond`: how many, how long, how far they bow, `pairs` of leaflets, `fan`, `dead` ones, `stubs` of old ones, `sheet` and `tears` (banana) |
 | `canes` | bamboo | `trunk.stems` canes of radius `trunk.r`; twigs and leaves from `crown.from` upwards |
-| `tuft` | grasses, reeds, wheat, bulbs, small flowers | `tuft`: `blades` from the ground, `stems` with leaves on them, `spread` or a `bed` |
+| `tuft` | grasses, reeds, wheat, maize, bulbs, small flowers, agave, mushrooms | `tuft`: `blades` from the ground (`thick` for those full of water), `stems` with leaves on them, `spread` or a `bed` |
 | `fill` | hedges, clipped balls and cones | `fill`: `boxes`, `ball`, `cone`, `rough` (how uneven the shears left it) |
 | `climb` | ivy, wisteria | grows up a wall that stands at z = 0 |
 | `cactus` | cacti | `cactus`: ribs and arms, or `pads` |
@@ -72,8 +72,8 @@ The oak as it is:
 - **Cut out or as a picture.** The share `fine` of the shoots, those low down and outside where one stands, has leaves cut out of quads, bent and waved, with their stalks. The others are *sprays*: one or two quads with a picture with holes, drawn by the maker from the very same leaves in the same light. A crown gets closed by larger shoots (`shoot`, `per` and `n` together), which costs no quads.
 - **No two alike.** Each leaf takes one of eight looks: young and light (at the ends of shoots), five from the sunny side to the old and shady, one that dies yellow and brown from its rim, one that was eaten.
 - `flower` is set out like `leaf`; ways `panicle` (a cone of florets: lilac, lavender, wisteria, reeds) and `ball` (hydrangea, cherry) with `wide`, the distance from the middle. `card: true` makes each floret one small quad with its picture.
-- `head`: large flowers out of petals (tulip, poppy, rose, sunflower): rounds of `petals`, a turned `body`, `seeds`.
-- `fruit`: `ball` in bunches (apples, berries, nuts) or `shelf` (bracket fungi).
+- `head`: large flowers out of petals (tulip, poppy, rose, sunflower): rounds of `petals`, a turned `body` in two colours (`body_edge`: where one goes over into the other), `seeds` that stand on it. A mushroom is a stem with such a body.
+- `fruit`: `ball` in bunches (apples, oranges, nuts), `cob` on a stem (maize) or `shelf` (bracket fungi). Very many small berries are a `flower` with the way `ball` (rowan).
 
 ## Bark
 
@@ -111,7 +111,7 @@ Skins of strong limbs and of the trunk are both drawn onto one smooth surface ne
 1. **Material** `extras.dynamic.plant`: `kind` (`leaf`, `petal`, `wood`), `through` (light that comes through from behind, by colour), `under` (how much paler the underside is), `seasons` (rows in its picture: 4, or 1 for evergreens and heads), `season` (the one it was made in: 0 spring, 1 summer, 2 autumn), `gone` (share of its leaves that is gone in spring, summer, autumn, late autumn, winter), `wind`.
 2. **Sprays** are `alphaMode: MASK`, cutoff 0.4, both sides seen.
 3. **Wind** in `TEXCOORD_1` (x, y): `floor(x) / 8` how far the point flutters with its leaf; `fract(x)` how far it goes with its bough; `floor(y) / 64` which bough (its phase); `fract(y)` the leaf's own number. The trunk leans by (height / total)². With wind 0 everything is exactly still.
-4. **Season** without making it again: the colour picture has rows for spring, summer, autumn, late autumn from the top; add (wanted − made) / seasons to v. A leaf is gone when `fract(y)` is below `gone[season]`.
+4. **Season** without making it again: the colour picture has rows for spring, summer, autumn, late autumn from the top; add (wanted − made) / seasons to v. A leaf is gone when `fract(y)` is below `gone[season]`. In winter that leaves the limbs and boughs; for a world in winter make the plant with `season: "winter"`: it then has its fine twigs, some 60,000 narrow strips, which stand against the sky as a haze.
 
 ## Levels
 

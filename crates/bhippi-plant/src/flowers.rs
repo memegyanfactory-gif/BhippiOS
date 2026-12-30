@@ -114,6 +114,7 @@ fn light(to: &mut Mesh, p: usize, q: usize) {
 }
 
 /// A body turned round the axis: radius and height from below.
+#[allow(clippy::too_many_arguments)]
 pub fn turned(
     to: &mut Mesh,
     line: &[P2],

@@ -196,9 +196,9 @@ pub fn end_of(m: &mut Mesh, torn: Option<f64>, seed: i64) -> Vec<V> {
     }
     if let Some(r) = torn {
         let n = (last - k) as f64;
-        for i in k..=last {
-            let o = ((i - k) as f64 / n * TAU).rem_euclid(TAU);
-            m.p[i] += Y * jag(if i == last { 0.0 } else { o }, 0.0, r, seed);
+        for (i, p) in m.p[k..=last].iter_mut().enumerate() {
+            let o = if k + i == last { 0.0 } else { (i as f64 / n * TAU).rem_euclid(TAU) };
+            *p += Y * jag(o, 0.0, r, seed);
         }
     }
     m.p[k..last].to_vec()
@@ -216,7 +216,7 @@ pub fn cap(to: &mut Mesh, ring: &[V], axis: V, torn: bool, seed: i64) {
     let form: &[f64] =
         if n < 20 { &[1.0, 0.5] } else { &[1.0, 0.955, 0.86, 0.72, 0.56, 0.40, 0.24, 0.12] };
     for (k, f) in form.iter().enumerate() {
-        for j in 0..n {
+        for (j, rim) in ring.iter().take(n).enumerate() {
             let o = j as f64 / n as f64 * TAU;
             let h = match () {
                 () if k == 0 => 0.0,
@@ -227,7 +227,7 @@ pub fn cap(to: &mut Mesh, ring: &[V], axis: V, torn: bool, seed: i64) {
                             * noise(f * o.cos() * 4.0 + 9.0, f * o.sin() * 4.0 + 9.0, 99, 99, seed)
                 }
             };
-            let p = c + (ring[j] - c) * *f + axis * h;
+            let p = c + (*rim - c) * *f + axis * h;
             let uv = [0.5 + 0.48 * f * o.cos(), 0.5 + 0.48 * f * o.sin()];
             to.point(p, V::default(), uv, Sway::default());
         }

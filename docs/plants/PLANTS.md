@@ -9,38 +9,38 @@ How they are made, every setting and what the file carries: `GUIDE.md`. Plan: G3
 | Id | Name | Habit | Wide × high | Triangles near | far |
 |---|---|---|---|---|---|
 | `oak` | English oak, *Quercus robur* | spread | 18.5 × 13.6 m | 240,424 | 7,600 |
-| `birch` | Silver birch, *Betula pendula* | spread | 9.2 × 13.9 m | 144,690 | 7,038 |
+| `birch` | Silver birch, *Betula pendula* | spread | 9.2 × 13.9 m | 144,690 | 6,840 |
 | `beech` | Beech, *Fagus sylvatica* | spread | 17.0 × 19.0 m | 232,930 | 7,844 |
-| `maple` | Maple, *Acer platanoides* | spread | 12.6 × 14.3 m | 231,894 | 7,352 |
+| `maple` | Maple, *Acer platanoides* | spread | 12.6 × 14.3 m | 231,894 | 7,152 |
 | `linden` | Linden, *Tilia cordata* | spread | 14.0 × 16.9 m | 238,914 | 7,844 |
-| `willow` | Weeping willow, *Salix babylonica* | spread | 19.5 × 11.1 m | 244,972 | 7,736 |
-| `plane` | Plane, *Platanus acerifolia* | spread | 17.3 × 19.0 m | 239,086 | 7,416 |
-| `poplar` | Lombardy poplar, *Populus nigra 'Italica'* | spread | 5.3 × 20.8 m | 217,216 | 6,970 |
-| `chestnut` | Horse chestnut, *Aesculus hippocastanum* | spread | 16.1 × 16.9 m | 196,498 | 7,568 |
-| `acacia` | Umbrella thorn, *Vachellia tortilis* | spread | 15.9 × 8.9 m | 241,088 | 6,762 |
-| `baobab` | Baobab, *Adansonia digitata* | spread | 14.9 × 14.5 m | 168,266 | 6,402 |
-| `eucalyptus` | Eucalyptus, *Eucalyptus* | spread | 11.9 × 22.9 m | 122,624 | 7,784 |
+| `willow` | Weeping willow, *Salix babylonica* | spread | 19.5 × 11.1 m | 244,972 | 7,538 |
+| `plane` | Plane, *Platanus acerifolia* | spread | 17.3 × 19.0 m | 239,086 | 7,216 |
+| `poplar` | Lombardy poplar, *Populus nigra 'Italica'* | spread | 5.3 × 20.8 m | 217,216 | 6,770 |
+| `chestnut` | Horse chestnut, *Aesculus hippocastanum* | spread | 16.1 × 16.9 m | 196,498 | 7,368 |
+| `acacia` | Umbrella thorn, *Vachellia tortilis* | spread | 15.9 × 8.9 m | 241,088 | 6,564 |
+| `baobab` | Baobab, *Adansonia digitata* | spread | 14.9 × 14.5 m | 168,266 | 6,202 |
+| `eucalyptus` | Eucalyptus, *Eucalyptus* | spread | 11.9 × 22.9 m | 122,624 | 7,584 |
 | `japanese-maple` | Japanese maple, *Acer palmatum* | spread | 5.0 × 3.7 m | 123,094 | 4,286 |
-| `rowan` | Rowan, *Sorbus aucuparia* | spread | 5.4 × 7.6 m | 140,388 | 8,580 |
+| `rowan` | Rowan, *Sorbus aucuparia* | spread | 5.4 × 7.6 m | 140,388 | 7,500 |
 
 ## Conifers
 
 | Id | Name | Habit | Wide × high | Triangles near | far |
 |---|---|---|---|---|---|
-| `spruce` | Norway spruce, *Picea abies* | tiers | 8.4 × 17.3 m | 277,534 | 6,168 |
-| `fir` | Silver fir, *Abies alba* | tiers | 8.4 × 18.4 m | 211,886 | 6,056 |
-| `pine` | Scots pine, *Pinus sylvestris* | spread | 8.0 × 17.2 m | 111,330 | 6,834 |
-| `larch` | Larch, *Larix decidua* | tiers | 8.8 × 18.7 m | 215,848 | 6,038 |
-| `cypress` | Italian cypress, *Cupressus sempervirens* | spread | 2.8 × 13.1 m | 194,802 | 6,548 |
-| `cedar` | Cedar of Lebanon, *Cedrus libani* | tiers | 19.2 × 17.6 m | 239,642 | 7,486 |
-| `redwood` | Coast redwood, *Sequoia sempervirens* | tiers | 11.9 × 33.9 m | 245,334 | 6,396 |
+| `spruce` | Norway spruce, *Picea abies* | tiers | 8.4 × 17.3 m | 256,696 | 5,968 |
+| `fir` | Silver fir, *Abies alba* | tiers | 8.4 × 18.4 m | 211,886 | 5,856 |
+| `pine` | Scots pine, *Pinus sylvestris* | spread | 8.0 × 17.2 m | 111,330 | 6,634 |
+| `larch` | Larch, *Larix decidua* | tiers | 8.8 × 18.7 m | 215,848 | 5,836 |
+| `cypress` | Italian cypress, *Cupressus sempervirens* | spread | 2.8 × 13.1 m | 194,802 | 6,348 |
+| `cedar` | Cedar of Lebanon, *Cedrus libani* | tiers | 19.2 × 17.6 m | 239,642 | 7,286 |
+| `redwood` | Coast redwood, *Sequoia sempervirens* | tiers | 11.9 × 33.9 m | 245,334 | 6,196 |
 
 ## Fruit and blossom
 
 | Id | Name | Habit | Wide × high | Triangles near | far |
 |---|---|---|---|---|---|
-| `olive` | Olive, *Olea europaea* | spread | 5.5 × 5.5 m | 92,130 | 6,618 |
-| `apple` | Apple tree, *Malus domestica* | spread | 7.6 × 5.1 m | 75,626 | 6,750 |
+| `olive` | Olive, *Olea europaea* | spread | 5.5 × 5.5 m | 92,130 | 4,720 |
+| `apple` | Apple tree, *Malus domestica* | spread | 7.6 × 5.1 m | 75,626 | 4,852 |
 | `orange` | Orange tree, *Citrus sinensis* | spread | 4.7 × 4.1 m | 82,564 | 5,030 |
 | `cherry` | Cherry in blossom, *Prunus* | spread | 9.4 × 6.3 m | 207,066 | 7,604 |
 
@@ -57,59 +57,59 @@ How they are made, every setting and what the file carries: `GUIDE.md`. Plan: G3
 
 | Id | Name | Habit | Wide × high | Triangles near | far |
 |---|---|---|---|---|---|
-| `boxwood` | Boxwood, *Buxus sempervirens* | spread | 1.5 × 1.3 m | 54,082 | 7,122 |
-| `hazel` | Hazel, *Corylus avellana* | spread | 4.8 × 4.4 m | 53,206 | 7,614 |
-| `lilac` | Lilac, *Syringa vulgaris* | spread | 3.5 × 3.4 m | 59,248 | 8,432 |
-| `rhododendron` | Rhododendron, *Rhododendron* | spread | 3.8 × 2.5 m | 61,254 | 5,162 |
-| `rose` | Rose bush, *Rosa* | spread | 2.0 × 1.6 m | 56,044 | 6,146 |
-| `juniper` | Juniper, *Juniperus* | spread | 3.4 × 1.4 m | 53,496 | 7,056 |
+| `boxwood` | Boxwood, *Buxus sempervirens* | spread | 1.5 × 1.3 m | 54,082 | 5,222 |
+| `hazel` | Hazel, *Corylus avellana* | spread | 4.8 × 4.4 m | 53,206 | 5,716 |
+| `lilac` | Lilac, *Syringa vulgaris* | spread | 3.5 × 3.4 m | 59,248 | 7,638 |
+| `rhododendron` | Rhododendron, *Rhododendron* | spread | 3.8 × 2.5 m | 57,886 | 5,154 |
+| `rose` | Rose bush, *Rosa* | spread | 2.0 × 1.6 m | 62,804 | 6,146 |
+| `juniper` | Juniper, *Juniperus* | spread | 3.4 × 1.4 m | 53,496 | 5,158 |
 | `holly` | Holly, *Ilex aquifolium* | spread | 3.0 × 3.5 m | 52,712 | 3,766 |
-| `hydrangea` | Hydrangea, *Hydrangea macrophylla* | spread | 1.9 × 1.4 m | 38,386 | 3,574 |
+| `hydrangea` | Hydrangea, *Hydrangea macrophylla* | spread | 1.9 × 1.4 m | 38,386 | 3,454 |
 | `forsythia` | Forsythia, *Forsythia* | spread | 4.0 × 2.6 m | 67,222 | 7,384 |
 
 ## Hedges
 
 | Id | Name | Habit | Wide × high | Triangles near | far |
 |---|---|---|---|---|---|
-| `hedge-straight` | Hedge, straight piece, *Carpinus betulus* | fill | 2.2 × 1.6 m | 46,720 | 6,002 |
-| `hedge-corner` | Hedge, corner, *Carpinus betulus* | fill | 1.7 × 1.6 m | 45,610 | 5,966 |
-| `hedge-low` | Low box hedge, *Buxus* | fill | 2.2 × 0.6 m | 42,630 | 5,348 |
-| `hedge-yew` | Tall yew hedge, *Taxus baccata* | fill | 2.3 × 2.4 m | 56,462 | 6,282 |
-| `box-ball` | Cut ball of box, *Buxus* | fill | 1.2 × 1.1 m | 37,264 | 5,250 |
-| `yew-cone` | Cut cone of yew, *Taxus baccata* | fill | 1.2 × 2.3 m | 30,410 | 5,214 |
+| `hedge-straight` | Hedge, straight piece, *Carpinus betulus* | fill | 2.2 × 1.6 m | 46,720 | 4,100 |
+| `hedge-corner` | Hedge, corner, *Carpinus betulus* | fill | 1.7 × 1.6 m | 45,610 | 4,064 |
+| `hedge-low` | Low box hedge, *Buxus* | fill | 2.2 × 0.6 m | 42,630 | 3,448 |
+| `hedge-yew` | Tall yew hedge, *Taxus baccata* | fill | 2.3 × 2.4 m | 56,462 | 4,384 |
+| `box-ball` | Cut ball of box, *Buxus* | fill | 1.2 × 1.1 m | 37,264 | 3,350 |
+| `yew-cone` | Cut cone of yew, *Taxus baccata* | fill | 1.2 × 2.3 m | 30,410 | 3,316 |
 
 ## Climbers
 
 | Id | Name | Habit | Wide × high | Triangles near | far |
 |---|---|---|---|---|---|
-| `ivy` | Ivy, *Hedera helix* | climb | 2.3 × 2.8 m | 39,436 | 5,702 |
-| `wisteria` | Wisteria, *Wisteria* | climb | 3.3 × 3.0 m | 40,714 | 5,728 |
+| `ivy` | Ivy, *Hedera helix* | climb | 2.3 × 2.8 m | 39,436 | 3,802 |
+| `wisteria` | Wisteria, *Wisteria* | climb | 3.3 × 3.0 m | 40,714 | 3,906 |
 
 ## Flowers
 
 | Id | Name | Habit | Wide × high | Triangles near | far |
 |---|---|---|---|---|---|
-| `lavender` | Lavender, *Lavandula* | tuft | 1.1 × 0.7 m | 23,586 | 7,162 |
+| `lavender` | Lavender, *Lavandula* | tuft | 1.1 × 0.7 m | 23,586 | 6,382 |
 | `daffodils` | Daffodils, *Narcissus* | tuft | 0.6 × 0.4 m | 17,004 | 4,548 |
-| `tulips` | Tulips, *Tulipa* | tuft | 0.6 × 0.4 m | 8,988 | 1,978 |
-| `poppies` | Poppies, *Papaver rhoeas* | tuft | 0.8 × 0.5 m | 25,082 | 4,754 |
+| `tulips` | Tulips, *Tulipa* | tuft | 0.6 × 0.4 m | 8,988 | 1,582 |
+| `poppies` | Poppies, *Papaver rhoeas* | tuft | 0.8 × 0.5 m | 25,082 | 2,752 |
 | `dandelions` | Dandelions, *Taraxacum* | tuft | 0.7 × 0.2 m | 12,052 | 4,560 |
 | `daisies` | Daisies, *Leucanthemum* | tuft | 0.6 × 0.4 m | 26,796 | 5,160 |
-| `sunflower` | Sunflower, *Helianthus annuus* | tuft | 1.2 × 2.0 m | 18,170 | 2,502 |
+| `sunflower` | Sunflower, *Helianthus annuus* | tuft | 1.2 × 2.0 m | 18,170 | 1,242 |
 
 ## Grasses, reeds, fern, bamboo
 
 | Id | Name | Habit | Wide × high | Triangles near | far |
 |---|---|---|---|---|---|
-| `grass-tuft` | Meadow grass | tuft | 0.8 × 0.7 m | 2,972 | 494 |
-| `grass-tall` | Tall grass | tuft | 1.6 × 1.4 m | 6,466 | 1,230 |
-| `wheat` | Wheat, *Triticum* | tuft | 1.0 × 1.0 m | 13,684 | 2,132 |
-| `maize` | Maize, *Zea mays* | tuft | 2.0 × 2.6 m | 3,148 | 796 |
-| `reeds` | Reeds, *Phragmites australis* | tuft | 2.1 × 2.8 m | 16,706 | 6,296 |
+| `grass-tuft` | Meadow grass | tuft | 0.8 × 0.7 m | 2,972 | 428 |
+| `grass-tall` | Tall grass | tuft | 1.6 × 1.4 m | 6,466 | 1,058 |
+| `wheat` | Wheat, *Triticum* | tuft | 1.0 × 1.0 m | 13,684 | 1,724 |
+| `maize` | Maize, *Zea mays* | tuft | 2.0 × 2.6 m | 3,148 | 778 |
+| `reeds` | Reeds, *Phragmites australis* | tuft | 2.1 × 2.8 m | 16,706 | 3,900 |
 | `cattail` | Cattail, *Typha* | tuft | 1.4 × 1.8 m | 4,408 | 1,528 |
-| `pampas` | Pampas grass, *Cortaderia selloana* | tuft | 3.2 × 3.2 m | 24,808 | 4,460 |
+| `pampas` | Pampas grass, *Cortaderia selloana* | tuft | 3.2 × 3.2 m | 24,808 | 3,440 |
 | `fern` | Fern, *Dryopteris* | fronds | 1.6 × 0.6 m | 24,252 | 1,830 |
-| `bamboo` | Bamboo, *Phyllostachys* | canes | 6.9 × 10.0 m | 104,648 | 7,866 |
+| `bamboo` | Bamboo, *Phyllostachys* | canes | 6.9 × 10.0 m | 104,648 | 7,364 |
 
 ## Cacti and succulents
 
