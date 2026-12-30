@@ -18,7 +18,7 @@
   const parts = P.partsPop; P.partsPop = function (b) { const c = this.app.car; if (c && c.rooted && !b.hidden) this.doorsPop(b); else parts.call(this, b); };
   const hear = P.listenAll; P.listenAll = function () {
     hear.call(this); const a = this.app; this.moreKeys.a = () => { if (!this.bLive.hidden) this.bLive.click(); else if (!this.bFlash.hidden) this.bFlash.click(); }; this.elFelt = h('div', { class: 'felt' }); this.root.append(this.elFelt);
-    a.listen('tap', (e) => this.tapped(e)); a.canvas.addEventListener('pointermove', (e) => this.fingers(e)); a.canvas.addEventListener('pointerleave', () => this.fingers(null)); a.listen('press', () => this.fingers(null));
+    a.listen('tap', (e) => { if (!a.laying) this.tapped(e); }); a.canvas.addEventListener('pointermove', (e) => this.fingers(e)); a.canvas.addEventListener('pointerleave', () => this.fingers(null)); a.listen('press', () => this.fingers(null));
   };
 
   // A press on a door, a window or a drawer opens it, another one shuts it. It

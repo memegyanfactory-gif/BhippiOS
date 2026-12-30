@@ -140,12 +140,20 @@ def main():
             continue
         if m:
             materials.append(m)
+    # Every piece of the page is known by its id alone: no two may share one.
+    seen, index = {}, ROOT / 'docs' / 'vehicles' / 'data' / 'index.js'
+    if index.exists():
+        seen = {i: 'another piece of the page' for i in re.findall(r'"id":\s*"([^"]+)"', index.read_text(encoding='utf-8'))}
+    for m in materials:
+        if m['id'] in seen:
+            bad.append(f"{m['kind']}/{m['id']}: {seen[m['id']]} has the same id")
+        seen[m['id']] = f"the shelf {m['kind']}"
     out = ROOT / 'docs' / 'vehicles' / 'data' / 'materials.js'
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text('window.MATERIALS = ' + json.dumps({'metals': measured, 'tools': tools, 'parts': parts, 'surfaces': surfaces, 'materials': materials}, ensure_ascii=False, separators=(',', ':')) + ';\n', encoding='utf-8', newline='\n')
     print(f'{len(surfaces)} surfaces, {len(materials)} materials, {out.stat().st_size // 1024} KB')
     for b in bad:
-        print('left out:', b)
+        print('wrong:', b)
     if bad:
         sys.exit(1)
 

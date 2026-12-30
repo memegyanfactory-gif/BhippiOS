@@ -201,7 +201,7 @@ void main(){vec2 u=gl_FragCoord.xy*uPx;float a=fb(bend(u,ivec2(3),3,.6,3),ivec2(
     told() {
       const u = this.u; u.fill(0); const list = this.layers(), lib = Look.lib();
       list.forEach((l, i) => {
-        const s = lib.surfaces[l.surface], b = i * ROWS * 4, k = { ...s.look, ...l.look }, m = l.mask || {}, d = l.blend || {}, size = num(l.size, s.size), deep = num(l.deep, s.deep) * (size / s.size), t = num(l.turn, 0) * Math.PI / 180, tint = three(l.tint, [1, 1, 1]), way = { any: 0, grain: 1, own: 2, up: 0, top: 3 }[l.lay || (this.own && (s.lay === 'up' || s.lay === 'grain' || s.lay === 'own') ? 'own' : s.lay) || 'any'] ?? 0;
+        const s = lib.surfaces[l.surface], b = i * ROWS * 4, k = { ...s.look, ...l.look }, m = l.mask || {}, d = l.blend || {}, size = num(l.size, s.size), deep = num(l.deep, s.deep) * (size / s.size), t = num(l.turn, 0) * Math.PI / 180, tint = three(l.tint, [1, 1, 1]), lie = l.lay || (this.own && (s.lay === 'up' || s.lay === 'grain' || s.lay === 'own') ? 'own' : s.lay) || 'any', way = { any: 0, grain: 1, own: 2, up: 0, top: 3 }[this.foreign && lie === 'own' ? 'up' : lie] ?? 0;
         u.set([1 / size, Math.cos(t), Math.sin(t), way + 0.9 * Math.min(1, Math.max(0, num(k.coat_bump, 0.35)))], b); u.set([...tint, num(l.bump, 1)], b + 4); const rough = l.rough === undefined ? [0, 1] : Array.isArray(l.rough) ? l.rough : [Number(l.rough), 1]; u.set([rough[0], rough[1], k.f0 !== undefined ? num(k.f0) : F0(num(k.ior, 1.5)), num(l.vary, 0)], b + 8);
         u.set([i === 0 ? 1 : num(m.amount, 1), num(m.edges, 0), num(m.hollows, 0), num(m.up, 0)], b + 12); u.set([num(m.under, 0), num(m.foot, 0), i === 0 ? 0 : num(m.noise, 0), num(m.noise_size, 0.6)], b + 16);
         u.set([num(m.contrast, 0.35), num(m.streaks, 0), num(d.fill, 0), num(d.own, 0)], b + 20); u.set([deep * num(l.bump, 1), num(k.coat, 0), num(k.coat_rough, 0.04), num(k.glow, 0) * 6], b + 24);
@@ -216,9 +216,14 @@ void main(){vec2 u=gl_FragCoord.xy*uPx;float a=fb(bend(u,ivec2(3),3,.6,3),ivec2(
     bind() { const g = this.g; g.bind('tMatA', this.tiles.t[0], 2); g.bind('tMatB', this.tiles.t[1], 2); g.bind('tMatC', this.tiles.t[2], 2); g.bind('tMatN', Look.noise(g)); }
     // Its colour, metal and roughness from far off, for the light it throws on what stands round it.
     mean() {
-      if (!this.tiles) return null; const g = this.g, gl = g.gl, was = gl.getParameter(gl.FRAMEBUFFER_BINDING), f = gl.createFramebuffer(), top = Math.floor(Math.log2(this.tiles.size)), out = []; gl.bindFramebuffer(gl.FRAMEBUFFER, f);
-      const px = (t, float) => { gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, t, top, 0); const a = float ? new Float32Array(4) : new Uint8Array(4); gl.readPixels(0, 0, 1, 1, gl.RGBA, float ? gl.FLOAT : gl.UNSIGNED_BYTE, a); return [...a].map((x) => (float ? x : x / 255)); };
-      const a = px(this.tiles.t[0]), b = px(this.tiles.t[1], true), c = px(this.tiles.t[2]); gl.bindFramebuffer(gl.FRAMEBUFFER, was); gl.deleteFramebuffer(f); const tint = this.u.subarray(4, 7); out.push(...a.slice(0, 3).map((x, i) => x ** 2.2 * tint[i])); return { col: out, metal: c[0], rough: Math.min(1, Math.max(0.03, b[3] * this.u[9] + this.u[8])) };
+      if (!this.tiles) return null; const g = this.g, gl = g.gl, was = gl.getParameter(gl.FRAMEBUFFER_BINDING), f = gl.createFramebuffer(), top = Math.floor(Math.log2(this.tiles.size)), u = this.u, out = { col: [0, 0, 0], metal: 0, rough: 0.5 }; gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+      const px = (t, i, float) => { gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, t, top, i); const a = float ? new Float32Array(4) : new Uint8Array(4); gl.readPixels(0, 0, 1, 1, gl.RGBA, float ? gl.FLOAT : gl.UNSIGNED_BYTE, a); return [...a].map((x) => (float ? x : x / 255)); };
+      // Each layer over the last, as much of it as an even shape would have.
+      for (let i = 0; i < this.tiles.n; i++) {
+        const a = px(this.tiles.t[0], i), b = px(this.tiles.t[1], i, true), c = px(this.tiles.t[2], i), q = i * ROWS * 4, k = i ? Math.min(1, Math.max(0, u[q + 12] + u[q + 13] * 0.1 + u[q + 14] * 0.15 + u[q + 15] * 0.17 + u[q + 16] * 0.17 + u[q + 17] * 0.25)) * c[1] : 1, to = (x, y) => x + (y - x) * k;
+        out.col = out.col.map((x, j) => to(x, a[j] ** 2.2 * u[q + 4 + j])); out.metal = to(out.metal, c[0]); out.rough = to(out.rough, Math.min(1, Math.max(0.03, b[3] * u[q + 9] + u[q + 8])));
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, was); gl.deleteFramebuffer(f); return out;
     }
     free() { if (this.tiles) this.tiles.free(); this.tiles = null; }
   }

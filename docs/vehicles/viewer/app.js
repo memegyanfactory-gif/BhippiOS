@@ -98,6 +98,9 @@
       const late = performance.now() + 25000; while (performance.now() < late && need.some((q) => !g.ready(...q))) await new Promise((ok) => setTimeout(ok, 30));
       if (this.slots.some((s) => s.id === id) && this.look.place === name && !this.places.has(key)) this.placeOf(name, where);
     }
+    // The same entry once more, after what it is shown on has changed. The one in
+    // view stays until the new one is there.
+    again(id, at = this.active) { const c = this.cars.get(id); if (c) { this.cars.delete(id); this.cars.set(id + ' before ' + performance.now(), c); } return this.show(id, at, true); }
     drop(s) { this.unbake(s); s.next = null; if (s.heard) { s.heard(); s.heard = null; } }
     // The surroundings for a vehicle: what swims has water in place of the floor,
     // what is rooted has land round it.

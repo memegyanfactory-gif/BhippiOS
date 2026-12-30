@@ -246,7 +246,7 @@
       this.photoSave.hidden = !p.done; say(this.photoEnd, p.done ? 'Back to the live picture [T]' : 'Stop the photo [T]'); this.stack();
     }
     // The small cards over the bar stand on top of each other.
-    stack() { let y = window.innerHeight - this.elBar.getBoundingClientRect().top + 8; for (const e of [this.elSeat, this.elPhoto]) if (e.classList.contains('on')) { e.style.bottom = y + 'px'; y += e.offsetHeight + 8; } }
+    stack() { let y = window.innerHeight - this.elBar.getBoundingClientRect().top + 8; for (const e of [this.elSeat, this.elPhoto, this.elHand]) if (e && e.classList.contains('on')) { e.style.bottom = y + 'px'; y += e.offsetHeight + 8; } }
     savePicture() { const a = this.app, u = a.picture(); if (!u) return; const v = this.entry(), l = h('a', { href: u, download: (a.comparing ? a.slots.map((s) => s.id).join('-and-') : v.id) + (a.photo ? '-photo' : '') + '.png' }); document.body.append(l); l.click(); l.remove(); this.toast('camera', 'The picture is in your downloads.'); }
 
     // ---- two at once
@@ -260,12 +260,14 @@
     // ---- panel on the right
     renderPanel() {
       const a = this.app, s = a.slots[a.active], v = a.entry(s.id), c = s.car && s.car.entry === v ? s.car : null, p = this.elPanel, keep = this.elBody ? this.elBody.scrollTop : 0, was = this.panelKey; this.panelKey = this.tab + s.id + !!c;
-      const tabs = h('div', { class: 'seg tabs' }, [['paint', c && c.rooted ? 'Colours' : 'Paint', 'palette'], ['wear', 'Wear and tools', 'mud'], ['facts', 'Facts', 'info'], ['talk', 'Feedback', 'talk']].map(([k, name, ic]) => { const b = h('button', { type: 'button', tip: name, html: svg(ic, 17), onclick: () => { this.setTab(k); } }); press(b, this.tab === k); if (k === 'talk' && v && this.notes.has(v.id)) b.append(h('i', { class: 'has' })); return b; }));
-      const names = { paint: c && c.rooted ? 'Colours' : 'Paint', wear: 'Wear', facts: 'Facts', talk: 'Feedback' }, head = h('header', {}, h('h2', {}, names[this.tab]), h('span', { class: 'grow' }));
-      if (a.comparing && (this.tab === 'paint' || this.tab === 'wear')) { const b = button('link', this.both ? 'Changes go to both of them' : 'Changes go to the chosen one only', () => { this.both = !this.both; this.renderPanel(); }); press(b, this.both); head.append(b); }
+      // A material has its layers in place of paint and wear.
+      const made = !!(v && v.look && this.panelMix), kinds = made ? [['mix', 'Layers', 'layers'], ['facts', 'Facts', 'info'], ['talk', 'Feedback', 'talk']] : [['paint', c && c.rooted ? 'Colours' : 'Paint', 'palette'], ['wear', 'Wear and tools', 'mud'], ['facts', 'Facts', 'info'], ['talk', 'Feedback', 'talk']], on = kinds.some(([k]) => k === this.tab) ? this.tab : kinds[0][0];
+      const tabs = h('div', { class: 'seg tabs' }, kinds.map(([k, name, ic]) => { const b = h('button', { type: 'button', tip: name, html: svg(ic, 17), onclick: () => { this.setTab(k); } }); press(b, on === k); if (k === 'talk' && v && this.notes.has(v.id)) b.append(h('i', { class: 'has' })); return b; }));
+      const names = { mix: 'Layers', paint: c && c.rooted ? 'Colours' : 'Paint', wear: 'Wear', facts: 'Facts', talk: 'Feedback' }, head = h('header', {}, h('h2', {}, names[on]), h('span', { class: 'grow' }));
+      if (a.comparing && (on === 'paint' || on === 'wear')) { const b = button('link', this.both ? 'Changes go to both of them' : 'Changes go to the chosen one only', () => { this.both = !this.both; this.renderPanel(); }); press(b, this.both); head.append(b); }
       this.elBody = h('div', { class: 'body' }); this.live = {};
       if (!v) this.elBody.append(h('p', { class: 'none', html: svg('info') + '<span>Nothing is chosen.</span>' }));
-      else if (this.tab === 'talk') this.panelTalk(v, head); else if (this.tab === 'facts') this.panelFacts(v, c); else if (!c) this.elBody.append(h('p', { class: 'none', html: `<i class="spin small"></i><span>Opening the ${BV.words(v).one}</span>` })); else if (this.tab === 'paint') this.panelPaint(c, head); else this.panelWear(c, head);
+      else if (on === 'talk') this.panelTalk(v, head); else if (on === 'facts') { if (made) this.elBody.append(...this.matFacts(v, c)); else this.panelFacts(v, c); } else if (!c) this.elBody.append(h('p', { class: 'none', html: `<i class="spin small"></i><span>Opening the ${BV.words(v).one}</span>` })); else if (on === 'mix') this.panelMix(c, head); else if (on === 'paint') { this.panelPaint(c, head); if (this.panelLaid) this.panelLaid(c); } else this.panelWear(c, head);
       const who = a.comparing && v ? h('div', { class: 'whose' }, h('b', {}, v.name), tag(v.maker, true)) : null;
       p.replaceChildren(tabs, head, ...(who ? [who] : []), this.elBody); if (was === this.panelKey) this.elBody.scrollTop = keep;
     }
@@ -359,7 +361,7 @@
     // Once all is still: is something in front of a pin?
     coverPins() { let change = false; for (const e of this.pins.values()) { const s = this.app.slots[e.half]; if (!s || !s.car) continue; const f = this.app.free(e.half), { vp, eye } = s.view.camera({ ...this.app.camOf(s), sx: f.sx, sy: f.sy }, null), c = M.at(vp, e.q), hit = s.view.pick(s.car, c[0], c[1]), cov = !!hit && V.len(V.sub(eye, e.q)) - V.len(V.sub(eye, hit.p)) > 0.06; if (cov !== !!e.covered) { e.covered = cov; change = true; } } if (change) this.placePins(); }
     ring(hit) {
-      const e = this.elRing, a = this.app, kind = a.tools.on; if (!hit || (!kind && !a.pinning)) { e.classList.remove('on'); a.canvas.style.cursor = kind || a.pinning ? 'crosshair' : ''; return; }
+      const e = this.elRing, a = this.app, kind = a.tools.on; if (!hit || (!kind && !a.pinning && !a.laying)) { e.classList.remove('on'); a.canvas.style.cursor = kind || a.pinning || a.laying ? 'crosshair' : ''; return; }
       const r = kind ? Math.max(a.tools.radius(), 0.006) : 0.02, s = a.slots[hit.slot], f = a.free(hit.slot), { vp } = s.view.camera({ ...a.camOf(s), sx: f.sx, sy: f.sy }, null), half = a.slots.length > 1 ? a.canvas.clientWidth / 2 : a.canvas.clientWidth, H = a.canvas.clientHeight, u = V.unit(V.cross(hit.n, Math.abs(hit.n[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0])), w = V.cross(hit.n, u); let d = '';
       for (let i = 0; i < 40; i++) { const t = (i / 40) * 6.2832, c = M.at(vp, V.add(hit.p, V.add(V.mul(u, Math.cos(t) * r), V.mul(w, Math.sin(t) * r)))); if (c[3] <= 0) return; d += (i ? 'L' : 'M') + (hit.slot * half + (c[0] * 0.5 + 0.5) * half).toFixed(1) + ' ' + ((0.5 - c[1] * 0.5) * H).toFixed(1); }
       for (const p of e.querySelectorAll('path')) p.setAttribute('d', d + 'Z'); e.classList.add('on'); a.canvas.style.cursor = 'none';
@@ -403,12 +405,12 @@
       window.addEventListener('keydown', (e) => this.key(e)); window.addEventListener('keyup', (e) => { if (e.key.toLowerCase() === 'b') a.brake('key', false); }); window.addEventListener('blur', () => a.brake('key', false));
     }
     key(e) {
-      const a = this.app, t = e.target, typing = t.matches && t.matches('textarea,input[type=text],input[type=color]'); if (e.key === 'Escape') { if (typing) t.blur(); else if (this.elModal) this.elModal.close(); else if (this.popEl) this.closePop(); else if (a.pinning) this.pinning(false); else if (a.tools.on) a.tools.pick(a.tools.on); else if (this.hidden) this.hide(false); return; }
+      const a = this.app, t = e.target, typing = t.matches && t.matches('textarea,input[type=text],input[type=color]'); if (e.key === 'Escape') { if (typing) t.blur(); else if (this.elModal) this.elModal.close(); else if (this.popEl) this.closePop(); else if (a.laying) this.putDown(); else if (a.pinning) this.pinning(false); else if (a.tools.on) a.tools.pick(a.tools.on); else if (this.hidden) this.hide(false); return; }
       if (typing || e.ctrlKey || e.metaKey || e.altKey) return; const k = e.key.toLowerCase(), range = t.matches && t.matches('input[type=range]'); if (range && k.startsWith('arrow')) return; if (t.matches && t.matches('button') && (k === ' ' || k === 'enter')) return;
       const go = { ' ': () => this.turntable(), l: () => this.lights(), q: () => this.bLeft.click(), e: () => this.bRight.click(), h: () => this.bHaz.click(), a: () => { if (!this.bFlash.hidden) this.bFlash.click(); }, x: () => { if (!this.bFog.hidden) this.bFog.click(); }, b: () => { if (!e.repeat) a.brake('key', true); }, r: () => { if (a.car && a.car.rooted) { if (!this.bPour.hidden) this.bPour.click(); } else if (a.seat !== null) this.dome(); else this.bRev.click(); }, d: () => { if (!this.bDrive.hidden) a.drive.toggle(); }, s: () => { if (!this.bSteer.hidden) this.steerPop(this.bSteer); }, w: () => a.setMode(a.look.mode === 'wire' ? 'full' : 'wire'), v: () => this.modePop(this.bMode), o: () => this.placePop(this.bPlace), g: () => { if (this.bParts.hidden) this.toast('info', 'This one has no moving parts.'); else this.partsPop(this.bParts); }, f: () => { if (this.bFloat.hidden) this.toast('info', 'Only boats and ships float.'); else this.bFloat.click(); }, c: () => this.comparePick(this.bCompare), n: () => this.overview(), p: () => { this.panelOpen = !this.panelOpen; this.layout(); }, u: () => this.hide(!this.hidden), i: () => this.savePicture(), t: () => this.photo(true), m: () => { if (!a.pinning) this.setTab('talk'); this.pinning(!a.pinning); }, '?': () => this.help(this.elTop.lastChild), '/': () => { if (this.small && !this.listOpen) { this.listOpen = true; this.layout(); } this.elFind.focus(); this.elFind.select(); }, arrowleft: () => this.step(-1), arrowright: () => this.step(1), '[': () => this.brush(-0.06), ']': () => this.brush(0.06), ...this.moreKeys }[k];
       const i = '123456789'.indexOf(k), vs = this.viewList; if (i >= 0 && vs[i]) { this.go(vs[i][0]); e.preventDefault(); } else if (go) { go(); e.preventDefault(); }
     }
     brush(by) { const t = this.app.tools; if (!t.on) return; t.size[t.on] = Math.max(0, Math.min(1, t.size[t.on] + by)); if (this.live && this.live.tools) this.live.tools(); }
   }
-  Object.assign(BV, { Ui, svg, ICON, dom: { h, button, say, press, tag, num, slider } });
+  Object.assign(BV, { Ui, svg, ICON, dom: { h, button, say, press, tag, num, slider, toggle, row, group, far, pct } });
 })();

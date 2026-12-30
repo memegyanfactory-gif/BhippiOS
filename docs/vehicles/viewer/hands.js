@@ -9,7 +9,7 @@
       el.addEventListener('pointerdown', here((e) => this.start(e))); el.addEventListener('pointermove', here((e) => this.move(e))); el.addEventListener('pointerleave', () => { this.hoverAt = null; app.tell('hover', null); });
       for (const t of ['pointerup', 'pointercancel']) el.addEventListener(t, here((e) => this.stop(e)));
       el.addEventListener('wheel', (e) => { if (app.world && app.world.on) return; e.preventDefault(); const k = e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? 400 : 1; this.wheel(e, Math.max(-240, Math.min(240, e.deltaY * k)) * (e.ctrlKey ? 0.0075 : 0.0013)); }, { passive: false });
-      el.addEventListener('dblclick', (e) => { if (app.world && app.world.on) return; if (!app.tools.on && !app.pinning) this.focus(e); });
+      el.addEventListener('dblclick', (e) => { if (app.world && app.world.on) return; if (!app.tools.on && !app.pinning && !app.laying) this.focus(e); });
       this.coast = this.coast.bind(this); this.ease = this.ease.bind(this);
     }
     // Which half, and where in it from -1 to 1.
@@ -25,7 +25,7 @@
     pinch() { const [a, b] = [...this.down.values()]; return { x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2, d: Math.hypot(a[0] - b[0], a[1] - b[1]) }; }
     move(e) {
       const a = this.app, was = this.down.get(e.pointerId);
-      if (!was) { if (e.pointerType !== 'touch') { this.hoverAt = e; if ((a.tools.on || a.pinning) && !this.asked) { this.asked = requestAnimationFrame(() => { this.asked = 0; if (this.hoverAt && !this.down.size) a.tell('hover', this.pick(this.hoverAt)); }); } } return; }
+      if (!was) { if (e.pointerType !== 'touch') { this.hoverAt = e; if ((a.tools.on || a.pinning || a.laying) && !this.asked) { this.asked = requestAnimationFrame(() => { this.asked = 0; if (this.hoverAt && !this.down.size) a.tell('hover', this.pick(this.hoverAt)); }); } } return; }
       const dx = e.clientX - was[0], dy = e.clientY - was[1]; this.moved += Math.abs(dx) + Math.abs(dy); this.down.set(e.pointerId, [e.clientX, e.clientY]);
       if (this.doing === 'two') { if (this.down.size < 2) return; const p = this.pinch(), q = this.two; this.two = p; this.pan(p.x - q.x, p.y - q.y); if (q.d > 5) a.nudge((c) => { c.dist *= q.d / Math.max(5, p.d); }); return; }
       if (this.doing === 'tool') { this.latest = e; if (!this.asked) this.asked = requestAnimationFrame(() => { this.asked = 0; if (this.doing !== 'tool') return; const h = this.pick(this.latest), ok = h && h.slot === this.slot ? h : null; a.tools.move(this.car, ok); a.tell('hover', ok); }); return; }

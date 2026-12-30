@@ -889,11 +889,11 @@
     pieces(car, prog, pass, mode, roomy) {
       const g = this.g, gl = g.gl, room = roomy && car.tight && car.steer ? roomy() : null; gl.bindVertexArray(car.all); let group = null, now = prog, laid = null;
       for (const q of car.list) {
-        const m = car.mats[q.mat], look = this.looked && car.looks ? car.looks.get(q.mat) : null, clear = !look && m.clear && mode !== 1; if (clear !== pass > 0 || (m.clear && !clear && !look && this.sits)) continue;
+        const m = car.mats[q.mat], lies = this.looked && car.looks ? car.looks.get(q.mat) : null, look = lies && lies.on ? lies : null, clear = !look && m.clear && mode !== 1; if (clear !== pass > 0 || (m.clear && !clear && !look && this.sits)) continue;
         const by = look ? (look.glass ? this.lookedGlass : this.looked) : room && q.inside ? room : prog; if (by !== now) { now = by; group = null; laid = null; g.use(now); }
         if (look && look !== laid) { laid = look; look.bind(); if (look.glass) { g.bind('tTree', car.tTree); g.bind('tDirG', car.tDir); g.put(now, { uTree: car.treeAt }); } g.put(now, look.values(car.real || 1, car.hi[1] - car.lo[1], car.fine)); }
         if (q.group !== group) { group = q.group; const t = car.turned(group); g.put(now, { uAnim: group.anim, uWas: group.was || SAME, uHub: t === null ? NOWHERE : group.round.hub, uHubT: t || 0 }); if (t !== null) g.put(now, { uHubA: group.round.axle }); }
-        for (const k in m.tex) if (m.tex[k]) g.bind(k, m.tex[k]);
+        for (const k in m.tex) if (m.tex[k] && (!look || k === 'tGuide')) g.bind(k, m.tex[k]);
         g.put(now, { uM: m.u, uSoft: car.dentN && (m.surface === 1 || m.surface === 2 || m.surface === 3) && !group.wheel && !group.belt ? 1 : 0, uBelt: BV.Belt.told(q), uPearl: car.pearl && car.coats.has(q.mat) ? car.pearl : [0, 0, 0, 0], uIn: q.inside ? 1 : 0, uTraced: q.lamp && mode === 0 && !this.low ? 1 : 0, uShineK: clear ? 0.1 : 1, uAxle: m.turned && (group.wheel || group.move) ? [...group.at, 1] : NOWHERE });
         if (clear) { gl.enable(gl.CULL_FACE); for (const side of [gl.FRONT, gl.BACK]) { gl.cullFace(side); gl.drawElements(gl.TRIANGLES, q.count, gl.UNSIGNED_INT, q.first * 4); } gl.cullFace(gl.BACK); } else {
           if (m.twoSided) gl.disable(gl.CULL_FACE); else { gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK); }
@@ -906,7 +906,7 @@
 
     // Materials of the library that lie on some of its parts (matlook.js).
     looksNow(car, values, fs) {
-      this.looked = null; this.calm = car.sort === 'materials'; this.own = this.calm ? -0.72 : 0; if (!car.looks || !BV.Look) return; const g = this.g, all = new Set(car.looks.values()); for (const l of all) { if (!l.ready()) return; l.refresh(l.quick); }
+      this.looked = this.lookedGlass = null; this.calm = car.sort === 'materials'; this.own = this.calm ? -0.72 : 0; if (!car.looks || !BV.Look) return; const g = this.g, all = [...new Set(car.looks.values())].filter((l) => (l.on = l.ready())); if (!all.length) return; for (const l of all) l.refresh(l.quick);
       BV.FRAMES.into(car); this.looked = null; this.lookedGlass = null; for (const l of all) { const k = l.glass ? 'lookedGlass' : 'looked'; if (!this[k]) this[k] = g.use(g.program(S.lookV, fs, l.defs()), values); } this.looked = this.looked || this.lookedGlass;
     }
 
