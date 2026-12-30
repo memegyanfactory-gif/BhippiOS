@@ -360,13 +360,16 @@ struct ColorSource {
     transform: Option<UvTransform>,
 }
 
+/// A set of UVs, and what moves them.
+type Set = (usize, Option<UvTransform>);
+
 /// Which of a mesh's UVs the maps of a material lie by, and how they are
 /// moved: those of its sky light, its stain and the live wear, and where it
 /// is `tiled` those of its tiles.
 #[derive(Clone, Copy, Default)]
 struct Ways {
-    first: (usize, Option<UvTransform>),
-    tiles: Option<(usize, Option<UvTransform>)>,
+    first: Set,
+    tiles: Option<Set>,
 }
 
 fn color_source(factor: [f32; 4], info: Option<&Value>) -> ColorSource {
@@ -438,6 +441,10 @@ fn glow_strength(m: &Value) -> f32 {
 }
 
 fn soft(m: &Value) -> [f32; 3] {
+    // A leaf says itself what comes through it.
+    if let Some(through) = numbers(&dynamic(m)["plant"]["through"]) {
+        return through.map(|v| v.clamp(0.0, 1.0));
+    }
     let name = "KHR_materials_diffuse_transmission";
     m.get("extensions").and_then(|e| e.get(name)).map_or([0.0; 3], |d| {
         let much = num(d, "diffuseTransmissionFactor", 0.0);
@@ -593,8 +600,8 @@ pub fn read(path: &Path) -> Result<Model, ReadError> {
         let own = dynamic(m);
         let pbr = m.get("pbrMetallicRoughness");
         let rough = pbr.and_then(|p| p.get("metallicRoughnessTexture"));
-        let [sky, relief, shine] = ["occlusionTexture", "normalTexture", "emissiveTexture"]
-            .map(|name| m.get(name));
+        let [sky, relief, shine] =
+            ["occlusionTexture", "normalTexture", "emissiveTexture"].map(|name| m.get(name));
         let stain = own.get("stain");
         // Which UVs each lies by. A mesh here has two sets: tiles may lie by
         // others than what is there once only.
@@ -849,8 +856,11 @@ struct Ctx<'a> {
     ways: &'a [Ways],
     /// The first mesh of the model made of each of the file's (its number,
     /// the primitive, and whether it is mirrored), and where it stands.
-    first: RefCell<HashMap<(usize, usize, bool), (usize, M4)>>,
+    first: RefCell<HashMap<Shape, (usize, M4)>>,
 }
+
+/// A mesh of the file, one of its primitives, and whether it is mirrored.
+type Shape = (usize, usize, bool);
 
 fn add_mesh(
     ctx: &Ctx,
@@ -907,7 +917,7 @@ fn add_mesh(
             .unwrap_or_default();
         let material = uint(prim, "material").filter(|&m| m < out.materials.len());
         let ways = material.and_then(|m| ctx.ways.get(m)).copied().unwrap_or_default();
-        let by = |(set, moved): (usize, Option<UvTransform>)| {
+        let by = |(set, moved): Set| {
             let mut uvs: Vec<[f32; 2]> = attr(&format!("TEXCOORD_{set}"))
                 .and_then(|a| doc.read::<2>(a))
                 .filter(|v| v.len() == n)

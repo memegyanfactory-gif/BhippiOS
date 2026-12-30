@@ -5,6 +5,7 @@
 
 pub mod alembic;
 pub mod blend;
+pub mod far;
 pub mod fbx;
 pub mod glb;
 pub mod glb_scene;

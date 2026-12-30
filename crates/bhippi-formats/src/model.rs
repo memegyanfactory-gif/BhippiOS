@@ -841,7 +841,8 @@ mod tests {
             like: like.map(|mesh| Like { mesh, place: IDENTITY }),
             ..Mesh::default()
         };
-        let meshes = vec![mesh("a", None), mesh("b", None), mesh("b2", Some(1)), mesh("a2", Some(0))];
+        let meshes =
+            vec![mesh("a", None), mesh("b", None), mesh("b2", Some(1)), mesh("a2", Some(0))];
         let mut model = Model { meshes, ..Model::default() };
         model.keep_meshes(|m| m.name != "a");
         let left: Vec<_> = model.meshes.iter().map(|m| m.like.map(|l| l.mesh)).collect();
@@ -857,8 +858,12 @@ mod tests {
             [5.0, 0.0, 0.0, 1.0],
         ];
         assert_eq!(transform_point(&mul(&t, &IDENTITY), [1.0, 2.0, 3.0]), [6.0, 2.0, 3.0]);
-        let leaning =
-            [[0.0, 2.0, 0.0, 0.0], [-3.0, 0.0, 0.5, 0.0], [0.1, 0.0, 1.0, 0.0], [4.0, 5.0, 6.0, 1.0]];
+        let leaning = [
+            [0.0, 2.0, 0.0, 0.0],
+            [-3.0, 0.0, 0.5, 0.0],
+            [0.1, 0.0, 1.0, 0.0],
+            [4.0, 5.0, 6.0, 1.0],
+        ];
         let back = mul(&inverse(&leaning).unwrap(), &leaning);
         for (a, b) in back.as_flattened().iter().zip(IDENTITY.as_flattened()) {
             assert!((a - b).abs() < 1e-5, "{back:?}");
