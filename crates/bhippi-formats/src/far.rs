@@ -428,13 +428,16 @@ impl Soup {
             }
         }
         if let Some(colours) = &colours {
+            let (panes, walls): (Vec<usize>, Vec<usize>) = solid
+                .iter()
+                .partition(|f| model.materials.get(self.of[**f]).is_some_and(see_through));
             for (i, group) in lamps.iter().enumerate() {
                 let kind = Shines::of(model.materials.get(self.of[group[0]]));
                 let Some(k) = colours.lamps.iter().position(|l| Some(l.0) == kind) else {
                     continue;
                 };
                 let (of, uv) = colours.place(1 + k);
-                let sides = self.squares(group, pixel * 0.2, &solid);
+                let sides = self.squares(group, pixel * 0.2, &walls, &panes);
                 for (s, (corners, normal)) in sides.into_iter().enumerate() {
                     for c in [0, 1, 2, 0, 2, 3] {
                         let corner = Corner { point: 0, normal, uv, uv2: uv };
@@ -486,8 +489,15 @@ impl Soup {
 
     /// Squares that cover some faces, `off` before them, each with the way it
     /// looks: one for what is flat; what is closed gets one on each side from
-    /// which nothing hides it (`around`: what may).
-    fn squares(&self, faces: &[usize], off: f32, around: &[usize]) -> Vec<([V3; 4], V3)> {
+    /// which nothing hides it (`around`: what may). One behind a lens
+    /// (`panes`), which from farther off is taken for solid, is put before it.
+    fn squares(
+        &self,
+        faces: &[usize],
+        off: f32,
+        around: &[usize],
+        panes: &[usize],
+    ) -> Vec<([V3; 4], V3)> {
         let (mut normal, mut whole) = ([0.0; 3], 0.0);
         for f in faces {
             let area = self.area(*f);
@@ -512,7 +522,11 @@ impl Soup {
             let at = |x: f32, y: f32| {
                 add(add(middle, scale(normal, out + off)), add(scale(right, x), scale(up, y)))
             };
-            ([at(l, d), at(r, d), at(r, u), at(l, u)], normal)
+            let corners = [at(l, d), at(r, d), at(r, u), at(l, u)];
+            let from = corners.into_iter().chain([middle]);
+            let lens = from.filter_map(|p| self.hit(panes, p, normal, 0.35)).fold(0.0, f32::max);
+            let out = if lens > 0.0 { lens + off } else { 0.0 };
+            (corners.map(|c| add(c, scale(normal, out))), normal)
         };
         // Of a closed one the sides cancel out.
         if dot(normal, normal).sqrt() > whole * 0.15 {
@@ -585,14 +599,14 @@ impl Soup {
     }
 
     /// Lamps behind a lens, which from farther off is taken for solid, are
-    /// put before it as squares.
+    /// put before it as squares; so are many small ones side by side.
     fn lamps_out(&mut self, model: &Model) {
         let of = |f: usize| model.materials.get(self.of[f]);
         let is_lamp = |f: usize| Shines::of(of(f)).is_some_and(|s| !matches!(s, Shines::Window(_)));
         let all = 0..self.faces.len();
         let behind = |f: &usize| is_lamp(*f) && self.shows[*f][0] && !self.shows[*f][1];
-        let behind: Vec<usize> = all.clone().filter(behind).collect();
-        if behind.is_empty() {
+        let lamps: Vec<usize> = all.clone().filter(|f| is_lamp(*f) && self.shows[*f][0]).collect();
+        if lamps.is_empty() {
             return;
         }
         let (panes, solid): (Vec<usize>, Vec<usize>) = all
@@ -600,17 +614,14 @@ impl Soup {
             .partition(|f| of(*f).is_some_and(see_through));
         let small = self.size() * 0.5 / UNTIL[1] * 0.5;
         let mut squares = Vec::new();
-        for group in self.near_by(self.groups(&behind), model).iter().take(SQUARES) {
+        let groups = self.near_by(self.groups(&lamps), model);
+        let one = |g: &&Vec<usize>| g.iter().any(behind) || self.groups(g).len() > 3;
+        for group in groups.iter().filter(one).take(SQUARES) {
             let (f, first) = (group[0], self.corners[self.faces[group[0]][0] as usize]);
-            for (corners, normal) in self.squares(group, 0.002, &solid) {
+            for (corners, normal) in self.squares(group, small * 0.1, &solid, &panes) {
                 if dot(sub(corners[2], corners[0]), sub(corners[2], corners[0])).sqrt() < small {
                     continue;
                 }
-                let middle = scale(add(corners[0], corners[2]), 0.5);
-                let from = corners.into_iter().chain([middle]);
-                let out =
-                    from.filter_map(|p| self.hit(&panes, p, normal, 0.35)).fold(0.0, f32::max);
-                let corners = corners.map(|c| add(c, scale(normal, out + small * 0.1)));
                 squares.push((corners, normal, f, first));
             }
         }
@@ -2114,7 +2125,13 @@ mod tests {
             let (x, z) = ((i % 5 - 2) as f32 * 0.035, 0.2 + (i / 5) as f32 * 0.035);
             block([x - 0.006, 8.03, z], [x + 0.006, 8.045, z + 0.012], 2)
         };
-        for lamps in [one, (0..80).map(small).collect()] {
+        // They may lie right behind the lens as well.
+        let low = |mut m: Mesh| {
+            m.positions.iter_mut().for_each(|p| p[1] -= 0.026);
+            m
+        };
+        let many: Vec<Mesh> = (0..80).map(small).collect();
+        for lamps in [one, many.clone(), many.into_iter().map(low).collect()] {
             let mut model = Model {
                 meshes: post.iter().cloned().chain(lamps).collect(),
                 materials: vec![

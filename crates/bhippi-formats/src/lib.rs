@@ -84,6 +84,22 @@ pub fn read(path: &Path) -> Result<Model, ReadError> {
     Ok(model)
 }
 
+/// What a `.glb` says of itself, without its points and pictures: quick even
+/// for a large one.
+pub fn head(path: &Path) -> Option<serde_json::Value> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut start = [0; 20];
+    file.read_exact(&mut start).ok()?;
+    let long = u32::from_le_bytes([start[12], start[13], start[14], start[15]]);
+    if &start[..4] != b"glTF" || &start[16..] != b"JSON" {
+        return None;
+    }
+    let mut text = Vec::new();
+    file.take(u64::from(long)).read_to_end(&mut text).ok()?;
+    serde_json::from_slice(&text).ok()
+}
+
 /// Reads a 3D file with its textures not yet decoded (`Model::pending_textures`),
 /// so its shapes can be shown first; `Model::decode_textures` finishes it.
 pub fn read_parts(path: &Path) -> Result<Model, ReadError> {
