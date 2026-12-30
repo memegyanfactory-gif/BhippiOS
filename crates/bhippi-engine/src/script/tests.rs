@@ -518,7 +518,7 @@ fn engine_places_finds_where_one_can_sit() {
     use crate::land::Landscape;
     use crate::render::MeshRenderer;
     use bhippi_formats::glb_scene::{
-        Scene, SceneMaterial, SceneMesh, SceneNode, SceneView, write_scene,
+        Scene, SceneMaterial, SceneMesh, SceneMotion, SceneNode, SceneView, write_scene,
     };
     let dir = std::env::temp_dir().join(format!("bhippi-script-places-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("assets/pieces")).unwrap();
@@ -533,7 +533,21 @@ fn engine_places_finds_where_one_can_sit() {
     let glb = write_scene(&Scene {
         name: "chair".into(),
         materials: vec![SceneMaterial::default()],
-        nodes: vec![SceneNode { name: "body".into(), meshes: vec![mesh], ..SceneNode::default() }],
+        nodes: vec![
+            SceneNode { name: "body".into(), meshes: vec![mesh.clone()], ..SceneNode::default() },
+            SceneNode {
+                name: "box".into(),
+                translation: [0.1, 0.2, 0.0],
+                meshes: vec![mesh],
+                motion: Some(SceneMotion {
+                    kind: "slide",
+                    axis: [0.0, 0.0, 1.0],
+                    range: [0.0, 0.3],
+                    name: "Drawer".into(),
+                }),
+                ..SceneNode::default()
+            },
+        ],
         views: vec![
             view("@sit", [0.0, 0.45, 0.1], [0.0, 0.45, 1.1]),
             view("@loot", [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]),
@@ -568,5 +582,12 @@ fn engine_places_finds_where_one_can_sit() {
     let want =
         ["sit 0 1.45 0.1 0,loot 0 1 0 90", "sit 10.1 0.45 0 90 chair,sit 0 1.45 0.1 0 true", "4,0"];
     assert_eq!(logs, want);
+    // What opens is known without a running game too.
+    let opens = crate::places::opens(&w, &dir, [10.0, 0.0, 0.0], 5.0);
+    let [(on, drawer)] = &opens[..] else { panic!("{opens:?}") };
+    assert_eq!(*on, crate::places::On::Piece("chair".into()));
+    assert_eq!((drawer.part.as_str(), drawer.label.as_str()), ("box", "Drawer"));
+    let off = crate::render::math::sub(drawer.at, [10.0, 0.2, -0.1]);
+    assert!(off.iter().all(|v| v.abs() < 1e-4) && drawer.ends == [0.0, 0.3], "{drawer:?}");
     std::fs::remove_dir_all(&dir).ok();
 }

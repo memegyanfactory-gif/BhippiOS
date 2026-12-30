@@ -38,6 +38,7 @@ const API: &str = r#"
     engine: (id, much) => run("engine", id, { engine: number("engine", much) }),
     at: (from, way, reach = 2.5) =>
       run("at", 0, { look: [...from, ...way, reach].map((v) => number("at", v)) }) ?? undefined,
+    near: (from, reach = 3) => run("near", 0, { round: [...from, reach].map((v) => number("near", v)) }),
   };
 })();
 "#;
@@ -55,6 +56,12 @@ pub(super) fn install(ctx: &Ctx<'_>, frame: &Rc<RefCell<Frame>>) -> rquickjs::Re
     ctx.eval::<(), _>(API)
 }
 
+/// What a script learns of a part that opens.
+fn told(f: close::Found) -> serde_json::Value {
+    json!({ "id": f.id.0, "part": f.part, "label": f.label, "now": f.now, "ends": f.ends,
+        "at": f.at, "distance": f.distance })
+}
+
 /// What a script asks for: a part, or one of the other settings.
 #[derive(Default, Deserialize)]
 #[serde(default)]
@@ -66,15 +73,18 @@ struct Ask {
     engine: Option<f32>,
     /// From where, which way, how far.
     look: Option<[f32; 7]>,
+    /// Round where, how far.
+    round: Option<[f32; 4]>,
 }
 
 /// Does what is asked, or with nothing asked reads it all. The answer is JSON.
 fn run(world: &mut World, id: f64, ask: Option<Ask>) -> Result<String, String> {
     if let Some([x, y, z, a, b, c, reach]) = ask.as_ref().and_then(|a| a.look) {
-        let found = close::at(world, [x, y, z], [a, b, c], reach).map(|f| {
-            json!({ "id": f.id.0, "part": f.part, "label": f.label, "now": f.now, "ends": f.ends,
-                "distance": f.distance })
-        });
+        let found = close::at(world, [x, y, z], [a, b, c], reach).map(told);
+        return serde_json::to_string(&found).map_err(|e| e.to_string());
+    }
+    if let Some([x, y, z, reach]) = ask.as_ref().and_then(|a| a.round) {
+        let found: Vec<_> = close::near(world, [x, y, z], reach).into_iter().map(told).collect();
         return serde_json::to_string(&found).map_err(|e| e.to_string());
     }
     let e = world.entity(StableId(id as u64));

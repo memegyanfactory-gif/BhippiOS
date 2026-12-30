@@ -510,33 +510,61 @@ impl Physics3d {
             let len = (dx * dx + dz * dz).sqrt().max(1.0);
             let desired =
                 Vector::new(dx / len * ch.speed * dt, *fall * dt, dz / len * ch.speed * dt);
-            let controller = KinematicCharacterController {
-                max_slope_climb_angle: ch.max_slope_degrees.to_radians(),
-                min_slope_slide_angle: ch.max_slope_degrees.to_radians(),
-                autostep: Some(CharacterAutostep {
-                    max_height: CharacterLength::Absolute(ch.step_height),
-                    min_width: CharacterLength::Absolute(0.1),
-                    include_dynamic_bodies: false,
-                }),
-                snap_to_ground: Some(CharacterLength::Absolute(0.2)),
-                ..Default::default()
-            };
-            let (Some(rb), Some(collider)) =
-                (self.world.bodies.get(body), self.world.colliders.get(col))
-            else {
+            let Some(pose) = self.world.bodies.get(body).map(|b| *b.position()) else { continue };
+            let Some((next, grounded)) = self.walked(&ch, body, col, pose, desired, dt) else {
                 continue;
             };
-            let pose = *rb.position();
-            let shape = collider.shared_shape().clone();
-            let filter = QueryFilter::default().exclude_rigid_body(body);
-            let queries = self.world.query_pipeline_with_filter(filter);
-            let moved = controller.move_shape(dt, &queries, shape.as_ref(), &pose, desired, |_| {});
-            self.grounded.insert(e, moved.grounded);
-            let next = pose.translation + moved.translation;
+            self.grounded.insert(e, grounded);
             if let Some(rb) = self.world.bodies.get_mut(body) {
                 rb.set_next_kinematic_translation(next);
             }
         }
+    }
+
+    /// Where a character gets to from a place, and whether it stands there.
+    fn walked(
+        &self,
+        ch: &Character,
+        body: RigidBodyHandle,
+        collider: ColliderHandle,
+        from: Pose,
+        desired: Vector,
+        dt: f32,
+    ) -> Option<(Vector, bool)> {
+        let controller = KinematicCharacterController {
+            max_slope_climb_angle: ch.max_slope_degrees.to_radians(),
+            min_slope_slide_angle: ch.max_slope_degrees.to_radians(),
+            autostep: Some(CharacterAutostep {
+                max_height: CharacterLength::Absolute(ch.step_height),
+                min_width: CharacterLength::Absolute(0.1),
+                include_dynamic_bodies: false,
+            }),
+            snap_to_ground: Some(CharacterLength::Absolute(0.2)),
+            ..Default::default()
+        };
+        let shape = self.world.colliders.get(collider)?.shared_shape().clone();
+        let filter = QueryFilter::default().exclude_rigid_body(body);
+        let queries = self.world.query_pipeline_with_filter(filter);
+        let moved = controller.move_shape(dt, &queries, shape.as_ref(), &from, desired, |_| {});
+        Some((from.translation + moved.translation, moved.grounded))
+    }
+
+    /// Where a character would get to with one move from somewhere, and
+    /// whether it would stand there: for who looks for a way before anybody
+    /// walks it. The character itself stays where it is.
+    pub fn would_walk(
+        &self,
+        world: &World,
+        e: Entity,
+        from: [f32; 3],
+        way: [f32; 3],
+        dt: f32,
+    ) -> Option<([f32; 3], bool)> {
+        let ch = world.get::<Character>(e)?;
+        let (body, collider) = (*self.bodies.get(&e)?, *self.colliders.get(&e)?);
+        let pose = Pose::from_translation(from.into());
+        let (to, stands) = self.walked(ch, body, collider, pose, way.into(), dt)?;
+        Some(([to.x, to.y, to.z], stands))
     }
 
     /// The first entity a ray from `origin` along `direction` hits within

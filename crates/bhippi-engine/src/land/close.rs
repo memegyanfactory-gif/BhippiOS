@@ -426,7 +426,44 @@ pub struct Found {
     pub label: String,
     pub now: f32,
     pub ends: [f32; 2],
+    /// Its middle, where it is by now.
+    pub at: V3,
     pub distance: f32,
+}
+
+/// The middle of each part, where it is by now, by its bone.
+fn middles(world: &World, e: Entity) -> HashMap<usize, V3> {
+    let m = world.world_matrix(e);
+    let place = |own: &M4| math::point(&math::mul(&m, own), [0.0; 3]);
+    if let Some(stands) = world.get::<Stands>(e) {
+        let at = stands.body.places(world, e);
+        return stands.body.leaves.iter().zip(&at).map(|(l, at)| (l.bone, place(at))).collect();
+    }
+    // Of another model only where it turns is known.
+    let Some(rig) = moves::rig(world, e) else { return HashMap::new() };
+    let moved = anim::stood(&rig, &moves::shifts(world, e, &rig));
+    moved.iter().map(place).enumerate().collect()
+}
+
+/// All that one could open within `reach` of somewhere, on the pieces of the
+/// world one is near and on entities whose parts move; the nearest first.
+pub fn near(world: &World, from: V3, reach: f32) -> Vec<Found> {
+    let mut out = Vec::new();
+    for (e, _) in world.query::<Moves>() {
+        let Some(id) = world.stable_id(e) else { continue };
+        let bones = moves::openings(world, e);
+        let middles = if bones.is_empty() { HashMap::new() } else { middles(world, e) };
+        for bone in bones {
+            let Some(&at) = middles.get(&bone) else { continue };
+            let off = math::sub(at, from);
+            let distance = math::dot(off, off).sqrt();
+            let part = moves::part(world, e, bone).filter(|_| distance <= reach);
+            let Some((part, label, now, ends)) = part else { continue };
+            out.push(Found { id, part, label, now, ends, at, distance });
+        }
+    }
+    out.sort_by(|a, b| a.distance.total_cmp(&b.distance));
+    out
 }
 
 /// The part that opens which a look from somewhere meets first, unless
@@ -463,7 +500,8 @@ pub fn at(world: &World, from: V3, way: V3, reach: f32) -> Option<Found> {
             let part = moves::part(world, e, leaf.bone);
             let found = part.and_then(|(part, label, now, ends)| {
                 let id = world.stable_id(e)?;
-                Some(Found { id, part, label, now, ends, distance: hit * by })
+                let middle = math::point(&math::mul(&m, &at), [0.0; 3]);
+                Some(Found { id, part, label, now, ends, at: middle, distance: hit * by })
             });
             // A handle or a pane before the leaf is a part of it.
             meets(hit * by - 0.02, found);
@@ -590,6 +628,10 @@ mod tests {
         let found = at(&world, [10.0, 1.5, 3.0], [0.0, 0.0, -1.0], 2.5).unwrap();
         assert_eq!((found.part.as_str(), found.label.as_str()), ("front_door", "Front door"));
         assert_eq!((found.now, found.ends), (0.0, [0.0, 95.0]));
+        let all = super::near(&world, [10.0, 1.0, 3.0], 3.0);
+        let [door] = &all[..] else { panic!("the door alone: {all:?}") };
+        assert_eq!((door.part.as_str(), door.at), ("front_door", [10.0, 1.05, 1.9]));
+        assert!((door.distance - 1.1).abs() < 0.01);
         assert!(at(&world, [10.0, 1.5, 3.0], [1.0, 0.0, -1.0], 2.5).is_none(), "that is the wall");
         moves::set(&mut world, house, &found.part, Some(95.0), Some(0.5)).unwrap();
         run(&mut world, [0.0, 0.0], 60);

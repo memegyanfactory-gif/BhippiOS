@@ -220,9 +220,11 @@ declare const engine: {
      *  a piece of the world (`landscape`) that is within `reach` metres (2.5)
      *  with nothing before it. `part` is that one alone: `set` moves it
      *  between its `ends`; 0 is how it is built, mostly shut. */
-    at(from: [number, number, number], way: [number, number, number], reach?: number): {
-      id: EntityId; part: string; label: string; now: number; ends: [number, number];
-      distance: number } | undefined;
+    at(from: [number, number, number], way: [number, number, number], reach?: number):
+      Opening | undefined;
+    /** All that one could open within `reach` metres (3) of somewhere, the
+     *  nearest first, also behind a wall. */
+    near(from: [number, number, number], reach?: number): Opening[];
   };
   /** The world from a file, when the scene has the `landscape` component.
    *  Without one there is no height and all lists are empty. */
@@ -259,6 +261,11 @@ declare const engine: {
  *  +z, 90 along +x. */
 type UsablePlace = { kind: "sit" | "lie" | "loot" | "cover" | "climb";
   at: [number, number, number]; yaw: number };
+
+/** A door, a drawer, a window: `label` is what it is called, `at` its middle,
+ *  where it is by now. */
+type Opening = { id: EntityId; part: string; label: string; now: number;
+  ends: [number, number]; at: [number, number, number]; distance: number };
 
 type WearLevels = { mud: number; dust: number; scratches: number; water: number };
 

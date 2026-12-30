@@ -776,6 +776,18 @@ pub(crate) fn part(
     None
 }
 
+/// The bones of all parts of an entity that one could open.
+pub(crate) fn openings(world: &World, e: Entity) -> Vec<usize> {
+    let rig = world.get::<Running>(e).and_then(|r| r.rig.as_ref());
+    let movers = rig.map(|r| r.movers.iter()).into_iter().flatten();
+    movers.filter(|m| m.opens()).map(|m| m.bone).collect()
+}
+
+/// The rig of an entity whose parts move.
+pub(crate) fn rig(world: &World, e: Entity) -> Option<Arc<Rig>> {
+    world.get::<Running>(e)?.rig.clone()
+}
+
 /// Tells a part where to be, `over` so many seconds, or with no place lets go
 /// of it. False when the entity has no `moves`.
 pub fn set(

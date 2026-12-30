@@ -586,6 +586,15 @@ pub fn moved(rig: &Rig, shifts: &[Option<M4>]) -> Vec<Option<M4>> {
     now.iter().zip(&rest).map(by).collect()
 }
 
+/// Where each bone is when its parts are moved like this.
+pub(crate) fn stood(rig: &Rig, shifts: &[Option<M4>]) -> Vec<M4> {
+    let mut now = posing::bones_at(&rig.bones, &rig.root, None, 0.0);
+    if !shifts.is_empty() {
+        place(rig, shifts, &mut now);
+    }
+    now
+}
+
 type Trs = ([f32; 3], [f32; 4], [f32; 3]);
 
 /// Each bone's place relative to its parent, so blending two poses turns
