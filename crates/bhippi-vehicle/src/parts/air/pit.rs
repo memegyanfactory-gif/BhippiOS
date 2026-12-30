@@ -61,7 +61,8 @@ fn screen(f: &Face, at: V, size: [f64; 2], px: [f64; 4], keys: bool) -> Geo {
     let f = Face { at: f.put(at), ..*f };
     let [w, h] = size;
     let e = if keys { 0.017 } else { 0.009 };
-    let mut g = plate(&f, v(0.0, 0.0, 0.006), [w + e * 2.0, h + e * 2.0, 0.020], 0.007, Mat::Plastic);
+    let mut g =
+        plate(&f, v(0.0, 0.0, 0.006), [w + e * 2.0, h + e * 2.0, 0.020], 0.007, Mat::Plastic);
     g.add(page(&f, size, px, 0.0166));
     // A thin raised edge round the picture.
     for (x, y, a, b) in [
@@ -78,11 +79,23 @@ fn screen(f: &Face, at: V, size: [f64; 2], px: [f64; 4], keys: bool) -> Geo {
             for s in [1.0, -1.0] {
                 let q = [0.0105, 0.0080, 0.005];
                 g.add(plate(&f, v(t * w, s * (h / 2.0 + e * 0.55), 0.0175), q, 0.002, Mat::Tone1));
-                g.add(plate(&f, v(s * (w / 2.0 + e * 0.55), t * h, 0.0175), [q[1], q[0], q[2]], 0.002, Mat::Tone1));
+                g.add(plate(
+                    &f,
+                    v(s * (w / 2.0 + e * 0.55), t * h, 0.0175),
+                    [q[1], q[0], q[2]],
+                    0.002,
+                    Mat::Tone1,
+                ));
             }
         }
         for (x, y) in [(1.0, 1.0), (-1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)] {
-            g.add(turner(&f, v(x * (w / 2.0 + e * 0.45), y * (h / 2.0 + e * 0.45), 0.016), 0.0058, 0.010, Mat::Plastic));
+            g.add(turner(
+                &f,
+                v(x * (w / 2.0 + e * 0.45), y * (h / 2.0 + e * 0.45), 0.016),
+                0.0058,
+                0.010,
+                Mat::Plastic,
+            ));
         }
     }
     g
@@ -91,7 +104,19 @@ fn screen(f: &Face, at: V, size: [f64; 2], px: [f64; 4], keys: bool) -> Geo {
 /// A small knob with a line on it.
 fn turner(f: &Face, at: V, r: f64, high: f64, m: Mat) -> Geo {
     let (o, d) = (f.put(at), f.out());
-    let mut g = rod(o, o + d, &[(0.0, r * 1.25, m), (high * 0.20, r * 1.18, m), (high * 0.23, r, m), (high * 0.93, r * 0.91, m), (high, r * 0.78, m), (high, 0.0, m)], if r > 0.009 { 14 } else { 10 });
+    let mut g = rod(
+        o,
+        o + d,
+        &[
+            (0.0, r * 1.25, m),
+            (high * 0.20, r * 1.18, m),
+            (high * 0.23, r, m),
+            (high * 0.93, r * 0.91, m),
+            (high, r * 0.78, m),
+            (high, 0.0, m),
+        ],
+        if r > 0.009 { 14 } else { 10 },
+    );
     let top = Face { at: o + d * (high + 0.0002) + f.up * (r * 0.35), ..*f };
     g.add(plate(&top, V::default(), [r * 0.22, r * 0.8, 0.0008], r * 0.05, Mat::Plate));
     g
@@ -101,9 +126,19 @@ fn turner(f: &Face, at: V, r: f64, high: f64, m: Mat) -> Geo {
 fn toggle(f: &Face, at: V, up: bool) -> Geo {
     let (o, d) = (f.put(at), f.out());
     let way = (d + f.up * if up { 0.42 } else { -0.42 }).unit();
-    let mut g = rod(o, o + d, &[(0.0, 0.0051, Mat::Steel), (0.0028, 0.0046, Mat::Steel), (0.0042, 0.0, Mat::Steel)], 6);
+    let mut g = rod(
+        o,
+        o + d,
+        &[(0.0, 0.0051, Mat::Steel), (0.0028, 0.0046, Mat::Steel), (0.0042, 0.0, Mat::Steel)],
+        6,
+    );
     let a = o + d * 0.003;
-    g.add(rod(a, a + way, &[(0.0, 0.0013, Mat::Satin), (0.0125, 0.0025, Mat::Satin), (0.0150, 0.0, Mat::Satin)], 6));
+    g.add(rod(
+        a,
+        a + way,
+        &[(0.0, 0.0013, Mat::Satin), (0.0125, 0.0025, Mat::Satin), (0.0150, 0.0, Mat::Satin)],
+        6,
+    ));
     g
 }
 
@@ -112,18 +147,42 @@ fn round(f: &Face, at: V, r: f64, d: Dial) -> Geo {
     let f = Face { at: f.put(at), ..*f };
     let (o, out) = (f.at, f.out());
     let mut g = plate(&f, v(0.0, 0.0, 0.001), [r * 2.34, r * 2.34, 0.006], r * 0.34, Mat::Plastic);
-    g.add(rod(o, o + out, &[(0.003, r * 1.10, Mat::Plastic), (0.0085, r * 1.07, Mat::Plastic), (0.0100, r * 1.02, Mat::Plastic), (0.0085, r * 0.97, Mat::Dark), (0.0050, r * 0.94, Mat::Dark)], 28));
+    g.add(rod(
+        o,
+        o + out,
+        &[
+            (0.003, r * 1.10, Mat::Plastic),
+            (0.0085, r * 1.07, Mat::Plastic),
+            (0.0100, r * 1.02, Mat::Plastic),
+            (0.0085, r * 0.97, Mat::Dark),
+            (0.0050, r * 0.94, Mat::Dark),
+        ],
+        28,
+    ));
     let px = flight::dial(d);
-    let face = rod(o, o + out, &[(0.0052, r * 0.95, Mat::Avionics), (0.0052, 0.0, Mat::Avionics)], 28);
+    let face =
+        rod(o, o + out, &[(0.0052, r * 0.95, Mat::Avionics), (0.0052, 0.0, Mat::Avionics)], 28);
     g.add(face.laid(|p| {
         let q = p - o;
         let (x, y) = (q.dot(f.right) / (r * 1.90), q.dot(f.up) / (r * 1.90));
-        [(px[0] + px[2] * (0.5 + x * 0.94)) / flight::WIDE, (px[1] + px[3] * (0.5 - y * 0.94)) / flight::HIGH]
+        [
+            (px[0] + px[2] * (0.5 + x * 0.94)) / flight::WIDE,
+            (px[1] + px[3] * (0.5 - y * 0.94)) / flight::HIGH,
+        ]
     }));
     for k in 0..4 {
         let a = f64::from(k) * PI / 2.0 + PI / 4.0;
         let q = f.put(v(a.cos() * r * 1.42, a.sin() * r * 1.42, 0.004));
-        g.add(rod(q, q + out, &[(0.0, r * 0.085, Mat::Steel), (0.0014, r * 0.075, Mat::Steel), (0.0014, 0.0, Mat::Steel)], 6));
+        g.add(rod(
+            q,
+            q + out,
+            &[
+                (0.0, r * 0.085, Mat::Steel),
+                (0.0014, r * 0.075, Mat::Steel),
+                (0.0014, 0.0, Mat::Steel),
+            ],
+            6,
+        ));
     }
     g
 }
@@ -146,12 +205,23 @@ fn board(f: &Face, at: V, size: [f64; 2], kind: usize, chance: &mut Chance) -> G
             g.add(turner(&f, o, big.clamp(0.004, 0.0075), 0.011, Mat::Plastic));
         } else {
             let m = if c < 0.88 { Mat::LedAmber } else { Mat::Glow };
-            g.add(plate(&f, o + v(0.0, 0.0, 0.0010), [w * 0.052, h * 0.20, 0.006], 0.0015, Mat::Dark));
+            g.add(plate(
+                &f,
+                o + v(0.0, 0.0, 0.0010),
+                [w * 0.052, h * 0.20, 0.006],
+                0.0015,
+                Mat::Dark,
+            ));
             g.add(plate(&f, o + v(0.0, 0.0, 0.0040), [w * 0.040, h * 0.05, 0.001], 0.0004, m));
         }
     }
     for x in [1.0, -1.0] {
-        g.add(rod(f.put(v(x * (w / 2.0 - 0.006), h * 0.36, 0.004)), f.put(v(x * (w / 2.0 - 0.006), h * 0.36, 1.0)), &[(0.0, 0.0030, Mat::Steel), (0.0012, 0.0026, Mat::Steel), (0.0012, 0.0, Mat::Steel)], 6));
+        g.add(rod(
+            f.put(v(x * (w / 2.0 - 0.006), h * 0.36, 0.004)),
+            f.put(v(x * (w / 2.0 - 0.006), h * 0.36, 1.0)),
+            &[(0.0, 0.0030, Mat::Steel), (0.0012, 0.0026, Mat::Steel), (0.0012, 0.0, Mat::Steel)],
+            6,
+        ));
     }
     g
 }
@@ -163,7 +233,11 @@ fn keypad(f: &Face, at: V, size: [f64; 2], n: [usize; 2]) -> Geo {
     let (dx, dy) = (size[0] / (n[0] as f64 + 0.25), size[1] / (n[1] as f64 + 0.25));
     for i in 0..n[0] {
         for j in 0..n[1] {
-            let q = v((i as f64 - (n[0] as f64 - 1.0) / 2.0) * dx, (j as f64 - (n[1] as f64 - 1.0) / 2.0) * dy, 0.0062);
+            let q = v(
+                (i as f64 - (n[0] as f64 - 1.0) / 2.0) * dx,
+                (j as f64 - (n[1] as f64 - 1.0) / 2.0) * dy,
+                0.0062,
+            );
             g.add(plate(&f, q, [dx * 0.74, dy * 0.70, 0.005], 0.002, Mat::Tone1));
         }
     }
@@ -184,7 +258,13 @@ fn readout(f: &Face, at: V, size: [f64; 2], m: Mat) -> Geo {
         }
         for s in [1.0, -1.0] {
             let h = if (k + s as usize).is_multiple_of(3) { 0.24 } else { 0.50 };
-            g.add(plate(&f, v(x + s * w * 0.55, 0.0, 0.0032), [w * 0.16, size[1] * h, 0.0006], 0.0002, m));
+            g.add(plate(
+                &f,
+                v(x + s * w * 0.55, 0.0, 0.0032),
+                [w * 0.16, size[1] * h, 0.0006],
+                0.0002,
+                m,
+            ));
         }
     }
     g
@@ -236,7 +316,10 @@ fn control(foot: V, hand: V, m: Mat) -> Geo {
     g.add(rod(foot, foot + Y, &boot, 20));
     let up = (hand - foot).unit();
     let bend = foot.lerp(hand, 0.62) + Z * ((hand - foot).len() * 0.05);
-    g.add(tube(&spline(&[foot + Y * 0.02, bend, hand], &[], false, 6), 0.0125, 12, Mat::Tone2).shaded(60.0));
+    g.add(
+        tube(&spline(&[foot + Y * 0.02, bend, hand], &[], false, 6), 0.0125, 12, Mat::Tone2)
+            .shaded(60.0),
+    );
     g.add(head(hand, (up + v(0.0, 0.8, 0.12)).unit(), m));
     g
 }
@@ -271,16 +354,45 @@ fn head(at: V, up: V, m: Mat) -> Geo {
         })
         .collect();
     let ups = vec![fore; path.len()];
-    g.add(outward(sweep(&path, Some(&ups), &bar_section(0.010, 0.0045, 0.0016), Mat::Tone4)).shaded(50.0));
+    g.add(
+        outward(sweep(&path, Some(&ups), &bar_section(0.010, 0.0045, 0.0016), Mat::Tone4))
+            .shaded(50.0),
+    );
     // Hats and buttons on its face towards the pilot.
     let back = (-fore * 0.86 + up * 0.5).unit();
-    for (x, y, r, k) in [(0.0095, 0.131, 0.0050, 0), (-0.0095, 0.131, 0.0050, 1), (0.0, 0.112, 0.0045, 2), (0.0115, 0.108, 0.0032, 1), (-0.0115, 0.108, 0.0032, 0)] {
+    for (x, y, r, k) in [
+        (0.0095, 0.131, 0.0050, 0),
+        (-0.0095, 0.131, 0.0050, 1),
+        (0.0, 0.112, 0.0045, 2),
+        (0.0115, 0.108, 0.0032, 1),
+        (-0.0115, 0.108, 0.0032, 0),
+    ] {
         let o = at + up * y + side * x - fore * 0.0195;
         let stuff = [Mat::Tone2, Mat::Tone4, Mat::Tone1][k];
-        g.add(rod(o - back * 0.004, o + back, &[(0.0, r * 1.15, Mat::Dark), (0.0045, r * 1.1, Mat::Dark), (0.005, r * 0.55, stuff), (0.0085, r * 0.55, stuff), (0.0100, r, stuff), (0.0125, r * 0.86, stuff), (0.0118, 0.0, stuff)], 12));
+        g.add(rod(
+            o - back * 0.004,
+            o + back,
+            &[
+                (0.0, r * 1.15, Mat::Dark),
+                (0.0045, r * 1.1, Mat::Dark),
+                (0.005, r * 0.55, stuff),
+                (0.0085, r * 0.55, stuff),
+                (0.0100, r, stuff),
+                (0.0125, r * 0.86, stuff),
+                (0.0118, 0.0, stuff),
+            ],
+            12,
+        ));
     }
     // A rest for the hand at its foot.
-    g.add(slab(&round_box(0.040, 0.030, 0.012, 3), at + up * 0.012 - fore * 0.014, side, fore, 0.007, m));
+    g.add(slab(
+        &round_box(0.040, 0.030, 0.012, 3),
+        at + up * 0.012 - fore * 0.014,
+        side,
+        fore,
+        0.007,
+        m,
+    ));
     g
 }
 
@@ -295,7 +407,14 @@ fn pedals(at: V, wide: f64, m: Mat) -> Geo {
         for k in 0..5 {
             let q = p + up * (0.024 * f64::from(k) - 0.048) + out * 0.006;
             g.add(slab(&round_box(0.078, 0.006, 0.002, 1), q, X, up, 0.004, Mat::Rubber));
-            g.add(slab(&round_box(0.078, 0.006, 0.002, 1), q - out * 0.012, X, up, 0.004, Mat::Rubber));
+            g.add(slab(
+                &round_box(0.078, 0.006, 0.002, 1),
+                q - out * 0.012,
+                X,
+                up,
+                0.004,
+                Mat::Rubber,
+            ));
         }
         let foot = p - up * 0.075 + Z * 0.012;
         g.add(stick(foot, foot + v(0.0, 0.02, 0.24), 0.012, 10, Mat::Steel));
@@ -317,10 +436,17 @@ fn quadrant(f: &Face, at: V, size: [f64; 2], levers: &[(f64, f64, Mat, u8)]) -> 
         .map(|k| {
             let t = f64::from(k) / f64::from(n) * 2.0 - 1.0;
             let up = 0.034 * (1.0 - t * t).max(0.0).sqrt().powf(0.8);
-            [(-0.5, -0.006), (-0.5, up - 0.003), (-0.47, up), (0.47, up), (0.5, up - 0.003), (0.5, -0.006)]
-                .iter()
-                .map(|(x, z)| f.put(v(x * w, t * h / 2.0, *z)))
-                .collect()
+            [
+                (-0.5, -0.006),
+                (-0.5, up - 0.003),
+                (-0.47, up),
+                (0.47, up),
+                (0.5, up - 0.003),
+                (0.5, -0.006),
+            ]
+            .iter()
+            .map(|(x, z)| f.put(v(x * w, t * h / 2.0, *z)))
+            .collect()
         })
         .collect();
     let mut g = outward(loft(&rows, [true, true], Mat::Plastic)).shaded(45.0);
@@ -332,18 +458,55 @@ fn quadrant(f: &Face, at: V, size: [f64; 2], levers: &[(f64, f64, Mat, u8)]) -> 
         for k in 0..6 {
             let q = (f64::from(k) + 0.5) / 6.0 * 1.5 - 0.75;
             let z = 0.034 * (1.0 - q * q).max(0.0).sqrt().powf(0.8) + 0.0006;
-            g.add(plate(&f, v(x * w, q * h / 2.0, z), [0.0045, h * 0.125, 0.0012], 0.001, Mat::Dark));
+            g.add(plate(
+                &f,
+                v(x * w, q * h / 2.0, z),
+                [0.0045, h * 0.125, 0.0012],
+                0.001,
+                Mat::Dark,
+            ));
         }
         let top = o + way * 0.105;
-        g.add(slab(&round_box(0.012, 0.105, 0.003, 1), o.lerp(top, 0.5), f.up, way, 0.0035, Mat::Satin));
+        g.add(slab(
+            &round_box(0.012, 0.105, 0.003, 1),
+            o.lerp(top, 0.5),
+            f.up,
+            way,
+            0.0035,
+            Mat::Satin,
+        ));
         match kind {
             0 => {
                 // A cross bar that fits a hand.
                 let s = f.right * 0.017;
-                g.add(rod(top - s, top + s, &[(0.0, 0.0, *m), (0.0, 0.0105, *m), (0.003, 0.0130, *m), (0.031, 0.0130, *m), (0.034, 0.0105, *m), (0.034, 0.0, *m)], 14));
+                g.add(rod(
+                    top - s,
+                    top + s,
+                    &[
+                        (0.0, 0.0, *m),
+                        (0.0, 0.0105, *m),
+                        (0.003, 0.0130, *m),
+                        (0.031, 0.0130, *m),
+                        (0.034, 0.0105, *m),
+                        (0.034, 0.0, *m),
+                    ],
+                    14,
+                ));
             }
             1 => g.add(blob([0.024, 0.024, 0.024], 2.2, 5, *m).shaded(60.0).at(top)),
-            _ => g.add(rod(top - f.right * 0.007, top + f.right, &[(0.0, 0.0, *m), (0.0, 0.014, *m), (0.002, 0.016, *m), (0.012, 0.016, *m), (0.014, 0.014, *m), (0.014, 0.0, *m)], 16)),
+            _ => g.add(rod(
+                top - f.right * 0.007,
+                top + f.right,
+                &[
+                    (0.0, 0.0, *m),
+                    (0.0, 0.014, *m),
+                    (0.002, 0.016, *m),
+                    (0.012, 0.016, *m),
+                    (0.014, 0.014, *m),
+                    (0.014, 0.0, *m),
+                ],
+                16,
+            )),
         }
     }
     g
@@ -367,10 +530,27 @@ fn throttle(f: &Face, at: V, m: Mat) -> Geo {
     ];
     g.add(grip(c, up, fore, &rings, m));
     let front = c + fore * 0.052;
-    for (x, y, r, k) in [(0.018, 0.012, 0.0050, 0), (-0.004, 0.014, 0.0050, 1), (0.010, -0.008, 0.0055, 2), (-0.016, -0.006, 0.0042, 0)] {
+    for (x, y, r, k) in [
+        (0.018, 0.012, 0.0050, 0),
+        (-0.004, 0.014, 0.0050, 1),
+        (0.010, -0.008, 0.0055, 2),
+        (-0.016, -0.006, 0.0042, 0),
+    ] {
         let q = front + f.right * x + up * y;
         let stuff = [Mat::Tone1, Mat::Tone2, Mat::Tone4][k];
-        g.add(rod(q - fore * 0.006, q + fore, &[(0.0, r, Mat::Dark), (0.009, r, Mat::Dark), (0.010, r * 0.7, stuff), (0.015, r * 0.8, stuff), (0.017, r * 0.5, stuff), (0.017, 0.0, stuff)], 10));
+        g.add(rod(
+            q - fore * 0.006,
+            q + fore,
+            &[
+                (0.0, r, Mat::Dark),
+                (0.009, r, Mat::Dark),
+                (0.010, r * 0.7, stuff),
+                (0.015, r * 0.8, stuff),
+                (0.017, r * 0.5, stuff),
+                (0.017, 0.0, stuff),
+            ],
+            10,
+        ));
     }
     g
 }
@@ -390,7 +570,11 @@ fn hood(top: V, half: f64, front: f64, share: f64, rise: f64, lip: f64, m: Mat) 
             4 => (0.008 - lip, 0.012, 1.01),
             _ => {
                 let t = (j - 4) as f64 / (nv - 4) as f64;
-                (mix(0.008 - lip, long, t), 0.012 + rise * (t * 1.6 * PI / 2.0).sin() * (1.0 - t * 0.5), mix(1.01, share, t * t))
+                (
+                    mix(0.008 - lip, long, t),
+                    0.012 + rise * (t * 1.6 * PI / 2.0).sin() * (1.0 - t * 0.5),
+                    mix(1.01, share, t * t),
+                )
             }
         };
         // It bends down at the sides.
@@ -405,21 +589,47 @@ fn hood(top: V, half: f64, front: f64, share: f64, rise: f64, lip: f64, m: Mat) 
 /// The glass that a fighter's pilot looks through at the figures.
 fn hud(at: V) -> Geo {
     let f = Face::new(at + v(0.0, 0.118, -0.020), 24.0, 0.0);
-    let mut g = rbox([0.150, 0.046, 0.200], 0.010, Mat::Plastic).at(at + v(0.0, 0.020, 0.030)).shaded(45.0);
+    let mut g =
+        rbox([0.150, 0.046, 0.200], 0.010, Mat::Plastic).at(at + v(0.0, 0.020, 0.030)).shaded(45.0);
     let lens = at + v(0.0, 0.044, 0.010);
-    g.add(rod(lens, lens + Y, &[(0.0, 0.056, Mat::Satin), (0.004, 0.055, Mat::Satin), (0.004, 0.050, Mat::Privacy), (0.010, 0.030, Mat::Privacy), (0.012, 0.0, Mat::Privacy)], 28));
+    g.add(rod(
+        lens,
+        lens + Y,
+        &[
+            (0.0, 0.056, Mat::Satin),
+            (0.004, 0.055, Mat::Satin),
+            (0.004, 0.050, Mat::Privacy),
+            (0.010, 0.030, Mat::Privacy),
+            (0.012, 0.0, Mat::Privacy),
+        ],
+        28,
+    ));
     let outline = round_box(0.168, 0.150, 0.026, 4);
     g.add(slab(&outline, f.at, f.right, f.up, 0.005, Mat::Lens));
     // Its frame.
-    let ring: Vec<V> = round_box(0.172, 0.154, 0.028, 4).iter().map(|p| f.put(v(p[0], p[1], 0.0))).collect();
+    let ring: Vec<V> =
+        round_box(0.172, 0.154, 0.028, 4).iter().map(|p| f.put(v(p[0], p[1], 0.0))).collect();
     let ups = vec![f.out(); ring.len()];
     g.add(outward(hoop(&ring, &ups, &bar_section(0.005, 0.009, 0.001), Mat::Tone2)).shaded(45.0));
     for s in [1.0, -1.0] {
         let a = f.put(v(s * 0.086, 0.020, 0.0));
         let b = at + v(-s * 0.080, 0.022, 0.050);
-        g.add(slab(&[[0.0, 0.0], [0.014, 0.0], [0.014, 1.0], [0.0, 1.0]].map(|p| [p[0], p[1] * (a - b).len()]), b, Z, (a - b).unit(), 0.005, Mat::Tone2));
+        g.add(slab(
+            &[[0.0, 0.0], [0.014, 0.0], [0.014, 1.0], [0.0, 1.0]]
+                .map(|p| [p[0], p[1] * (a - b).len()]),
+            b,
+            Z,
+            (a - b).unit(),
+            0.005,
+            Mat::Tone2,
+        ));
     }
-    g.add(keypad(&Face::new(at + v(0.0, 0.016, -0.074), 12.0, 0.0), V::default(), [0.130, 0.030], [6, 1]));
+    g.add(keypad(
+        &Face::new(at + v(0.0, 0.016, -0.074), 12.0, 0.0),
+        V::default(),
+        [0.130, 0.030],
+        [6, 1],
+    ));
     g
 }
 
@@ -429,18 +639,34 @@ fn aim(f: &Face, at: V) -> Geo {
     let f = Face { at: f.put(at), ..*f };
     let (o, out) = (f.at, f.out());
     let deep = 0.150;
-    let mut g = slab(&round_box(0.172, 0.186, 0.020, 4), o + out * (deep / 2.0), f.right, f.up, deep, Mat::Plastic);
+    let mut g = slab(
+        &round_box(0.172, 0.186, 0.020, 4),
+        o + out * (deep / 2.0),
+        f.right,
+        f.up,
+        deep,
+        Mat::Plastic,
+    );
     let face = Face { at: o + out * (deep - 0.004), ..f };
     g.add(screen(&face, v(0.0, 0.006, 0.0), [0.118, 0.118], flight::RADAR, true));
     // Ribs along its sides that keep it cool.
     for s in [1.0, -1.0] {
         for k in 0..6 {
-            let q = o + f.right * (s * 0.0875) + f.up * (0.062 - 0.025 * f64::from(k)) + out * 0.070;
+            let q =
+                o + f.right * (s * 0.0875) + f.up * (0.062 - 0.025 * f64::from(k)) + out * 0.070;
             g.add(slab(&round_box(0.005, 0.005, 0.0012, 1), q, f.right, f.up, 0.100, Mat::Tone2));
         }
         let arm = o + f.right * (s * 0.080) + f.up * -0.062 + out * (deep - 0.045);
         let hand = o + f.right * (s * 0.142) + f.up * -0.088 + out * (deep + 0.006);
-        g.add(tube(&spline(&[arm, arm + f.right * (s * 0.040) - f.up * 0.006, hand], &[], false, 5), 0.0135, 12, Mat::Tone2).shaded(60.0));
+        g.add(
+            tube(
+                &spline(&[arm, arm + f.right * (s * 0.040) - f.up * 0.006, hand], &[], false, 5),
+                0.0135,
+                12,
+                Mat::Tone2,
+            )
+            .shaded(60.0),
+        );
         g.add(head(hand, (f.up * 0.94 + out * 0.26 - f.right * (s * 0.12)).unit(), Mat::Tone2));
     }
     g
@@ -524,7 +750,14 @@ pub(crate) fn pit(shop: &Shop, p: &Pit) -> Result<Geo, String> {
             };
             // In a glider one lies.
             let lean = if p.kind == "glider" { 38.0 } else { Eject::default().lean };
-            let own = Eject { at: [s.x, s.y, s.z], kind: kind.into(), lean, m: p.m.clone(), m2: p.m2.clone(), ..Eject::default() };
+            let own = Eject {
+                at: [s.x, s.y, s.z],
+                kind: kind.into(),
+                lean,
+                m: p.m.clone(),
+                m2: p.m2.clone(),
+                ..Eject::default()
+            };
             c.g.add(seat(&own)?);
         }
         said(&c.g, "seats");
@@ -537,11 +770,11 @@ pub(crate) fn pit(shop: &Shop, p: &Pit) -> Result<Geo, String> {
 
 /// Half a cockpit's width at z: narrower in front of the first panel.
 fn half_at(p: &Pit, z: f64, rows: &[Row]) -> f64 {
-        let from = rows[0].mid.z + p.dash[0] * 0.6;
-        let t = ((z - from) / (p.ends[0] - from).max(1e-6)).clamp(0.0, 1.0);
-        let last = rows[rows.len() - 1].mid.z - 0.15;
-        let back = smooth(0.0, 1.0, ((last - z) / (last - p.ends[1]).max(1e-6)).clamp(0.0, 1.0));
-        p.wide * mix(1.0, p.taper, t) * mix(1.0, p.tail, back)
+    let from = rows[0].mid.z + p.dash[0] * 0.6;
+    let t = ((z - from) / (p.ends[0] - from).max(1e-6)).clamp(0.0, 1.0);
+    let last = rows[rows.len() - 1].mid.z - 0.15;
+    let back = smooth(0.0, 1.0, ((last - z) / (last - p.ends[1]).max(1e-6)).clamp(0.0, 1.0));
+    p.wide * mix(1.0, p.taper, t) * mix(1.0, p.tail, back)
 }
 
 /// The tub's half width at a height, inside of the skin.
@@ -565,7 +798,16 @@ impl Pits<'_> {
                 let at = w[0].mid.z - 0.42;
                 let t = 1.0 - smooth(at - 0.06, at + 0.02, z);
                 y.0 = mix(y.0, w[1].mid.y - p.floor, t);
-                y.1 = mix(y.1, w[1].mid.y + p.wall, smooth(0.0, 1.0, ((w[0].mid.z + 0.3 - z) / (w[0].mid.z + 0.3 - w[1].mid.z).max(0.1)).clamp(0.0, 1.0)));
+                y.1 = mix(
+                    y.1,
+                    w[1].mid.y + p.wall,
+                    smooth(
+                        0.0,
+                        1.0,
+                        ((w[0].mid.z + 0.3 - z) / (w[0].mid.z + 0.3 - w[1].mid.z).max(0.1))
+                            .clamp(0.0, 1.0),
+                    ),
+                );
             }
             y
         };
@@ -586,7 +828,8 @@ impl Pits<'_> {
             }
             q
         };
-        let rings: Vec<Vec<V>> = (0..=n).map(|j| section(mix(z0, z1, j as f64 / n as f64))).collect();
+        let rings: Vec<Vec<V>> =
+            (0..=n).map(|j| section(mix(z0, z1, j as f64 / n as f64))).collect();
         let k = rings[0].len() - 1;
         let left = grid(k, n, self.trim, |i, j| rings[j][i]);
         let up = left.q[0];
@@ -600,25 +843,39 @@ impl Pits<'_> {
             let inner = |p: &V| v(p.x - 0.006, p.y, p.z);
             let line: Vec<V> = q.iter().map(inner).collect();
             let ups = vec![-X; line.len()];
-            self.g.add(outward(sweep(&line, Some(&ups), &bar_section(0.030, 0.016, 0.004), self.trim)).shaded(45.0).both());
+            self.g.add(
+                outward(sweep(&line, Some(&ups), &bar_section(0.030, 0.016, 0.004), self.trim))
+                    .shaded(45.0)
+                    .both(),
+            );
         }
         let rail: Vec<V> = rings.iter().map(|r| r[k] - X * 0.004).collect();
         let ups = vec![Y; rail.len()];
-        self.g.add(outward(sweep(&rail, Some(&ups), &bar_section(0.026, 0.012, 0.004), self.trim)).shaded(45.0).both());
+        self.g.add(
+            outward(sweep(&rail, Some(&ups), &bar_section(0.026, 0.012, 0.004), self.trim))
+                .shaded(45.0)
+                .both(),
+        );
         // Walls across at both ends, ribbed.
         for (z, s) in [(z0, -1.0), (z1, 1.0)] {
             let (lo, hi) = level(z);
             let (nu, nv) = (12, 7);
             let wall = grid(nu, nv, self.trim, |i, j| {
                 let u = i as f64 / nu as f64 * 2.0 - 1.0;
-                let rib = if (i + j) % 2 == 0 && i > 0 && i < nu && j > 0 && j < nv { 0.006 } else { 0.0 };
+                let rib = if (i + j) % 2 == 0 && i > 0 && i < nu && j > 0 && j < nv {
+                    0.006
+                } else {
+                    0.0
+                };
                 let y = mix(lo, hi, j as f64 / nv as f64);
                 v(u * half(z, y, 1.0), y, z + s * rib)
             });
             self.g.add(wall.facing(Z * s).shaded(30.0));
         }
         // Lines of cable along the walls.
-        for (h, r, m) in [(0.60, 0.007, Mat::Dark), (0.66, 0.005, Mat::Tone1), (0.71, 0.004, Mat::Copper)] {
+        for (h, r, m) in
+            [(0.60, 0.007, Mat::Dark), (0.66, 0.005, Mat::Tone1), (0.71, 0.004, Mat::Copper)]
+        {
             let steps = 14;
             let line: Vec<V> = (0..=steps)
                 .map(|j| {
@@ -659,44 +916,103 @@ impl Pits<'_> {
         let f = Face { at: f0.put(v(0.0, -deep / 2.0, 0.0)), ..f0 };
         let g = &mut self.g;
         let w = half * 2.0;
-        g.add(plate(&f, v(0.0, 0.0, -0.008), [w, deep, 0.016], if two { 0.05 } else { 0.07 }, self.trim));
+        g.add(plate(
+            &f,
+            v(0.0, 0.0, -0.008),
+            [w, deep, 0.016],
+            if two { 0.05 } else { 0.07 },
+            self.trim,
+        ));
         let y = |down: f64| deep / 2.0 - down;
         match (p.kind.as_str(), two) {
             ("fighter", _) => {
                 let s = ((w - 0.19) / 3.0).clamp(0.105, 0.155);
-                g.add(screen(&f, v(-(w / 2.0 - s / 2.0 - 0.030), y(0.025 + s / 2.0 + 0.017), 0.0), [s, s], flight::STORES, true));
-                g.add(screen(&f, v(w / 2.0 - s / 2.0 - 0.030, y(0.025 + s / 2.0 + 0.017), 0.0), [s, s], flight::RADAR, true));
-                g.add(screen(&f, v(0.0, y(deep - s / 2.0 + 0.02), 0.0), [s, s], flight::TERRAIN, true));
+                g.add(screen(
+                    &f,
+                    v(-(w / 2.0 - s / 2.0 - 0.030), y(0.025 + s / 2.0 + 0.017), 0.0),
+                    [s, s],
+                    flight::STORES,
+                    true,
+                ));
+                g.add(screen(
+                    &f,
+                    v(w / 2.0 - s / 2.0 - 0.030, y(0.025 + s / 2.0 + 0.017), 0.0),
+                    [s, s],
+                    flight::RADAR,
+                    true,
+                ));
+                g.add(screen(
+                    &f,
+                    v(0.0, y(deep - s / 2.0 + 0.02), 0.0),
+                    [s, s],
+                    flight::TERRAIN,
+                    true,
+                ));
                 // Keys and readouts above it.
                 g.add(keypad(&f, v(0.0, y(0.064), 0.004), [s * 0.62, 0.064], [3, 4]));
                 for x in [1.0, -1.0] {
-                    g.add(readout(&f, v(x * s * 0.47, y(0.045), 0.004), [s * 0.28, 0.020], Mat::Glow));
-                    g.add(readout(&f, v(x * s * 0.47, y(0.080), 0.004), [s * 0.28, 0.020], Mat::Glow));
+                    g.add(readout(
+                        &f,
+                        v(x * s * 0.47, y(0.045), 0.004),
+                        [s * 0.28, 0.020],
+                        Mat::Glow,
+                    ));
+                    g.add(readout(
+                        &f,
+                        v(x * s * 0.47, y(0.080), 0.004),
+                        [s * 0.28, 0.020],
+                        Mat::Glow,
+                    ));
                 }
                 let q = w / 2.0 - s / 2.0 - 0.030;
                 g.add(round(&f, v(q - 0.034, y(deep - 0.042), 0.0), 0.024, Dial::Horizon));
                 g.add(round(&f, v(q + 0.034, y(deep - 0.042), 0.0), 0.024, Dial::Height));
-                g.add(board(&f, v(-q, y(deep - 0.040), 0.004), [s * 0.95, 0.040], 0, &mut self.chance));
+                g.add(board(
+                    &f,
+                    v(-q, y(deep - 0.040), 0.004),
+                    [s * 0.95, 0.040],
+                    0,
+                    &mut self.chance,
+                ));
             }
             ("wide", _) => {
                 // One wide screen, four pages side by side.
                 let h = 0.20f64.min(w * 0.30);
                 let pages = [flight::STORES, flight::TERRAIN, flight::RADAR];
                 let n = pages.len() as f64;
-                g.add(plate(&f, v(0.0, y(0.03 + h / 2.0), 0.006), [h * n + 0.030, h + 0.030, 0.020], 0.012, Mat::Gloss));
+                g.add(plate(
+                    &f,
+                    v(0.0, y(0.03 + h / 2.0), 0.006),
+                    [h * n + 0.030, h + 0.030, 0.020],
+                    0.012,
+                    Mat::Gloss,
+                ));
                 for (i, px) in pages.iter().enumerate() {
-                    g.add(page(&f, [h, h], *px, 0.0166).at(f.up * y(0.03 + h / 2.0) + f.right * ((i as f64 - (n - 1.0) / 2.0) * h)));
+                    g.add(page(&f, [h, h], *px, 0.0166).at(
+                        f.up * y(0.03 + h / 2.0) + f.right * ((i as f64 - (n - 1.0) / 2.0) * h)
+                    ));
                 }
                 g.add(round(&f, v(0.0, y(deep - 0.034), 0.0), 0.024, Dial::Horizon));
                 for x in [1.0, -1.0] {
-                    g.add(board(&f, v(x * 0.15, y(deep - 0.034), 0.004), [0.16, 0.040], 2, &mut self.chance));
+                    g.add(board(
+                        &f,
+                        v(x * 0.15, y(deep - 0.034), 0.004),
+                        [0.16, 0.040],
+                        2,
+                        &mut self.chance,
+                    ));
                 }
             }
             ("trainer", _) | ("heli", false) => {
                 let s = ((w - 0.22) / 2.0).clamp(0.12, 0.185);
                 let q = w / 2.0 - s / 2.0 - 0.032;
-                let px = if p.kind == "heli" { [flight::PFD, flight::TERRAIN] } else { [flight::PFD, flight::ND] };
-                let px = if k == 1 && p.kind == "heli" { [flight::RADAR, flight::TERRAIN] } else { px };
+                let px = if p.kind == "heli" {
+                    [flight::PFD, flight::TERRAIN]
+                } else {
+                    [flight::PFD, flight::ND]
+                };
+                let px =
+                    if k == 1 && p.kind == "heli" { [flight::RADAR, flight::TERRAIN] } else { px };
                 g.add(screen(&f, v(-q, y(0.030 + s / 2.0 + 0.010), 0.0), [s, s], px[0], true));
                 g.add(screen(&f, v(q, y(0.030 + s / 2.0 + 0.010), 0.0), [s, s], px[1], true));
                 if p.kind == "heli" && k == 0 && self.rows > 1 {
@@ -708,42 +1024,90 @@ impl Pits<'_> {
                     }
                 }
                 for x in [1.0, -1.0] {
-                    g.add(board(&f, v(x * q, y(deep - 0.030), 0.004), [s * 1.05, 0.042], 1 + k, &mut self.chance));
+                    g.add(board(
+                        &f,
+                        v(x * q, y(deep - 0.030), 0.004),
+                        [s * 1.05, 0.042],
+                        1 + k,
+                        &mut self.chance,
+                    ));
                 }
             }
             ("heli", true) => {
                 let s = 0.170;
-                for (x, px) in [(-0.52, flight::PFD), (-0.31, flight::ND), (0.31, flight::ND), (0.52, flight::PFD)] {
+                for (x, px) in [
+                    (-0.52, flight::PFD),
+                    (-0.31, flight::ND),
+                    (0.31, flight::ND),
+                    (0.52, flight::PFD),
+                ] {
                     let x = x / 0.62 * half * 0.90;
                     g.add(screen(&f, v(x, y(0.040 + s / 2.0), 0.0), [s, s], px, true));
                 }
                 g.add(screen(&f, v(0.0, y(0.040 + s / 2.0), 0.0), [s, s], flight::ENGINE, true));
-                for (x, d) in [(-0.15, Dial::Clock), (-0.05, Dial::Horizon), (0.05, Dial::Height), (0.15, Dial::Load)] {
+                for (x, d) in [
+                    (-0.15, Dial::Clock),
+                    (-0.05, Dial::Horizon),
+                    (0.05, Dial::Height),
+                    (0.15, Dial::Load),
+                ] {
                     g.add(round(&f, v(x, y(deep - 0.056), 0.0), 0.030, d));
                 }
                 for x in [1.0, -1.0] {
-                    g.add(board(&f, v(x * half * 0.66, y(deep - 0.052), 0.004), [0.24, 0.050], 3, &mut self.chance));
+                    g.add(board(
+                        &f,
+                        v(x * half * 0.66, y(deep - 0.052), 0.004),
+                        [0.24, 0.050],
+                        3,
+                        &mut self.chance,
+                    ));
                 }
             }
             ("liner", _) => {
                 let s = 0.200;
-                let out = r.seats.iter().map(|s| (s.x - r.mid.x).abs()).fold(0.0, f64::max).max(0.45);
-                for (x, [a, b]) in [(1.0, [flight::PFD, flight::ND]), (-1.0, [flight::ND, flight::PFD])] {
+                let out =
+                    r.seats.iter().map(|s| (s.x - r.mid.x).abs()).fold(0.0, f64::max).max(0.45);
+                for (x, [a, b]) in
+                    [(1.0, [flight::PFD, flight::ND]), (-1.0, [flight::ND, flight::PFD])]
+                {
                     // The left pilot sits at +x: to the right is -x.
                     let mid = -x * out;
                     g.add(screen(&f, v(mid - s * 0.58, y(0.050 + s / 2.0), 0.0), [s, s], a, false));
                     g.add(screen(&f, v(mid + s * 0.58, y(0.050 + s / 2.0), 0.0), [s, s], b, false));
-                    g.add(board(&f, v(mid, y(deep - 0.040), 0.004), [0.36, 0.052], 3, &mut self.chance));
+                    g.add(board(
+                        &f,
+                        v(mid, y(deep - 0.040), 0.004),
+                        [0.36, 0.052],
+                        3,
+                        &mut self.chance,
+                    ));
                     // Air vents at the outer ends.
                     let e = f.put(v(mid - x * (s * 1.36), y(0.10), 0.0));
-                    g.add(rod(e, e + f.out(), &[(0.0, 0.036, Mat::Plastic), (0.010, 0.034, Mat::Plastic), (0.006, 0.026, Mat::Dark), (0.0, 0.024, Mat::Dark), (0.004, 0.0, Mat::Dark)], 20));
+                    g.add(rod(
+                        e,
+                        e + f.out(),
+                        &[
+                            (0.0, 0.036, Mat::Plastic),
+                            (0.010, 0.034, Mat::Plastic),
+                            (0.006, 0.026, Mat::Dark),
+                            (0.0, 0.024, Mat::Dark),
+                            (0.004, 0.0, Mat::Dark),
+                        ],
+                        20,
+                    ));
                 }
                 g.add(screen(&f, v(0.0, y(0.050 + s / 2.0), 0.0), [s, s], flight::ENGINE, false));
                 g.add(round(&f, v(-0.155, y(0.09), 0.0), 0.030, Dial::Horizon));
                 g.add(round(&f, v(0.155, y(0.09), 0.0), 0.030, Dial::Trim));
                 // The wheels' lever.
                 let o = f.put(v(-0.155, y(0.205), 0.0));
-                g.add(plate(&f, v(-0.155, y(0.205), 0.003), [0.040, 0.120, 0.008], 0.006, Mat::Dark));
+                g.add(plate(
+                    &f,
+                    v(-0.155, y(0.205), 0.003),
+                    [0.040, 0.120, 0.008],
+                    0.006,
+                    Mat::Dark,
+                ));
                 g.add(stick(o, o + f.out() * 0.055 + f.up * 0.030, 0.005, 10, Mat::Satin));
                 let e = o + f.out() * 0.058 + f.up * 0.032;
                 g.add(stick(e - f.right * 0.013, e + f.right * 0.013, 0.021, 20, Mat::Plate));
@@ -752,25 +1116,61 @@ impl Pits<'_> {
                 // Round instruments: six for each pilot, the engine's beside.
                 let r1 = 0.040;
                 let mut six = |x: f64| {
-                    for (i, d) in [Dial::Speed, Dial::Horizon, Dial::Height, Dial::Turn, Dial::Heading, Dial::Climb].iter().enumerate() {
+                    for (i, d) in [
+                        Dial::Speed,
+                        Dial::Horizon,
+                        Dial::Height,
+                        Dial::Turn,
+                        Dial::Heading,
+                        Dial::Climb,
+                    ]
+                    .iter()
+                    .enumerate()
+                    {
                         let (a, b) = ((i % 3) as f64 - 1.0, (i / 3) as f64);
-                        g.add(round(&f, v(x + a * r1 * 2.42, y(0.054 + b * r1 * 2.42), 0.0), r1, *d));
+                        g.add(round(
+                            &f,
+                            v(x + a * r1 * 2.42, y(0.054 + b * r1 * 2.42), 0.0),
+                            r1,
+                            *d,
+                        ));
                     }
                 };
                 if two {
                     let out = (r.seats[0].x - r.mid.x).abs();
                     six(-out);
-                    for (i, d) in [Dial::Revs, Dial::Boost, Dial::Oil, Dial::Fuel, Dial::Heat, Dial::Amps].iter().enumerate() {
+                    for (i, d) in
+                        [Dial::Revs, Dial::Boost, Dial::Oil, Dial::Fuel, Dial::Heat, Dial::Amps]
+                            .iter()
+                            .enumerate()
+                    {
                         let q = 0.030;
                         let (a, b) = ((i % 2) as f64, (i / 2) as f64);
-                        g.add(round(&f, v(out + 0.03 + a * q * 2.4, y(0.045 + b * q * 2.4), 0.0), q, *d));
+                        g.add(round(
+                            &f,
+                            v(out + 0.03 + a * q * 2.4, y(0.045 + b * q * 2.4), 0.0),
+                            q,
+                            *d,
+                        ));
                     }
-                    g.add(screen(&f, v(0.055, y(0.062), 0.0), [0.13, 0.075], flight::TERRAIN, false));
+                    g.add(screen(
+                        &f,
+                        v(0.055, y(0.062), 0.0),
+                        [0.13, 0.075],
+                        flight::TERRAIN,
+                        false,
+                    ));
                     g.add(readout(&f, v(0.055, y(0.134), 0.004), [0.15, 0.030], Mat::LedAmber));
                     g.add(readout(&f, v(0.055, y(0.170), 0.004), [0.15, 0.030], Mat::LedAmber));
                     g.add(round(&f, v(0.02, y(0.225), 0.0), 0.026, Dial::Beacon));
                     g.add(round(&f, v(0.09, y(0.225), 0.0), 0.026, Dial::Clock));
-                    g.add(board(&f, v(-out, y(deep - 0.036), 0.004), [0.26, 0.046], 2, &mut self.chance));
+                    g.add(board(
+                        &f,
+                        v(-out, y(deep - 0.036), 0.004),
+                        [0.26, 0.046],
+                        2,
+                        &mut self.chance,
+                    ));
                 } else {
                     six(0.0);
                     let q = 0.028;
@@ -781,7 +1181,13 @@ impl Pits<'_> {
                     for (i, d) in [Dial::Clock, Dial::Fuel, Dial::Load].iter().enumerate() {
                         g.add(round(&f, v(-edge, y(0.044 + i as f64 * q * 2.42), 0.0), q, *d));
                     }
-                    g.add(board(&f, v(0.0, y(deep - 0.036), 0.004), [0.26, 0.046], 1, &mut self.chance));
+                    g.add(board(
+                        &f,
+                        v(0.0, y(deep - 0.036), 0.004),
+                        [0.26, 0.046],
+                        1,
+                        &mut self.chance,
+                    ));
                 }
             }
         }
@@ -798,13 +1204,23 @@ impl Pits<'_> {
         if p.kind == "liner" {
             // What steers by itself, in the edge of the hood.
             let f = Face::new(hooded + v(0.0, 0.046, -0.080), 8.0, 0.0);
-            g.add(rbox([half * 1.24, 0.078, 0.150], 0.012, self.trim).at(f.at + v(0.0, 0.0, 0.074)).shaded(45.0));
+            g.add(
+                rbox([half * 1.24, 0.078, 0.150], 0.012, self.trim)
+                    .at(f.at + v(0.0, 0.0, 0.074))
+                    .shaded(45.0),
+            );
             for i in 0..5 {
                 let x = (f64::from(i) - 2.0) * half * 0.225;
                 g.add(readout(&f, v(x, 0.018, 0.001), [half * 0.13, 0.022], Mat::LedAmber));
                 g.add(turner(&f, v(x, -0.014, 0.001), 0.0105, 0.020, Mat::Tone1));
                 for s in [1.0, -1.0] {
-                    g.add(plate(&f, v(x + s * half * 0.060, -0.014, 0.003), [0.016, 0.013, 0.006], 0.002, Mat::Tone1));
+                    g.add(plate(
+                        &f,
+                        v(x + s * half * 0.060, -0.014, 0.003),
+                        [0.016, 0.013, 0.006],
+                        0.002,
+                        Mat::Tone1,
+                    ));
                 }
             }
         }
@@ -818,10 +1234,17 @@ impl Pits<'_> {
                 .map(|t| {
                     let q = low.lerp(v(low.x, floor, low.z + 0.06), *t);
                     let w = mix(w0, w1, *t);
-                    [(1.0, -0.005), (0.94, -0.012), (-0.94, -0.012), (-1.0, -0.005), (-1.0, 0.13), (1.0, 0.13)]
-                        .iter()
-                        .map(|(x, z)| q + v(x * w, 0.0, *z))
-                        .collect()
+                    [
+                        (1.0, -0.005),
+                        (0.94, -0.012),
+                        (-0.94, -0.012),
+                        (-1.0, -0.005),
+                        (-1.0, 0.13),
+                        (1.0, 0.13),
+                    ]
+                    .iter()
+                    .map(|(x, z)| q + v(x * w, 0.0, *z))
+                    .collect()
                 })
                 .collect();
             g.add(outward(loft(&rings, [true, true], self.trim)).shaded(40.0));
@@ -833,13 +1256,31 @@ impl Pits<'_> {
     fn pod(&mut self, r: &Row, top: V) {
         let f = Face::new(top - Y * 0.10, 14.0, 0.0);
         let g = &mut self.g;
-        let p = [[0.13, -0.13], [0.15, 0.02], [0.12, 0.10], [0.05, 0.13], [-0.05, 0.13], [-0.12, 0.10], [-0.15, 0.02], [-0.13, -0.13]];
+        let p = [
+            [0.13, -0.13],
+            [0.15, 0.02],
+            [0.12, 0.10],
+            [0.05, 0.13],
+            [-0.05, 0.13],
+            [-0.12, 0.10],
+            [-0.15, 0.02],
+            [-0.13, -0.13],
+        ];
         g.add(slab(&p, f.put(v(0.0, 0.0, -0.05)), f.right, f.up, 0.10, self.trim));
-        for (x, y, d) in [(-0.048, 0.058, Dial::Speed), (0.048, 0.058, Dial::Height), (-0.048, -0.036, Dial::Climb), (0.048, -0.036, Dial::Heading)] {
+        for (x, y, d) in [
+            (-0.048, 0.058, Dial::Speed),
+            (0.048, 0.058, Dial::Height),
+            (-0.048, -0.036, Dial::Climb),
+            (0.048, -0.036, Dial::Heading),
+        ] {
             g.add(round(&f, v(x, y, 0.0), 0.036, d));
         }
         let floor = r.mid.y - self.p.floor;
-        g.add(rbox([0.11, (top.y - 0.2 - floor).max(0.05), 0.09], 0.02, self.trim).at(v(top.x, (top.y - 0.2 + floor) / 2.0, top.z + 0.05)).shaded(45.0));
+        g.add(
+            rbox([0.11, (top.y - 0.2 - floor).max(0.05), 0.09], 0.02, self.trim)
+                .at(v(top.x, (top.y - 0.2 + floor) / 2.0, top.z + 0.05))
+                .shaded(45.0),
+        );
         let q = f.put(v(-0.10, -0.112, 0.0));
         g.add(stick(q, q + f.out() * 0.03, 0.003, 8, Mat::Steel));
         g.add(blob([0.028; 3], 2.0, 5, Mat::Tone3).shaded(60.0).at(q + f.out() * 0.034));
@@ -864,17 +1305,26 @@ impl Pits<'_> {
             // Inside of the skin, further down even more so.
             let skin = self.skin.as_ref();
             let most = |z: f64, y: f64| skin.map_or(f64::MAX, |k| k.half(z, y));
-            let x1 = (0..=6).map(|j| mix(za, zb, f64::from(j) / 6.0)).fold(x1, |x, z| x.min(most(z, high(z))));
+            let x1 = (0..=6)
+                .map(|j| mix(za, zb, f64::from(j) / 6.0))
+                .fold(x1, |x, z| x.min(most(z, high(z))));
             let b = 0.010;
             for s in [1.0, -1.0] {
                 let rings: Vec<Vec<V>> = (0..=6)
                     .map(|j| {
                         let z = mix(za, zb, f64::from(j) / 6.0);
                         let h = high(z);
-                        [(x0, low), (x0, h - b), (x0 + b, h), (x1 - b, h), (x1, h - b), (x1.min(most(z, low)).max(x0 + b), low)]
-                            .iter()
-                            .map(|(x, y)| v(r.mid.x + s * x, *y, z))
-                            .collect()
+                        [
+                            (x0, low),
+                            (x0, h - b),
+                            (x0 + b, h),
+                            (x1 - b, h),
+                            (x1, h - b),
+                            (x1.min(most(z, low)).max(x0 + b), low),
+                        ]
+                        .iter()
+                        .map(|(x, y)| v(r.mid.x + s * x, *y, z))
+                        .collect()
                     })
                     .collect();
                 g.add(outward(loft(&rings, [true, true], self.trim)).shaded(40.0));
@@ -898,9 +1348,19 @@ impl Pits<'_> {
                     if s < 0.0 && p.stick == "side" && z < h0 - 0.02 && z > h1 + 0.03 {
                         // The stick stands on this side.
                         let c = f(h0 - 0.10);
-                        g.add(plate(&c, V::default(), [w.min(0.10), 0.12, 0.010], 0.02, Mat::Plastic));
+                        g.add(plate(
+                            &c,
+                            V::default(),
+                            [w.min(0.10), 0.12, 0.010],
+                            0.02,
+                            Mat::Plastic,
+                        ));
                         g.add(control(c.at, c.at + v(0.0, 0.070, 0.010), Mat::Tone2));
-                        g.add(rbox([0.085, 0.045, 0.24], 0.02, Mat::Leather).at(c.at + v(0.0, 0.045, -0.24)).shaded(50.0));
+                        g.add(
+                            rbox([0.085, 0.045, 0.24], 0.02, Mat::Leather)
+                                .at(c.at + v(0.0, 0.045, -0.24))
+                                .shaded(50.0),
+                        );
                         z = h1 - 0.02;
                         continue;
                     }
@@ -911,14 +1371,32 @@ impl Pits<'_> {
                             0.088
                         }
                         4 => {
-                            g.add(plate(&own, v(0.0, -0.012, 0.0), [w * 0.98, 0.060, 0.008], 0.003, Mat::Plastic));
+                            g.add(plate(
+                                &own,
+                                v(0.0, -0.012, 0.0),
+                                [w * 0.98, 0.060, 0.008],
+                                0.003,
+                                Mat::Plastic,
+                            ));
                             for x in [-0.28, 0.0, 0.28] {
-                                g.add(turner(&own, v(x * w, -0.012, 0.004), (w * 0.10).min(0.014), 0.018, Mat::Plastic));
+                                g.add(turner(
+                                    &own,
+                                    v(x * w, -0.012, 0.004),
+                                    (w * 0.10).min(0.014),
+                                    0.018,
+                                    Mat::Plastic,
+                                ));
                             }
                             0.066
                         }
                         n => {
-                            g.add(board(&own, V::default(), [w * 0.98, 0.043], n + k, &mut self.chance));
+                            g.add(board(
+                                &own,
+                                V::default(),
+                                [w * 0.98, 0.043],
+                                n + k,
+                                &mut self.chance,
+                            ));
                             0.048
                         }
                     };
@@ -929,10 +1407,29 @@ impl Pits<'_> {
             // The hose for air, ribbed, from the console to the seat.
             if !two && p.kind != "heli" {
                 let a = v(r.mid.x - x0 - 0.02, high(r.mid.z - 0.10), r.mid.z - 0.12);
-                let line = spline(&[a, a + v(-0.01, 0.08, 0.03), a + v(0.07, 0.16, 0.07), v(r.mid.x - 0.10, r.mid.y + 0.17, r.mid.z + 0.03)], &[], false, 9);
+                let line = spline(
+                    &[
+                        a,
+                        a + v(-0.01, 0.08, 0.03),
+                        a + v(0.07, 0.16, 0.07),
+                        v(r.mid.x - 0.10, r.mid.y + 0.17, r.mid.z + 0.03),
+                    ],
+                    &[],
+                    false,
+                    9,
+                );
                 g.add(tube(&line, 0.013, 10, Mat::Rubber).shaded(60.0));
                 for q in Line::new(line).even(26).windows(2) {
-                    g.add(rod(q[0], q[1], &[(0.0, 0.0155, Mat::Rubber), (0.004, 0.0155, Mat::Rubber), (0.005, 0.0128, Mat::Rubber)], 10));
+                    g.add(rod(
+                        q[0],
+                        q[1],
+                        &[
+                            (0.0, 0.0155, Mat::Rubber),
+                            (0.004, 0.0155, Mat::Rubber),
+                            (0.005, 0.0128, Mat::Rubber),
+                        ],
+                        10,
+                    ));
                 }
             }
         }
@@ -942,15 +1439,28 @@ impl Pits<'_> {
             let (za, zb) = (r.mid.z + p.dash[0] - 0.02, r.mid.z - 0.05);
             let low = r.mid.y - p.floor;
             let head = r.mid.y + p.dash[2] - 0.36;
-            let high = |z: f64| mix(r.mid.y - 0.02, head.max(r.mid.y + 0.05), smooth(0.35, 1.0, ((z - zb) / (za - zb)).clamp(0.0, 1.0)));
+            let high = |z: f64| {
+                mix(
+                    r.mid.y - 0.02,
+                    head.max(r.mid.y + 0.05),
+                    smooth(0.35, 1.0, ((z - zb) / (za - zb)).clamp(0.0, 1.0)),
+                )
+            };
             let rings: Vec<Vec<V>> = (0..=10)
                 .map(|j| {
                     let z = mix(za, zb, f64::from(j) / 10.0);
                     let h = high(z);
-                    [(-half, low), (-half, h - 0.012), (-half + 0.012, h), (half - 0.012, h), (half, h - 0.012), (half, low)]
-                        .iter()
-                        .map(|(x, y)| v(r.mid.x + x, *y, z))
-                        .collect()
+                    [
+                        (-half, low),
+                        (-half, h - 0.012),
+                        (-half + 0.012, h),
+                        (half - 0.012, h),
+                        (half, h - 0.012),
+                        (half, low),
+                    ]
+                    .iter()
+                    .map(|(x, y)| v(r.mid.x + x, *y, z))
+                    .collect()
                 })
                 .collect();
             g.add(outward(loft(&rings, [true, true], self.trim)).shaded(40.0));
@@ -962,21 +1472,61 @@ impl Pits<'_> {
             if p.kind == "liner" {
                 g.add(screen(&f(za - 0.10), V::default(), [0.13, 0.13], flight::SYSTEM, false));
                 for x in [1.0, -1.0] {
-                    g.add(keypad(&f(za - 0.10), v(x * (half - 0.055), 0.0, 0.004), [0.075, 0.13], [4, 6]));
+                    g.add(keypad(
+                        &f(za - 0.10),
+                        v(x * (half - 0.055), 0.0, 0.004),
+                        [0.075, 0.13],
+                        [4, 6],
+                    ));
                 }
                 let c = za - 0.34;
-                g.add(quadrant(&f(c), V::default(), [wide * 0.62, 0.20], &[(-0.20, 0.25, Mat::Plate, 0), (0.20, 0.25, Mat::Plate, 0), (-0.42, -0.5, Mat::Tone2, 1), (0.42, -0.35, Mat::Tone2, 2)]));
+                g.add(quadrant(
+                    &f(c),
+                    V::default(),
+                    [wide * 0.62, 0.20],
+                    &[
+                        (-0.20, 0.25, Mat::Plate, 0),
+                        (0.20, 0.25, Mat::Plate, 0),
+                        (-0.42, -0.5, Mat::Tone2, 1),
+                        (0.42, -0.35, Mat::Tone2, 2),
+                    ],
+                ));
                 // Wheels for the trim, with a white mark.
                 for x in [1.0, -1.0] {
                     let o = f(c).put(v(x * (wide * 0.39), 0.0, -0.045));
-                    g.add(rod(o - X * 0.012, o + X, &[(0.0, 0.0, Mat::Dark), (0.0, 0.106, Mat::Dark), (0.003, 0.110, Mat::Dark), (0.021, 0.110, Mat::Dark), (0.024, 0.106, Mat::Dark), (0.024, 0.0, Mat::Dark)], 32));
-                    g.add(slab(&round_box(0.020, 0.030, 0.002, 1), o + Y * 0.1104, X, Z, 0.001, Mat::Plate));
+                    g.add(rod(
+                        o - X * 0.012,
+                        o + X,
+                        &[
+                            (0.0, 0.0, Mat::Dark),
+                            (0.0, 0.106, Mat::Dark),
+                            (0.003, 0.110, Mat::Dark),
+                            (0.021, 0.110, Mat::Dark),
+                            (0.024, 0.106, Mat::Dark),
+                            (0.024, 0.0, Mat::Dark),
+                        ],
+                        32,
+                    ));
+                    g.add(slab(
+                        &round_box(0.020, 0.030, 0.002, 1),
+                        o + Y * 0.1104,
+                        X,
+                        Z,
+                        0.001,
+                        Mat::Plate,
+                    ));
                 }
                 let mut z = c - 0.145;
                 let mut i = 0;
                 while z > zb + 0.03 {
                     for x in [1.0, -1.0] {
-                        g.add(board(&f(z), v(x * wide * 0.25, 0.0, 0.002), [wide * 0.48, 0.046], i, &mut self.chance));
+                        g.add(board(
+                            &f(z),
+                            v(x * wide * 0.25, 0.0, 0.002),
+                            [wide * 0.48, 0.046],
+                            i,
+                            &mut self.chance,
+                        ));
                     }
                     z -= 0.050;
                     i += 1;
@@ -989,7 +1539,13 @@ impl Pits<'_> {
                         g.add(keypad(&f(z), v(0.0, -0.018, 0.004), [wide * 0.92, 0.074], [6, 4]));
                         0.084
                     } else {
-                        g.add(board(&f(z), v(0.0, 0.0, 0.002), [wide * 0.96, 0.046], i, &mut self.chance));
+                        g.add(board(
+                            &f(z),
+                            v(0.0, 0.0, 0.002),
+                            [wide * 0.96, 0.046],
+                            i,
+                            &mut self.chance,
+                        ));
                         0.051
                     };
                     z -= step;
@@ -1005,21 +1561,72 @@ impl Pits<'_> {
                     let q = o + v(0.030 - 0.045 * i as f64, 0.0, 0.0);
                     g.add(stick(q, q - Z * 0.055, 0.004, 8, Mat::Satin));
                     let e = q - Z * 0.055;
-                    g.add(rod(e + Z * 0.004, e - Z, &[(0.0, 0.0, *m), (0.0, 0.014, *m), (0.005, 0.017, *m), (0.018, 0.017, *m), (0.024, 0.012, *m), (0.024, 0.0, *m)], 16));
+                    g.add(rod(
+                        e + Z * 0.004,
+                        e - Z,
+                        &[
+                            (0.0, 0.0, *m),
+                            (0.0, 0.014, *m),
+                            (0.005, 0.017, *m),
+                            (0.018, 0.017, *m),
+                            (0.024, 0.012, *m),
+                            (0.024, 0.0, *m),
+                        ],
+                        16,
+                    ));
                 }
                 let q = v(r.mid.x, r.mid.y - p.floor + 0.02, r.mid.z + 0.26);
                 g.add(stick(q, q + v(0.0, 0.22, -0.24), 0.011, 10, Mat::Tone1));
-                g.add(stick(q + v(0.0, 0.17, -0.185), q + v(0.0, 0.235, -0.255), 0.017, 14, Mat::Rubber));
+                g.add(stick(
+                    q + v(0.0, 0.17, -0.185),
+                    q + v(0.0, 0.235, -0.255),
+                    0.017,
+                    14,
+                    Mat::Rubber,
+                ));
             } else {
                 // A quadrant on the left wall.
-                let f = Face::new(v(r.mid.x + p.wide - 0.070, r.mid.y + 0.10, r.mid.z + 0.28), 90.0, 0.0);
-                g.add(rbox([0.075, 0.16, 0.24], 0.015, self.trim).at(f.at - Y * 0.082).shaded(45.0));
-                g.add(quadrant(&f, V::default(), [0.070, 0.20], &[(-0.32, 0.4, Mat::Tone2, 1), (0.0, 0.55, Mat::Tone5, 1), (0.32, 0.2, Mat::Tone4, 1)]));
+                let f = Face::new(
+                    v(r.mid.x + p.wide - 0.070, r.mid.y + 0.10, r.mid.z + 0.28),
+                    90.0,
+                    0.0,
+                );
+                g.add(
+                    rbox([0.075, 0.16, 0.24], 0.015, self.trim).at(f.at - Y * 0.082).shaded(45.0),
+                );
+                g.add(quadrant(
+                    &f,
+                    V::default(),
+                    [0.070, 0.20],
+                    &[
+                        (-0.32, 0.4, Mat::Tone2, 1),
+                        (0.0, 0.55, Mat::Tone5, 1),
+                        (0.32, 0.2, Mat::Tone4, 1),
+                    ],
+                ));
                 // A wheel for the trim below it, and the lever for the gear.
                 let o = v(r.mid.x + p.wide - 0.034, r.mid.y - 0.02, r.mid.z + 0.10);
-                g.add(rod(o + X * 0.012, o - X, &[(0.0, 0.0, Mat::Dark), (0.0, 0.066, Mat::Dark), (0.003, 0.070, Mat::Dark), (0.017, 0.070, Mat::Dark), (0.020, 0.066, Mat::Dark), (0.020, 0.0, Mat::Dark)], 24));
-                let f = Face::new(v(r.mid.x - p.wide + 0.055, r.mid.y + 0.13, r.mid.z + 0.16), 62.0, 0.0);
-                g.add(rbox([0.085, 0.13, 0.42], 0.015, self.trim).at(f.at - Y * 0.080).shaded(45.0));
+                g.add(rod(
+                    o + X * 0.012,
+                    o - X,
+                    &[
+                        (0.0, 0.0, Mat::Dark),
+                        (0.0, 0.066, Mat::Dark),
+                        (0.003, 0.070, Mat::Dark),
+                        (0.017, 0.070, Mat::Dark),
+                        (0.020, 0.066, Mat::Dark),
+                        (0.020, 0.0, Mat::Dark),
+                    ],
+                    24,
+                ));
+                let f = Face::new(
+                    v(r.mid.x - p.wide + 0.055, r.mid.y + 0.13, r.mid.z + 0.16),
+                    62.0,
+                    0.0,
+                );
+                g.add(
+                    rbox([0.085, 0.13, 0.42], 0.015, self.trim).at(f.at - Y * 0.080).shaded(45.0),
+                );
                 for i in 0..4 {
                     let o = v(0.0, 0.15 - 0.065 * f64::from(i), 0.0);
                     let flat = Face::new(f.at, 90.0, 0.0);
@@ -1052,7 +1659,13 @@ impl Pits<'_> {
         g.add(plate(&f, v(0.0, 0.0, 0.004), [0.150, 0.052, 0.008], 0.008, Mat::Tone2));
         for k in 0..6 {
             let a = f.put(v(0.018 * (f64::from(k) - 3.0), 0.0, 0.030));
-            g.add(stick(a, a + f.right * 0.018, 0.0085, 12, if k % 2 == 0 { Mat::Tone3 } else { Mat::Dark }));
+            g.add(stick(
+                a,
+                a + f.right * 0.018,
+                0.0085,
+                12,
+                if k % 2 == 0 { Mat::Tone3 } else { Mat::Dark },
+            ));
         }
         for x in [-0.056, 0.056] {
             let a = f.put(v(x, 0.0, 0.004));
@@ -1060,27 +1673,101 @@ impl Pits<'_> {
         }
         // The pocket with its maps, a cord across.
         let f = on(-1.0, r.mid.z + far * 0.36, 0.170);
-        for (k, (w, h, m)) in [(0.190, 0.205, Mat::Plate), (0.175, 0.222, Mat::Tone1)].iter().enumerate() {
-            let q = Face { up: (f.up + f.right * (0.05 - 0.07 * k as f64)).unit(), right: (f.right - f.up * (0.05 - 0.07 * k as f64)).unit(), ..f };
-            g.add(plate(&q, v(0.004, 0.022, 0.010 + 0.006 * k as f64), [*w, *h, 0.0026], 0.003, *m));
+        for (k, (w, h, m)) in
+            [(0.190, 0.205, Mat::Plate), (0.175, 0.222, Mat::Tone1)].iter().enumerate()
+        {
+            let q = Face {
+                up: (f.up + f.right * (0.05 - 0.07 * k as f64)).unit(),
+                right: (f.right - f.up * (0.05 - 0.07 * k as f64)).unit(),
+                ..f
+            };
+            g.add(plate(
+                &q,
+                v(0.004, 0.022, 0.010 + 0.006 * k as f64),
+                [*w, *h, 0.0026],
+                0.003,
+                *m,
+            ));
         }
-        g.add(slab(&round_box(0.225, 0.150, 0.014, 3), f.put(v(0.0, -0.010, 0.017)), f.right, f.up, 0.026, Mat::Tone6));
-        g.add(slab(&round_box(0.232, 0.016, 0.006, 2), f.put(v(0.0, 0.062, 0.018)), f.right, f.up, 0.031, Mat::Tone6));
+        g.add(slab(
+            &round_box(0.225, 0.150, 0.014, 3),
+            f.put(v(0.0, -0.010, 0.017)),
+            f.right,
+            f.up,
+            0.026,
+            Mat::Tone6,
+        ));
+        g.add(slab(
+            &round_box(0.232, 0.016, 0.006, 2),
+            f.put(v(0.0, 0.062, 0.018)),
+            f.right,
+            f.up,
+            0.031,
+            Mat::Tone6,
+        ));
         // A lamp on a neck one can bend, at the edge.
         let a = on(1.0, r.mid.z - 0.06, 0.030).put(v(0.0, 0.0, 0.010));
         let e = a + v(-0.050, 0.085, 0.060);
         g.add(rbox([0.026, 0.034, 0.040], 0.006, Mat::Plastic).at(a).shaded(45.0));
-        g.add(tube(&spline(&[a, a + v(-0.004, 0.070, -0.004), a + v(-0.022, 0.108, 0.022), e], &[], false, 6), 0.0042, 8, Mat::Tone2).shaded(60.0));
+        g.add(
+            tube(
+                &spline(
+                    &[a, a + v(-0.004, 0.070, -0.004), a + v(-0.022, 0.108, 0.022), e],
+                    &[],
+                    false,
+                    6,
+                ),
+                0.0042,
+                8,
+                Mat::Tone2,
+            )
+            .shaded(60.0),
+        );
         let d = v(-0.35, -0.75, 0.40).unit();
-        g.add(rod(e - d * 0.010, e + d, &[(0.0, 0.0, Mat::Tone2), (0.0, 0.010, Mat::Tone2), (0.008, 0.0125, Mat::Tone2), (0.034, 0.0165, Mat::Tone2), (0.036, 0.0150, Mat::Tone2), (0.032, 0.0140, Mat::Plate), (0.032, 0.0, Mat::Plate)], 16));
+        g.add(rod(
+            e - d * 0.010,
+            e + d,
+            &[
+                (0.0, 0.0, Mat::Tone2),
+                (0.0, 0.010, Mat::Tone2),
+                (0.008, 0.0125, Mat::Tone2),
+                (0.034, 0.0165, Mat::Tone2),
+                (0.036, 0.0150, Mat::Tone2),
+                (0.032, 0.0140, Mat::Plate),
+                (0.032, 0.0, Mat::Plate),
+            ],
+            16,
+        ));
         // Air: a ball that turns in its ring, on both sides in front.
         for s in [1.0, -1.0] {
             let f = on(s, r.mid.z + far - 0.115, 0.165);
             let (o, d) = (f.at, f.out());
-            g.add(rod(o, o + d, &[(0.0, 0.039, Mat::Plastic), (0.008, 0.037, Mat::Plastic), (0.011, 0.032, Mat::Plastic), (0.009, 0.029, Mat::Dark)], 24));
+            g.add(rod(
+                o,
+                o + d,
+                &[
+                    (0.0, 0.039, Mat::Plastic),
+                    (0.008, 0.037, Mat::Plastic),
+                    (0.011, 0.032, Mat::Plastic),
+                    (0.009, 0.029, Mat::Dark),
+                ],
+                24,
+            ));
             let way = (d + Y * 0.22 - Z * 0.30).unit();
             let c = o + d * 0.001;
-            g.add(rod(c, c + way, &[(0.002, 0.0275, Mat::Tone2), (0.012, 0.0255, Mat::Tone2), (0.019, 0.0200, Mat::Tone2), (0.021, 0.0165, Mat::Tone2), (0.014, 0.0140, Mat::Dark), (0.014, 0.0, Mat::Dark)], 20));
+            g.add(rod(
+                c,
+                c + way,
+                &[
+                    (0.002, 0.0275, Mat::Tone2),
+                    (0.012, 0.0255, Mat::Tone2),
+                    (0.019, 0.0200, Mat::Tone2),
+                    (0.021, 0.0165, Mat::Tone2),
+                    (0.014, 0.0140, Mat::Dark),
+                    (0.014, 0.0, Mat::Dark),
+                ],
+                20,
+            ));
             // Small signs, and a box with its plug.
             for (z, down, k) in [(0.40, 0.045, 0), (0.17, 0.052, 2), (-0.12, 0.120, 1)] {
                 let f = on(s, r.mid.z + far * z, down);
@@ -1089,13 +1776,36 @@ impl Pits<'_> {
             }
         }
         let f = on(1.0, r.mid.z + 0.09, 0.190);
-        g.add(slab(&round_box(0.085, 0.060, 0.006, 2), f.put(v(0.0, 0.0, 0.014)), f.right, f.up, 0.028, Mat::Tone6));
+        g.add(slab(
+            &round_box(0.085, 0.060, 0.006, 2),
+            f.put(v(0.0, 0.0, 0.014)),
+            f.right,
+            f.up,
+            0.028,
+            Mat::Tone6,
+        ));
         for (x, k) in [(-0.022, 0), (0.022, 1)] {
             let a = f.put(v(x, -0.002, 0.028));
-            g.add(rod(a, a + f.out(), &[(0.0, 0.011, Mat::Steel), (0.003, 0.011, Mat::Steel), (0.004, 0.009, Mat::Steel), (0.014, 0.009, Mat::Steel), (0.015, 0.0, Mat::Steel)], 12));
+            g.add(rod(
+                a,
+                a + f.out(),
+                &[
+                    (0.0, 0.011, Mat::Steel),
+                    (0.003, 0.011, Mat::Steel),
+                    (0.004, 0.009, Mat::Steel),
+                    (0.014, 0.009, Mat::Steel),
+                    (0.015, 0.0, Mat::Steel),
+                ],
+                12,
+            ));
             if k == 0 {
                 let b = a + f.out() * 0.014;
-                let line = [b, b + f.out() * 0.016 - Y * 0.012, b + f.out() * 0.010 - Y * 0.075 - Z * 0.03, b - f.out() * 0.020 - Y * 0.150 - Z * 0.09];
+                let line = [
+                    b,
+                    b + f.out() * 0.016 - Y * 0.012,
+                    b + f.out() * 0.010 - Y * 0.075 - Z * 0.03,
+                    b - f.out() * 0.020 - Y * 0.150 - Z * 0.09,
+                ];
                 g.add(tube(&spline(&line, &[], false, 6), 0.0052, 8, Mat::Rubber).shaded(60.0));
             }
         }
@@ -1104,10 +1814,38 @@ impl Pits<'_> {
             let f = on(-1.0, r.mid.z - 0.10, 0.0);
             let a = f.put(v(0.0, -0.300, 0.046));
             let m = Mat::Tone4;
-            g.add(rod(a, a + Y, &[(0.0, 0.0, m), (0.0, 0.026, m), (0.008, 0.034, m), (0.200, 0.034, m), (0.222, 0.024, m), (0.228, 0.013, Mat::Steel), (0.246, 0.013, Mat::Steel), (0.246, 0.0, Mat::Steel)], 20));
-            g.add(rbox([0.016, 0.016, 0.070], 0.004, Mat::Dark).at(a + v(0.0, 0.256, 0.012)).shaded(45.0));
+            g.add(rod(
+                a,
+                a + Y,
+                &[
+                    (0.0, 0.0, m),
+                    (0.0, 0.026, m),
+                    (0.008, 0.034, m),
+                    (0.200, 0.034, m),
+                    (0.222, 0.024, m),
+                    (0.228, 0.013, Mat::Steel),
+                    (0.246, 0.013, Mat::Steel),
+                    (0.246, 0.0, Mat::Steel),
+                ],
+                20,
+            ));
+            g.add(
+                rbox([0.016, 0.016, 0.070], 0.004, Mat::Dark)
+                    .at(a + v(0.0, 0.256, 0.012))
+                    .shaded(45.0),
+            );
             for h in [0.050, 0.160] {
-                g.add(rod(a + Y * h, a + Y * (h + 1.0), &[(0.0, 0.0350, Mat::Steel), (0.0004, 0.0362, Mat::Steel), (0.0136, 0.0362, Mat::Steel), (0.014, 0.0350, Mat::Steel)], 20));
+                g.add(rod(
+                    a + Y * h,
+                    a + Y * (h + 1.0),
+                    &[
+                        (0.0, 0.0350, Mat::Steel),
+                        (0.0004, 0.0362, Mat::Steel),
+                        (0.0136, 0.0362, Mat::Steel),
+                        (0.014, 0.0350, Mat::Steel),
+                    ],
+                    20,
+                ));
             }
         }
     }
@@ -1125,16 +1863,44 @@ impl Pits<'_> {
                     // A column with horns, or a shaft out of the panel.
                     let hub = v(s.x, s.y + 0.235, s.z + 0.43);
                     if p.kind == "liner" {
-                        g.add(control(foot + Z * 0.10, foot + Z * 0.10 + Y * 0.10, Mat::Tone2).at(-Y * 0.4));
+                        g.add(
+                            control(foot + Z * 0.10, foot + Z * 0.10 + Y * 0.10, Mat::Tone2)
+                                .at(-Y * 0.4),
+                        );
                         let base = foot + Z * 0.14;
-                        g.add(tube(&spline(&[base, base + v(0.0, 0.25, 0.01), hub + Z * 0.05], &[], false, 6), 0.026, 14, Mat::Tone2).shaded(60.0));
+                        g.add(
+                            tube(
+                                &spline(
+                                    &[base, base + v(0.0, 0.25, 0.01), hub + Z * 0.05],
+                                    &[],
+                                    false,
+                                    6,
+                                ),
+                                0.026,
+                                14,
+                                Mat::Tone2,
+                            )
+                            .shaded(60.0),
+                        );
                     } else {
-                        g.add(stick(hub, hub + Z * (p.dash[0] - 0.40).max(0.1), 0.013, 12, Mat::Satin));
+                        g.add(stick(
+                            hub,
+                            hub + Z * (p.dash[0] - 0.40).max(0.1),
+                            0.013,
+                            12,
+                            Mat::Satin,
+                        ));
                     }
                     g.add(rbox([0.090, 0.060, 0.045], 0.014, Mat::Tone2).at(hub).shaded(50.0));
                     for x in [1.0, -1.0] {
                         let path = spline(
-                            &[hub + X * (x * 0.03), hub + v(x * 0.10, -0.012, -0.005), hub + v(x * 0.148, 0.020, -0.012), hub + v(x * 0.142, 0.085, -0.022), hub + v(x * 0.128, 0.120, -0.030)],
+                            &[
+                                hub + X * (x * 0.03),
+                                hub + v(x * 0.10, -0.012, -0.005),
+                                hub + v(x * 0.148, 0.020, -0.012),
+                                hub + v(x * 0.142, 0.085, -0.022),
+                                hub + v(x * 0.128, 0.120, -0.030),
+                            ],
                             &[],
                             false,
                             6,
@@ -1142,9 +1908,24 @@ impl Pits<'_> {
                         g.add(tube(&path, 0.0155, 12, Mat::Tone2).shaded(60.0));
                         let e = path[path.len() - 1];
                         g.add(blob([0.034, 0.034, 0.034], 2.2, 5, Mat::Tone2).shaded(60.0).at(e));
-                        g.add(rod(e - Z * 0.012, e - Z, &[(0.0, 0.007, Mat::Tone4), (0.008, 0.006, Mat::Tone4), (0.008, 0.0, Mat::Tone4)], 10));
+                        g.add(rod(
+                            e - Z * 0.012,
+                            e - Z,
+                            &[
+                                (0.0, 0.007, Mat::Tone4),
+                                (0.008, 0.006, Mat::Tone4),
+                                (0.008, 0.0, Mat::Tone4),
+                            ],
+                            10,
+                        ));
                     }
-                    g.add(plate(&Face::new(hub - Z * 0.024, 10.0, 0.0), v(0.0, 0.004, 0.0), [0.056, 0.036, 0.004], 0.005, Mat::Plate));
+                    g.add(plate(
+                        &Face::new(hub - Z * 0.024, 10.0, 0.0),
+                        v(0.0, 0.004, 0.0),
+                        [0.056, 0.036, 0.004],
+                        0.005,
+                        Mat::Plate,
+                    ));
                 }
                 "side" => {
                     if p.kind == "liner" {
@@ -1160,10 +1941,30 @@ impl Pits<'_> {
                 // The lever at the left that lifts it.
                 let a = v(s.x + 0.268, floor + 0.17, s.z - 0.10);
                 let b = v(s.x + 0.268, s.y + 0.105, s.z + 0.32);
-                g.add(tube(&spline(&[a, a.lerp(b, 0.5) + Y * 0.01, b], &[], false, 5), 0.013, 12, Mat::Tone2).shaded(60.0));
+                g.add(
+                    tube(
+                        &spline(&[a, a.lerp(b, 0.5) + Y * 0.01, b], &[], false, 5),
+                        0.013,
+                        12,
+                        Mat::Tone2,
+                    )
+                    .shaded(60.0),
+                );
                 let t = (b - a).unit();
-                g.add(rod(b - t * 0.13, b, &[(0.0, 0.013, Mat::Rubber), (0.002, 0.018, Mat::Rubber), (0.128, 0.018, Mat::Rubber), (0.130, 0.013, Mat::Rubber)], 14));
-                g.add(rbox([0.052, 0.050, 0.075], 0.010, Mat::Plastic).at(b + t * 0.034).shaded(45.0));
+                g.add(rod(
+                    b - t * 0.13,
+                    b,
+                    &[
+                        (0.0, 0.013, Mat::Rubber),
+                        (0.002, 0.018, Mat::Rubber),
+                        (0.128, 0.018, Mat::Rubber),
+                        (0.130, 0.013, Mat::Rubber),
+                    ],
+                    14,
+                ));
+                g.add(
+                    rbox([0.052, 0.050, 0.075], 0.010, Mat::Plastic).at(b + t * 0.034).shaded(45.0),
+                );
                 let f = Face::new(b + t * 0.034 + v(0.0, 0.026, 0.0), 80.0, 0.0);
                 for (x, y) in [(0.013, 0.018), (-0.013, 0.018), (0.013, -0.012), (-0.013, -0.012)] {
                     g.add(toggle(&f, v(x, y, 0.0), y > 0.0));
@@ -1184,10 +1985,17 @@ impl Pits<'_> {
         let rings: Vec<Vec<V>> = (0..=6)
             .map(|j| {
                 let z = mix(za, zb, f64::from(j) / 6.0);
-                [(-half, 0.05), (-half, 0.012), (-half + 0.012, 0.0), (half - 0.012, 0.0), (half, 0.012), (half, 0.05)]
-                    .iter()
-                    .map(|(x, h)| v(r.mid.x + x, y(z) + h, z))
-                    .collect()
+                [
+                    (-half, 0.05),
+                    (-half, 0.012),
+                    (-half + 0.012, 0.0),
+                    (half - 0.012, 0.0),
+                    (half, 0.012),
+                    (half, 0.05),
+                ]
+                .iter()
+                .map(|(x, h)| v(r.mid.x + x, y(z) + h, z))
+                .collect()
             })
             .collect();
         g.add(outward(loft(&rings, [true, true], self.trim)).shaded(40.0));
@@ -1200,7 +2008,13 @@ impl Pits<'_> {
             let f = Face::new(v(r.mid.x, y(z) - 0.001, z), -90.0 - a, 0.0);
             for i in 0..across {
                 let x = (f64::from(i) - (f64::from(across) - 1.0) / 2.0) * w;
-                g.add(board(&f, v(x, 0.0, 0.002), [w * 0.97, 0.052], (i + j) as usize, &mut self.chance));
+                g.add(board(
+                    &f,
+                    v(x, 0.0, 0.002),
+                    [w * 0.97, 0.052],
+                    (i + j) as usize,
+                    &mut self.chance,
+                ));
             }
         }
     }
@@ -1232,31 +2046,89 @@ pub(crate) fn seat(e: &Eject) -> Result<Geo, String> {
     let pad = |at: V, size: [f64; 3], pow: f64, m: Mat| blob(size, pow, 7, m).shaded(60.0).at(at);
     let harness = |g: &mut Geo, top: f64, deep: f64| {
         for s in [1.0, -1.0] {
-            let p = [v(s * 0.075, top, deep), v(s * 0.085, top - 0.10, deep + 0.055), v(s * 0.080, 0.34, deep + 0.075), v(s * 0.045, 0.16, deep + 0.085), v(s * 0.012, 0.075, deep + 0.115)];
+            let p = [
+                v(s * 0.075, top, deep),
+                v(s * 0.085, top - 0.10, deep + 0.055),
+                v(s * 0.080, 0.34, deep + 0.075),
+                v(s * 0.045, 0.16, deep + 0.085),
+                v(s * 0.012, 0.075, deep + 0.115),
+            ];
             let up = [v(0.0, 0.6, 0.8), v(0.0, 0.2, 1.0), Z, Z, v(0.0, 0.3, 1.0)];
             g.add(strap(&p, &up, 0.044));
-            let p = [v(s * 0.225, -0.035, 0.02), v(s * 0.175, 0.030, 0.085), v(s * 0.08, 0.058, 0.125), v(s * 0.015, 0.062, 0.135)];
-            let up = [v(s * 1.0, 0.2, 0.0), v(s * 0.7, 0.7, 0.2), v(0.0, 1.0, 0.4), v(0.0, 1.0, 0.5)];
+            let p = [
+                v(s * 0.225, -0.035, 0.02),
+                v(s * 0.175, 0.030, 0.085),
+                v(s * 0.08, 0.058, 0.125),
+                v(s * 0.015, 0.062, 0.135),
+            ];
+            let up =
+                [v(s * 1.0, 0.2, 0.0), v(s * 0.7, 0.7, 0.2), v(0.0, 1.0, 0.4), v(0.0, 1.0, 0.5)];
             g.add(strap(&p, &up, 0.044));
             // An adjuster on the shoulder.
-            g.add(rbox([0.052, 0.034, 0.008], 0.002, Mat::Satin).at(v(s * 0.082, 0.36, deep + 0.079)).shaded(40.0));
+            g.add(
+                rbox([0.052, 0.034, 0.008], 0.002, Mat::Satin)
+                    .at(v(s * 0.082, 0.36, deep + 0.079))
+                    .shaded(40.0),
+            );
         }
         let o = v(0.0, 0.066, deep.max(0.0) + 0.128);
         let d = v(0.0, 0.5, 1.0).unit();
-        g.add(rod(o, o + d, &[(0.0, 0.030, Mat::Satin), (0.010, 0.030, Mat::Satin), (0.013, 0.027, Mat::Satin), (0.014, 0.022, Mat::Steel), (0.018, 0.020, Mat::Steel), (0.019, 0.0, Mat::Steel)], 20));
+        g.add(rod(
+            o,
+            o + d,
+            &[
+                (0.0, 0.030, Mat::Satin),
+                (0.010, 0.030, Mat::Satin),
+                (0.013, 0.027, Mat::Satin),
+                (0.014, 0.022, Mat::Steel),
+                (0.018, 0.020, Mat::Steel),
+                (0.019, 0.0, Mat::Steel),
+            ],
+            20,
+        ));
     };
     match e.kind.as_str() {
         "eject" => {
             let mut b = Geo::default();
             // The rails it goes up on, and the frame between them.
             for s in [1.0, -1.0] {
-                b.add(rbox([0.046, 1.36, 0.062], 0.006, Mat::Tone5).at(v(s * 0.158, 0.32, -0.265)).shaded(40.0));
-                b.add(rbox([0.020, 1.30, 0.020], 0.003, Mat::Steel).at(v(s * 0.158, 0.32, -0.226)).shaded(40.0));
+                b.add(
+                    rbox([0.046, 1.36, 0.062], 0.006, Mat::Tone5)
+                        .at(v(s * 0.158, 0.32, -0.265))
+                        .shaded(40.0),
+                );
+                b.add(
+                    rbox([0.020, 1.30, 0.020], 0.003, Mat::Steel)
+                        .at(v(s * 0.158, 0.32, -0.226))
+                        .shaded(40.0),
+                );
                 for k in 0..6 {
-                    b.add(rod(v(s * 0.182, 0.24 * f64::from(k) - 0.20, -0.262), v(s, 0.24 * f64::from(k) - 0.20, -0.262), &[(0.0, 0.007, Mat::Steel), (0.004, 0.006, Mat::Steel), (0.004, 0.0, Mat::Steel)], 6));
+                    b.add(rod(
+                        v(s * 0.182, 0.24 * f64::from(k) - 0.20, -0.262),
+                        v(s, 0.24 * f64::from(k) - 0.20, -0.262),
+                        &[
+                            (0.0, 0.007, Mat::Steel),
+                            (0.004, 0.006, Mat::Steel),
+                            (0.004, 0.0, Mat::Steel),
+                        ],
+                        6,
+                    ));
                 }
                 // The tubes that shoot it out.
-                b.add(rod(v(s * 0.095, -0.24, -0.215), v(s * 0.095, 2.0, -0.215), &[(0.0, 0.0, m2), (0.0, 0.022, m2), (0.01, 0.025, m2), (1.02, 0.025, m2), (1.03, 0.018, Mat::Steel), (1.10, 0.018, Mat::Steel), (1.10, 0.0, Mat::Steel)], 14));
+                b.add(rod(
+                    v(s * 0.095, -0.24, -0.215),
+                    v(s * 0.095, 2.0, -0.215),
+                    &[
+                        (0.0, 0.0, m2),
+                        (0.0, 0.022, m2),
+                        (0.01, 0.025, m2),
+                        (1.02, 0.025, m2),
+                        (1.03, 0.018, Mat::Steel),
+                        (1.10, 0.018, Mat::Steel),
+                        (1.10, 0.0, Mat::Steel),
+                    ],
+                    14,
+                ));
             }
             b.add(rbox([0.30, 0.86, 0.055], 0.012, m2).at(v(0.0, 0.26, -0.180)).shaded(45.0));
             // The box for the parachute, the headrest on it.
@@ -1265,11 +2137,37 @@ pub(crate) fn seat(e: &Eject) -> Result<Geo, String> {
             b.add(pad(v(0.0, 0.800, -0.062), [0.215, 0.175, 0.062], 4.0, m));
             for s in [1.0, -1.0] {
                 // Cheeks beside the head, breakers for the canopy, drogue.
-                b.add(rbox([0.026, 0.205, 0.105], 0.009, m2).at(v(s * 0.156, 0.810, -0.048)).shaded(45.0));
+                b.add(
+                    rbox([0.026, 0.205, 0.105], 0.009, m2)
+                        .at(v(s * 0.156, 0.810, -0.048))
+                        .shaded(45.0),
+                );
                 let o = v(s * 0.135, 0.955, -0.150);
-                b.add(rod(o, o + Y, &[(0.0, 0.014, Mat::Steel), (0.05, 0.012, Mat::Steel), (0.075, 0.0, Mat::Steel)], 8));
+                b.add(rod(
+                    o,
+                    o + Y,
+                    &[
+                        (0.0, 0.014, Mat::Steel),
+                        (0.05, 0.012, Mat::Steel),
+                        (0.075, 0.0, Mat::Steel),
+                    ],
+                    8,
+                ));
             }
-            b.add(rod(v(0.205, 0.52, -0.170), v(0.205, 2.0, -0.170), &[(0.0, 0.0, Mat::Tone1), (0.0, 0.034, Mat::Tone1), (0.008, 0.040, Mat::Tone1), (0.36, 0.040, Mat::Tone1), (0.37, 0.034, Mat::Tone3), (0.385, 0.030, Mat::Tone3), (0.385, 0.0, Mat::Tone3)], 18));
+            b.add(rod(
+                v(0.205, 0.52, -0.170),
+                v(0.205, 2.0, -0.170),
+                &[
+                    (0.0, 0.0, Mat::Tone1),
+                    (0.0, 0.034, Mat::Tone1),
+                    (0.008, 0.040, Mat::Tone1),
+                    (0.36, 0.040, Mat::Tone1),
+                    (0.37, 0.034, Mat::Tone3),
+                    (0.385, 0.030, Mat::Tone3),
+                    (0.385, 0.0, Mat::Tone3),
+                ],
+                18,
+            ));
             // Red triangles that warn.
             for s in [1.0, -1.0] {
                 let t = [[0.0, 0.0], [0.040, 0.0], [0.021, 0.034], [0.019, 0.034]];
@@ -1283,12 +2181,36 @@ pub(crate) fn seat(e: &Eject) -> Result<Geo, String> {
             g.add(back(b));
             // The bucket: two sides, a floor, the pad with the kit below it.
             for s in [1.0, -1.0] {
-                let p = [[-0.225, -0.185], [0.330, -0.185], [0.352, -0.120], [0.330, -0.030], [0.120, 0.010], [-0.020, 0.105], [-0.160, 0.115], [-0.235, 0.060]];
+                let p = [
+                    [-0.225, -0.185],
+                    [0.330, -0.185],
+                    [0.352, -0.120],
+                    [0.330, -0.030],
+                    [0.120, 0.010],
+                    [-0.020, 0.105],
+                    [-0.160, 0.115],
+                    [-0.235, 0.060],
+                ];
                 g.add(slab(&p, v(s * 0.226, 0.0, 0.0), Z, Y, 0.014, m2));
-                g.add(rbox([0.034, 0.024, 0.300], 0.009, m2).at(v(s * 0.226, 0.045, 0.02)).turned([6.0, 0.0, 0.0]).shaded(45.0));
+                g.add(
+                    rbox([0.034, 0.024, 0.300], 0.009, m2)
+                        .at(v(s * 0.226, 0.045, 0.02))
+                        .turned([6.0, 0.0, 0.0])
+                        .shaded(45.0),
+                );
                 // Handles at its sides: one yellow, one plain.
                 let c = if s > 0.0 { Mat::Tone3 } else { Mat::Tone1 };
-                let line = spline(&[v(s * 0.238, -0.03, 0.16), v(s * 0.246, 0.035, 0.175), v(s * 0.246, 0.040, 0.225), v(s * 0.238, -0.025, 0.250)], &[], false, 5);
+                let line = spline(
+                    &[
+                        v(s * 0.238, -0.03, 0.16),
+                        v(s * 0.246, 0.035, 0.175),
+                        v(s * 0.246, 0.040, 0.225),
+                        v(s * 0.238, -0.025, 0.250),
+                    ],
+                    &[],
+                    false,
+                    5,
+                );
                 g.add(tube(&line, 0.0065, 8, c).shaded(60.0));
                 // Straps for the legs.
                 let hold: Vec<V> = (0..=10)
@@ -1308,7 +2230,11 @@ pub(crate) fn seat(e: &Eject) -> Result<Geo, String> {
             let loop_: Vec<V> = (0..=22)
                 .map(|k| {
                     let a = PI * f64::from(k) / 22.0;
-                    v(0.046 * a.cos().signum() * a.cos().abs().powf(0.7), -0.058 + 0.082 * a.sin().powf(0.62), front)
+                    v(
+                        0.046 * a.cos().signum() * a.cos().abs().powf(0.7),
+                        -0.058 + 0.082 * a.sin().powf(0.62),
+                        front,
+                    )
                 })
                 .collect();
             let mut h = tube(&loop_, 0.0078, 10, Mat::Tone3).shaded(60.0);
@@ -1322,11 +2248,36 @@ pub(crate) fn seat(e: &Eject) -> Result<Geo, String> {
         "armour" => {
             let mut b = Geo::default();
             for s in [1.0, -1.0] {
-                b.add(rbox([0.040, 1.10, 0.050], 0.008, Mat::Tone1).at(v(s * 0.150, 0.20, -0.235)).shaded(40.0));
+                b.add(
+                    rbox([0.040, 1.10, 0.050], 0.008, Mat::Tone1)
+                        .at(v(s * 0.150, 0.20, -0.235))
+                        .shaded(40.0),
+                );
                 // Plates that stand beside the shoulders.
-                let p = [[-0.190, -0.02], [0.060, -0.02], [0.140, 0.12], [0.150, 0.42], [0.090, 0.60], [-0.030, 0.68], [-0.150, 0.68], [-0.190, 0.60]];
+                let p = [
+                    [-0.190, -0.02],
+                    [0.060, -0.02],
+                    [0.140, 0.12],
+                    [0.150, 0.42],
+                    [0.090, 0.60],
+                    [-0.030, 0.68],
+                    [-0.150, 0.68],
+                    [-0.190, 0.60],
+                ];
                 b.add(slab(&p, v(s * 0.262, 0.0, 0.0), Z, Y, 0.016, m2));
-                b.add(rod(v(s * 0.20, 0.10, -0.245), v(s * 0.20, 1.0, -0.245), &[(0.0, 0.0, Mat::Steel), (0.0, 0.016, Mat::Steel), (0.22, 0.016, Mat::Steel), (0.22, 0.022, m2), (0.50, 0.022, m2), (0.50, 0.0, m2)], 12));
+                b.add(rod(
+                    v(s * 0.20, 0.10, -0.245),
+                    v(s * 0.20, 1.0, -0.245),
+                    &[
+                        (0.0, 0.0, Mat::Steel),
+                        (0.0, 0.016, Mat::Steel),
+                        (0.22, 0.016, Mat::Steel),
+                        (0.22, 0.022, m2),
+                        (0.50, 0.022, m2),
+                        (0.50, 0.0, m2),
+                    ],
+                    12,
+                ));
             }
             b.add(rbox([0.500, 0.720, 0.030], 0.012, m2).at(v(0.0, 0.330, -0.190)).shaded(45.0));
             b.add(pad(v(0.0, 0.215, -0.128), [0.410, 0.300, 0.095], 4.5, m));
@@ -1338,9 +2289,23 @@ pub(crate) fn seat(e: &Eject) -> Result<Geo, String> {
             g.add(rbox([0.500, 0.040, 0.500], 0.014, m2).at(v(0.0, -0.140, 0.055)).shaded(45.0));
             g.add(pad(v(0.0, -0.085, 0.065), [0.440, 0.100, 0.480], 5.0, m));
             for s in [1.0, -1.0] {
-                g.add(rbox([0.022, 0.120, 0.440], 0.008, m2).at(v(s * 0.252, -0.085, 0.040)).shaded(45.0));
-                g.add(stick(v(s * 0.19, -0.15, 0.24), v(s * 0.19, -0.33, 0.16), 0.014, 10, Mat::Steel));
-                g.add(rbox([0.040, 0.024, 0.560], 0.005, Mat::Steel).at(v(s * 0.19, -0.335, 0.0)).shaded(45.0));
+                g.add(
+                    rbox([0.022, 0.120, 0.440], 0.008, m2)
+                        .at(v(s * 0.252, -0.085, 0.040))
+                        .shaded(45.0),
+                );
+                g.add(stick(
+                    v(s * 0.19, -0.15, 0.24),
+                    v(s * 0.19, -0.33, 0.16),
+                    0.014,
+                    10,
+                    Mat::Steel,
+                ));
+                g.add(
+                    rbox([0.040, 0.024, 0.560], 0.005, Mat::Steel)
+                        .at(v(s * 0.19, -0.335, 0.0))
+                        .shaded(45.0),
+                );
             }
         }
         "liner" => {
@@ -1350,7 +2315,13 @@ pub(crate) fn seat(e: &Eject) -> Result<Geo, String> {
             b.add(pad(v(0.0, 0.495, -0.120), [0.430, 0.330, 0.105], 4.2, m));
             for s in [1.0, -1.0] {
                 b.add(pad(v(s * 0.205, 0.33, -0.095), [0.070, 0.54, 0.100], 2.8, m));
-                b.add(stick(v(s * 0.07, 0.62, -0.165), v(s * 0.07, 0.76, -0.165), 0.007, 8, Mat::Satin));
+                b.add(stick(
+                    v(s * 0.07, 0.62, -0.165),
+                    v(s * 0.07, 0.76, -0.165),
+                    0.007,
+                    8,
+                    Mat::Satin,
+                ));
             }
             b.add(pad(v(0.0, 0.790, -0.135), [0.270, 0.170, 0.095], 3.4, m));
             harness(&mut b, 0.660, -0.075);
@@ -1359,12 +2330,37 @@ pub(crate) fn seat(e: &Eject) -> Result<Geo, String> {
             g.add(pad(v(0.0, -0.080, 0.065), [0.460, 0.125, 0.480], 4.6, m));
             for s in [1.0, -1.0] {
                 // Arms that fold up.
-                g.add(rbox([0.050, 0.036, 0.330], 0.014, Mat::Leather).at(v(s * 0.268, 0.135, 0.045)).shaded(50.0));
-                g.add(stick(v(s * 0.268, 0.115, -0.105), v(s * 0.232, 0.020, -0.150), 0.011, 10, Mat::Satin));
-                g.add(rbox([0.036, 0.020, 0.620], 0.004, Mat::Steel).at(v(s * 0.15, -0.385, -0.02)).shaded(45.0));
+                g.add(
+                    rbox([0.050, 0.036, 0.330], 0.014, Mat::Leather)
+                        .at(v(s * 0.268, 0.135, 0.045))
+                        .shaded(50.0),
+                );
+                g.add(stick(
+                    v(s * 0.268, 0.115, -0.105),
+                    v(s * 0.232, 0.020, -0.150),
+                    0.011,
+                    10,
+                    Mat::Satin,
+                ));
+                g.add(
+                    rbox([0.036, 0.020, 0.620], 0.004, Mat::Steel)
+                        .at(v(s * 0.15, -0.385, -0.02))
+                        .shaded(45.0),
+                );
             }
             let c = v(0.0, -0.385, 0.03);
-            g.add(rod(c, c + Y, &[(0.0, 0.17, Mat::Tone1), (0.02, 0.165, Mat::Tone1), (0.05, 0.095, Mat::Tone1), (0.19, 0.085, Mat::Tone1), (0.215, 0.12, Mat::Tone1)], 20));
+            g.add(rod(
+                c,
+                c + Y,
+                &[
+                    (0.0, 0.17, Mat::Tone1),
+                    (0.02, 0.165, Mat::Tone1),
+                    (0.05, 0.095, Mat::Tone1),
+                    (0.19, 0.085, Mat::Tone1),
+                    (0.215, 0.12, Mat::Tone1),
+                ],
+                20,
+            ));
         }
         "bucket" => {
             // A pan pressed from one sheet, cushions in it.
@@ -1372,9 +2368,22 @@ pub(crate) fn seat(e: &Eject) -> Result<Geo, String> {
             let shell = |i: usize, j: usize, out: f64| -> V {
                 let u = i as f64 / nu as f64 * 2.0 - 1.0;
                 let t = j as f64 / nv as f64;
-                let w = through(&[(0.0, 0.205), (0.35, 0.225), (0.55, 0.225), (0.85, 0.205), (1.0, 0.150)], t);
-                let side = u.abs().powf(3.2) * through(&[(0.0, 0.03), (0.35, 0.09), (0.55, 0.12), (0.85, 0.07), (1.0, 0.03)], t);
-                let line = [(0.0, [0.0, -0.085, 0.30]), (0.35, [0.0, -0.120, 0.02]), (0.47, [0.0, -0.090, -0.12]), (0.56, [0.0, 0.020, -0.185]), (1.0, [0.0, 0.560, -0.300])];
+                let w = through(
+                    &[(0.0, 0.205), (0.35, 0.225), (0.55, 0.225), (0.85, 0.205), (1.0, 0.150)],
+                    t,
+                );
+                let side = u.abs().powf(3.2)
+                    * through(
+                        &[(0.0, 0.03), (0.35, 0.09), (0.55, 0.12), (0.85, 0.07), (1.0, 0.03)],
+                        t,
+                    );
+                let line = [
+                    (0.0, [0.0, -0.085, 0.30]),
+                    (0.35, [0.0, -0.120, 0.02]),
+                    (0.47, [0.0, -0.090, -0.12]),
+                    (0.56, [0.0, 0.020, -0.185]),
+                    (1.0, [0.0, 0.560, -0.300]),
+                ];
                 let k = |c: usize| through(&line.map(|q| (q.0, q.1[c])), t);
                 let floor = v(0.0, 1.0, 0.0).lerp(v(0.0, 0.2, 1.0), smooth(0.40, 0.60, t)).unit();
                 v(u * w, k(1), k(2)) + floor * (side - out)
@@ -1400,8 +2409,20 @@ pub(crate) fn seat(e: &Eject) -> Result<Geo, String> {
             harness(&mut b, 0.520, -0.115);
             g.add(b.turned([-lean, 0.0, 0.0]));
             for s in [1.0, -1.0] {
-                g.add(stick(v(s * 0.16, -0.12, 0.22), v(s * 0.17, -0.30, 0.24), 0.011, 8, Mat::Steel));
-                g.add(stick(v(s * 0.16, -0.10, -0.12), v(s * 0.17, -0.30, -0.16), 0.011, 8, Mat::Steel));
+                g.add(stick(
+                    v(s * 0.16, -0.12, 0.22),
+                    v(s * 0.17, -0.30, 0.24),
+                    0.011,
+                    8,
+                    Mat::Steel,
+                ));
+                g.add(stick(
+                    v(s * 0.16, -0.10, -0.12),
+                    v(s * 0.17, -0.30, -0.16),
+                    0.011,
+                    8,
+                    Mat::Steel,
+                ));
             }
         }
         "sling" => {
@@ -1412,10 +2433,20 @@ pub(crate) fn seat(e: &Eject) -> Result<Geo, String> {
             g.add(b.turned([-lean, 0.0, 0.0]));
             g.add(pad(v(0.0, -0.070, 0.100), [0.420, 0.085, 0.480], 4.4, m));
             for s in [1.0, -1.0] {
-                g.add(stick(v(s * 0.215, -0.09, 0.33), v(s * 0.215, -0.07, -0.13), 0.012, 10, Mat::Steel));
+                g.add(stick(
+                    v(s * 0.215, -0.09, 0.33),
+                    v(s * 0.215, -0.07, -0.13),
+                    0.012,
+                    10,
+                    Mat::Steel,
+                ));
             }
         }
-        k => return Err(format!("there is no pilot's seat {k}; there are: eject, armour, liner, bucket, sling")),
+        k => {
+            return Err(format!(
+                "there is no pilot's seat {k}; there are: eject, armour, liner, bucket, sling"
+            ));
+        }
     }
     Ok(g.turned([0.0, e.yaw, 0.0]).at(V::of(e.at)))
 }

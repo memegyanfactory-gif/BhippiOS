@@ -177,9 +177,7 @@ fn horizon(p: &mut Paper, at: [f64; 2], r: [f64; 2], bank: f64, pitch: f64, step
     for k in [-4i32, -3, -2, -1, 1, 2, 3, 4] {
         let h = f64::from(k) * step;
         let w = if k % 2 == 0 { 24.0 } else { 12.0 } * (step / 17.0);
-        let q = |x: f64| {
-            [at[0] + x * c - h * s, at[1] + pitch + x * s + h * c]
-        };
+        let q = |x: f64| [at[0] + x * c - h * s, at[1] + pitch + x * s + h * c];
         p.line(&[q(-w), q(w)], 1.2, WHITE);
         if k % 2 == 0 {
             let t = format!("{}", (k.abs() / 2) * 10);
@@ -202,9 +200,21 @@ fn pfd(p: &mut Paper) {
         let l = if a % 30.0 == 0.0 { 9.0 } else { 5.0 };
         p.line(&[spot(at, 70.0, a), spot(at, 70.0 + l, a)], 1.4, WHITE);
     }
-    p.line(&[spot(at, 69.0, 3.0), spot(at, 60.0, 0.0), spot(at, 60.0, 6.0), spot(at, 69.0, 3.0)], 1.4, YELLOW);
-    p.line(&[[at[0] - 46.0, at[1]], [at[0] - 18.0, at[1]], [at[0] - 18.0, at[1] + 7.0]], 4.0, YELLOW);
-    p.line(&[[at[0] + 46.0, at[1]], [at[0] + 18.0, at[1]], [at[0] + 18.0, at[1] + 7.0]], 4.0, YELLOW);
+    p.line(
+        &[spot(at, 69.0, 3.0), spot(at, 60.0, 0.0), spot(at, 60.0, 6.0), spot(at, 69.0, 3.0)],
+        1.4,
+        YELLOW,
+    );
+    p.line(
+        &[[at[0] - 46.0, at[1]], [at[0] - 18.0, at[1]], [at[0] - 18.0, at[1] + 7.0]],
+        4.0,
+        YELLOW,
+    );
+    p.line(
+        &[[at[0] + 46.0, at[1]], [at[0] + 18.0, at[1]], [at[0] + 18.0, at[1] + 7.0]],
+        4.0,
+        YELLOW,
+    );
     p.slab([at[0] - 2.5, at[1] - 2.5, 5.0, 5.0], 1.0, YELLOW);
     p.line(&[[at[0] - 30.0, at[1] + 16.0], [at[0] + 30.0, at[1] + 16.0]], 1.6, PINK);
     p.line(&[[at[0] + 9.0, at[1] - 30.0], [at[0] + 9.0, at[1] + 30.0]], 1.6, PINK);
@@ -221,14 +231,28 @@ fn pfd(p: &mut Paper) {
             p.line(&[[a, q], [b, q]], 1.3, WHITE);
             if (first + f64::from(k)) as i64 % 2 == 0 {
                 let t = format!("{}", v as i64);
-                p.text(&t, tx + if dir > 0.0 { 15.0 } else { 23.0 }, q + 3.5, if step > 50.0 { 6.0 } else { 7.5 }, WHITE, false);
+                p.text(
+                    &t,
+                    tx + if dir > 0.0 { 15.0 } else { 23.0 },
+                    q + 3.5,
+                    if step > 50.0 { 6.0 } else { 7.5 },
+                    WHITE,
+                    false,
+                );
             }
         }
         p.clip = PFD;
         let t = format!("{}", now as i64);
         p.slab([tx - 2.0, at[1] - 9.0, w + 2.0, 18.0], 2.0, BLACK);
         p.frame([tx - 2.0, at[1] - 9.0, w + 2.0, 18.0], 1.2, WHITE);
-        p.text(&t, tx + w / 2.0 - 1.0, at[1] + 5.0, if step > 50.0 { 9.0 } else { 11.0 }, GREEN, false);
+        p.text(
+            &t,
+            tx + w / 2.0 - 1.0,
+            at[1] + 5.0,
+            if step > 50.0 { 9.0 } else { 11.0 },
+            GREEN,
+            false,
+        );
     }
     p.line(&[[x + 247.0, y + 60.0], [x + 247.0, y + 184.0]], 1.0, GREY);
     p.line(&[[x + 243.0, at[1]], [x + 250.0, at[1] - 22.0]], 2.0, GREEN);
@@ -287,10 +311,29 @@ fn nd(p: &mut Paper) {
     p.line(&way, 2.2, PINK);
     p.line(&[way[3], [x + 150.0, y + 26.0]], 1.6, WHITE);
     for (q, t) in [(way[1], "ORLO"), (way[2], "VENTA"), (way[3], "KELDA")] {
-        p.line(&[[q[0], q[1] - 6.0], [q[0] + 5.0, q[1]], [q[0], q[1] + 6.0], [q[0] - 5.0, q[1]], [q[0], q[1] - 6.0]], 1.5, WHITE);
+        p.line(
+            &[
+                [q[0], q[1] - 6.0],
+                [q[0] + 5.0, q[1]],
+                [q[0], q[1] + 6.0],
+                [q[0] - 5.0, q[1]],
+                [q[0], q[1] - 6.0],
+            ],
+            1.5,
+            WHITE,
+        );
         p.text(t, q[0] + 9.0, q[1] + 3.0, 7.5, PINK, true);
     }
-    p.line(&[[c[0], c[1] - 9.0], [c[0] + 8.0, c[1] + 9.0], [c[0] - 8.0, c[1] + 9.0], [c[0], c[1] - 9.0]], 1.8, WHITE);
+    p.line(
+        &[
+            [c[0], c[1] - 9.0],
+            [c[0] + 8.0, c[1] + 9.0],
+            [c[0] - 8.0, c[1] + 9.0],
+            [c[0], c[1] - 9.0],
+        ],
+        1.8,
+        WHITE,
+    );
     p.slab([x + 106.0, y + 8.0, 44.0, 20.0], 2.0, BLACK);
     p.frame([x + 106.0, y + 8.0, 44.0, 20.0], 1.2, WHITE);
     p.text("272", x + 128.0, y + 23.0, 11.0, WHITE, false);
@@ -308,7 +351,14 @@ fn nd(p: &mut Paper) {
 }
 
 /// The words along a military screen's edges.
-fn edges(p: &mut Paper, r: [f64; 4], top: [&str; 5], low: [&str; 5], left: [&str; 5], right: [&str; 5]) {
+fn edges(
+    p: &mut Paper,
+    r: [f64; 4],
+    top: [&str; 5],
+    low: [&str; 5],
+    left: [&str; 5],
+    right: [&str; 5],
+) {
     let at = |k: usize| 38.0 + 45.0 * k as f64;
     for k in 0..5 {
         p.text(top[k], r[0] + at(k), r[1] + 13.0, 7.0, WHITE, false);
@@ -336,7 +386,12 @@ fn radar(p: &mut Paper) {
     p.line(&[me, [x + 58.0, y + 26.0]], 1.0, GREEN);
     p.line(&[me, [x + 198.0, y + 26.0]], 1.0, GREEN);
     p.line(&[[x + 146.0, y + 26.0], [x + 146.0, y + 226.0]], 1.0, [0.10, 0.62, 0.28]);
-    let foes = [(92.0, 72.0, 0.0, true), (104.0, 66.0, 8.0, true), (168.0, 108.0, -30.0, false), (78.0, 150.0, 60.0, false)];
+    let foes = [
+        (92.0, 72.0, 0.0, true),
+        (104.0, 66.0, 8.0, true),
+        (168.0, 108.0, -30.0, false),
+        (78.0, 150.0, 60.0, false),
+    ];
     for (a, b, d, hot) in foes {
         let q = [x + a, y + b];
         let k = if hot { RED } else { YELLOW };
@@ -386,7 +441,11 @@ fn stores(p: &mut Paper) {
             1.3,
             GREEN,
         );
-        p.line(&[q(8.0 * s, -34.0), q(26.0 * s, -22.0), q(27.0 * s, -17.0), q(10.0 * s, -20.0)], 1.2, GREEN);
+        p.line(
+            &[q(8.0 * s, -34.0), q(26.0 * s, -22.0), q(27.0 * s, -17.0), q(10.0 * s, -20.0)],
+            1.2,
+            GREEN,
+        );
         for (k, (a, b)) in [(82.0, 30.0), (62.0, 18.0), (42.0, 2.0)].into_iter().enumerate() {
             let o = q(a * s, b);
             let k2 = if k == 0 { GREEN } else { CYAN };
@@ -436,7 +495,15 @@ fn engine(p: &mut Paper) {
     for (k, a) in [62.0, 146.0].into_iter().enumerate() {
         gauge(p, [x + a - 6.0, y + 52.0], 34.0, 0.79 + 0.01 * k as f64, ["88.4", "88.6"][k], WHITE);
         gauge(p, [x + a - 6.0, y + 122.0], 28.0, 0.58 + 0.02 * k as f64, ["562", "571"][k], WHITE);
-        for (i, (n, t)) in [("N2", ["91.2", "91.5"]), ("FF", ["1.24", "1.26"]), ("OIL P", ["48", "47"]), ("OIL T", ["88", "91"])].iter().enumerate() {
+        for (i, (n, t)) in [
+            ("N2", ["91.2", "91.5"]),
+            ("FF", ["1.24", "1.26"]),
+            ("OIL P", ["48", "47"]),
+            ("OIL T", ["88", "91"]),
+        ]
+        .iter()
+        .enumerate()
+        {
             let q = y + 176.0 + 16.0 * i as f64;
             p.text(t[k], x + 50.0 + 100.0 * k as f64, q, 9.0, GREEN, false);
             if k == 0 {
@@ -447,14 +514,37 @@ fn engine(p: &mut Paper) {
     p.text("N1", x + 100.0, y + 20.0, 8.0, CYAN, false);
     p.text("EGT", x + 100.0, y + 96.0, 8.0, CYAN, false);
     p.line(&[[x + 184.0, y + 8.0], [x + 184.0, y + 246.0]], 1.0, GREY);
-    for (i, (t, c)) in [("SEAT BELTS", GREEN), ("NO SMOKING", GREEN), ("APU AVAIL", GREEN), ("ANTI-ICE", AMBER), ("", GREEN), ("FUEL", CYAN), ("4120", WHITE), ("4080", WHITE), ("TOTAL", CYAN), ("8200", WHITE)].iter().enumerate() {
+    for (i, (t, c)) in [
+        ("SEAT BELTS", GREEN),
+        ("NO SMOKING", GREEN),
+        ("APU AVAIL", GREEN),
+        ("ANTI-ICE", AMBER),
+        ("", GREEN),
+        ("FUEL", CYAN),
+        ("4120", WHITE),
+        ("4080", WHITE),
+        ("TOTAL", CYAN),
+        ("8200", WHITE),
+    ]
+    .iter()
+    .enumerate()
+    {
         p.text(t, x + 220.0, y + 20.0 + 15.0 * i as f64, if i < 4 { 6.4 } else { 8.0 }, *c, false);
     }
     // Flaps and wheels.
     p.line(&[[x + 194.0, y + 190.0], [x + 214.0, y + 188.0], [x + 226.0, y + 192.0]], 2.4, WHITE);
     p.line(&[[x + 228.0, y + 192.0], [x + 244.0, y + 202.0]], 2.4, GREEN);
     for a in [202.0, 220.0, 238.0] {
-        p.line(&[[x + a - 5.0, y + 216.0], [x + a + 5.0, y + 216.0], [x + a, y + 225.0], [x + a - 5.0, y + 216.0]], 1.6, GREEN);
+        p.line(
+            &[
+                [x + a - 5.0, y + 216.0],
+                [x + a + 5.0, y + 216.0],
+                [x + a, y + 225.0],
+                [x + a - 5.0, y + 216.0],
+            ],
+            1.6,
+            GREEN,
+        );
     }
     p.text("DN", x + 220.0, y + 242.0, 8.0, GREEN, false);
 }
@@ -498,7 +588,13 @@ fn terrain(p: &mut Paper) {
         let h = clouds(v(a / 70.0, b / 70.0, 9.0), 5, 0);
         let e = clouds(v(a / 70.0 + 0.03, b / 70.0 + 0.03, 9.0), 5, 0);
         let light = 1.0 + (h - e) * 9.0;
-        let stops = [[0.03, 0.09, 0.17], [0.05, 0.15, 0.05], [0.16, 0.19, 0.06], [0.25, 0.17, 0.08], [0.40, 0.38, 0.36]];
+        let stops = [
+            [0.03, 0.09, 0.17],
+            [0.05, 0.15, 0.05],
+            [0.16, 0.19, 0.06],
+            [0.25, 0.17, 0.08],
+            [0.40, 0.38, 0.36],
+        ];
         let t = ((h - 0.34) / 0.42).clamp(0.0, 0.999) * 4.0;
         let (k, f) = (t as usize, t.fract());
         ([0, 1, 2].map(|c| mix(stops[k][c], stops[k + 1][c], f) * light.clamp(0.5, 1.6)), 1.0)
@@ -508,7 +604,8 @@ fn terrain(p: &mut Paper) {
         p.line(&[[x + a, y], [x + a, y + 256.0]], 0.7, [0.20, 0.22, 0.24]);
         p.line(&[[x, y + a], [x + 256.0, y + a]], 0.7, [0.20, 0.22, 0.24]);
     }
-    let way = [[128.0, 190.0], [120.0, 142.0], [168.0, 96.0], [150.0, 40.0]].map(|q| [x + q[0], y + q[1]]);
+    let way = [[128.0, 190.0], [120.0, 142.0], [168.0, 96.0], [150.0, 40.0]]
+        .map(|q| [x + q[0], y + q[1]]);
     p.line(&way, 2.0, CYAN);
     for q in way.iter().skip(1) {
         p.ring(*q, [4.0, 5.6], [-180.0, 180.0], CYAN);
@@ -516,7 +613,17 @@ fn terrain(p: &mut Paper) {
     p.ring([x + 70.0, y + 74.0], [26.0, 27.4], [-180.0, 180.0], RED);
     p.text("SA", x + 70.0, y + 78.0, 9.0, RED, false);
     let c = way[0];
-    p.line(&[[c[0], c[1] - 11.0], [c[0] + 8.0, c[1] + 8.0], [c[0], c[1] + 3.0], [c[0] - 8.0, c[1] + 8.0], [c[0], c[1] - 11.0]], 2.0, WHITE);
+    p.line(
+        &[
+            [c[0], c[1] - 11.0],
+            [c[0] + 8.0, c[1] + 8.0],
+            [c[0], c[1] + 3.0],
+            [c[0] - 8.0, c[1] + 8.0],
+            [c[0], c[1] - 11.0],
+        ],
+        2.0,
+        WHITE,
+    );
     p.ring(c, [70.0, 71.0], [-180.0, 180.0], WHITE);
     p.slab([x, y, 256.0, 18.0], 0.5, BLACK);
     p.text("TAC", x + 24.0, y + 13.0, 8.0, WHITE, false);
@@ -559,7 +666,13 @@ struct Face<'a> {
     name: &'a str,
 }
 
-fn round(p: &mut Paper, d: Dial, f: &Face<'_>, arcs: &[(f64, f64, Rgb)], hands: &[(f64, f64, f64)]) {
+fn round(
+    p: &mut Paper,
+    d: Dial,
+    f: &Face<'_>,
+    arcs: &[(f64, f64, Rgb)],
+    hands: &[(f64, f64, f64)],
+) {
     let r = dial(d);
     p.clip = r;
     let at = [r[0] + 64.0, r[1] + 64.0];
@@ -571,7 +684,11 @@ fn round(p: &mut Paper, d: Dial, f: &Face<'_>, arcs: &[(f64, f64, Rgb)], hands: 
     for i in 0..=n * f.small {
         let a = turn(i as f64 / (n * f.small) as f64);
         let big = i % f.small == 0;
-        p.line(&[spot(at, if big { 47.0 } else { 51.5 }, a), spot(at, 58.0, a)], if big { 2.0 } else { 1.0 }, WHITE);
+        p.line(
+            &[spot(at, if big { 47.0 } else { 51.5 }, a), spot(at, 58.0, a)],
+            if big { 2.0 } else { 1.0 },
+            WHITE,
+        );
     }
     for (i, t) in f.figures.iter().enumerate() {
         let q = spot(at, 36.0, turn(i as f64 / n as f64));
@@ -592,7 +709,13 @@ fn dials(p: &mut Paper) {
     round(
         p,
         Dial::Speed,
-        &Face { from: 20.0, to: 340.0, figures: &["40", "60", "80", "100", "120", "140", "160", "180"], small: 4, name: "KNOTS" },
+        &Face {
+            from: 20.0,
+            to: 340.0,
+            figures: &["40", "60", "80", "100", "120", "140", "160", "180"],
+            small: 4,
+            name: "KNOTS",
+        },
         &[(0.02, 0.42, WHITE), (0.12, 0.66, GREEN), (0.66, 0.92, YELLOW), (0.92, 0.935, RED)],
         &[(0.0, 46.0, 3.0)],
     );
@@ -605,11 +728,27 @@ fn dials(p: &mut Paper) {
     for a in [-60.0, -30.0, -20.0, -10.0, 0.0, 10.0, 20.0, 30.0, 60.0] {
         p.line(&[spot(at, 51.0, a), spot(at, 58.0, a)], 1.6, WHITE);
     }
-    p.line(&[[at[0] - 30.0, at[1]], [at[0] - 10.0, at[1]], [at[0], at[1] + 6.0], [at[0] + 10.0, at[1]], [at[0] + 30.0, at[1]]], 3.0, AMBER);
+    p.line(
+        &[
+            [at[0] - 30.0, at[1]],
+            [at[0] - 10.0, at[1]],
+            [at[0], at[1] + 6.0],
+            [at[0] + 10.0, at[1]],
+            [at[0] + 30.0, at[1]],
+        ],
+        3.0,
+        AMBER,
+    );
     round(
         p,
         Dial::Height,
-        &Face { from: 0.0, to: 324.0, figures: &["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"], small: 5, name: "FEET" },
+        &Face {
+            from: 0.0,
+            to: 324.0,
+            figures: &["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"],
+            small: 5,
+            name: "FEET",
+        },
         &[],
         &[(0.12, 50.0, 2.2), (0.015, 32.0, 4.2)],
     );
@@ -634,11 +773,17 @@ fn dials(p: &mut Paper) {
     let r = dial(Dial::Heading);
     p.clip = r;
     let at = [r[0] + 64.0, r[1] + 64.0];
-    for (i, t) in ["N", "3", "6", "E", "12", "15", "S", "21", "24", "W", "30", "33"].iter().enumerate() {
+    for (i, t) in
+        ["N", "3", "6", "E", "12", "15", "S", "21", "24", "W", "30", "33"].iter().enumerate()
+    {
         let a = 30.0 * i as f64 + 24.0;
         for k in 0..6 {
             let b = a + 5.0 * f64::from(k);
-            p.line(&[spot(at, if k % 2 == 0 { 49.0 } else { 53.0 }, b), spot(at, 58.0, b)], 1.3, WHITE);
+            p.line(
+                &[spot(at, if k % 2 == 0 { 49.0 } else { 53.0 }, b), spot(at, 58.0, b)],
+                1.3,
+                WHITE,
+            );
         }
         let q = spot(at, 41.0, a);
         p.text(t, q[0], q[1] + 4.4, 8.8, WHITE, false);
@@ -650,21 +795,39 @@ fn dials(p: &mut Paper) {
     round(
         p,
         Dial::Climb,
-        &Face { from: -260.0, to: 80.0, figures: &["20", "15", "10", "5", "0", "5", "10", "15", "20"], small: 5, name: "X100 FPM" },
+        &Face {
+            from: -260.0,
+            to: 80.0,
+            figures: &["20", "15", "10", "5", "0", "5", "10", "15", "20"],
+            small: 5,
+            name: "X100 FPM",
+        },
         &[],
         &[(0.5, 46.0, 3.0)],
     );
     round(
         p,
         Dial::Revs,
-        &Face { from: -130.0, to: 130.0, figures: &["0", "5", "10", "15", "20", "25", "30", "35"], small: 5, name: "RPM X100" },
+        &Face {
+            from: -130.0,
+            to: 130.0,
+            figures: &["0", "5", "10", "15", "20", "25", "30", "35"],
+            small: 5,
+            name: "RPM X100",
+        },
         &[(0.56, 0.76, GREEN), (0.76, 0.775, RED)],
         &[(0.22, 46.0, 3.0)],
     );
     round(
         p,
         Dial::Boost,
-        &Face { from: -130.0, to: 130.0, figures: &["10", "20", "30", "40", "50", "60"], small: 5, name: "IN HG" },
+        &Face {
+            from: -130.0,
+            to: 130.0,
+            figures: &["10", "20", "30", "40", "50", "60"],
+            small: 5,
+            name: "IN HG",
+        },
         &[(0.2, 0.62, GREEN), (0.62, 0.8, YELLOW), (0.8, 0.815, RED)],
         &[(0.40, 46.0, 3.0)],
     );
@@ -682,7 +845,11 @@ fn dials(p: &mut Paper) {
             let c = [at[0] + s * 50.0, at[1]];
             for i in 0..=8 {
                 let q = -s * mix(130.0, 50.0, f64::from(i) / 8.0);
-                p.line(&[spot(c, if i % 4 == 0 { 34.0 } else { 38.0 }, q), spot(c, 42.0, q)], if i % 4 == 0 { 2.0 } else { 1.0 }, WHITE);
+                p.line(
+                    &[spot(c, if i % 4 == 0 { 34.0 } else { 38.0 }, q), spot(c, 42.0, q)],
+                    if i % 4 == 0 { 2.0 } else { 1.0 },
+                    WHITE,
+                );
             }
             let (x, y) = if s > 0.0 { (-116.0, -64.0) } else { (64.0, 116.0) };
             p.ring(c, [42.0, 45.0], [x, y], GREEN);
@@ -694,28 +861,52 @@ fn dials(p: &mut Paper) {
     round(
         p,
         Dial::Clock,
-        &Face { from: 30.0, to: 360.0, figures: &["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"], small: 5, name: "8 DAYS" },
+        &Face {
+            from: 30.0,
+            to: 360.0,
+            figures: &["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"],
+            small: 5,
+            name: "8 DAYS",
+        },
         &[],
         &[(0.47, 48.0, 2.0), (0.80, 32.0, 3.4)],
     );
     round(
         p,
         Dial::Load,
-        &Face { from: -150.0, to: 150.0, figures: &["-4", "-2", "0", "2", "4", "6", "8"], small: 4, name: "G" },
+        &Face {
+            from: -150.0,
+            to: 150.0,
+            figures: &["-4", "-2", "0", "2", "4", "6", "8"],
+            small: 4,
+            name: "G",
+        },
         &[(0.92, 0.94, RED), (0.08, 0.10, RED)],
         &[(0.417, 46.0, 3.0)],
     );
     round(
         p,
         Dial::Beacon,
-        &Face { from: 0.0, to: 330.0, figures: &["N", "3", "6", "E", "12", "15", "S", "21", "24", "W", "30", "33"], small: 3, name: "ADF" },
+        &Face {
+            from: 0.0,
+            to: 330.0,
+            figures: &["N", "3", "6", "E", "12", "15", "S", "21", "24", "W", "30", "33"],
+            small: 3,
+            name: "ADF",
+        },
         &[],
         &[(0.62, 44.0, 3.4)],
     );
     round(
         p,
         Dial::Trim,
-        &Face { from: -120.0, to: 120.0, figures: &["UP", "10", "20", "30"], small: 2, name: "FLAPS" },
+        &Face {
+            from: -120.0,
+            to: 120.0,
+            figures: &["UP", "10", "20", "30"],
+            small: 2,
+            name: "FLAPS",
+        },
         &[(0.0, 1.0, GREY)],
         &[(0.0, 46.0, 3.6)],
     );

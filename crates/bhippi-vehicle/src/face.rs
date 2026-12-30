@@ -588,7 +588,10 @@ impl Path {
             let after = (i + 1 < n).then(|| unit(sub(p[i + 1], p[i])));
             let before = (i > 0).then(|| unit(sub(p[i], p[i - 1])));
             let (a, b) = if self.closed {
-                (before.unwrap_or_else(|| unit(sub(p[n - 1], p[n - 2]))), after.unwrap_or_else(|| unit(sub(p[1], p[0]))))
+                (
+                    before.unwrap_or_else(|| unit(sub(p[n - 1], p[n - 2]))),
+                    after.unwrap_or_else(|| unit(sub(p[1], p[0]))),
+                )
             } else {
                 (before.or(after).unwrap_or([1.0, 0.0]), after.or(before).unwrap_or([1.0, 0.0]))
             };

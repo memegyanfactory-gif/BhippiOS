@@ -36,7 +36,8 @@ pub(crate) fn half(kind: &str, x: f64) -> f64 {
         "super" => modified(0.40, 7.4, x),
         "flat" => {
             // A plate: a round nose, a taper behind.
-            let nose = if x < 0.05 { (1.0 - (1.0 - x / 0.05).powi(2)).max(0.0).sqrt() } else { 1.0 };
+            let nose =
+                if x < 0.05 { (1.0 - (1.0 - x / 0.05).powi(2)).max(0.0).sqrt() } else { 1.0 };
             let tail = if x > 0.72 { mix(1.0, 0.10, (x - 0.72) / 0.28) } else { 1.0 };
             0.5 * nose * tail
         }
@@ -94,7 +95,7 @@ impl Shape {
     pub fn new(f: &Foil) -> Result<Shape, String> {
         if f.s.len() < 2 || f.s.iter().any(|s| s.len() < 5) {
             return Err(
-                "it needs two stations or more of x, y, z, chord, thickness (twist, camber)".into()
+                "it needs two stations or more of x, y, z, chord, thickness (twist, camber)".into(),
             );
         }
         let camber = match f.shape.as_str() {
@@ -208,12 +209,24 @@ pub(crate) fn hinge(shape: &Shape, s: &Surf) -> (V, V) {
 #[derive(Clone, Copy)]
 enum Stop {
     /// A share of the way from the front cut to the rear cut.
-    Skin { u: f64, top: bool },
+    Skin {
+        u: f64,
+        top: bool,
+    },
     /// A place of a panel line: share of the chord, metres beside it, depth.
-    Line { x: f64, beside: f64, sink: f64, top: bool },
+    Line {
+        x: f64,
+        beside: f64,
+        sink: f64,
+        top: bool,
+    },
     /// Round the front or the rear cut: an angle from the upper side down.
-    Nose { a: f64 },
-    Cove { a: f64 },
+    Nose {
+        a: f64,
+    },
+    Cove {
+        a: f64,
+    },
 }
 
 struct Piece<'a> {
@@ -243,7 +256,8 @@ impl<'a> Piece<'a> {
         let (l, c) = (lead.map_or(0.0, |s| cut(s, at)), trail.map_or(1.0, |s| cut(s, at)));
         // The same places of the chord in every piece, or slits would open
         // where two pieces meet. Closer together at the nose.
-        let (l1, c1) = (lead.map_or(0.0, |s| s.c[0].max(s.c[1])), trail.map_or(1.0, |s| s.c[0].min(s.c[1])));
+        let (l1, c1) =
+            (lead.map_or(0.0, |s| s.c[0].max(s.c[1])), trail.map_or(1.0, |s| s.c[0].min(s.c[1])));
         let far = |k: f64| (1.0 - (k / fine as f64 * std::f64::consts::FRAC_PI_2).cos()).powf(1.3);
         let mut one: Vec<(f64, [f64; 3])> = Vec::new();
         for k in 1..fine {
@@ -348,15 +362,22 @@ impl Piece<'_> {
     /// that the other one lacks.
     fn meet(&self, other: &Piece<'_>, t: f64, ring: &mut [V]) {
         let list = |p: &Piece<'_>| -> Vec<f64> {
-            let mut x: Vec<f64> =
-                p.ring.iter().filter_map(|s| p.on_skin(s, t)).filter(|q| q.1).map(|q| q.0).collect();
+            let mut x: Vec<f64> = p
+                .ring
+                .iter()
+                .filter_map(|s| p.on_skin(s, t))
+                .filter(|q| q.1)
+                .map(|q| q.0)
+                .collect();
             x.sort_by(f64::total_cmp);
             x
         };
         let (mine, its) = (list(self), list(other));
         let has = |all: &[f64], x: f64| all.iter().any(|q| (q - x).abs() < 1e-6);
         let common: Vec<f64> = mine.iter().copied().filter(|x| has(&its, *x)).collect();
-        let (Some(lo), Some(hi)) = (common.first().copied(), common.last().copied()) else { return };
+        let (Some(lo), Some(hi)) = (common.first().copied(), common.last().copied()) else {
+            return;
+        };
         let (Some(a), Some(b)) = (mine.first(), its.first()) else { return };
         let front = if a <= b { &mine } else { &its };
         let (Some(a), Some(b)) = (mine.last(), its.last()) else { return };
@@ -383,7 +404,12 @@ impl Piece<'_> {
 /// Shades the skin of a wing by its own shape instead of by its faces: it
 /// runs on smoothly from piece to piece. `on` says which share of the span
 /// and of the chord a point lies at, above or below; `None` leaves it alone.
-fn shade(shape: &Shape, skin: Geo, on: &dyn Fn(usize) -> Option<(f64, f64, bool)>, smooth: &dyn Fn(usize) -> bool) -> Geo {
+fn shade(
+    shape: &Shape,
+    skin: Geo,
+    on: &dyn Fn(usize) -> Option<(f64, f64, bool)>,
+    smooth: &dyn Fn(usize) -> bool,
+) -> Geo {
     let plain = skin.clone().shaded(38.0);
     let mut g = Geo::default();
     let mut known: std::collections::HashMap<(u32, bool), u32> = std::collections::HashMap::new();
@@ -414,7 +440,8 @@ pub(super) fn ladder(ring: &[V], m: Mat) -> Geo {
     let (o, u) = (ring[0], (ring[n / 2] - ring[0]).unit());
     // Across: one way above, the other way below, or the picture folds over.
     let off = |p: &V| (*p - o) - u * (*p - o).dot(u);
-    let side = ring.iter().map(off).fold(V::default(), |a, d| if d.len() > a.len() { d } else { a });
+    let side =
+        ring.iter().map(off).fold(V::default(), |a, d| if d.len() > a.len() { d } else { a });
     let side = side.unit();
     let ids: Vec<u32> =
         ring.iter().map(|p| g.vert(*p, [(*p - o).dot(u), (*p - o).dot(side)], 0)).collect();
@@ -772,7 +799,9 @@ fn window(shape: &Shape, s: &Surf, (a, b): (f64, f64)) -> Geo {
     let mut way: Vec<(f64, bool)> = vec![(1.0, true)];
     let edge = (s.c[0] + s.c[1]) / 2.0;
     let inner = 1.0 - rim / (chord * edge);
-    let u = |k: usize| inner * (1.0 - (k as f64 / fine as f64 * std::f64::consts::FRAC_PI_2).cos()).powf(1.2);
+    let u = |k: usize| {
+        inner * (1.0 - (k as f64 / fine as f64 * std::f64::consts::FRAC_PI_2).cos()).powf(1.2)
+    };
     way.extend((1..=fine).rev().map(|k| (u(k), true)));
     way.push((0.0, true));
     way.extend((1..=fine).map(|k| (u(k), false)));
@@ -794,7 +823,8 @@ fn window(shape: &Shape, s: &Surf, (a, b): (f64, f64)) -> Geo {
             }
         }
     }
-    let mid = shape.at((a + b) / 2.0, 0.3, true, 0.0).lerp(shape.at((a + b) / 2.0, 0.3, false, 0.0), 0.5);
+    let mid =
+        shape.at((a + b) / 2.0, 0.3, true, 0.0).lerp(shape.at((a + b) / 2.0, 0.3, false, 0.0), 0.5);
     let q = g.q[(nv / 2) * nu + nu / 2];
     if g.face_normal(q).dot(g.p[q[0] as usize] - mid) < 0.0 {
         g = g.flipped();
@@ -804,9 +834,19 @@ fn window(shape: &Shape, s: &Surf, (a, b): (f64, f64)) -> Geo {
     for (i, top) in [(0, true), (nu, false)] {
         for j in 1..nv {
             let (t, t2) = (span[j], span[j + 1]);
-            let p = at(i, j).lerp(at(if top { 1 } else { nu - 1 }, j), 0.5).lerp(at(i, j + 1), 0.25);
+            let p =
+                at(i, j).lerp(at(if top { 1 } else { nu - 1 }, j), 0.5).lerp(at(i, j + 1), 0.25);
             let out = shape.out((t + t2) / 2.0, edge * 0.97, top);
-            g.add(rod(p, p + out, &[(0.0, 0.0032, Mat::Steel), (0.0012, 0.0028, Mat::Steel), (0.0014, 0.0, Mat::Steel)], 8));
+            g.add(rod(
+                p,
+                p + out,
+                &[
+                    (0.0, 0.0032, Mat::Steel),
+                    (0.0012, 0.0028, Mat::Steel),
+                    (0.0014, 0.0, Mat::Steel),
+                ],
+                8,
+            ));
         }
     }
     g
@@ -831,7 +871,8 @@ fn room(shape: &Shape, h: &Hatch) -> Result<Geo, String> {
     let long = (at(1.0, 0.5, 0.0) - at(0.0, 0.5, 0.0)).len();
     let wide = (at(0.5, 1.0, 0.0) - at(0.5, 0.0, 0.0)).len();
     let (nu, nv) = (((long / 0.10) as usize).clamp(3, 40), ((wide / 0.10) as usize).clamp(3, 16));
-    let mut g = grid(nu, nv, m, |i, j| at(i as f64 / nu as f64, j as f64 / nv as f64, 1.0)).facing(out);
+    let mut g =
+        grid(nu, nv, m, |i, j| at(i as f64 / nu as f64, j as f64 / nv as f64, 1.0)).facing(out);
     for side in h.walls.chars() {
         let n = if matches!(side, 'f' | 'r') { nu } else { nv };
         let wall = grid(n, 3, m, |i, j| {
@@ -858,11 +899,14 @@ fn room(shape: &Shape, h: &Hatch) -> Result<Geo, String> {
         let ribs = ((long / 0.24).round() as usize).clamp(2, 14);
         for k in 0..ribs {
             let u = (k as f64 + 0.5) / ribs as f64;
-            let line: Vec<V> = (0..=4).map(|j| at(u, f64::from(j) / 4.0, 1.0) + out * (e * 0.5)).collect();
+            let line: Vec<V> =
+                (0..=4).map(|j| at(u, f64::from(j) / 4.0, 1.0) + out * (e * 0.5)).collect();
             let ups = [out; 5];
             g.add(sweep(&line, Some(&ups), &bar_section(e * 0.6, e * 1.3, e * 0.2), m));
         }
-        for (w, r, m) in [(0.28, 0.35, Mat::Steel), (0.35, 0.24, Mat::Copper), (0.70, 0.42, Mat::Rubber)] {
+        for (w, r, m) in
+            [(0.28, 0.35, Mat::Steel), (0.35, 0.24, Mat::Copper), (0.70, 0.42, Mat::Rubber)]
+        {
             let r = e * r;
             let line: Vec<V> = (0..=8)
                 .map(|j| {
@@ -913,7 +957,10 @@ pub(crate) fn cover(f: &Foil, k: usize) -> Result<Geo, String> {
         let chord = shape.rib((a + b) / 2.0).chord;
         let (c, d) = (h.c[0] + h.gap / chord, h.c[1] - h.gap / chord);
         let (long, wide) = ((b - a) * shape.length, (d - c) * chord);
-        let (nu, nv) = (((long / 0.12).ceil() as usize).clamp(2, 24), ((wide / 0.10).ceil() as usize).clamp(2, 12));
+        let (nu, nv) = (
+            ((long / 0.12).ceil() as usize).clamp(2, 24),
+            ((wide / 0.10).ceil() as usize).clamp(2, 12),
+        );
         // Its edge is broken a little.
         let e = 0.0035;
         let stops = |n: usize, size: f64| {
@@ -958,7 +1005,14 @@ pub(crate) fn cover(f: &Foil, k: usize) -> Result<Geo, String> {
 }
 
 /// A soft edge between a wing and what it stands on.
-fn fillet(shop: &Shop, f: &Foil, shape: &Shape, on: &str, m: Mat, under: Mat) -> Result<Geo, String> {
+fn fillet(
+    shop: &Shop,
+    f: &Foil,
+    shape: &Shape,
+    on: &str,
+    m: Mat,
+    under: Mat,
+) -> Result<Geo, String> {
     let body = shop.master(Some(on))?;
     let lead = f.surf.iter().find(|s| s.lead && s.a[0] < 0.02);
     let trail = f.surf.iter().find(|s| !s.lead && s.a[0] < 0.02);
@@ -967,7 +1021,9 @@ fn fillet(shop: &Shop, f: &Foil, shape: &Shape, on: &str, m: Mat, under: Mat) ->
     let mut stops: Vec<(f64, bool)> = Vec::new();
     // Close together round the nose.
     let power = if lead.is_some() { 1.0 } else { 1.55 };
-    let x = |k: usize| mix(l, c, (1.0 - (k as f64 / n as f64 * std::f64::consts::FRAC_PI_2).cos()).powf(power));
+    let x = |k: usize| {
+        mix(l, c, (1.0 - (k as f64 / n as f64 * std::f64::consts::FRAC_PI_2).cos()).powf(power))
+    };
     stops.extend((0..=n).rev().map(|k| (x(k), true)));
     stops.extend((1..=n).map(|k| (x(k), false)));
     let far = |p: V| {

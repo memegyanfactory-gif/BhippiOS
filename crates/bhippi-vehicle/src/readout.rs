@@ -152,7 +152,8 @@ fn radar(g: &mut Page<'_>) {
 
 /// Water by its depth, land, buoys, the way laid out and the ship on it.
 fn chart(g: &mut Page<'_>) {
-    let deep = |x: f64, y: f64| small(x, y, 0.011, 9.0) + 0.0016 * (y - 120.0) - 0.0008 * (x - 128.0);
+    let deep =
+        |x: f64, y: f64| small(x, y, 0.011, 9.0) + 0.0016 * (y - 120.0) - 0.0008 * (x - 128.0);
     g.put([0.0, 0.0, 256.0, 256.0], |x, y| {
         let d = deep(x, y);
         let c = if d > 0.60 {
@@ -184,12 +185,29 @@ fn chart(g: &mut Page<'_>) {
         g.ring(q, [3.4, 4.8], [-180.0, 180.0], RED);
     }
     let at = [110.0, 110.0];
-    g.line(&[spot(at, 9.0, 137.0), spot(at, 6.0, 257.0), spot(at, 6.0, 17.0), spot(at, 9.0, 137.0)], 1.5, WHITE);
+    g.line(
+        &[spot(at, 9.0, 137.0), spot(at, 6.0, 257.0), spot(at, 6.0, 17.0), spot(at, 9.0, 137.0)],
+        1.5,
+        WHITE,
+    );
     g.line(&[at, spot(at, 38.0, 137.0)], 1.0, WHITE);
-    for (x, y, c) in [(146.0, 118.0, GREEN), (120.0, 152.0, RED), (200.0, 128.0, GREEN), (172.0, 160.0, RED), (66.0, 62.0, AMBER)] {
+    for (x, y, c) in [
+        (146.0, 118.0, GREEN),
+        (120.0, 152.0, RED),
+        (200.0, 128.0, GREEN),
+        (172.0, 160.0, RED),
+        (66.0, 62.0, AMBER),
+    ] {
         g.line(&[[x, y - 4.0], [x + 3.4, y + 2.4], [x - 3.4, y + 2.4], [x, y - 4.0]], 1.5, c);
     }
-    for (x, y, s) in [(40.0, 120.0, "24"), (70.0, 146.0, "18"), (150.0, 96.0, "11"), (206.0, 170.0, "32"), (96.0, 190.0, "41"), (30.0, 196.0, "37")] {
+    for (x, y, s) in [
+        (40.0, 120.0, "24"),
+        (70.0, 146.0, "18"),
+        (150.0, 96.0, "11"),
+        (206.0, 170.0, "32"),
+        (96.0, 190.0, "41"),
+        (30.0, 196.0, "37"),
+    ] {
         g.text(s, x, y, 6.0, [0.45, 0.62, 0.74], false);
     }
     g.head("CHART 1:50 000", "ROUTE 04");
@@ -205,7 +223,11 @@ fn conning(g: &mut Page<'_>) {
     for i in 0..72 {
         let a = f64::from(i) * 5.0 - 48.0;
         let long = if i % 2 == 0 { 8.0 } else { 4.0 };
-        g.line(&[spot(at, 82.0 - long, a), spot(at, 82.0, a)], 0.8, if i % 6 == 0 { WHITE } else { GREY });
+        g.line(
+            &[spot(at, 82.0 - long, a), spot(at, 82.0, a)],
+            0.8,
+            if i % 6 == 0 { WHITE } else { GREY },
+        );
     }
     for (s, a) in [("N", 0.0), ("E", 90.0), ("S", 180.0), ("W", 270.0)] {
         let q = spot(at, 65.0, a - 48.0);
@@ -226,7 +248,12 @@ fn conning(g: &mut Page<'_>) {
     g.line(&[spot(r, 20.0, 172.0), spot(r, 51.0, 172.0)], 2.6, AMBER);
     g.text("RUDDER 4", 128.0, 190.0, 7.0, WHITE, false);
     g.head("CONNING", "AUTO TRACK");
-    for (x, a, b) in [(24.0, "DEPTH", "41.6"), (24.0, "DRIFT", "0.3"), (232.0, "WIND", "18.2"), (232.0, "ROT", "-1.5")] {
+    for (x, a, b) in [
+        (24.0, "DEPTH", "41.6"),
+        (24.0, "DRIFT", "0.3"),
+        (232.0, "WIND", "18.2"),
+        (232.0, "ROT", "-1.5"),
+    ] {
         let y = if a == "DEPTH" || a == "WIND" { 40.0 } else { 212.0 };
         g.text(a, x, y, 6.0, GREY, false);
         g.text(b, x, y + 13.0, 9.5, WHITE, false);
@@ -374,7 +401,17 @@ fn targets(g: &mut Page<'_>) {
         (112.0, -52.0, 40.0, CYAN, "F12"),
     ] {
         let q = spot(at, r, a);
-        g.line(&[[q[0], q[1] - 5.0], [q[0] + 5.0, q[1]], [q[0], q[1] + 5.0], [q[0] - 5.0, q[1]], [q[0], q[1] - 5.0]], 1.2, c);
+        g.line(
+            &[
+                [q[0], q[1] - 5.0],
+                [q[0] + 5.0, q[1]],
+                [q[0], q[1] + 5.0],
+                [q[0] - 5.0, q[1]],
+                [q[0], q[1] - 5.0],
+            ],
+            1.2,
+            c,
+        );
         g.line(&[q, spot(q, 18.0, way)], 0.8, c);
         g.text(n, q[0] + 8.0, q[1] - 5.0, 6.0, c, true);
     }
@@ -405,7 +442,13 @@ fn stars(g: &mut Page<'_>) {
         g.ring(*q, [0.0, 2.6], [-180.0, 180.0], c);
         g.ring(*q, [5.4, 6.4], [-180.0, 180.0], c);
     }
-    for (x, y, s) in [(48.0, 224.0, "HAVEN"), (86.0, 158.0, "TARN"), (128.0, 190.0, "HERE"), (170.0, 124.0, "ORLO"), (188.0, 60.0, "VESTIBULE")] {
+    for (x, y, s) in [
+        (48.0, 224.0, "HAVEN"),
+        (86.0, 158.0, "TARN"),
+        (128.0, 190.0, "HERE"),
+        (170.0, 124.0, "ORLO"),
+        (188.0, 60.0, "VESTIBULE"),
+    ] {
         g.text(s, x, y, 6.5, WHITE, true);
     }
     g.head("STAR CHART", "14.2 LY");
@@ -415,11 +458,23 @@ fn stars(g: &mut Page<'_>) {
 fn hull(g: &mut Page<'_>) {
     g.fill([0.0, 0.0, 256.0, 256.0], NIGHT);
     let at = [104.0, 136.0];
-    for (r, a, b, c) in [(94.0, -60.0, 60.0, CYAN), (94.0, 66.0, 176.0, CYAN), (94.0, -176.0, -66.0, AMBER)] {
+    for (r, a, b, c) in
+        [(94.0, -60.0, 60.0, CYAN), (94.0, 66.0, 176.0, CYAN), (94.0, -176.0, -66.0, AMBER)]
+    {
         g.ring(at, [r - 5.0, r], [a, b], c.map(|q| q * 0.35));
         g.ring(at, [r - 1.4, r], [a, b], c);
     }
-    let side = [[0.0, -74.0], [9.0, -44.0], [13.0, -10.0], [46.0, 22.0], [46.0, 34.0], [15.0, 32.0], [18.0, 58.0], [7.0, 62.0], [0.0, 58.0]];
+    let side = [
+        [0.0, -74.0],
+        [9.0, -44.0],
+        [13.0, -10.0],
+        [46.0, 22.0],
+        [46.0, 34.0],
+        [15.0, 32.0],
+        [18.0, 58.0],
+        [7.0, 62.0],
+        [0.0, 58.0],
+    ];
     for s in [1.0, -1.0] {
         let l: Vec<[f64; 2]> = side.iter().map(|p| [at[0] + p[0] * s, at[1] + p[1]]).collect();
         g.line(&l, 1.5, GREEN);
@@ -428,7 +483,11 @@ fn hull(g: &mut Page<'_>) {
     }
     g.fill([at[0] - 5.0, at[1] - 32.0, 10.0, 16.0], CYAN.map(|q| q * 0.6));
     g.fill([at[0] - 8.0, at[1] + 36.0, 16.0, 14.0], AMBER.map(|q| q * 0.7));
-    for (i, (n, k, c)) in [("FORE", 0.96, CYAN), ("AFT", 0.88, CYAN), ("LEFT", 0.41, AMBER), ("RIGHT", 0.92, CYAN)].iter().enumerate() {
+    for (i, (n, k, c)) in
+        [("FORE", 0.96, CYAN), ("AFT", 0.88, CYAN), ("LEFT", 0.41, AMBER), ("RIGHT", 0.92, CYAN)]
+            .iter()
+            .enumerate()
+    {
         let y = 44.0 + 48.0 * i as f64;
         g.text(n, 212.0, y, 6.5, GREY, true);
         g.fill([212.0, y + 5.0, 36.0, 6.0], [0.030, 0.045, 0.060]);
@@ -449,7 +508,11 @@ fn orbit(g: &mut Page<'_>) {
         let land = smooth(0.50, 0.56, small(dx * 2.0 + z, dy * 2.0, 1.4, 51.0));
         let cloud = smooth(0.52, 0.72, small(dx * 2.6 + z * 0.8, dy * 4.2, 1.6, 57.0));
         let light = (0.55 * z - 0.72 * dx - 0.42 * dy).max(0.0);
-        let c = mix3(mix3([0.02, 0.11, 0.26], [0.16, 0.20, 0.08], land), [0.62, 0.68, 0.72], cloud * 0.8);
+        let c = mix3(
+            mix3([0.02, 0.11, 0.26], [0.16, 0.20, 0.08], land),
+            [0.62, 0.68, 0.72],
+            cloud * 0.8,
+        );
         (c.map(|c| c * (0.06 + 1.15 * light)), q * r * 1.2)
     });
     g.ring(at, [r, r + 1.6], [-150.0, 30.0], [0.20, 0.55, 0.80]);
@@ -471,7 +534,12 @@ fn orbit(g: &mut Page<'_>) {
     g.ring(q, [0.0, 3.4], [-180.0, 180.0], WHITE);
     g.ring(q, [6.0, 7.2], [-180.0, 180.0], AMBER);
     g.head("ORBIT", "STABLE");
-    for (x, a, b) in [(10.0, "PERI", "412 KM"), (10.0, "APO", "688 KM"), (188.0, "INCL", "28.4"), (188.0, "PERIOD", "95 MIN")] {
+    for (x, a, b) in [
+        (10.0, "PERI", "412 KM"),
+        (10.0, "APO", "688 KM"),
+        (188.0, "INCL", "28.4"),
+        (188.0, "PERIOD", "95 MIN"),
+    ] {
         let y = if a == "PERI" || a == "INCL" { 36.0 } else { 232.0 };
         g.text(a, x, y, 6.0, GREY, true);
         g.text(b, x, y + 12.0, 8.0, WHITE, true);
@@ -487,7 +555,9 @@ fn power(g: &mut Page<'_>) {
         let k = (-(d / 20.0).powi(2)).exp() + 0.25 * (-(d / 52.0).powi(2)).exp();
         (mix3([0.10, 0.45, 0.95], [0.95, 1.0, 1.0], k.min(1.0)), k)
     });
-    for (r, w, n, c) in [(34.0, 3.0, 6, CYAN), (50.0, 5.0, 12, [0.10, 0.42, 0.62]), (70.0, 2.0, 24, GREEN)] {
+    for (r, w, n, c) in
+        [(34.0, 3.0, 6, CYAN), (50.0, 5.0, 12, [0.10, 0.42, 0.62]), (70.0, 2.0, 24, GREEN)]
+    {
         for i in 0..n {
             let a = -180.0 + 360.0 * f64::from(i) / f64::from(n);
             g.ring(at, [r, r + w], [a, a + 300.0 / f64::from(n)], c);
@@ -495,7 +565,9 @@ fn power(g: &mut Page<'_>) {
     }
     g.text("98.4 %", at[0], 220.0, 11.0, WHITE, false);
     g.text("FIELD", at[0], 233.0, 6.0, GREY, false);
-    for (i, (n, k, val, c)) in [("OUT", 0.74, "742", GREEN), ("HEAT", 0.52, "2.1K", AMBER)].iter().enumerate() {
+    for (i, (n, k, val, c)) in
+        [("OUT", 0.74, "742", GREEN), ("HEAT", 0.52, "2.1K", AMBER)].iter().enumerate()
+    {
         g.bar([192.0 + 32.0 * i as f64, 50.0], [16.0, 158.0], *k, *c, n, val);
     }
     g.head("REACTOR", "ONLINE");
@@ -506,8 +578,22 @@ pub(crate) fn picture() -> Result<Vec<u8>, String> {
     let (w, h) = ((WIDE * FINE) as usize, (TALL * FINE) as usize);
     let mut p = Paper::tall(TALL);
     let draw: [fn(&mut Page<'_>); 16] = [
-        radar, chart, conning, engine, status, depth, camera, targets, stars, hull, orbit, power,
-        road::dials, road::route, road::works, road::rear,
+        radar,
+        chart,
+        conning,
+        engine,
+        status,
+        depth,
+        camera,
+        targets,
+        stars,
+        hull,
+        orbit,
+        power,
+        road::dials,
+        road::route,
+        road::works,
+        road::rear,
     ];
     for (f, name) in draw.iter().zip(PAGES) {
         let r = page(name)?;

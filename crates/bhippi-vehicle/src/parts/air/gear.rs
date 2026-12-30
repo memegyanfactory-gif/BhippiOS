@@ -159,12 +159,8 @@ fn link(a: V, b: V, across: V, wide: [f64; 2], thick: f64, m: Mat) -> Geo {
         ];
         g.add(slab(&leg, a, across, way, thick, m));
     }
-    let web = [
-        [p * 0.82, l * 0.10],
-        [q * 0.9, l * 0.94],
-        [-q * 0.9, l * 0.94],
-        [-p * 0.82, l * 0.10],
-    ];
+    let web =
+        [[p * 0.82, l * 0.10], [q * 0.9, l * 0.94], [-q * 0.9, l * 0.94], [-p * 0.82, l * 0.10]];
     g.add(slab(&web, a, across, way, thick * 0.35, m));
     g.add(stick(a - across * (p * 1.12), a + across * (p * 1.12), thick * 0.75, 12, Mat::Steel));
     g.add(stick(b - across * (q * 1.3), b + across * (q * 1.3), thick * 0.70, 12, Mat::Steel));
@@ -235,7 +231,15 @@ pub(crate) fn leg(g: &Gear, truck: Option<bool>) -> Result<Geo, String> {
         // The beam, its middle joint, and the rods along it.
         let l = g.pace * (axles as f64 - 1.0) / 2.0;
         let mut rings = Vec::new();
-        for (t, k) in [(-1.10, 0.75), (-1.0, 1.0), (-0.3, 0.92), (0.0, 1.15), (0.3, 0.92), (1.0, 1.0), (1.10, 0.75)] {
+        for (t, k) in [
+            (-1.10, 0.75),
+            (-1.0, 1.0),
+            (-0.3, 0.92),
+            (0.0, 1.15),
+            (0.3, 0.92),
+            (1.0, 1.0),
+            (1.10, 0.75),
+        ] {
             let o = to + Z * (l * t);
             rings.push(
                 round_box(r * 1.9 * k, r * 1.9 * k, r * 0.7, 3)
@@ -301,19 +305,21 @@ pub(crate) fn leg(g: &Gear, truck: Option<bool>) -> Result<Geo, String> {
             out.add(link(b, apex, side, [r * 2.0, r * 0.85], r * 0.30, m));
             // The bearing it folds in.
             let w = r * 2.6;
-            let arm = |k: f64| rod(
-                at + axis * (r * 0.9 * k),
-                at + axis * (w * k),
-                &[
-                    (0.0, r * 0.80, m),
-                    (r * 0.9, r * 0.66, m),
-                    (r * 1.0, r * 0.78, Mat::Steel),
-                    (r * 1.55, r * 0.78, Mat::Steel),
-                    (r * 1.6, r * 0.5, Mat::Steel),
-                    (r * 1.7, 0.0, Mat::Steel),
-                ],
-                16,
-            );
+            let arm = |k: f64| {
+                rod(
+                    at + axis * (r * 0.9 * k),
+                    at + axis * (w * k),
+                    &[
+                        (0.0, r * 0.80, m),
+                        (r * 0.9, r * 0.66, m),
+                        (r * 1.0, r * 0.78, Mat::Steel),
+                        (r * 1.55, r * 0.78, Mat::Steel),
+                        (r * 1.6, r * 0.5, Mat::Steel),
+                        (r * 1.7, 0.0, Mat::Steel),
+                    ],
+                    16,
+                )
+            };
             out.add(arm(1.0));
             out.add(arm(-1.0));
         }
@@ -339,10 +345,19 @@ pub(crate) fn leg(g: &Gear, truck: Option<bool>) -> Result<Geo, String> {
             out.add(stick(ahead - X * (r * 1.7), ahead + X * (r * 1.7), r * 0.55, 14, Mat::Steel));
             // The arm back to the axle, and the damper over it.
             let mut arm = Vec::new();
-            for (t, w, h) in [(-0.06, 1.7, 1.9), (0.1, 1.75, 2.1), (0.5, 1.45, 1.9), (0.92, 1.5, 1.8), (1.06, 1.3, 1.5)] {
+            for (t, w, h) in [
+                (-0.06, 1.7, 1.9),
+                (0.1, 1.75, 2.1),
+                (0.5, 1.45, 1.9),
+                (0.92, 1.5, 1.8),
+                (1.06, 1.3, 1.5),
+            ] {
                 let o = ahead.lerp(foot, t);
                 arm.push(
-                    round_box(w * r, h * r, r * 0.45, 3).iter().map(|q| o + X * q[0] + Y * q[1]).collect::<Vec<V>>(),
+                    round_box(w * r, h * r, r * 0.45, 3)
+                        .iter()
+                        .map(|q| o + X * q[0] + Y * q[1])
+                        .collect::<Vec<V>>(),
                 );
             }
             out.add(outward(loft(&arm, [true, true], m)).shaded(42.0));
@@ -383,7 +398,14 @@ pub(crate) fn leg(g: &Gear, truck: Option<bool>) -> Result<Geo, String> {
                 })
                 .collect();
             out.add(outward(loft(&rings, [true, true], m)).shaded(40.0));
-            out.add(slab(&round_box(r * 3.6, r * 3.2, r * 0.6, 3), foot + X * (r * 0.2), Z, Y, r * 0.5, Mat::Steel));
+            out.add(slab(
+                &round_box(r * 3.6, r * 3.2, r * 0.6, 3),
+                foot + X * (r * 0.2),
+                Z,
+                Y,
+                r * 0.5,
+                Mat::Steel,
+            ));
         }
         "strut" => {
             out.add(faired(at, foot, r * 3.4, r * 1.2, m));
@@ -438,7 +460,8 @@ pub(crate) fn leg(g: &Gear, truck: Option<bool>) -> Result<Geo, String> {
     if !matches!(g.kind.as_str(), "strut") {
         let side = d.cross(back).unit();
         for (k, s) in [(0, 1.0), (1, -1.0)] {
-            let o = |t: f64, b: f64, w: f64| at + d * (long * t) + back * (r * b) + side * (r * s * w);
+            let o =
+                |t: f64, b: f64, w: f64| at + d * (long * t) + back * (r * b) + side * (r * s * w);
             let p = [
                 o(0.05, 0.9, 0.75),
                 o(0.30, 0.95, 0.80),
@@ -475,8 +498,21 @@ pub(crate) fn leg(g: &Gear, truck: Option<bool>) -> Result<Geo, String> {
             ],
             24,
         ));
-        out.add(blob([s * 0.7, s * 0.7, s * 0.4], 2.0, 5, Mat::LampBeam).shaded(60.0).at(c + Z * (s * 0.12)));
-        out.add(rod(c + Z * (s * 0.34), c + Z, &[(0.0, s * 0.93, Mat::Lens), (s * 0.06, s * 0.6, Mat::Lens), (s * 0.09, 0.0, Mat::Lens)], 24));
+        out.add(
+            blob([s * 0.7, s * 0.7, s * 0.4], 2.0, 5, Mat::LampBeam)
+                .shaded(60.0)
+                .at(c + Z * (s * 0.12)),
+        );
+        out.add(rod(
+            c + Z * (s * 0.34),
+            c + Z,
+            &[
+                (0.0, s * 0.93, Mat::Lens),
+                (s * 0.06, s * 0.6, Mat::Lens),
+                (s * 0.09, 0.0, Mat::Lens),
+            ],
+            24,
+        ));
     }
     if let Some([w, l, down]) = g.door {
         // A door that the leg carries along: skin outside, ribs inside.
@@ -486,11 +522,15 @@ pub(crate) fn leg(g: &Gear, truck: Option<bool>) -> Result<Geo, String> {
         out.add(slab(&p, c, Z, Y, 0.016, Mat::Paint));
         for k in 0..3 {
             let y = (f64::from(k) - 1.0) * l * 0.30;
-            out.add(rbox([0.018, 0.022, w * 0.84], 0.005, m).shaded(45.0).at(c + v(-0.016, y, 0.0)));
+            out.add(
+                rbox([0.018, 0.022, w * 0.84], 0.005, m).shaded(45.0).at(c + v(-0.016, y, 0.0)),
+            );
         }
         for k in [-1.0, 1.0] {
             let z = k * w * 0.36;
-            out.add(rbox([0.018, l * 0.84, 0.022], 0.005, m).shaded(45.0).at(c + v(-0.016, 0.0, z)));
+            out.add(
+                rbox([0.018, l * 0.84, 0.022], 0.005, m).shaded(45.0).at(c + v(-0.016, 0.0, z)),
+            );
         }
         for t in [0.30, 0.62] {
             let p = at + d * (long * t);

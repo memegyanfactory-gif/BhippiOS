@@ -5,7 +5,14 @@ use super::*;
 
 /// A round instrument: ticks and figures along its arc, coloured bands, a
 /// needle at `k` of the way.
-fn gauge(g: &mut Page<'_>, at: [f64; 2], r: f64, figures: &[&str], bands: &[(f64, f64, Rgb)], k: f64) {
+fn gauge(
+    g: &mut Page<'_>,
+    at: [f64; 2],
+    r: f64,
+    figures: &[&str],
+    bands: &[(f64, f64, Rgb)],
+    k: f64,
+) {
     let turn = |t: f64| -128.0 + 256.0 * t;
     g.ring(at, [r - 0.8, r], [-134.0, 134.0], [0.30, 0.36, 0.42]);
     for (a, b, c) in bands {
@@ -15,7 +22,11 @@ fn gauge(g: &mut Page<'_>, at: [f64; 2], r: f64, figures: &[&str], bands: &[(f64
     for i in 0..=n {
         let a = turn(i as f64 / n as f64);
         let big = i % 4 == 0;
-        g.line(&[spot(at, r - 2.0, a), spot(at, r - if big { 9.0 } else { 5.6 }, a)], if big { 1.3 } else { 0.7 }, WHITE);
+        g.line(
+            &[spot(at, r - 2.0, a), spot(at, r - if big { 9.0 } else { 5.6 }, a)],
+            if big { 1.3 } else { 0.7 },
+            WHITE,
+        );
         if big {
             let p = spot(at, r - r * 0.36, a);
             g.text(figures[i / 4], p[0], p[1] + r * 0.065, r * 0.17, WHITE, false);
@@ -38,19 +49,25 @@ pub(super) fn dials(g: &mut Page<'_>) {
     g.text("X100", 198.0, 84.0, 5.4, GREY, false);
     g.text("N", 128.0, 34.0, 20.0, GREEN, false);
     g.text("184 306 KM", 128.0, 47.0, 5.6, WHITE, false);
-    for (i, (n, k, c)) in [("AIR 1", 0.82, GREEN), ("AIR 2", 0.78, GREEN), ("FUEL", 0.62, AMBER)].iter().enumerate() {
+    for (i, (n, k, c)) in
+        [("AIR 1", 0.82, GREEN), ("AIR 2", 0.78, GREEN), ("FUEL", 0.62, AMBER)].iter().enumerate()
+    {
         let y = 58.0 + 12.0 * i as f64;
         g.text(n, 109.0, y + 5.0, 5.0, GREY, true);
         g.fill([128.0, y, 26.0, 5.0], [0.04, 0.06, 0.08]);
         g.fill([128.0, y, 26.0 * k, 5.0], *c);
     }
-    for (i, c) in [AMBER, GREEN, [0.15, 0.35, 0.95], RED, GREEN, AMBER, GREY, GREY].iter().enumerate() {
+    for (i, c) in
+        [AMBER, GREEN, [0.15, 0.35, 0.95], RED, GREEN, AMBER, GREY, GREY].iter().enumerate()
+    {
         let x = 107.0 + 6.0 * i as f64;
         g.ring([x, 99.0], [0.9, 2.3], [-180.0, 180.0], *c);
     }
     g.line(&[[8.0, 112.0], [248.0, 112.0]], 0.8, [0.10, 0.22, 0.30]);
     for (i, (n, k, low)) in
-        [("OIL", 0.55, true), ("WATER", 0.50, false), ("VOLT", 0.62, true), ("BRAKE", 0.80, true)].iter().enumerate()
+        [("OIL", 0.55, true), ("WATER", 0.50, false), ("VOLT", 0.62, true), ("BRAKE", 0.80, true)]
+            .iter()
+            .enumerate()
     {
         let at = [36.0 + 61.5 * i as f64, 150.0];
         let red = if *low { (0.0, 0.22, RED) } else { (0.80, 1.0, RED) };
@@ -97,7 +114,15 @@ pub(super) fn route(g: &mut Page<'_>) {
             g.line(&[[0.0, 24.0 + k * 27.0], [256.0, 8.0 + k * 27.0]], w, [0.13, 0.16, 0.18]);
         }
     }
-    let way = [[52.0, 167.0], [36.0, 104.0], [102.0, 98.0], [90.0, 52.0], [170.0, 44.0], [186.0, 100.0], [256.0, 92.0]];
+    let way = [
+        [52.0, 167.0],
+        [36.0, 104.0],
+        [102.0, 98.0],
+        [90.0, 52.0],
+        [170.0, 44.0],
+        [186.0, 100.0],
+        [256.0, 92.0],
+    ];
     g.line(&way, 5.0, [0.06, 0.26, 0.55]);
     g.line(&way, 3.2, [0.16, 0.55, 0.98]);
     for q in [[69.0, 101.0], [96.0, 75.0], [130.0, 48.0], [178.0, 72.0], [220.0, 96.0]] {
@@ -105,11 +130,26 @@ pub(super) fn route(g: &mut Page<'_>) {
         g.ring(q, [0.0, 2.4], [-180.0, 180.0], [0.04, 0.10, 0.20]);
     }
     let me = [43.0, 131.0];
-    g.line(&[spot(me, 8.0, -14.0), spot(me, 6.5, 126.0), spot(me, 2.5, 166.0), spot(me, 6.5, 206.0), spot(me, 8.0, -14.0)], 2.6, AMBER);
+    g.line(
+        &[
+            spot(me, 8.0, -14.0),
+            spot(me, 6.5, 126.0),
+            spot(me, 2.5, 166.0),
+            spot(me, 6.5, 206.0),
+            spot(me, 8.0, -14.0),
+        ],
+        2.6,
+        AMBER,
+    );
     g.fill([0.0, 167.0, 256.0, 89.0], [0.012, 0.020, 0.030]);
-    for (i, (n, t)) in [("MARKET HALL", "2 MIN"), ("OLD BRIDGE", "5 MIN"), ("HARBOUR SQUARE", "9 MIN"), ("CITY CENTRE", "14 MIN")]
-        .iter()
-        .enumerate()
+    for (i, (n, t)) in [
+        ("MARKET HALL", "2 MIN"),
+        ("OLD BRIDGE", "5 MIN"),
+        ("HARBOUR SQUARE", "9 MIN"),
+        ("CITY CENTRE", "14 MIN"),
+    ]
+    .iter()
+    .enumerate()
     {
         let y = 180.0 + 20.0 * i as f64;
         let c = if i == 0 { WHITE } else { [0.55, 0.62, 0.68] };
@@ -177,7 +217,9 @@ pub(super) fn rear(g: &mut Page<'_>) {
                 mix3([0.42, 0.50, 0.58], [0.62, 0.64, 0.64], y / far)
             }
         } else {
-            let k = 0.20 + 0.10 * small(x * (150.0 / (y - far + 14.0)), 2600.0 / (y - far + 14.0), 0.11, 5.0);
+            let k = 0.20
+                + 0.10
+                    * small(x * (150.0 / (y - far + 14.0)), 2600.0 / (y - far + 14.0), 0.11, 5.0);
             [k, k, k * 1.02]
         };
         (c.map(|q| q * 0.86), 1.0)

@@ -49,9 +49,15 @@ pub(crate) fn walls(shop: &Shop, w: &Walls) -> Result<Geo, String> {
         let [a, b] = w.ends;
         // Nor the narrow rows its edges are rolled with: frames cover them.
         let wide: Vec<bool> = (side.q.iter())
-            .map(|q| (0..4).all(|i| (side.p[q[i] as usize] - side.p[q[(i + 1) % 4] as usize]).len() > 0.002))
+            .map(|q| {
+                (0..4).all(|i| {
+                    (side.p[q[i] as usize] - side.p[q[(i + 1) % 4] as usize]).len() > 0.002
+                })
+            })
             .collect();
-        side.keep(|k| wide[k] && mid[k].y > w.floor - 0.12 && mid[k].z < a + 0.02 && mid[k].z > b - 0.02);
+        side.keep(|k| {
+            wide[k] && mid[k].y > w.floor - 0.12 && mid[k].z < a + 0.02 && mid[k].z > b - 0.02
+        });
         g.add(side);
     }
     Ok(g)
@@ -70,10 +76,23 @@ fn lounge(m: Mat, m2: Mat, wide: f64, screen: usize) -> Geo {
         g.add(pillow(v(0.0, -0.060, 0.080), [w * 0.84, 0.150, 0.540], 0.0, m));
         g.add(pillow(v(0.0, 0.290, -0.205), [w * 0.82, 0.640, 0.150], -14.0, m));
         g.add(pillow(v(0.0, 0.640, -0.260), [w * 0.52, 0.190, 0.110], -12.0, m2));
-        let p = [[-0.46, -0.42], [0.42, -0.42], [0.42, 0.12], [0.10, 0.20], [-0.16, 0.66], [-0.30, 0.82], [-0.46, 0.82], [-0.50, 0.40]];
+        let p = [
+            [-0.46, -0.42],
+            [0.42, -0.42],
+            [0.42, 0.12],
+            [0.10, 0.20],
+            [-0.16, 0.66],
+            [-0.30, 0.82],
+            [-0.46, 0.82],
+            [-0.50, 0.40],
+        ];
         for s in [1.0, -1.0] {
             g.add(slab(&p, v(s * w * 0.50, 0.0, 0.0), Z, Y, 0.030, Mat::Tone1));
-            g.add(rbox([0.070, 0.050, 0.380], 0.016, m2).at(v(s * w * 0.42, 0.115, 0.05)).shaded(50.0));
+            g.add(
+                rbox([0.070, 0.050, 0.380], 0.016, m2)
+                    .at(v(s * w * 0.42, 0.115, 0.05))
+                    .shaded(50.0),
+            );
         }
         g.add(slab(&round_box(w, 1.24, 0.06, 3), v(0.0, 0.20, -0.475), X, Y, 0.026, Mat::Tone1));
         let o = v(0.0, 0.42, -0.4905);
@@ -90,10 +109,13 @@ fn tile(o: V, u: V, w: V, size: [f64; 2], thick: f64, m: Mat) -> Geo {
     let ring = |h: f64, k: f64| -> Vec<V> {
         [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)]
             .iter()
-            .map(|(a, b)| o + u * (a * (size[0] / 2.0 - k)) + w * (b * (size[1] / 2.0 - k)) + up * h)
+            .map(|(a, b)| {
+                o + u * (a * (size[0] / 2.0 - k)) + w * (b * (size[1] / 2.0 - k)) + up * h
+            })
             .collect()
     };
-    outward(loft(&[ring(0.0, 0.0), ring(thick - e, 0.0), ring(thick, e)], [false, true], m)).shaded(30.0)
+    outward(loft(&[ring(0.0, 0.0), ring(thick - e, 0.0), ring(thick, e)], [false, true], m))
+        .shaded(30.0)
 }
 
 /// One seat of an airliner's many, its hip point at the origin: cushion and
@@ -103,8 +125,30 @@ fn place(m: Mat, m2: Mat, wide: f64, screen: usize) -> Geo {
     let w = wide / 2.0 - 0.016;
     // Two sides of it from the front edge to the top: below and behind, above
     // and in front.
-    let low = [[0.306, -0.100], [0.250, -0.118], [0.110, -0.120], [-0.060, -0.116], [-0.180, -0.085], [-0.222, 0.040], [-0.246, 0.220], [-0.288, 0.460], [-0.322, 0.660], [-0.322, 0.728]];
-    let high = [[0.314, -0.056], [0.262, -0.030], [0.110, -0.016], [-0.040, -0.026], [-0.122, 0.000], [-0.148, 0.090], [-0.170, 0.250], [-0.212, 0.470], [-0.250, 0.640], [-0.278, 0.724]];
+    let low = [
+        [0.306, -0.100],
+        [0.250, -0.118],
+        [0.110, -0.120],
+        [-0.060, -0.116],
+        [-0.180, -0.085],
+        [-0.222, 0.040],
+        [-0.246, 0.220],
+        [-0.288, 0.460],
+        [-0.322, 0.660],
+        [-0.322, 0.728],
+    ];
+    let high = [
+        [0.314, -0.056],
+        [0.262, -0.030],
+        [0.110, -0.016],
+        [-0.040, -0.026],
+        [-0.122, 0.000],
+        [-0.148, 0.090],
+        [-0.170, 0.250],
+        [-0.212, 0.470],
+        [-0.250, 0.640],
+        [-0.278, 0.724],
+    ];
     let n = low.len();
     let ring = |x: f64, inset: f64, sink: f64| -> Vec<V> {
         let mid = |k: usize| [(low[k][0] + high[k][0]) / 2.0, (low[k][1] + high[k][1]) / 2.0];
@@ -122,7 +166,13 @@ fn place(m: Mat, m2: Mat, wide: f64, screen: usize) -> Geo {
         });
         below.chain(above).collect()
     };
-    let rings = [ring(1.0, 0.012, 0.0), ring(0.90, 0.0, 0.0), ring(0.0, 0.0, 0.017), ring(-0.90, 0.0, 0.0), ring(-1.0, 0.012, 0.0)];
+    let rings = [
+        ring(1.0, 0.012, 0.0),
+        ring(0.90, 0.0, 0.0),
+        ring(0.0, 0.0, 0.017),
+        ring(-0.90, 0.0, 0.0),
+        ring(-1.0, 0.012, 0.0),
+    ];
     g.add(outward(loft(&rings, [false, false], m)).shaded(50.0));
     for (r, s) in [(&rings[0], 1.0), (&rings[4], -1.0)] {
         let side = grid(n - 1, 1, m, |i, j| if j == 0 { r[i] } else { r[2 * n - 1 - i] });
@@ -130,12 +180,27 @@ fn place(m: Mat, m2: Mat, wide: f64, screen: usize) -> Geo {
     }
     // What the head leans on, with ears at both sides.
     let head = |x: f64, fwd: f64| -> Vec<V> {
-        [[-0.012, -0.085], [0.010, -0.092], [0.034, -0.070], [0.040, 0.0], [0.034, 0.062], [0.008, 0.084], [-0.016, 0.078], [-0.016, 0.0]]
-            .iter()
-            .map(|p| v(x * w, 0.618 + p[1] * (1.0 - 0.25 * x * x), -0.246 - p[1] * 0.22 + p[0] + fwd))
-            .collect()
+        [
+            [-0.012, -0.085],
+            [0.010, -0.092],
+            [0.034, -0.070],
+            [0.040, 0.0],
+            [0.034, 0.062],
+            [0.008, 0.084],
+            [-0.016, 0.078],
+            [-0.016, 0.0],
+        ]
+        .iter()
+        .map(|p| v(x * w, 0.618 + p[1] * (1.0 - 0.25 * x * x), -0.246 - p[1] * 0.22 + p[0] + fwd))
+        .collect()
     };
-    let rings = [head(0.84, 0.040), head(0.62, 0.006), head(0.0, 0.0), head(-0.62, 0.006), head(-0.84, 0.040)];
+    let rings = [
+        head(0.84, 0.040),
+        head(0.62, 0.006),
+        head(0.0, 0.0),
+        head(-0.62, 0.006),
+        head(-0.84, 0.040),
+    ];
     g.add(outward(loft(&rings, [true, true], m2)).shaded(50.0));
     // The shell on its back.
     let back = |t: f64| {
@@ -147,7 +212,9 @@ fn place(m: Mat, m2: Mat, wide: f64, screen: usize) -> Geo {
     };
     let shell = grid(5, 5, Mat::Tone1, |i, j| {
         let p = back(j as f64 / 5.0 * 0.985);
-        let (x, z) = [(-1.004, 0.020), (-0.985, 0.0), (-0.4, 0.0), (0.4, 0.0), (0.985, 0.0), (1.004, 0.020)][i];
+        let (x, z) =
+            [(-1.004, 0.020), (-0.985, 0.0), (-0.4, 0.0), (0.4, 0.0), (0.985, 0.0), (1.004, 0.020)]
+                [i];
         v(x * w, p[1], p[0] + z)
     });
     g.add(shell.facing(-Z).shaded(40.0));
@@ -160,7 +227,11 @@ fn place(m: Mat, m2: Mat, wide: f64, screen: usize) -> Geo {
     };
     // Leaning like the back between two heights.
     let lie = |y: f64, h: f64| (on(y + h / 2.0, 0.0) - on(y - h / 2.0, 0.0)).unit();
-    for (y, size, thick, m) in [(0.405, [w * 1.72, 0.235], 0.016, Mat::Tone1), (0.170, [w * 1.66, 0.165], 0.012, m2), (0.600, [0.240, 0.152], 0.012, Mat::Gloss)] {
+    for (y, size, thick, m) in [
+        (0.405, [w * 1.72, 0.235], 0.016, Mat::Tone1),
+        (0.170, [w * 1.66, 0.165], 0.012, m2),
+        (0.600, [0.240, 0.152], 0.012, Mat::Gloss),
+    ] {
         g.add(tile(on(y, 0.0), -X, lie(y, size[1]), size, thick, m));
     }
     g.add(tile(on(0.505, 0.016), -X, lie(0.5, 0.05), [0.050, 0.018], 0.006, Mat::Satin));
@@ -170,7 +241,11 @@ fn place(m: Mat, m2: Mat, wide: f64, screen: usize) -> Geo {
     g.add(lit);
     // Its belt.
     for s in [1.0, -1.0] {
-        let p = [v(s * w * 0.99, -0.020, -0.075), v(s * w * 0.45, 0.004, 0.0), v(0.012 * s, -0.004, 0.085)];
+        let p = [
+            v(s * w * 0.99, -0.020, -0.075),
+            v(s * w * 0.45, 0.004, 0.0),
+            v(0.012 * s, -0.004, 0.085),
+        ];
         let strap = grid(2, 1, Mat::Belt, |i, j| p[i] + Z * (0.045 * j as f64) + Y * 0.004);
         g.add(strap.facing(Y).shaded(60.0));
     }
@@ -203,30 +278,58 @@ fn bank(n: usize, wide: f64, m: Mat, m2: Mat, business: bool, hip: f64) -> Geo {
         g.add(one.at(X * ((k as f64 - half) * wide)));
     }
     if business {
-        g.add(rbox([n as f64 * wide, 0.05, 0.60], 0.01, Mat::Tone2).at(v(0.0, -hip + 0.05, 0.0)).shaded(45.0));
+        g.add(
+            rbox([n as f64 * wide, 0.05, 0.60], 0.01, Mat::Tone2)
+                .at(v(0.0, -hip + 0.05, 0.0))
+                .shaded(45.0),
+        );
         return g;
     }
     for k in 0..=n {
         let x = (k as f64 - n as f64 / 2.0) * wide;
         let arm = |z: f64, k: f64| -> Vec<V> {
-            [(0.018, 0.004), (0.010, 0.018), (-0.010, 0.018), (-0.018, 0.004), (-0.018, -0.016), (0.018, -0.016)]
-                .iter()
-                .map(|(a, b)| v(x + a * k, 0.165 + b * k, z))
-                .collect()
+            [
+                (0.018, 0.004),
+                (0.010, 0.018),
+                (-0.010, 0.018),
+                (-0.018, 0.004),
+                (-0.018, -0.016),
+                (0.018, -0.016),
+            ]
+            .iter()
+            .map(|(a, b)| v(x + a * k, 0.165 + b * k, z))
+            .collect()
         };
         let rings = [arm(0.158, 0.6), arm(0.145, 1.0), arm(-0.180, 1.0), arm(-0.190, 0.8)];
         g.add(outward(loft(&rings, [true, true], Mat::Leather)).shaded(50.0));
         let post = |y: f64, a: f64, b: f64| -> Vec<V> {
-            [(0.011, a), (-0.011, a), (-0.011, b), (0.011, b)].iter().map(|(q, z)| v(x + q, y, *z)).collect()
+            [(0.011, a), (-0.011, a), (-0.011, b), (0.011, b)]
+                .iter()
+                .map(|(q, z)| v(x + q, y, *z))
+                .collect()
         };
-        g.add(outward(loft(&[post(-0.035, -0.085, -0.175), post(0.152, -0.095, -0.165)], [false, false], Mat::Tone1)).shaded(30.0));
+        g.add(
+            outward(loft(
+                &[post(-0.035, -0.085, -0.175), post(0.152, -0.095, -0.165)],
+                [false, false],
+                Mat::Tone1,
+            ))
+            .shaded(30.0),
+        );
     }
     let end = n as f64 * wide / 2.0 - 0.12;
     for z in [0.170, -0.085] {
         g.add(stick(v(-end - 0.08, -0.115, z), v(end + 0.08, -0.115, z), 0.018, 8, Mat::Satin));
     }
     for x in [end, -end] {
-        let p = [[-0.115, 0.0], [0.200, 0.0], [0.190, 0.03], [0.020, 0.06], [-0.060, hip - 0.12], [-0.115, hip - 0.12]];
+        let p = [
+            [-0.115, 0.0],
+            [0.200, 0.0],
+            [0.190, 0.03],
+            [0.020, 0.06],
+            [-0.060, hip - 0.12],
+            [-0.115, hip - 0.12],
+        ];
         g.add(slab(&p, v(x, -hip, 0.0), Z, Y, 0.016, Mat::Satin));
     }
     g
@@ -241,7 +344,11 @@ pub(super) struct Room<'a> {
 impl Room<'_> {
     pub(super) fn half(&self, z: f64, y: f64) -> f64 {
         let (p, _) = self.m.seen(Side::S, z, y);
-        if (p.z - z).abs() < 0.05 && (p.y - y).abs() < 0.05 { (p.x - self.deep).max(0.05) } else { 0.05 }
+        if (p.z - z).abs() < 0.05 && (p.y - y).abs() < 0.05 {
+            (p.x - self.deep).max(0.05)
+        } else {
+            0.05
+        }
     }
 }
 
@@ -297,16 +404,45 @@ fn bulkhead(room: &Room<'_>, c: &Rows, z: f64, m: Mat) -> Geo {
     }
     // Its frame, the door with a spyhole, a handle, a keypad beside it.
     for x in [1.0, -1.0] {
-        g.add(rbox([0.030, high, 0.060], 0.006, Mat::Satin).at(v(x * way / 2.0, y0 + high / 2.0, z)).shaded(45.0));
+        g.add(
+            rbox([0.030, high, 0.060], 0.006, Mat::Satin)
+                .at(v(x * way / 2.0, y0 + high / 2.0, z))
+                .shaded(45.0),
+        );
     }
-    g.add(rbox([way + 0.03, 0.030, 0.060], 0.006, Mat::Satin).at(v(0.0, y0 + high, z)).shaded(45.0));
+    g.add(
+        rbox([way + 0.03, 0.030, 0.060], 0.006, Mat::Satin).at(v(0.0, y0 + high, z)).shaded(45.0),
+    );
     for s in [1.0, -1.0] {
         let (u, face) = (X * s, z + s * 0.010);
-        g.add(tile(v(0.0, y0 + high / 2.0, face), u, Y, [way - 0.036, high - 0.036], 0.010, Mat::Tone1));
-        g.add(tile(v(0.0, y0 + 0.30, face + s * 0.010), u, Y, [way * 0.78, 0.36], 0.004, Mat::Satin));
+        g.add(tile(
+            v(0.0, y0 + high / 2.0, face),
+            u,
+            Y,
+            [way - 0.036, high - 0.036],
+            0.010,
+            Mat::Tone1,
+        ));
+        g.add(tile(
+            v(0.0, y0 + 0.30, face + s * 0.010),
+            u,
+            Y,
+            [way * 0.78, 0.36],
+            0.004,
+            Mat::Satin,
+        ));
         let o = v(0.0, y0 + 1.56, face + s * 0.010);
-        g.add(rod(o, o + Z * s, &[(0.0, 0.016, Mat::Satin), (0.006, 0.013, Mat::Satin), (0.004, 0.0, Mat::Gloss)], 12));
-        g.add(rbox([0.13, 0.026, 0.022], 0.008, Mat::Satin).at(v(-0.21, y0 + 1.02, z + s * 0.042)).shaded(45.0));
+        g.add(rod(
+            o,
+            o + Z * s,
+            &[(0.0, 0.016, Mat::Satin), (0.006, 0.013, Mat::Satin), (0.004, 0.0, Mat::Gloss)],
+            12,
+        ));
+        g.add(
+            rbox([0.13, 0.026, 0.022], 0.008, Mat::Satin)
+                .at(v(-0.21, y0 + 1.02, z + s * 0.042))
+                .shaded(45.0),
+        );
         g.add(tile(v(-0.255, y0 + 1.02, face + s * 0.010), u, Y, [0.045, 0.11], 0.010, Mat::Satin));
     }
     let o = v(way / 2.0 + 0.075, y0 + 1.22, z - 0.016);
@@ -315,7 +451,8 @@ fn bulkhead(room: &Room<'_>, c: &Rows, z: f64, m: Mat) -> Geo {
         let q = o + v(0.022 - 0.022 * f64::from(k % 3), 0.034 - 0.022 * f64::from(k / 3), -0.012);
         g.add(tile(q, -X, Y, [0.016, 0.016], 0.003, Mat::Tone1));
     }
-    let f = |q: [f64; 2], up: f64| v(-q[0] * 0.034, y0 + 1.70 + q[1] * 0.034, z - 0.0205 - up * 0.001);
+    let f =
+        |q: [f64; 2], up: f64| v(-q[0] * 0.034, y0 + 1.70 + q[1] * 0.034, z - 0.0205 - up * 0.001);
     g.add(letters("CREW ONLY", 0.17, 1.0, Mat::Tone2, f, -Z));
     g
 }
@@ -360,7 +497,11 @@ pub(crate) fn cabin(shop: &Shop, c: &Rows) -> Result<Geo, String> {
             0 | 1 => {
                 let business = *kind as i64 == 1;
                 // Business seats are wider: fewer of them in each group.
-                let groups: Vec<usize> = c.across.iter().map(|n| if business { n.div_ceil(2).max(1) } else { *n }).collect();
+                let groups: Vec<usize> = c
+                    .across
+                    .iter()
+                    .map(|n| if business { n.div_ceil(2).max(1) } else { *n })
+                    .collect();
                 let count: usize = groups.iter().sum();
                 let total = seats as f64 * c.seat + gaps * c.aisle;
                 let wide = if business { (total - gaps * c.aisle) / count as f64 } else { c.seat };
@@ -399,7 +540,11 @@ pub(crate) fn cabin(shop: &Shop, c: &Rows) -> Result<Geo, String> {
                     for r in 0..rows {
                         let z = z - step * r as f64;
                         for h in 0..2 {
-                            g.add(litter(m).at(v(s * (half(z) - 0.36), y0 + 0.42 + 0.72 * f64::from(h), z)));
+                            g.add(litter(m).at(v(
+                                s * (half(z) - 0.36),
+                                y0 + 0.42 + 0.72 * f64::from(h),
+                                z,
+                            )));
                         }
                     }
                 }
@@ -420,7 +565,13 @@ pub(crate) fn cabin(shop: &Shop, c: &Rows) -> Result<Geo, String> {
     }
     // Kitchens and washrooms.
     for [z, long, side] in &c.blocks_wc {
-        let sides: &[f64] = if *side > 0.0 { &[1.0] } else if *side < 0.0 { &[-1.0] } else { &[1.0, -1.0] };
+        let sides: &[f64] = if *side > 0.0 {
+            &[1.0]
+        } else if *side < 0.0 {
+            &[-1.0]
+        } else {
+            &[1.0, -1.0]
+        };
         for s in sides {
             monument(&mut g, &room, c, *z, *long, *s, wall, top);
         }
@@ -458,7 +609,11 @@ fn across(room: &Room<'_>, c: &Rows, z: f64, s: f64, way: f64, m: Mat) -> Geo {
         });
         g.add(half.facing(Z * s).shaded(30.0));
         let mut post = |x: f64| {
-            g.add(rbox([0.022, c.ceiling, 0.05], 0.006, Mat::Satin).at(v(side * x, (y0 + top) / 2.0, z)).shaded(45.0));
+            g.add(
+                rbox([0.022, c.ceiling, 0.05], 0.006, Mat::Satin)
+                    .at(v(side * x, (y0 + top) / 2.0, z))
+                    .shaded(45.0),
+            );
         };
         if way > 0.0 {
             post(outer);
@@ -468,7 +623,9 @@ fn across(room: &Room<'_>, c: &Rows, z: f64, s: f64, way: f64, m: Mat) -> Geo {
         }
     }
     if mid > 0.0 {
-        let part = grid(4, nv, m, |i, j| v((i as f64 / 2.0 - 1.0) * inner, mix(y0, top, j as f64 / nv as f64), z));
+        let part = grid(4, nv, m, |i, j| {
+            v((i as f64 / 2.0 - 1.0) * inner, mix(y0, top, j as f64 / nv as f64), z)
+        });
         g.add(part.facing(Z * s).shaded(30.0));
     }
     g
@@ -526,14 +683,43 @@ fn bins(g: &mut Geo, c: &Rows, room: &Room<'_>, top: f64) {
                 q.iter().map(|p| v(p[0] * k, cy + (p[1] - cy) * k, z)).collect()
             };
             let e = 0.006;
-            g.add(outward(loft(&[ring(a, 0.985), ring(a - e, 1.0), ring(mid, 1.0), ring(b + e, 1.0), ring(b, 0.985)], [true, true], Mat::Lining)).shaded(38.0));
+            g.add(
+                outward(loft(
+                    &[
+                        ring(a, 0.985),
+                        ring(a - e, 1.0),
+                        ring(mid, 1.0),
+                        ring(b + e, 1.0),
+                        ring(b, 0.985),
+                    ],
+                    [true, true],
+                    Mat::Lining,
+                ))
+                .shaded(38.0),
+            );
             for s in [1.0, -1.0] {
-                g.add(tile(v(s * (centre + 0.002), low + 0.075, mid), Z * -s, Y, [0.12, 0.022], 0.010, Mat::Satin));
+                g.add(tile(
+                    v(s * (centre + 0.002), low + 0.075, mid),
+                    Z * -s,
+                    Y,
+                    [0.12, 0.022],
+                    0.010,
+                    Mat::Satin,
+                ));
             }
             g.add(tile(v(0.0, low - 0.010, mid), X, Z, [centre * 1.5, 0.26], 0.012, Mat::Tone1));
             for i in 0..3 {
                 let o = v((f64::from(i) - 1.0) * centre * 0.46, low - 0.022, mid);
-                g.add(rod(o, o - Y, &[(0.0, 0.016, Mat::Satin), (0.006, 0.014, Mat::Satin), (0.003, 0.0, Mat::LedWhite)], 8));
+                g.add(rod(
+                    o,
+                    o - Y,
+                    &[
+                        (0.0, 0.016, Mat::Satin),
+                        (0.006, 0.014, Mat::Satin),
+                        (0.003, 0.0, Mat::LedWhite),
+                    ],
+                    8,
+                ));
             }
         }
         // As wide as the narrower of its two ends allows.
@@ -564,18 +750,56 @@ fn bins(g: &mut Geo, c: &Rows, room: &Room<'_>, top: f64) {
                 q.iter().map(|p| v(s * (cx + (p[0] - cx) * k), cy + (p[1] - cy) * k, z)).collect()
             };
             let e = 0.006;
-            g.add(outward(loft(&[ring(a, 0.985), ring(a - e, 1.0), ring(mid, 1.0), ring(b + e, 1.0), ring(b, 0.985)], [true, true], Mat::Lining)).shaded(38.0));
+            g.add(
+                outward(loft(
+                    &[
+                        ring(a, 0.985),
+                        ring(a - e, 1.0),
+                        ring(mid, 1.0),
+                        ring(b + e, 1.0),
+                        ring(b, 0.985),
+                    ],
+                    [true, true],
+                    Mat::Lining,
+                ))
+                .shaded(38.0),
+            );
             // Its latch, and the seam of its door.
-            g.add(tile(v(s * (inner - 0.002), low + 0.075, mid), Z * s, Y, [0.12, 0.022], 0.010, Mat::Satin));
+            g.add(tile(
+                v(s * (inner - 0.002), low + 0.075, mid),
+                Z * s,
+                Y,
+                [0.12, 0.022],
+                0.010,
+                Mat::Satin,
+            ));
             // Lamps, air and the signs over the row.
             let u = s * (inner + (out - inner) * 0.62);
             g.add(tile(v(u, low - 0.004, mid), X, Z, [0.34, 0.30], 0.015, Mat::Tone1));
             for i in 0..3 {
                 let x = u + (f64::from(i) - 1.0) * 0.095;
                 let o = v(x, low - 0.019, mid - 0.07);
-                g.add(rod(o, o - Y, &[(0.0, 0.018, Mat::Satin), (0.007, 0.015, Mat::Satin), (0.004, 0.0, Mat::Dark)], 8));
+                g.add(rod(
+                    o,
+                    o - Y,
+                    &[
+                        (0.0, 0.018, Mat::Satin),
+                        (0.007, 0.015, Mat::Satin),
+                        (0.004, 0.0, Mat::Dark),
+                    ],
+                    8,
+                ));
                 let o = v(x, low - 0.019, mid + 0.03);
-                g.add(rod(o, o - Y, &[(0.0, 0.015, Mat::Satin), (0.006, 0.013, Mat::Satin), (0.003, 0.0, Mat::LedWhite)], 8));
+                g.add(rod(
+                    o,
+                    o - Y,
+                    &[
+                        (0.0, 0.015, Mat::Satin),
+                        (0.006, 0.013, Mat::Satin),
+                        (0.003, 0.0, Mat::LedWhite),
+                    ],
+                    8,
+                ));
             }
             g.add(tile(v(u, low - 0.019, mid + 0.10), X, Z, [0.075, 0.022], 0.003, Mat::LedAmber));
         }
@@ -592,7 +816,8 @@ fn bins(g: &mut Geo, c: &Rows, room: &Room<'_>, top: f64) {
         let line = |x: f64| {
             let p = [v(s * x, top + 0.004, z0 - 0.02), v(s * x, top + 0.004, z1 + 0.02)];
             let ups = [-Y; 2];
-            outward(sweep(&p, Some(&ups), &bar_section(0.040, 0.012, 0.004), Mat::LedWhite)).shaded(50.0)
+            outward(sweep(&p, Some(&ups), &bar_section(0.040, 0.012, 0.004), Mat::LedWhite))
+                .shaded(50.0)
         };
         g.add(line(inner + 0.012));
         if centre > 0.25 {
@@ -607,7 +832,10 @@ fn bins(g: &mut Geo, c: &Rows, room: &Room<'_>, top: f64) {
             })
             .collect();
         let ups = vec![-Y; p.len()];
-        g.add(outward(sweep(&p, Some(&ups), &bar_section(0.026, 0.010, 0.003), Mat::Glow)).shaded(50.0));
+        g.add(
+            outward(sweep(&p, Some(&ups), &bar_section(0.026, 0.010, 0.003), Mat::Glow))
+                .shaded(50.0),
+        );
     }
 }
 
@@ -617,18 +845,42 @@ fn between(g: &mut Geo, c: &Rows, z: f64, long: f64, m: Mat, top: f64) {
     let (z, long) = (z - long.min(0.0), long.abs());
     let half = aisle(c) - c.aisle / 2.0 - 0.04;
     let mid = z - long / 2.0;
-    g.add(slab(&round_box(half * 2.0, top - y0, 0.02, 2), v(0.0, (y0 + top) / 2.0, mid), X, Y, long, m));
+    g.add(slab(
+        &round_box(half * 2.0, top - y0, 0.02, 2),
+        v(0.0, (y0 + top) / 2.0, mid),
+        X,
+        Y,
+        long,
+        m,
+    ));
     let cols = ((half * 2.0 / 0.33) as usize).clamp(1, 6);
     let step = half * 2.0 / cols as f64;
     for (face, way) in [(z + 0.004, 1.0), (z - long - 0.004, -1.0)] {
         for i in 0..cols {
             let x = (i as f64 + 0.5) * step - half;
-            for (y, h, m) in [(0.53, 0.98, Mat::Satin), (1.30, 0.30, Mat::Satin), (1.64, 0.32, Mat::Tone1)] {
-                g.add(slab(&round_box(step * 0.90, h, 0.015, 1), v(x, y0 + y, face), X, Y, 0.014, m));
-                g.add(rbox([step * 0.36, 0.018, 0.018], 0.005, Mat::Tone4).at(v(x, y0 + y + h * 0.40, face + way * 0.014)).shaded(45.0));
+            for (y, h, m) in
+                [(0.53, 0.98, Mat::Satin), (1.30, 0.30, Mat::Satin), (1.64, 0.32, Mat::Tone1)]
+            {
+                g.add(slab(
+                    &round_box(step * 0.90, h, 0.015, 1),
+                    v(x, y0 + y, face),
+                    X,
+                    Y,
+                    0.014,
+                    m,
+                ));
+                g.add(
+                    rbox([step * 0.36, 0.018, 0.018], 0.005, Mat::Tone4)
+                        .at(v(x, y0 + y + h * 0.40, face + way * 0.014))
+                        .shaded(45.0),
+                );
             }
         }
-        g.add(rbox([half * 1.92, 0.030, 0.10], 0.006, Mat::Satin).at(v(0.0, y0 + 1.06, face + way * 0.03)).shaded(45.0));
+        g.add(
+            rbox([half * 1.92, 0.030, 0.10], 0.006, Mat::Satin)
+                .at(v(0.0, y0 + 1.06, face + way * 0.03))
+                .shaded(45.0),
+        );
     }
 }
 
@@ -666,8 +918,19 @@ fn monument(g: &mut Geo, room: &Room<'_>, c: &Rows, z: f64, long: f64, s: f64, m
     for k in [-0.25, 0.25] {
         g.add(slab(&round_box(w * 0.48, 1.84, 0.02, 2), o + Z * (k * w), Z, Y, 0.012, Mat::Tone1));
     }
-    g.add(rbox([0.018, 0.10, 0.030], 0.006, Mat::Satin).at(o + v(-s * 0.012, 0.04, w * 0.10)).shaded(45.0));
-    g.add(slab(&round_box(0.13, 0.05, 0.008, 1), v(s * (x0 - 0.010), y0 + 1.96, mid), Z, Y, 0.012, Mat::Glow));
+    g.add(
+        rbox([0.018, 0.10, 0.030], 0.006, Mat::Satin)
+            .at(o + v(-s * 0.012, 0.04, w * 0.10))
+            .shaded(45.0),
+    );
+    g.add(slab(
+        &round_box(0.13, 0.05, 0.008, 1),
+        v(s * (x0 - 0.010), y0 + 1.96, mid),
+        Z,
+        Y,
+        0.012,
+        Mat::Glow,
+    ));
     // Ovens, boxes and carts towards the front.
     let wide = room.half(z, y0 + 0.9) - x0;
     if wide > 0.45 {
@@ -675,11 +938,12 @@ fn monument(g: &mut Geo, room: &Room<'_>, c: &Rows, z: f64, long: f64, s: f64, m
         let cols = ((wide / 0.33) as usize).clamp(1, 4);
         let step = wide / cols as f64;
         // Each row of doors ends where the round wall is at its own height.
-        let limit = |low: f64, high: f64| {
-            room.half(face, y0 + low).min(room.half(face, y0 + high)) - 0.012
-        };
+        let limit =
+            |low: f64, high: f64| room.half(face, y0 + low).min(room.half(face, y0 + high)) - 0.012;
         for i in 0..cols {
-            for (y, h, m) in [(0.53, 0.98, Mat::Satin), (1.30, 0.30, Mat::Satin), (1.64, 0.32, Mat::Tone1)] {
+            for (y, h, m) in
+                [(0.53, 0.98, Mat::Satin), (1.30, 0.30, Mat::Satin), (1.64, 0.32, Mat::Tone1)]
+            {
                 let a = x0 + step * i as f64;
                 let b = (a + step).min(limit(y - h / 2.0, y + h / 2.0));
                 if b - a < 0.10 {
@@ -687,11 +951,19 @@ fn monument(g: &mut Geo, room: &Room<'_>, c: &Rows, z: f64, long: f64, s: f64, m
                 }
                 let (x, w) = (s * (a + b) / 2.0, b - a);
                 g.add(slab(&round_box(w * 0.90, h, 0.015, 1), v(x, y0 + y, face), X, Y, 0.014, m));
-                g.add(rbox([w * 0.36, 0.018, 0.018], 0.005, Mat::Tone4).at(v(x, y0 + y + h * 0.40, face + ahead * 0.014)).shaded(45.0));
+                g.add(
+                    rbox([w * 0.36, 0.018, 0.018], 0.005, Mat::Tone4)
+                        .at(v(x, y0 + y + h * 0.40, face + ahead * 0.014))
+                        .shaded(45.0),
+                );
             }
         }
         let shelf = limit(1.04, 1.08).min(x0 + wide) - x0;
-        g.add(rbox([shelf * 0.96, 0.030, 0.10], 0.006, Mat::Satin).at(v(s * (x0 + shelf / 2.0), y0 + 1.06, face + ahead * 0.03)).shaded(45.0));
+        g.add(
+            rbox([shelf * 0.96, 0.030, 0.10], 0.006, Mat::Satin)
+                .at(v(s * (x0 + shelf / 2.0), y0 + 1.06, face + ahead * 0.03))
+                .shaded(45.0),
+        );
     }
 }
 
@@ -705,18 +977,28 @@ fn bench(m: Mat, wide: f64) -> Geo {
     g.add(stick(v(-w, 0.0, 0.42), v(-w, -0.42, 0.34), 0.012, 8, Mat::Satin));
     let seat = grid(5, 5, m, |i, j| {
         let (a, b) = (i as f64 / 5.0, j as f64 / 5.0);
-        v((a - 0.5) * (wide - 0.05), 0.012 - 0.05 * (PI * b).sin() * (0.4 + 0.6 * (PI * a).sin()), 0.02 + 0.40 * b)
+        v(
+            (a - 0.5) * (wide - 0.05),
+            0.012 - 0.05 * (PI * b).sin() * (0.4 + 0.6 * (PI * a).sin()),
+            0.02 + 0.40 * b,
+        )
     });
     g.add(seat.clone().facing(Y).shaded(60.0));
     g.add(seat.at(-Y * 0.006).facing(-Y).shaded(60.0));
     for k in 0..4 {
         let x = (f64::from(k) - 1.5) * (wide * 0.24);
         let p = [v(x, 0.93, -0.045), v(x, 0.5, -0.060), v(x, 0.05, 0.0)];
-        g.add(outward(sweep(&p, Some(&[Z; 3]), &bar_section(0.045, 0.004, 0.001), Mat::Belt)).shaded(60.0));
+        g.add(
+            outward(sweep(&p, Some(&[Z; 3]), &bar_section(0.045, 0.004, 0.001), Mat::Belt))
+                .shaded(60.0),
+        );
     }
     for y in [0.25, 0.48, 0.70] {
         let p = [v(-w + 0.03, y, -0.050), v(w - 0.03, y, -0.050)];
-        g.add(outward(sweep(&p, Some(&[Z; 2]), &bar_section(0.045, 0.004, 0.001), Mat::Belt)).shaded(60.0));
+        g.add(
+            outward(sweep(&p, Some(&[Z; 2]), &bar_section(0.045, 0.004, 0.001), Mat::Belt))
+                .shaded(60.0),
+        );
     }
     g
 }
@@ -733,9 +1015,18 @@ fn litter(m: Mat) -> Geo {
     g.add(blob([0.52, 0.09, 1.86], 6.0, 4, m).shaded(60.0).at(v(0.0, 0.055, 0.0)));
     g.add(blob([0.40, 0.10, 0.30], 3.0, 3, Mat::Plate).shaded(60.0).at(v(0.0, 0.125, 0.72)));
     for z in [-0.45, 0.25] {
-        let p = [v(-0.28, 0.01, z), v(-0.24, 0.105, z), v(0.0, 0.112, z), v(0.24, 0.105, z), v(0.28, 0.01, z)];
+        let p = [
+            v(-0.28, 0.01, z),
+            v(-0.24, 0.105, z),
+            v(0.0, 0.112, z),
+            v(0.24, 0.105, z),
+            v(0.28, 0.01, z),
+        ];
         let ups = [-X, Y, Y, Y, X];
-        g.add(outward(sweep(&p, Some(&ups), &bar_section(0.05, 0.004, 0.001), Mat::Belt)).shaded(60.0));
+        g.add(
+            outward(sweep(&p, Some(&ups), &bar_section(0.05, 0.004, 0.001), Mat::Belt))
+                .shaded(60.0),
+        );
     }
     g
 }
@@ -761,28 +1052,57 @@ fn freight(w: f64, h: f64, l: f64, m: Mat, k: usize) -> Geo {
         for i in 0..a {
             for j in 0..b {
                 let size = [wide / a as f64, tall, long / b as f64];
-                let (t, gap) = (1.0 - 0.16 * dice() * f64::from(u8::from(n == 2)), 0.012 + 0.02 * dice());
-                let at = v((i as f64 + 0.5 - a as f64 / 2.0) * size[0], base + tall * t / 2.0, (j as f64 + 0.5 - b as f64 / 2.0) * size[2]);
+                let (t, gap) =
+                    (1.0 - 0.16 * dice() * f64::from(u8::from(n == 2)), 0.012 + 0.02 * dice());
+                let at = v(
+                    (i as f64 + 0.5 - a as f64 / 2.0) * size[0],
+                    base + tall * t / 2.0,
+                    (j as f64 + 0.5 - b as f64 / 2.0) * size[2],
+                );
                 let kind = dice();
                 let one = [size[0] - gap, tall * t - 0.006, size[2] - gap];
                 if kind < 0.45 {
                     // Cardboard, taped shut.
                     g.add(rbox(one, 0.012, m).shaded(45.0).at(at));
                     let top = at + Y * (one[1] / 2.0 + 0.0008);
-                    g.add(rbox([0.07, 0.0016, one[2] * 0.995], 0.0, Mat::Belt).shaded(45.0).at(top));
+                    g.add(
+                        rbox([0.07, 0.0016, one[2] * 0.995], 0.0, Mat::Belt).shaded(45.0).at(top),
+                    );
                 } else if kind < 0.75 {
                     // A crate of boards.
-                    g.add(rbox([one[0] - 0.03, one[1] - 0.02, one[2] - 0.03], 0.0, Mat::Wood).shaded(45.0).at(at));
+                    g.add(
+                        rbox([one[0] - 0.03, one[1] - 0.02, one[2] - 0.03], 0.0, Mat::Wood)
+                            .shaded(45.0)
+                            .at(at),
+                    );
                     for s in [1.0, -1.0] {
                         for q in [1.0, -1.0] {
                             let x = one[0] / 2.0 - 0.045;
                             let z = one[2] / 2.0 - 0.045;
-                            g.add(rbox([0.09, one[1], 0.024], 0.004, Mat::Wood).shaded(45.0).at(at + v(s * x, 0.0, q * (one[2] / 2.0 - 0.012))));
-                            g.add(rbox([0.024, one[1], 0.09], 0.004, Mat::Wood).shaded(45.0).at(at + v(s * (one[0] / 2.0 - 0.012), 0.0, q * z)));
+                            g.add(
+                                rbox([0.09, one[1], 0.024], 0.004, Mat::Wood)
+                                    .shaded(45.0)
+                                    .at(at + v(s * x, 0.0, q * (one[2] / 2.0 - 0.012))),
+                            );
+                            g.add(
+                                rbox([0.024, one[1], 0.09], 0.004, Mat::Wood)
+                                    .shaded(45.0)
+                                    .at(at + v(s * (one[0] / 2.0 - 0.012), 0.0, q * z)),
+                            );
                         }
                         for y in [-0.42, 0.42] {
-                            g.add(rbox([one[0], 0.09, 0.022], 0.004, Mat::Wood).shaded(45.0).at(at + v(0.0, y * (one[1] - 0.10), s * (one[2] / 2.0 - 0.011))));
-                            g.add(rbox([0.022, 0.09, one[2]], 0.004, Mat::Wood).shaded(45.0).at(at + v(s * (one[0] / 2.0 - 0.011), y * (one[1] - 0.10), 0.0)));
+                            g.add(
+                                rbox([one[0], 0.09, 0.022], 0.004, Mat::Wood)
+                                    .shaded(45.0)
+                                    .at(at
+                                        + v(0.0, y * (one[1] - 0.10), s * (one[2] / 2.0 - 0.011))),
+                            );
+                            g.add(
+                                rbox([0.022, 0.09, one[2]], 0.004, Mat::Wood)
+                                    .shaded(45.0)
+                                    .at(at
+                                        + v(s * (one[0] / 2.0 - 0.011), y * (one[1] - 0.10), 0.0)),
+                            );
                         }
                     }
                 } else {
@@ -801,22 +1121,51 @@ fn freight(w: f64, h: f64, l: f64, m: Mat, k: usize) -> Geo {
     // The net over it: straps both ways, hooked into the pallet.
     let e = w / 2.0 - 0.03;
     let over = |half: f64, up: f64| -> Vec<[f64; 2]> {
-        vec![[e.max(half), 0.05], [half + 0.016, tops[0] * 0.72], [half + 0.012, tops[1]], [half * 0.80, tops[2] + up], [0.0, tops[2] + up + 0.01], [-half * 0.80, tops[2] + up], [-half - 0.012, tops[1]], [-half - 0.016, tops[0] * 0.72], [-e.max(half), 0.05]]
+        vec![
+            [e.max(half), 0.05],
+            [half + 0.016, tops[0] * 0.72],
+            [half + 0.012, tops[1]],
+            [half * 0.80, tops[2] + up],
+            [0.0, tops[2] + up + 0.01],
+            [-half * 0.80, tops[2] + up],
+            [-half - 0.012, tops[1]],
+            [-half - 0.016, tops[0] * 0.72],
+            [-e.max(half), 0.05],
+        ]
     };
     let strap = |p: Vec<V>, ups: Vec<V>, g: &mut Geo| {
-        g.add(outward(sweep(&p, Some(&ups), &bar_section(0.042, 0.005, 0.001), Mat::Belt)).shaded(60.0));
+        g.add(
+            outward(sweep(&p, Some(&ups), &bar_section(0.042, 0.005, 0.001), Mat::Belt))
+                .shaded(60.0),
+        );
     };
-    let out = |x: f64, k: usize| if k == 4 { Y } else if k == 3 || k == 5 { (Y + X * x.signum() * 0.6).unit() } else { X * x.signum() };
+    let out = |x: f64, k: usize| {
+        if k == 4 {
+            Y
+        } else if k == 3 || k == 5 {
+            (Y + X * x.signum() * 0.6).unit()
+        } else {
+            X * x.signum()
+        }
+    };
     for i in 0..5 {
         let z = (f64::from(i) - 2.0) * long * 0.235;
         let p = over(wide / 2.0, 0.012);
-        strap(p.iter().map(|q| v(q[0], q[1], z)).collect(), p.iter().enumerate().map(|(k, q)| out(q[0], k)).collect(), &mut g);
+        strap(
+            p.iter().map(|q| v(q[0], q[1], z)).collect(),
+            p.iter().enumerate().map(|(k, q)| out(q[0], k)).collect(),
+            &mut g,
+        );
     }
     for i in 0..4 {
         let x = (f64::from(i) - 1.5) * wide * 0.22;
         let p = over(long / 2.0, 0.017);
         let turn = |q: V| v(0.0, q.y, q.x);
-        strap(p.iter().map(|q| v(x, q[1], q[0].clamp(-l / 2.0 + 0.03, l / 2.0 - 0.03))).collect(), p.iter().enumerate().map(|(k, q)| turn(out(q[0], k))).collect(), &mut g);
+        strap(
+            p.iter().map(|q| v(x, q[1], q[0].clamp(-l / 2.0 + 0.03, l / 2.0 - 0.03))).collect(),
+            p.iter().enumerate().map(|(k, q)| turn(out(q[0], k))).collect(),
+            &mut g,
+        );
     }
     for y in [tops[0] * 0.72, tops[1] - 0.05] {
         let (a, b) = (wide / 2.0 + 0.020, long / 2.0 + 0.020);

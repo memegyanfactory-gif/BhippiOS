@@ -216,7 +216,9 @@ fn covered(line: &[[f64; 2]], nu: usize, nv: usize) -> Option<(Vec<[usize; 2]>, 
         let mut odd = false;
         for (k, a) in line.iter().enumerate() {
             let b = line[(k + 1) % line.len()];
-            if (a[1] > p[1]) != (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0] {
+            if (a[1] > p[1]) != (b[1] > p[1])
+                && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]
+            {
                 odd = !odd;
             }
         }
@@ -246,8 +248,12 @@ fn covered(line: &[[f64; 2]], nu: usize, nv: usize) -> Option<(Vec<[usize; 2]>, 
                 if get(&on, i, j) {
                     continue;
                 }
-                let [l, r, d, u] =
-                    [get(&on, i - 1, j), get(&on, i + 1, j), get(&on, i, j - 1), get(&on, i, j + 1)];
+                let [l, r, d, u] = [
+                    get(&on, i - 1, j),
+                    get(&on, i + 1, j),
+                    get(&on, i, j - 1),
+                    get(&on, i, j + 1),
+                ];
                 let pinch = [(-1, -1), (1, -1), (-1, 1), (1, 1)].iter().any(|(x, y)| {
                     get(&on, i + x, j) && get(&on, i, j + y) && !get(&on, i + x, j + y)
                 });
@@ -273,9 +279,8 @@ fn covered(line: &[[f64; 2]], nu: usize, nv: usize) -> Option<(Vec<[usize; 2]>, 
             }
             cells.push([i, j]);
             let (x, y) = (i as isize, j as isize);
-            let mut edge = |open: bool, a: [usize; 2], b: [usize; 2]| {
-                open || next.insert(a, b).is_none()
-            };
+            let mut edge =
+                |open: bool, a: [usize; 2], b: [usize; 2]| open || next.insert(a, b).is_none();
             let good = edge(get(&on, x - 1, y), [i, j], [i, j + 1])
                 && edge(get(&on, x, y + 1), [i, j + 1], [i + 1, j + 1])
                 && edge(get(&on, x + 1, y), [i + 1, j + 1], [i + 1, j])
@@ -309,7 +314,8 @@ fn paired(ring: &[[usize; 2]], line: &[[f64; 2]], bends: &[usize]) -> Vec<f64> {
     let near: Vec<f64> = (ring.iter())
         .map(|r| {
             let off = |p: &[f64; 2]| (p[0] - r[0] as f64).hypot(p[1] - r[1] as f64);
-            (0..line.len()).min_by(|a, b| off(&line[*a]).total_cmp(&off(&line[*b]))).unwrap_or(0) as f64
+            (0..line.len()).min_by(|a, b| off(&line[*a]).total_cmp(&off(&line[*b]))).unwrap_or(0)
+                as f64
         })
         .collect();
     let turned = |a: f64| (a + n / 2.0).rem_euclid(n) - n / 2.0;
@@ -994,7 +1000,8 @@ impl Net<'_> {
             (ends..n - ends)
                 .filter(|i| {
                     bend(*i) > 0.12
-                        && (1..=2 * step).all(|d| bend(*i) >= bend(i + d) && bend(*i) > bend(i + n - d))
+                        && (1..=2 * step)
+                            .all(|d| bend(*i) >= bend(i + d) && bend(*i) > bend(i + n - d))
                 })
                 .collect()
         };
@@ -1012,7 +1019,8 @@ impl Net<'_> {
             }
             let mut stops = vec![(k0, a)];
             for (i, c) in own.iter().enumerate() {
-                let want = k0 + ((c - a) as f64 / (b - a) as f64 * (k1 - k0) as f64).round() as usize;
+                let want =
+                    k0 + ((c - a) as f64 / (b - a) as f64 * (k1 - k0) as f64).round() as usize;
                 stops.push((want.clamp(stops[i].0 + 1, k1 - (own.len() - i)), *c));
             }
             stops.push((k1, b));
@@ -1217,7 +1225,9 @@ impl Net<'_> {
             for i in a0..=a1 {
                 let within = i > 0
                     && j > 0
-                    && [[i - 1, j - 1], [i, j - 1], [i - 1, j], [i, j]].iter().all(|c| taken.contains(c));
+                    && [[i - 1, j - 1], [i, j - 1], [i - 1, j], [i, j]]
+                        .iter()
+                        .all(|c| taken.contains(c));
                 let id = grid_id(w, [i, j]);
                 if !within && (w.on[id as usize] == 0 || self.slides(w.on[id as usize]).is_some()) {
                     loose.push(id);

@@ -131,7 +131,8 @@ fn window(r: &Row, m: Mat, frame: Mat) -> Geo {
                 let (cx, cy) =
                     ([-1.0, 1.0, 1.0, -1.0][q] * (w - k), [-1.0, -1.0, 1.0, 1.0][q] * (h - k));
                 (0..=per).filter(move |i| !(r.round && *i == per)).map(move |i| {
-                    let a = (180.0 + 90.0 * (q as f64 + f64::from(i) / f64::from(per))).to_radians();
+                    let a =
+                        (180.0 + 90.0 * (q as f64 + f64::from(i) / f64::from(per))).to_radians();
                     v(cx + k * a.cos(), cy + k * a.sin(), z)
                 })
             })
@@ -292,7 +293,8 @@ fn storey(
             };
             for x in places {
                 if r.open || hole {
-                    let (a, b) = ([x - r.w / 2.0, x + r.w / 2.0], [r.y - r.h / 2.0, r.y + r.h / 2.0]);
+                    let (a, b) =
+                        ([x - r.w / 2.0, x + r.w / 2.0], [r.y - r.h / 2.0, r.y + r.h / 2.0]);
                     holes.push((a, b, r));
                     continue;
                 }

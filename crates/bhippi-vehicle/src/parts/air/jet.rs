@@ -105,8 +105,11 @@ pub(crate) fn fan(f: &Fan) -> Result<Geo, String> {
         // The spinner: a cone with a soft tip.
         let long = hub * 1.35;
         let z0 = -r * 0.02;
-        let mut l =
-            vec![(-r * 0.22, hub * 1.0, Mat::Dark), (z0 - 0.01 * r, hub * 1.0, Mat::Dark), (z0, hub * 0.985, cone)];
+        let mut l = vec![
+            (-r * 0.22, hub * 1.0, Mat::Dark),
+            (z0 - 0.01 * r, hub * 1.0, Mat::Dark),
+            (z0, hub * 0.985, cone),
+        ];
         let nose = |t: f64| (z0 + long * t, hub * 0.985 * (1.0 - t.powf(1.6)).max(0.0).powf(0.72));
         for k in 1..=14 {
             let t = f64::from(k) / 14.0;
@@ -125,9 +128,8 @@ pub(crate) fn fan(f: &Fan) -> Result<Geo, String> {
                 v(q * a.cos(), q * a.sin(), z + 0.0012)
             };
             let n = 30;
-            let g2 = grid(n, 1, Mat::Letter, |i, j| {
-                place(i as f64 / n as f64, j as f64 * 2.0 - 1.0)
-            });
+            let g2 =
+                grid(n, 1, Mat::Letter, |i, j| place(i as f64 / n as f64, j as f64 * 2.0 - 1.0));
             g.add(g2.facing(Z).shaded(60.0));
         }
     }
@@ -158,7 +160,12 @@ fn fan_cowl(n: &Nacelle) -> f64 {
 
 /// Grooves and strips on a cowl: a ring all round.
 fn seam(z: f64, r: f64, w: f64, m: Mat) -> [(f64, f64, Mat); 4] {
-    [(z - w, r, Mat::Dark), (z - w * 0.8, r - w, Mat::Dark), (z + w * 0.8, r - w, Mat::Dark), (z + w, r, m)]
+    [
+        (z - w, r, Mat::Dark),
+        (z - w * 0.8, r - w, Mat::Dark),
+        (z + w * 0.8, r - w, Mat::Dark),
+        (z + w, r, m),
+    ]
 }
 
 pub(crate) fn nacelle(n: &Nacelle) -> Result<Geo, String> {
@@ -190,8 +197,11 @@ pub(crate) fn nacelle(n: &Nacelle) -> Result<Geo, String> {
     let steps = 30;
     let grooves = [0.105, 0.46, 0.60];
     let w = (r * 0.0032).clamp(0.0022, 0.006);
-    let mut stops: Vec<f64> = (0..=steps).map(|k| cowl * (1.0 - f64::from(k) / f64::from(steps))).collect();
-    stops.retain(|z| *z > 0.05 * cowl && grooves.iter().all(|g| (z - g * cowl).abs() > cowl * 0.018));
+    let mut stops: Vec<f64> =
+        (0..=steps).map(|k| cowl * (1.0 - f64::from(k) / f64::from(steps))).collect();
+    stops.retain(|z| {
+        *z > 0.05 * cowl && grooves.iter().all(|g| (z - g * cowl).abs() > cowl * 0.018)
+    });
     for z in &stops {
         p.push((-z, outer(*z), m));
     }
@@ -274,7 +284,12 @@ pub(crate) fn nacelle(n: &Nacelle) -> Result<Geo, String> {
     }
     let hatch = |a: f64, z0: f64, z1: f64, half: f64| -> Geo {
         let mut g = Geo::default();
-        for (b, c) in [((a - half, z0), (a + half, z0)), ((a + half, z0), (a + half, z1)), ((a + half, z1), (a - half, z1)), ((a - half, z1), (a - half, z0))] {
+        for (b, c) in [
+            ((a - half, z0), (a + half, z0)),
+            ((a + half, z0), (a + half, z1)),
+            ((a + half, z1), (a - half, z1)),
+            ((a - half, z1), (a - half, z0)),
+        ] {
             let n = 8;
             let at = |i: usize| {
                 let t = i as f64 / n as f64;
@@ -284,7 +299,11 @@ pub(crate) fn nacelle(n: &Nacelle) -> Result<Geo, String> {
             let g2 = grid(n, 1, Mat::Dark, |i, j| {
                 let (mut a, mut z) = at(i);
                 let k = (j as f64 * 2.0 - 1.0) * w * 0.55;
-                if along { z += k / cowl } else { a += k / r }
+                if along {
+                    z += k / cowl
+                } else {
+                    a += k / r
+                }
                 v(a.cos(), a.sin(), 0.0) * (outer(z * cowl) + 0.0008) - Z * (z * cowl)
             });
             g.add(g2.facing(v(a.cos(), a.sin(), 0.0)).shaded(60.0));
@@ -321,7 +340,14 @@ pub(crate) fn nacelle(n: &Nacelle) -> Result<Geo, String> {
     // Vanes behind the fan.
     let cuts: Vec<Cut> = [(0.42, 26.0), (0.62, 16.0), (0.80, 10.0)]
         .iter()
-        .map(|(q, a)| Cut { r: r * q, chord: r * 0.20, thick: 0.09, pitch: 90.0 + a, camber: 0.05, ..Cut::default() })
+        .map(|(q, a)| Cut {
+            r: r * q,
+            chord: r * 0.20,
+            thick: 0.09,
+            pitch: 90.0 + a,
+            camber: 0.05,
+            ..Cut::default()
+        })
         .collect();
     g.add(row(30, &cuts, -0.47 * cowl, [4, 4], Mat::Tone1, Mat::Satin));
     // The core and what comes out of it.
@@ -424,7 +450,11 @@ fn pylon(n: &Nacelle, cowl: f64, m: Mat) -> Geo {
             let b = (low1 + up * (reach * 0.55)).lerp(top1, t);
             let mut ring = Vec::new();
             for i in 0..fine * 2 {
-                let (x, k) = if i <= fine { (i as f64 / fine as f64, 1.0) } else { (2.0 - i as f64 / fine as f64, -1.0) };
+                let (x, k) = if i <= fine {
+                    (i as f64 / fine as f64, 1.0)
+                } else {
+                    (2.0 - i as f64 / fine as f64, -1.0)
+                };
                 let s = 1.0 - (x * PI / 2.0).cos();
                 ring.push(a.lerp(b, s) + out * (k * half("sym", s) * n.thick * mix(1.0, 0.92, t)));
             }
@@ -557,7 +587,15 @@ fn petals(n: &Nozzle, m: Mat, inner: Mat) -> Geo {
     // Out over the hump and in to the lip.
     let outside = [(0.0, 0.985), (0.12, 1.0), (0.35, 0.985), (0.70, 0.90), (1.0, e / r)];
     let line: Vec<(f64, f64)> = outside.iter().map(|p| (p.0, p.1 * r)).collect();
-    let flap = |wide: f64, sink: f64, thick: f64, t0: f64, t1: f64, point: f64, m: Mat, low: bool| -> Geo {
+    let flap = |wide: f64,
+                sink: f64,
+                thick: f64,
+                t0: f64,
+                t1: f64,
+                point: f64,
+                m: Mat,
+                low: bool|
+     -> Geo {
         let (na, nz) = if wide > 0.6 { (6, 9) } else { (4, 8) };
         let ring = |j: usize| -> Vec<V> {
             let t = mix(t0, t1, j as f64 / nz as f64);
@@ -678,7 +716,13 @@ fn paddles(n: &Nozzle, m: Mat, inner: Mat) -> Geo {
         let mut one = outward(one).shaded(30.0);
         for k in 0..5 {
             let x = mix(-0.8, 0.8, f64::from(k) / 4.0) * w;
-            one.add(stick(v(x, h * 0.955, -l * 0.27), v(x, mix(h, e, 0.60) + h * 0.004, -l * 0.68), h * 0.012, 8, Mat::Steel));
+            one.add(stick(
+                v(x, h * 0.955, -l * 0.27),
+                v(x, mix(h, e, 0.60) + h * 0.004, -l * 0.68),
+                h * 0.012,
+                8,
+                Mat::Steel,
+            ));
         }
         one
     };
@@ -754,9 +798,8 @@ pub(crate) fn duct(shop: &Shop, d: &Duct) -> Result<Geo, String> {
     if turn < 0.0 {
         ring.reverse();
     }
-    let first = (0..n)
-        .min_by(|a, b| angle(ring[*a]).abs().total_cmp(&angle(ring[*b]).abs()))
-        .unwrap_or(0);
+    let first =
+        (0..n).min_by(|a, b| angle(ring[*a]).abs().total_cmp(&angle(ring[*b]).abs())).unwrap_or(0);
     ring.rotate_left(first);
     let to = V::of(d.to);
     let goal: Vec<V> = (0..n)
@@ -768,7 +811,8 @@ pub(crate) fn duct(shop: &Shop, d: &Duct) -> Result<Geo, String> {
     let steps = 22;
     let mut rings: Vec<Vec<V>> = Vec::new();
     // Which way the opening looks: one in a side not to the front.
-    let out = (0..n).fold(V::default(), |a, k| a + (ring[k] - mid).cross(ring[(k + 1) % n] - mid)).unit();
+    let out =
+        (0..n).fold(V::default(), |a, k| a + (ring[k] - mid).cross(ring[(k + 1) % n] - mid)).unit();
     let out = if out.dot(mid - to) < 0.0 { -out } else { out };
     // Square to its edge, into the opening.
     let into: Vec<V> = (0..n)
@@ -815,7 +859,8 @@ pub(crate) fn duct(shop: &Shop, d: &Duct) -> Result<Geo, String> {
     }
     // It is seen from inside.
     let q = g.q[(front + steps / 2) * n];
-    let middle = rings[front + steps / 2].iter().fold(V::default(), |a, q| a + *q) * (1.0 / n as f64);
+    let middle =
+        rings[front + steps / 2].iter().fold(V::default(), |a, q| a + *q) * (1.0 / n as f64);
     if g.face_normal(q).dot(middle - g.p[q[0] as usize]) < 0.0 {
         g = g.flipped();
     }

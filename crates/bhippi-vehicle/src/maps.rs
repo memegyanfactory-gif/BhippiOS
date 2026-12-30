@@ -258,8 +258,7 @@ pub(crate) fn skin(name: &str) -> Option<(f64, Drawn)> {
     })
 }
 
-pub(crate) const SKINS: &str =
-    "rivets, flush, plates, cast, tread, corrugated, planks, tiles, panels, canvas, grip, net, rope";
+pub(crate) const SKINS: &str = "rivets, flush, plates, cast, tread, corrugated, planks, tiles, panels, canvas, grip, net, rope";
 
 /// Heights in metres over a square `wide` metres across.
 fn relief(size: usize, wide: f64, h: &dyn Fn(f64, f64) -> f64) -> Result<Vec<u8>, String> {

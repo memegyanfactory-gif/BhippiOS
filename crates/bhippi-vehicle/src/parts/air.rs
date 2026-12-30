@@ -110,7 +110,12 @@ fn rod(a: V, b: V, p: &[(f64, f64, Mat)], n: usize) -> Geo {
 fn stick(a: V, b: V, r: f64, n: usize, m: Mat) -> Geo {
     let l = (b - a).len();
     let c = (r * 0.25).min(l * 0.2);
-    rod(a, b, &[(0.0, 0.0, m), (0.0, r - c, m), (c, r, m), (l - c, r, m), (l, r - c, m), (l, 0.0, m)], n)
+    rod(
+        a,
+        b,
+        &[(0.0, 0.0, m), (0.0, r - c, m), (c, r, m), (l - c, r, m), (l, r - c, m), (l, 0.0, m)],
+        n,
+    )
 }
 
 /// A round bar with a collar at each end: a brace, a jack.
@@ -184,7 +189,8 @@ fn slab(p: &[[f64; 2]], o: V, u: V, w: V, thick: f64, m: Mat) -> Geo {
 fn round_box(w: f64, h: f64, r: f64, n: usize) -> Vec<[f64; 2]> {
     let r = r.min(w / 2.0 * 0.999).min(h / 2.0 * 0.999);
     let mut p = Vec::new();
-    for (k, (x, y)) in [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)].into_iter().enumerate() {
+    for (k, (x, y)) in [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)].into_iter().enumerate()
+    {
         for i in 0..=n {
             let a = (k as f64 + i as f64 / n as f64) * std::f64::consts::FRAC_PI_2;
             p.push([x * (w / 2.0 - r) + r * a.cos(), y * (h / 2.0 - r) + r * a.sin()]);

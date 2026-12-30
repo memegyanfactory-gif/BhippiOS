@@ -254,7 +254,12 @@ fn ring_screws(r: f64, blades: usize) -> Geo {
         let d = v(a.cos(), a.sin(), 0.0);
         let at = d * (r * 0.998) + v(0.0, 0.0, -r * 0.09);
         let s = r * 0.022;
-        g.add(rod(at, at + d, &[(0.0, s, Mat::Steel), (s * 0.35, s * 0.8, Mat::Steel), (s * 0.4, 0.0, Mat::Steel)], 6));
+        g.add(rod(
+            at,
+            at + d,
+            &[(0.0, s, Mat::Steel), (s * 0.35, s * 0.8, Mat::Steel), (s * 0.4, 0.0, Mat::Steel)],
+            6,
+        ));
     }
     g
 }
@@ -341,7 +346,13 @@ pub(crate) fn rotor(r: &Rotor) -> Result<Geo, String> {
         cut(start + long * 0.11, c, 0.125, 0.0, 0.0),
     ];
     for k in 1..8 {
-        cuts.push(cut(mix(start + long * 0.11, e - c * 1.3, f64::from(k) / 7.0), c, 0.11, 0.0, 0.0));
+        cuts.push(cut(
+            mix(start + long * 0.11, e - c * 1.3, f64::from(k) / 7.0),
+            c,
+            0.11,
+            0.0,
+            0.0,
+        ));
     }
     match r.tip.as_str() {
         "swept" => {
@@ -378,7 +389,14 @@ pub(crate) fn rotor(r: &Rotor) -> Result<Geo, String> {
             let (sp, cp) = turned_by(q).to_radians().sin_cos();
             let x = c * 0.665;
             let at = v(x * cp, q, -x * sp + hang(q));
-            one.add(boxed(at, [c * 0.09, long * 0.055, 0.004], 0.0015, [0.0, turned_by(q), 0.0], [1.0; 2], m));
+            one.add(boxed(
+                at,
+                [c * 0.09, long * 0.055, 0.004],
+                0.0015,
+                [0.0, turned_by(q), 0.0],
+                [1.0; 2],
+                m,
+            ));
         }
     }
     // The head: an arm, its bearing, a cuff that holds the blade.
@@ -400,14 +418,26 @@ pub(crate) fn rotor(r: &Rotor) -> Result<Geo, String> {
         );
         one.add(g);
         // Its pitch link.
-        one.add(brace(v(0.07 * s, start * 0.62, 0.02 * s), v(0.06 * s, 0.06 * s, 0.13 * s), 0.009 * s, Mat::Steel));
+        one.add(brace(
+            v(0.07 * s, start * 0.62, 0.02 * s),
+            v(0.06 * s, 0.06 * s, 0.13 * s),
+            0.009 * s,
+            Mat::Steel,
+        ));
     } else {
         // Two plates above and below the blade's root, bolted through.
         for k in [1.0, -1.0] {
             let h = c * 0.10;
             let mid = start + long * 0.004;
             let at = v(k * h * sp, mid, k * h * cp + hang(start));
-            one.add(boxed(at, [w, long * 0.075 + 0.12 * s, 0.022 * s], 0.006 * s, [0.0, turned_by(start), 0.0], [1.0; 2], hub));
+            one.add(boxed(
+                at,
+                [w, long * 0.075 + 0.12 * s, 0.022 * s],
+                0.006 * s,
+                [0.0, turned_by(start), 0.0],
+                [1.0; 2],
+                hub,
+            ));
         }
         for (x, y) in [(-0.25, 0.4), (0.25, 0.4), (0.0, 1.0)] {
             let q = start + (long * 0.0375) * y - 0.01 * s;

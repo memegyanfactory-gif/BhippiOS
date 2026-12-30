@@ -1246,7 +1246,7 @@ fn known(name: &str) -> bool {
 fn again(
     shop: &Shop,
     n: &spec::Node,
-    there: Footing,
+    mut there: Footing,
     pieces: &mut Vec<Piece>,
 ) -> Result<(), String> {
     if n.both {
@@ -1259,6 +1259,10 @@ fn again(
         return Err(format!("it is fixed to {of}, which does not come before it"));
     }
     let from = &pieces[first];
+    // The right one of two is a mirror image, and so is the one made like it.
+    if from.ways[0].cross(from.ways[1]).dot(from.ways[2]) < 0.0 {
+        there.ways[0] = -there.ways[0];
+    }
     let go = Footing { at: from.at, ways: from.ways }.to(&there);
     let mut names = BTreeMap::from([(n.like.clone(), n.n.clone())]);
     // Like "pod_l", its "pod_arm_l" is called "third_arm".

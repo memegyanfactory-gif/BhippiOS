@@ -45,8 +45,7 @@ impl Hull {
         // Where stem and stern come out of the water the hull has no breadth.
         let steps = 1200;
         let place = |i: i32| stern + long * f64::from(i) / f64::from(steps);
-        let wet: Vec<f64> =
-            (0..=steps).map(place).filter(|z| through(&keel, *z) < -1e-6).collect();
+        let wet: Vec<f64> = (0..=steps).map(place).filter(|z| through(&keel, *z) < -1e-6).collect();
         if let (Some(a), Some(b)) = (wet.first(), wet.last()) {
             let (a, b, near) = (*a, *b, long * 0.004);
             if a > stern + 1e-9 {
@@ -143,8 +142,11 @@ impl Hull {
         let n = self.rows[0].len();
         for part in [&self.rows, &self.wall, &self.deck] {
             // The deck's rows run outwards: they are taken the other way.
-            let rows: Vec<&Vec<V>> =
-                if std::ptr::eq(part, &self.deck) { part.iter().rev().collect() } else { part.iter().collect() };
+            let rows: Vec<&Vec<V>> = if std::ptr::eq(part, &self.deck) {
+                part.iter().rev().collect()
+            } else {
+                part.iter().collect()
+            };
             for side in [1.0, -1.0] {
                 let from = c.p.len() as u32;
                 c.p.extend(rows.iter().flat_map(|r| r.iter()).map(|p| v(p.x * side, p.y, p.z)));

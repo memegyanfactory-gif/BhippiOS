@@ -61,7 +61,8 @@ pub(crate) fn pane(shop: &Shop, p: &Pane) -> Result<Geo, String> {
     let mut g = filled(d, m, p.back, mat(&p.m)?, more)?;
     if let Some(stuff) = &p.frame {
         // A smooth border over the edge of its opening, whose corners are cut.
-        let rows = [(0.014, 0.0008), (-0.007, -0.0020), (-0.0150, 0.0015), (-0.0165, p.back + 0.003)];
+        let rows =
+            [(0.014, 0.0008), (-0.007, -0.0020), (-0.0150, 0.0015), (-0.0165, p.back + 0.003)];
         g.add(hem(d, m, &rows, 44, mat(stuff)?, 0).shaded(50.0));
     }
     if d.closed && d.line.length() > 1.5 {
@@ -78,8 +79,9 @@ fn hem(d: &Drawn, m: &Master, rows: &[(f64, f64)], n: usize, stuff: Mat, flat: u
     let mid = even[1..].iter().fold(V::default(), |a, q| a + *q) * (1.0 / 24.0);
     // Close steps round its corners, long ones between them.
     let round = d.line.length() / n as f64;
-    let mut placed: Vec<(V, V)> =
-        (d.line.stops(0.0004, round * 7.0, round * 0.5).iter()).map(|t| m.snap(d.line.get(*t))).collect();
+    let mut placed: Vec<(V, V)> = (d.line.stops(0.0004, round * 7.0, round * 0.5).iter())
+        .map(|t| m.snap(d.line.get(*t)))
+        .collect();
     placed.pop();
     let ways = inwards(&placed, mid);
     let rings: Vec<Vec<V>> = rows
@@ -139,7 +141,14 @@ pub(crate) fn reveal(shop: &Shop, r: &Reveal) -> Result<Geo, String> {
             one.add(sheet(0.016).facing(out).shaded(40.0));
             one.add(sheet(0.021).facing(out * -1.0).shaded(40.0));
             let (q, n) = m.snap(mid + Y * low);
-            one.add(slab(&round_box(wide * 1.7, 0.014, 0.004, 1), q - n * (r.back + 0.020), Z, Y, 0.010, Mat::Tone1));
+            one.add(slab(
+                &round_box(wide * 1.7, 0.014, 0.004, 1),
+                q - n * (r.back + 0.020),
+                Z,
+                Y,
+                0.010,
+                Mat::Tone1,
+            ));
         }
         g.add(if side == 0 { one } else { one.mirrored() });
     }
@@ -152,8 +161,11 @@ fn ring(d: &Drawn, m: &Master, back: f64, size: [f64; 2], stuff: Mat) -> Geo {
     let placed: Vec<(V, V)> = p.iter().map(|q| m.snap(*q)).collect();
     let mid = p.iter().fold(V::default(), |a, q| a + *q) * (1.0 / p.len() as f64);
     let ways = inwards(&placed, mid);
-    let path: Vec<V> =
-        placed.iter().zip(&ways).map(|((q, n), into)| *q - *n * back + *into * (size[0] * 0.35)).collect();
+    let path: Vec<V> = placed
+        .iter()
+        .zip(&ways)
+        .map(|((q, n), into)| *q - *n * back + *into * (size[0] * 0.35))
+        .collect();
     let ups: Vec<V> = placed.iter().map(|q| q.1).collect();
     outward(hoop(&path, &ups, &bar_section(size[0], size[1], size[1] * 0.4), stuff)).shaded(50.0)
 }
@@ -172,8 +184,9 @@ pub(crate) fn door(shop: &Shop, d: &Door) -> Result<Geo, String> {
         Some(_) => Some(shop.line(&format!("{}_w", l.n))?),
         None => None,
     };
-    let panes: Vec<&Drawn> =
-        (0..l.panes.len()).map(|k| shop.line(&format!("{}_w{k}", l.n))).collect::<Result<_, _>>()?;
+    let panes: Vec<&Drawn> = (0..l.panes.len())
+        .map(|k| shop.line(&format!("{}_w{k}", l.n)))
+        .collect::<Result<_, _>>()?;
     let whole = !c.closed && l.hinge != "x";
     // One that lies in the middle is drawn as a half; its middle side is
     // the one along x 0.
@@ -222,14 +235,18 @@ pub(crate) fn door(shop: &Shop, d: &Door) -> Result<Geo, String> {
     // Inside: a frame round pressed fields.
     let cloth = Cloth::new(&sides, on);
     let [w, h] = cloth.size;
-    let (cu, cv) = (((w / 0.42).round() as usize).clamp(1, 7), ((h / 0.42).round() as usize).clamp(1, 7));
+    let (cu, cv) =
+        (((w / 0.42).round() as usize).clamp(1, 7), ((h / 0.42).round() as usize).clamp(1, 7));
     let edge = 0.035f64.min(w * 0.12).min(h * 0.12);
     let stops = |n: usize, size: f64| -> Vec<(f64, f64)> {
         // Place, and how deep the field is there.
         let mut s = vec![((l.gap + 0.001) / size, 0.0)];
         for k in 0..n {
             let (a, b) = (k as f64 / n as f64 * size, (k + 1) as f64 / n as f64 * size);
-            let (a, b) = (a + edge * if k == 0 { 1.0 } else { 0.5 }, b - edge * if k + 1 == n { 1.0 } else { 0.5 });
+            let (a, b) = (
+                a + edge * if k == 0 { 1.0 } else { 0.5 },
+                b - edge * if k + 1 == n { 1.0 } else { 0.5 },
+            );
             let e = 0.010f64.min((b - a) * 0.2);
             s.push((a / size, 0.0));
             s.push(((a + e) / size, 1.0));
@@ -270,7 +287,8 @@ pub(crate) fn door(shop: &Shop, d: &Door) -> Result<Geo, String> {
         for p in &mut pan.p {
             let (_, n) = on.snap(*p);
             let q = *p + n * t;
-            let far = panes.iter().chain([&c]).map(|d| d.line.nearest(q).1).fold(f64::MAX, f64::min);
+            let far =
+                panes.iter().chain([&c]).map(|d| d.line.nearest(q).1).fold(f64::MAX, f64::min);
             let s = ((far - 0.045) / 0.022).clamp(0.0, 1.0);
             *p += n * (s * s * (3.0 - 2.0 * s) * (t * 0.5).min(0.014));
         }
@@ -306,7 +324,10 @@ pub(crate) fn door(shop: &Shop, d: &Door) -> Result<Geo, String> {
         let axis = V::of(d.axis).unit();
         let at = V::of(d.at);
         let span: Vec<f64> = c.line.p.iter().map(|p| (*p - at).dot(axis)).collect();
-        let (lo, hi) = (span.iter().fold(f64::MAX, |a, b| a.min(*b)), span.iter().fold(f64::MIN, |a, b| a.max(*b)));
+        let (lo, hi) = (
+            span.iter().fold(f64::MAX, |a, b| a.min(*b)),
+            span.iter().fold(f64::MIN, |a, b| a.max(*b)),
+        );
         let n = (((hi - lo) / 0.55).round() as usize).clamp(2, 6);
         let mid = cloth.at(0.5, 0.5).0;
         for k in 0..n {
@@ -457,7 +478,8 @@ pub(crate) fn bay(shop: &Shop, b: &Bay) -> Result<Geo, String> {
         // Within the outline, as it is seen.
         let mut hit = false;
         let l = &c.line.p;
-        let seen: Vec<[f64; 2]> = l.iter().map(|q| [(*q - mid).dot(u), (*q - mid).dot(w)]).collect();
+        let seen: Vec<[f64; 2]> =
+            l.iter().map(|q| [(*q - mid).dot(u), (*q - mid).dot(w)]).collect();
         for k in 0..seen.len() {
             let (p, q) = (seen[k], seen[(k + 1) % seen.len()]);
             if (p[1] > b) != (q[1] > b) && a < (q[0] - p[0]) * (b - p[1]) / (q[1] - p[1]) + p[0] {
@@ -467,7 +489,8 @@ pub(crate) fn bay(shop: &Shop, b: &Bay) -> Result<Geo, String> {
         hit
     };
     let width = |a: f64| -> Option<(f64, f64)> {
-        let s: Vec<f64> = (0..=60).map(|k| mix(w0, w1, f64::from(k) / 60.0)).filter(|b| inside(a, *b)).collect();
+        let s: Vec<f64> =
+            (0..=60).map(|k| mix(w0, w1, f64::from(k) / 60.0)).filter(|b| inside(a, *b)).collect();
         Some((*s.first()?, *s.last()?)).filter(|s| s.1 - s.0 > e * 4.0)
     };
     for k in 0..ribs {
@@ -480,7 +503,9 @@ pub(crate) fn bay(shop: &Shop, b: &Bay) -> Result<Geo, String> {
             let s = if b == b0 { 1.0 } else { -1.0 };
             let line = [at(a, b + s * e * 0.2, 0.0), at(a, b + s * e * 0.2, deep * 0.86)];
             let ups = [w * s; 2];
-            g.add(sweep(&line, Some(&ups), &bar_section(e * 0.6, e * 0.9, e * 0.2), m).shaded(45.0));
+            g.add(
+                sweep(&line, Some(&ups), &bar_section(e * 0.6, e * 0.9, e * 0.2), m).shaded(45.0),
+            );
         }
     }
     // Pipes and boxes: what makes it work.
@@ -597,7 +622,11 @@ pub(crate) fn light(l: &Light) -> Result<Geo, String> {
                 })
                 .collect()
         };
-        loft(&[ring(0.004, -0.004), ring(0.004, h * 0.6), ring(0.001, h), ring(-0.004, h)], [false, true], m)
+        loft(
+            &[ring(0.004, -0.004), ring(0.004, h * 0.6), ring(0.001, h), ring(-0.004, h)],
+            [false, true],
+            m,
+        )
     };
     let drop = |k: f64, m: Mat, n: usize| -> Geo {
         // Rounder in front, drawn out behind; only what stands out of the
@@ -632,26 +661,41 @@ pub(crate) fn light(l: &Light) -> Result<Geo, String> {
             // The bowl of a landing light is full of light when it is on.
             let shine = if bulb == Mat::LampSpot { Mat::LampSpotBowl } else { Mat::Reflector };
             let bowl = |s: f64| (-r * 0.72 * (1.0 - s * s) - 0.004, r * 0.97 * s, shine);
-            g.add(rod(
-                at,
-                at + out,
-                &[
-                    (-0.012, r * 1.12, Mat::Satin),
-                    (0.002, r * 1.12, Mat::Satin),
-                    (0.004, r * 1.09, Mat::Satin),
-                    (0.004, r * 1.0, Mat::Satin),
-                    bowl(1.0),
-                    bowl(0.80),
-                    bowl(0.58),
-                    bowl(0.34),
-                    (-r * 0.72 - 0.004, 0.0, shine),
-                ],
-                28,
-            )
-            .inside_out(at, out));
-            g.add(blob([r * 0.6, r * 0.6, r * 0.6], 2.0, 5, bulb).shaded(60.0).at(at - out * (r * 0.44)));
+            g.add(
+                rod(
+                    at,
+                    at + out,
+                    &[
+                        (-0.012, r * 1.12, Mat::Satin),
+                        (0.002, r * 1.12, Mat::Satin),
+                        (0.004, r * 1.09, Mat::Satin),
+                        (0.004, r * 1.0, Mat::Satin),
+                        bowl(1.0),
+                        bowl(0.80),
+                        bowl(0.58),
+                        bowl(0.34),
+                        (-r * 0.72 - 0.004, 0.0, shine),
+                    ],
+                    28,
+                )
+                .inside_out(at, out),
+            );
+            g.add(
+                blob([r * 0.6, r * 0.6, r * 0.6], 2.0, 5, bulb)
+                    .shaded(60.0)
+                    .at(at - out * (r * 0.44)),
+            );
             // What holds the bulb.
-            g.add(rod(at - out * (r * 0.70), at, &[(0.0, r * 0.26, Mat::Steel), (r * 0.16, r * 0.24, Mat::Steel), (r * 0.18, 0.0, Mat::Steel)], 16));
+            g.add(rod(
+                at - out * (r * 0.70),
+                at,
+                &[
+                    (0.0, r * 0.26, Mat::Steel),
+                    (r * 0.16, r * 0.24, Mat::Steel),
+                    (r * 0.18, 0.0, Mat::Steel),
+                ],
+                16,
+            ));
             if l.kind == "beam" {
                 return Ok(g);
             }
@@ -666,7 +710,14 @@ pub(crate) fn light(l: &Light) -> Result<Geo, String> {
             // A flat strip that glows.
             let bulb = own.unwrap_or(Mat::Window);
             let p = round_box(long, wide, wide * 0.3, 3);
-            g.add(slab(&round_box(long + 0.012, wide + 0.012, wide * 0.3, 3), at, along, side, 0.003, Mat::Tone2));
+            g.add(slab(
+                &round_box(long + 0.012, wide + 0.012, wide * 0.3, 3),
+                at,
+                along,
+                side,
+                0.003,
+                Mat::Tone2,
+            ));
             g.add(slab(&p, at + out * 0.0012, along, side, 0.0022, bulb));
         }
         k => {
@@ -713,7 +764,9 @@ pub(crate) fn aerial(shop: &Shop, a: &Aerial) -> Result<Geo, String> {
     }
     let along = along.unit();
     let side = n.cross(along);
-    let base = |l: f64, w: f64, h: f64, m: Mat| slab(&round_box(l, w, w * 0.48, 4), at + n * (h * 0.3), along, side, h, m);
+    let base = |l: f64, w: f64, h: f64, m: Mat| {
+        slab(&round_box(l, w, w * 0.48, 4), at + n * (h * 0.3), along, side, h, m)
+    };
     let mut g = Geo::default();
     let fin = |high: f64, root: f64, tip: f64, lean: f64, thick: f64, m: Mat| -> Geo {
         let fine = 7;
@@ -725,7 +778,11 @@ pub(crate) fn aerial(shop: &Shop, a: &Aerial) -> Result<Geo, String> {
                 let o = at + n * (high * t - 0.004) - along * (lean * t - root * 0.4);
                 (0..fine * 2)
                     .map(|i| {
-                        let (x, k) = if i <= fine { (i as f64 / fine as f64, 1.0) } else { (2.0 - i as f64 / fine as f64, -1.0) };
+                        let (x, k) = if i <= fine {
+                            (i as f64 / fine as f64, 1.0)
+                        } else {
+                            (2.0 - i as f64 / fine as f64, -1.0)
+                        };
                         let x = 1.0 - (x * PI / 2.0).cos();
                         o - along * (x * c) + side * (k * half("sym", x) * thick * c)
                     })
@@ -741,7 +798,13 @@ pub(crate) fn aerial(shop: &Shop, a: &Aerial) -> Result<Geo, String> {
         }
         "drain" => {
             g.add(fin(s, s * 0.55, s * 0.40, s * 0.18, 0.16, m));
-            g.add(stick(at + n * (s * 0.95), at + n * (s * 1.02) - along * (s * 0.35), s * 0.05, 8, Mat::Steel));
+            g.add(stick(
+                at + n * (s * 0.95),
+                at + n * (s * 1.02) - along * (s * 0.35),
+                s * 0.05,
+                8,
+                Mat::Steel,
+            ));
         }
         "probe" => {
             // An arm out of the skin, the tube looking forward.
@@ -764,14 +827,26 @@ pub(crate) fn aerial(shop: &Shop, a: &Aerial) -> Result<Geo, String> {
             ));
         }
         "vane" => {
-            g.add(rod(at - n * 0.004, at + n, &[(0.0, s * 0.42, Mat::Satin), (0.006, s * 0.41, Mat::Satin), (0.008, s * 0.16, Mat::Satin), (s * 0.18, s * 0.12, Mat::Satin), (s * 0.20, 0.0, Mat::Satin)], 20));
+            g.add(rod(
+                at - n * 0.004,
+                at + n,
+                &[
+                    (0.0, s * 0.42, Mat::Satin),
+                    (0.006, s * 0.41, Mat::Satin),
+                    (0.008, s * 0.16, Mat::Satin),
+                    (s * 0.18, s * 0.12, Mat::Satin),
+                    (s * 0.20, 0.0, Mat::Satin),
+                ],
+                20,
+            ));
             let o = at + n * (s * 0.17) - along * (s * 0.05);
             let p = [[0.0, 0.0], [-s * 0.72, 0.0], [-s * 0.72, s * 0.34], [-s * 0.16, s * 0.34]];
             g.add(slab(&p, o, along, n, s * 0.05, m));
         }
         "dome" => {
-            let b = blob([s * 0.62, s * 0.36, s * 1.5], 2.3, 9, m)
-                .moved(|p| at + side * p.x + n * p.y + along * (if p.z < 0.0 { p.z * 1.25 } else { p.z * 0.8 }));
+            let b = blob([s * 0.62, s * 0.36, s * 1.5], 2.3, 9, m).moved(|p| {
+                at + side * p.x + n * p.y + along * (if p.z < 0.0 { p.z * 1.25 } else { p.z * 0.8 })
+            });
             g.add(outward(b).shaded(60.0));
         }
         "wick" => {
@@ -797,7 +872,8 @@ pub(crate) fn aerial(shop: &Shop, a: &Aerial) -> Result<Geo, String> {
             ));
             for k in [1.0, -1.0] {
                 let o = at + n * (s * 0.70);
-                let p = [[0.0, 0.0], [-s * 0.07, 0.0], [-s * 0.07, s * 0.05], [-s * 0.045, s * 0.05]];
+                let p =
+                    [[0.0, 0.0], [-s * 0.07, 0.0], [-s * 0.07, s * 0.05], [-s * 0.045, s * 0.05]];
                 g.add(slab(&p, o + side * (k * s * 0.010), n, side * k, s * 0.004, Mat::Satin));
             }
         }

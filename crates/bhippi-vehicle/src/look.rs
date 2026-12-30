@@ -130,7 +130,12 @@ fn stood(scene: &Scene, pose: &[(String, f64)]) -> Vec<[V; 4]> {
                     }
                 }
             }
-            frames.push([way(&up, own[0]), way(&up, own[1]), way(&up, own[2]), way(&up, own[3]) + up[3]]);
+            frames.push([
+                way(&up, own[0]),
+                way(&up, own[1]),
+                way(&up, own[2]),
+                way(&up, own[3]) + up[3],
+            ]);
         }
     }
     frames

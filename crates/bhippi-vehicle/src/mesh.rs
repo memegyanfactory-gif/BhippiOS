@@ -131,9 +131,7 @@ impl Geo {
         let mut made: std::collections::HashMap<(u32, u32, u32, u32), u32> = Default::default();
         for k in 0..count {
             let (a, mat) = (self.q[k], self.m[k]);
-            let long = |i: usize| {
-                (self.p[a[(i + 1) % 4] as usize] - self.p[a[i] as usize]).len()
-            };
+            let long = |i: usize| (self.p[a[(i + 1) % 4] as usize] - self.p[a[i] as usize]).len();
             let parts = |x: f64| ((x / most - 0.02).ceil().max(1.0) as u32).min(48);
             let (nu, nv) = (parts(long(0).max(long(2))), parts(long(1).max(long(3))));
             if a[2] == a[3] || nu * nv == 1 || !wanted(mat) {
@@ -172,13 +170,11 @@ impl Geo {
                         continue;
                     }
                     let w = [(1.0 - s) * (1.0 - t), s * (1.0 - t), s * t, (1.0 - s) * t];
-                    let sum = |l: &[V]| {
-                        (0..4).fold(V::default(), |o, c| o + l[a[c] as usize] * w[c])
-                    };
+                    let sum =
+                        |l: &[V]| (0..4).fold(V::default(), |o, c| o + l[a[c] as usize] * w[c]);
                     let (p, n) = (sum(&self.p), sum(&self.n).unit());
-                    let uv = [0, 1].map(|d| {
-                        (0..4).map(|c| self.uv[a[c] as usize][d] * w[c]).sum::<f64>()
-                    });
+                    let uv = [0, 1]
+                        .map(|d| (0..4).map(|c| self.uv[a[c] as usize][d] * w[c]).sum::<f64>());
                     let new = self.p.len() as u32;
                     self.p.push(p);
                     self.n.push(n);

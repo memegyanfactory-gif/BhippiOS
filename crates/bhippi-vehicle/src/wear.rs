@@ -7,8 +7,8 @@
 use std::collections::HashMap;
 
 use crate::bake::{self, Hits};
-use crate::mats::{self, Mat};
 use crate::math::*;
+use crate::mats::{self, Mat};
 use crate::mesh::Geo;
 use crate::spec::{Mark, Spec};
 use crate::tree::Tree;
@@ -187,7 +187,8 @@ impl Ways {
             if s.is_empty() {
                 return Ok(or);
             }
-            Ok(mats::hex(s).ok_or_else(|| format!("wear: {s} is not a colour like #aabbcc"))?
+            Ok(mats::hex(s)
+                .ok_or_else(|| format!("wear: {s} is not a colour like #aabbcc"))?
                 .map(f64::from))
         };
         let unit = (long / 5.0).max(0.2).sqrt().clamp(0.45, 9.0);
@@ -212,9 +213,9 @@ impl Ways {
             px,
             flow,
             side: [flow.cross(one).unit(), one],
-            water: spec.water.or_else(|| {
-                matches!(spec.category.as_str(), "boats" | "ships").then_some(0.0)
-            }),
+            water: spec
+                .water
+                .or_else(|| matches!(spec.category.as_str(), "boats" | "ships").then_some(0.0)),
             band: 0.10 * unit.powf(1.2),
             plates: spec.category == "ships" && long > 40.0,
             alloy: (w.alloy.iter())
@@ -437,8 +438,9 @@ impl Ways {
         let alloy = self.alloy.contains(&s.m);
         // Stone, earth, cardboard, cloth: nothing on it could chip or rust.
         let raw = kind == "paint" && was.rough >= 0.9;
-        let steel =
-            !alloy && !raw && (kind == "paint" || matches!(s.m, Mat::Steel | Mat::Dark | Mat::Gloss));
+        let steel = !alloy
+            && !raw
+            && (kind == "paint" || matches!(s.m, Mat::Steel | Mat::Dark | Mat::Gloss));
         let plates = self.plates && !alloy && !s.wheel && n.y.abs() < 0.72 && kind == "paint";
         let q = if s.wheel { p + v(0.0, 0.0, 50.0) } else { p };
         let big = self.cloud(q, 0.9 / u, 4, 3.0);
@@ -447,7 +449,8 @@ impl Ways {
         let top = if s.wheel { 0.0 } else { smooth(0.25, 0.9, n.y) };
         let steep = smooth(0.25, 0.75, (self.flow - n * self.flow.dot(n)).len());
         // From here on every place is a little different from the next.
-        let mut tone = self.fade * (0.20 * (big - 0.5) + 0.12 * (mid - 0.5) + 0.05 * (s.sheet - 0.5));
+        let mut tone =
+            self.fade * (0.20 * (big - 0.5) + 0.12 * (mid - 0.5) + 0.05 * (s.sheet - 0.5));
         let mut seam = 0.0;
         if plates {
             // The plates a hull is welded of: each took the paint its own way.
@@ -470,7 +473,8 @@ impl Ways {
         if s.m == Mat::Disc {
             // Turned smooth by the pads: rings.
             let r = (p.y * p.y + p.z * p.z).sqrt();
-            let ring = noise(v(r * 900.0, 0.0, 4.0), 0) * 0.6 + noise(v(r * 260.0, 0.0, 9.0), 0) * 0.4;
+            let ring =
+                noise(v(r * 900.0, 0.0, 4.0), 0) * 0.6 + noise(v(r * 260.0, 0.0, 9.0), 0) * 0.4;
             o.rough *= 0.72 + 0.62 * ring;
             o.color = o.color.map(|c| c * (0.90 + 0.20 * ring));
         }
@@ -499,7 +503,11 @@ impl Ways {
         // Edges lose their paint first; stones hit the front.
         let width = (0.0034 * u.powf(1.1)).max(self.px * 0.9);
         let out = (-s.rim / width).exp().max(s.edge * 0.72);
-        if self.chips > 0.0 && !raw && (kind == "paint" || matches!(s.m, Mat::Rim | Mat::RimDark | Mat::Caliper | Mat::Gloss)) {
+        if self.chips > 0.0
+            && !raw
+            && (kind == "paint"
+                || matches!(s.m, Mat::Rim | Mat::RimDark | Mat::Caliper | Mat::Gloss))
+        {
             let grain = self.cloud(q, 170.0 / u.powf(1.25), 3, 171.0) * 0.65 + mid * 0.35;
             let mut x = out * 0.86 + grain * 0.95 - (1.56 - self.chips * 0.72);
             let hit = if self.road && !s.wheel {
@@ -532,7 +540,10 @@ impl Ways {
         }
         if self.rust > 0.0 && steel {
             let seat = 0.55 * out + 0.40 * (1.0 - s.near) + 0.42 * wet + 0.34 * seam;
-            let x = self.rust * 0.75 + seat * 0.52 + 1.0 * (mid - 0.5) + 0.55 * (fine - 0.5)
+            let x = self.rust * 0.75
+                + seat * 0.52
+                + 1.0 * (mid - 0.5)
+                + 0.55 * (fine - 0.5)
                 + 0.45 * (big - 0.5)
                 - 0.86;
             let x = x - 0.45 * (1.0 - open);
@@ -572,9 +583,11 @@ impl Ways {
             if k > 0.0 {
                 // Rust runs over what is of steel; the rest gets the dirt only.
                 let r = if steel || metal && !alloy {
-                    smooth(0.32, 0.62, self.drawn(s, f * 0.34, 0.0, 300.0)
-                        + (self.rust - 0.42) * 0.7)
-                        * (self.rust * 2.2).min(1.0)
+                    smooth(
+                        0.32,
+                        0.62,
+                        self.drawn(s, f * 0.34, 0.0, 300.0) + (self.rust - 0.42) * 0.7,
+                    ) * (self.rust * 2.2).min(1.0)
                 } else {
                     0.0
                 };
@@ -586,7 +599,13 @@ impl Ways {
             }
         }
         // Dirt of the road, and dust that settles.
-        let road = if s.wheel { 0.72 } else if self.road { s.mud } else { 0.0 };
+        let road = if s.wheel {
+            0.72
+        } else if self.road {
+            s.mud
+        } else {
+            0.0
+        };
         if self.film > 0.0 {
             let lies = top * (0.16 + 0.75 * (1.0 - s.light));
             let k = self.film
@@ -603,14 +622,16 @@ impl Ways {
             let dark = 1.0 - smooth(0.02, 0.10, was.color[1]);
             let k = if rubber { k * 0.62 } else { k * (1.0 - 0.55 * dark * (1.0 - self.film)) };
             o.under((k * 0.78).min(0.9), c, 0.90, 0.0);
-            let dots = self.specks(q, 52.0 / u, road * road * self.film * 0.62, 7.0)
+            let dots = self
+                .specks(q, 52.0 / u, road * road * self.film * 0.62, 7.0)
                 .max(self.specks(q, 118.0 / u, road * self.film * 0.55, 19.0));
             o.under(dots * 0.5 * self.film.sqrt(), c.map(|x| x * 0.86), 0.9, 0.0);
         }
         // Grime sits where nobody wipes.
         if self.grime > 0.0 {
             let shut = (1.0 - s.near) * 0.95 + (1.0 - s.light) * 0.34;
-            let k = self.grime * smooth(0.17, 0.86, shut + 0.55 * (mid - 0.5) + 0.35 * (fine - 0.5));
+            let k =
+                self.grime * smooth(0.17, 0.86, shut + 0.55 * (mid - 0.5) + 0.35 * (fine - 0.5));
             o.under((k * 0.86).min(0.92), GRIME, 0.86, 0.0);
             // Old wet places: a faint dark rim.
             let ring = 1.0 - smooth(0.0, 0.016, (mid - 0.585).abs());
@@ -742,8 +763,7 @@ impl Ways {
         let col = self.drawn(s, 30.0 / self.unit.powf(1.3), 1.4 / self.unit, 400.0);
         // It runs down a wall; a deck is washed.
         let steep = 1.0 - smooth(0.35, 0.80, s.n.y);
-        let salt =
-            (-(rel - 1.35).powi(2) / 0.9).exp() * smooth(0.40, 0.90, col) * 0.20 * steep;
+        let salt = (-(rel - 1.35).powi(2) / 0.9).exp() * smooth(0.40, 0.90, col) * 0.20 * steep;
         o.under(salt * k, SALT, 0.9, 0.0);
     }
 }
@@ -811,10 +831,7 @@ pub(crate) fn sharp(g: &Geo) -> Vec<[bool; 4]> {
                 continue;
             }
             *open.entry(e).or_insert(0) += 1;
-            sides
-                .entry(e)
-                .and_modify(|s| s.1 |= s.0.dot(n) < 0.80)
-                .or_insert((n, false));
+            sides.entry(e).and_modify(|s| s.1 |= s.0.dot(n) < 0.80).or_insert((n, false));
         }
     }
     g.q.iter()
@@ -830,7 +847,13 @@ pub(crate) fn sharp(g: &Geo) -> Vec<[bool; 4]> {
 
 /// What stands round every second pixel both ways: how open it is, and how
 /// far above it something stands out.
-fn around(hits: &Hits, sheets: &[Sheet], trees: &[Tree], owners: &[Vec<u32>], w: &Ways) -> Vec<[f32; 2]> {
+fn around(
+    hits: &Hits,
+    sheets: &[Sheet],
+    trees: &[Tree],
+    owners: &[Vec<u32>],
+    w: &Ways,
+) -> Vec<[f32; 2]> {
     let half = hits.size / 2;
     let mut out = vec![[1.0f32, -1.0]; half * half];
     let near = 0.020 * w.unit.powf(1.45);
@@ -916,8 +939,7 @@ pub(crate) fn paint(
             }
             let p = s.p[c[0]] * b[0] + s.p[c[1]] * b[1] + s.p[c[2]] * b[2];
             let n = (s.n[c[0]] * b[0] + s.n[c[1]] * b[1] + s.n[c[2]] * b[2]).unit();
-            let k = [0, 1, 2]
-                .map(|k| (0..3).map(|j| f64::from(s.k[c[j]][k]) * b[j]).sum::<f64>());
+            let k = [0, 1, 2].map(|k| (0..3).map(|j| f64::from(s.k[c[j]][k]) * b[j]).sum::<f64>());
             // Between the places that were looked at.
             let (mut near, mut below, mut sum, mut far) = (0.0, 0.0, 0.0, 0.0);
             let (hx, hy) = ((x as f64 - 0.5) / 2.0, (y as f64 - 0.5) / 2.0);
@@ -931,7 +953,8 @@ pub(crate) fn paint(
                 if sheets[t / 2].own != s.own {
                     continue;
                 }
-                let w = (1.0 - (hx - a as f64).abs()).max(0.0) * (1.0 - (hy - d as f64).abs()).max(0.0)
+                let w = (1.0 - (hx - a as f64).abs()).max(0.0)
+                    * (1.0 - (hy - d as f64).abs()).max(0.0)
                     + 0.02;
                 let r = round[d * half + a];
                 near += f64::from(r[0]) * w;

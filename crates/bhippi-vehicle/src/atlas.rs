@@ -92,7 +92,8 @@ pub(crate) fn pack(meshes: &[&Geo], share: &dyn Fn(usize, u32) -> f64) -> (Vec<V
         }
         if let Some(out) = out {
             for (a, (at, s)) in all.iter().zip(found) {
-                out[a.mesh][a.isl] = Place { lo: a.lo, at, scale: s * a.share, turned: a.turned, used: true };
+                out[a.mesh][a.isl] =
+                    Place { lo: a.lo, at, scale: s * a.share, turned: a.turned, used: true };
             }
         }
         true
