@@ -68,6 +68,9 @@ pub fn dressed(
         tuft::dress(s, o, l, g, &mut green, ask.far);
     } else if o.card && !(ask.far && many) {
         let (one, card) = spray::flat(l, &paint[0], 128)?;
+        // Nobody sees the stalks of florets from far off.
+        let mut unseen = Mesh::default();
+        let thin = if ask.far { &mut unseen } else { thin };
         Dress::flat(s, o, l, card).cut(shoots, &mut green, thin);
         std::mem::swap(&mut green.leaf, &mut green.spray);
         picture = Some(one);
