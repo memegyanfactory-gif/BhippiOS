@@ -105,10 +105,10 @@ void main(){
   if(up>.93&&por>.01)stands=pooled(vW.xz,.17*hi-.30*(1.-vA),got)*smoothstep(.985,.998,up)*smoothstep(0.,.3,por);
   float w=max(stands,film*.85);if(w>.002){vec3 e=normalize(mix(normalize(mix(N,G,.80)),G,stands));if(up>.9&&far_<34.)e=normalize(e+vec3(-1,0,-1)*ringed(vW.xz).xxy*max(stands,.30*film));
    Nc=normalize(mix(Nc,e,w));coat=mix(coat,.55,w);cr=mix(cr,mix(.115,.022,stands),w);N=normalize(mix(N,G,stands*.6));dull=1.-.85*w;alb*=1.-.20*stands;}
-  float slick=leaf?0.:(1.-por)*smoothstep(.04,.45,got)*smoothstep(26.,11.,far_);
+  float slick=leaf?0.:(1.-por)*smoothstep(.04,.45,got)*smoothstep(40.,22.,far_);
   if(slick>.01){
-   vec3 ln=normalize(vNo),tw=ln*ln;tw*=tw;tw/=tw.x+tw.y+tw.z;vec3 q=vP*2.097;vec4 r=texture(tDetail,q.zy)*tw.x+texture(tDetail,q.xz)*tw.y+texture(tDetail,q.xy)*tw.z;float x=r.a-1.+slick*mix(.80,.62,smoothstep(.3,.8,up));
-   if(x>0.&&r.a>.05){vec2 a=texture(tSlope,q.zy).zw*2.-1.,b=texture(tSlope,q.xz).zw*2.-1.,e=texture(tSlope,q.xy).zw*2.-1.;vec3 g=vec3(0,a.y,a.x)*tw.x+vec3(b.x,0,b.y)*tw.y+vec3(e.x,e.y,0)*tw.z;float d2=dot(g,g),grow=clamp(x*7.,0.,1.),k=smoothstep(grow,grow*.80,d2);
+   vec3 ln=normalize(vNo),tw=ln*ln;tw*=tw;tw/=tw.x+tw.y+tw.z;vec3 q=vP*5.263;float afar=smoothstep(9.,30.,max(length(dFdx(q)),length(dFdy(q)))*1024.);{float k=afar*.34*slick;coat=mix(coat,1.,k);cr=mix(cr,.17,k);}vec4 r=texture(tDetail,q.zy)*tw.x+texture(tDetail,q.xz)*tw.y+texture(tDetail,q.xy)*tw.z;float x=r.a-1.+slick*mix(.80,.62,smoothstep(.3,.8,up));
+   if(x>0.&&r.a>.05){vec2 a=texture(tSlope,q.zy).zw*2.-1.,b=texture(tSlope,q.xz).zw*2.-1.,e=texture(tSlope,q.xy).zw*2.-1.;vec3 g=vec3(0,a.y,a.x)*tw.x+vec3(b.x,0,b.y)*tw.y+vec3(e.x,e.y,0)*tw.z;float d2=dot(g,g),grow=clamp(x*7.,0.,1.),k=smoothstep(grow,grow*.80,d2)*(1.-afar);
     if(k>0.){vec3 t=(g-ln*dot(g,ln))/sqrt(max(grow,.05));float z=dot(t,t);Nc=normalize(mix(Nc,turn(vQ,normalize(ln*sqrt(max(1.-z*.80,.04))+t*.92)),k));coat=mix(coat,1.,k);cr=mix(cr,.015,k);alb*=mix(1.,1.10-.42*smoothstep(.55,1.,z),k);}}
    if(up<.5&&G.y>-.2&&far_<15.){vec3 A=abs(ln.x)>abs(ln.z)?vec3(0,0,1):vec3(1,0,0);vec2 z=streams(vec2(dot(vP,A),vP.y),slick*(.35+.65*uRain.y));if(z.y>0.){A=turn(vQ,normalize(A-ln*dot(A,ln)));Nc=normalize(Nc+A*z.x*.95);coat=mix(coat,1.,z.y);cr=mix(cr,.02,z.y);}}
   }

@@ -44,7 +44,7 @@ vec2 streams(vec2 p,float much){
   vec4 z=textureLod(tDetail,vec2(p.y*.42,c*.137+f*.31),1.);float way=(z.g-.5)*.62+(z.r-.5)*.30;
   // It stops and goes on; above its head the line gets thinner and breaks up.
   float t=uRain.z*(.10+.16*h.y);t+=.10*sin(uRain.z*(.7+h.z)+h.z*6.28);
-  float y=fract(p.y/L+t+h.z),k=pow(1.-y,1.3)*smoothstep(0.,.004,y),own=(.0019+.0022*g.x)*(1.+1.1*exp(-y*L*60.)),wide=max(own,px*.8);
+  float y=fract(p.y/L+t+h.z),k=pow(1.-y,1.3)*smoothstep(0.,.004,y),own=(.0011+.0013*g.x)*(1.+1.1*exp(-y*L*80.)),wide=max(own,px*.8);
   float dx=(fract(x)-.5-way*.55)*W/wide,run=smoothstep(.30,.55,textureLod(tDetail,vec2(p.y*3.1,c*.213+f*.4),1.).r+(1.-y)*.45);
   float m=(1.-smoothstep(.5,1.,abs(dx)))*min(1.,k*1.6)*run*own/wide;side+=dx*m;on=max(on,m);}
  return vec2(side,on);}

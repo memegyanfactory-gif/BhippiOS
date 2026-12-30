@@ -661,7 +661,7 @@ uniform vec4 uLevel,uMore,uPearl,uDome,uHouse,uLock,uInner,uAxle;uniform vec3 uP
 #ifdef TRACE
 ` + S.FOLLOW + `
 #endif
-const float TILE=1./.62;
+const float TILE=1./.62,DROPS=1./.19;
 vec4 tri(sampler2D t,vec3 p,vec3 w){vec4 c=vec4(0);if(w.x>.02)c+=texture(t,p.zy,-1.)*w.x;if(w.y>.02)c+=texture(t,p.xz,-1.)*w.y;if(w.z>.02)c+=texture(t,p.xy,-1.)*w.z;return c;}
 // Slopes as told by the three pictures, back in the car's own directions.
 vec3 slope(vec4 x,vec4 y,vec4 z,vec3 w,bool drops){
@@ -828,16 +828,18 @@ void main(){
     diff=mix(diff,mc,m);F0=mix(F0,vec3(.035),m);rough=mix(rough,mix(.95,.35,wet*(.55+.45*dt.g)),m);n=normalize(mix(n,nm,m));nc=normalize(mix(nc,nm,m));
     coat*=1.-m;flakes*=1.-m;cover=max(cover,m);occ*=mix(1.,.82+.18*cl,m);}
   }
-  // Water: a film over dirt, drops on lacquer and glass.
+  // Water: a film over dirt, drops on lacquer and glass, the biggest 6 mm wide.
   if(water>.002){
    float w=water;
    if(!rubber){
-    vec3 q=vP*TILE*1.3+vec3(0.,uMore.w,0.);vec4 r=tri(tDetail,q,tw);
-    float x=r.a-(1.-w);
-    if(x>0.&&r.a>.05){
+    vec3 q=vP*DROPS+vec3(0.,uMore.w*2.5,0.);vec4 r=tri(tDetail,q,tw);w*=.76+.42*tri(tDetail,q*.13+.37,tw).r;
+    // Those too small for a pixel only make the shine dull.
+    float afar=smoothstep(9.,30.,max(length(dFdx(q)),length(dFdy(q)))*1024.),x=r.a-(1.-w);
+    if(afar>0.){float k=afar*.42*w*(1.-cover);coat=mix(coat,1.,k);coatR=mix(coatR,.17,k);F0*=1.-.3*k;}
+    if(x>0.&&r.a>.05&&afar<1.){
      vec3 g=slope(texture(tSlope,q.zy,-1.),texture(tSlope,q.xz,-1.),texture(tSlope,q.xy,-1.),tw,true);float d2=dot(g,g);
      // A drop grows from its middle as there is more water.
-     float grow=clamp(x*7.,0.,1.),k=smoothstep(grow,grow*.80,d2)*(1.-cover);
+     float grow=clamp(x*7.,0.,1.),k=smoothstep(grow,grow*.80,d2)*(1.-cover)*(1.-afar);
      if(k>0.){vec3 t=(g-nDent*dot(g,nDent))/sqrt(max(grow,.05));float e=dot(t,t);
       vec3 nd=normalize(nDent*sqrt(max(1.-e*.80,.04))+t*.92);
       nc=normalize(mix(nc,nd,k));coat=mix(coat,1.,k);coatR=mix(coatR,.015,k);
