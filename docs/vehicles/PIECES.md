@@ -1,9 +1,9 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 374 pieces now.
+stands in `FLEET.md`. 386 pieces now.
 
-## Race and sports cars (`sports`): 30
+## Race and sports cars (`sports`): 32
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -17,6 +17,7 @@ stands in `FLEET.md`. 374 pieces now.
 | kart | Veloce KZ | Racing kart | 76,954 | 1.9 m |
 | dragster | Quarter Mile 1320 | Dragster | 150,401 | 9.8 m |
 | formula-junior | Aero F4 27 | Junior formula | 125,363 | 4.8 m |
+| racer-1930s | Silver Eight 1934 | Grand Prix racer | 119,707 | 4.0 m |
 | hot-rod | Ember 32 | Hot rod | 154,195 | 3.8 m |
 | roadster | Petrel S | Two-seat roadster | 199,340 | 4.0 m |
 | kei-sports | Tansy Spark | Kei sports car | 171,707 | 3.4 m |
@@ -37,6 +38,7 @@ stands in `FLEET.md`. 374 pieces now.
 | prototype-lm | Meteor LT | Long-tail endurance prototype | 217,545 | 5.6 m |
 | oval-racer | Halcyon 500 | Oval racer | 126,874 | 4.8 m |
 | rally-raid | Erg 1000 | Rally-raid car | 259,004 | 5.0 m |
+| club-racer | Wren 160 | Lightweight club racer | 203,850 | 3.4 m |
 
 ## Sedans and everyday cars (`cars`): 26
 
@@ -85,11 +87,14 @@ stands in `FLEET.md`. 374 pieces now.
 | amphibian-8x8 | Otter 8x8 | Amphibious eight-wheeler | 150,479 | 3.1 m |
 | desert-racer | Dust Devil 88 | Desert racing truck | 268,340 | 4.8 m |
 
-## Trucks, vans and buses (`trucks`): 43
+## Trucks, vans and buses (`trucks`): 46
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
 | pickup | Boulder HD | Lifted pickup truck | 294,305 | 6.2 m |
+| pickup-single | Boulder Work | Single-cab pickup | 341,792 | 6.1 m |
+| pickup-lifted | Boulder Summit | Lifted show pickup | 263,076 | 5.8 m |
+| pickup-utility | Boulder Service | Utility truck | 211,162 | 6.3 m |
 | pickup-crew | Drover 4500 | Heavy double-cab pickup | 318,858 | 6.7 m |
 | semi | Longhaul 18 | Semi tractor | 381,469 | 8.0 m |
 | tractor-cabover | Meridian 500 | Cab-over tractor | 311,545 | 6.4 m |
@@ -108,16 +113,16 @@ stands in `FLEET.md`. 374 pieces now.
 | truck-crane | Meridian Site 26 | Crane truck | 361,156 | 9.9 m |
 | truck-skip | Meridian Skip 18 | Skip loader | 438,557 | 7.8 m |
 | trailer-box | Freightline 53 | Box trailer | 311,977 | 14.8 m |
-| van-cargo | Carta 35 | Panel van | 301,221 | 6.0 m |
 | trailer-curtain | Linea 136 Curtain | Curtain trailer | 249,981 | 13.8 m |
-| van-service | Carta 35 Workshop | Service van | 336,067 | 6.6 m |
-| ambulance | Carta Medic | Ambulance | 348,710 | 6.3 m |
 | trailer-tanker | Lattea 30 | Milk tank trailer | 152,486 | 13.5 m |
 | trailer-flatbed | Plateau 136 | Flat bed trailer | 521,484 | 13.7 m |
-| van-police | Carta Patrol | Police van | 339,455 | 6.0 m |
-| trailer-container | Atlas Box 40 | Container trailer | 177,987 | 12.5 m |
-| van-camper | Carta Voyager | Camper van | 327,146 | 6.9 m |
+| trailer-container | Atlas Box 40 | Container trailer | 175,583 | 12.5 m |
 | trailer-lowboy | Titan Low 60 | Low loader | 313,463 | 14.0 m |
+| van-cargo | Carta 35 | Panel van | 301,221 | 6.0 m |
+| van-service | Carta 35 Workshop | Service van | 336,067 | 6.6 m |
+| ambulance | Carta Medic | Ambulance | 348,710 | 6.3 m |
+| van-police | Carta Patrol | Police van | 339,455 | 6.0 m |
+| van-camper | Carta Voyager | Camper van | 327,146 | 6.9 m |
 | van-ice-cream | Carta Gelato | Ice-cream van | 363,338 | 6.0 m |
 | van-cash | Carta Vault | Cash van | 319,684 | 6.1 m |
 | van-box | Carta Box | Box van | 297,478 | 7.1 m |
@@ -178,7 +183,7 @@ stands in `FLEET.md`. 374 pieces now.
 | bicycle-high | Meridian 52 | High wheel bicycle of 1885 | 40,216 | 1.7 m |
 | bicycle-child | Pip 16 | Child's bicycle | 93,394 | 1.3 m |
 
-## Tanks and army (`army`): 23
+## Tanks and army (`army`): 26
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -198,15 +203,18 @@ stands in `FLEET.md`. 374 pieces now.
 | gun-towed | Longbow 105 | Field howitzer, 1940s | 48,816 | 5.5 m |
 | apc-wheeled | Vanguard 8x8 | Wheeled carrier 8x8 | 268,289 | 6.9 m |
 | armoured-car | Kestrel 37 | Armoured car, 1940s | 183,062 | 4.7 m |
-| mrap | Boulder | Mine-proof truck | 204,216 | 6.4 m |
+| mrap | Citadel | Mine-proof truck | 204,216 | 6.4 m |
 | scout-car | Whippet | Scout car, 1940s | 130,266 | 5.7 m |
-| half-track | Drover | Half-track carrier, 1940s | 196,096 | 6.1 m |
+| half-track | Teamster | Half-track carrier, 1940s | 196,088 | 6.1 m |
 | jeep-field | Terrier | Field car, 1940s | 112,566 | 3.6 m |
 | patrol-4x4 | Coyote | Patrol vehicle 4x4 | 161,107 | 5.7 m |
 | robot-scout | Beetle | Scout robot | 58,492 | 1.5 m |
 | army-truck | Mule 6x6 | Army truck 6x6 | 208,055 | 7.6 m |
+| army-ambulance | Samaritan | Field ambulance 4x4 | 161,115 | 6.7 m |
+| army-fuel | Dromedary | Army fuel truck 6x6 | 219,685 | 7.8 m |
+| army-rockets | Hailstorm | Rocket launcher truck | 203,226 | 7.6 m |
 
-## Planes (`planes`): 14
+## Planes (`planes`): 18
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -224,6 +232,10 @@ stands in `FLEET.md`. 374 pieces now.
 | prop-duster | Locust 800 | Crop duster | 161,618 | 17.4 m |
 | prop-aerobatic | Zephyr 330 | Aerobatic plane | 64,492 | 7.8 m |
 | jet-business | Solace 650 | Business jet | 274,759 | 26.6 m |
+| prop-bush | Tamarack 180 | Bush plane | 135,564 | 11.0 m |
+| prop-seaplane | Loon 4 | Seaplane | 154,682 | 13.8 m |
+| prop-racer | Meteor R36 | Racing plane of the 1930s | 77,085 | 8.4 m |
+| prop-triplane | Kestrel 17 | Fighter triplane of 1917 | 85,600 | 7.3 m |
 
 ## Fighter jets (`jets`): 22
 
