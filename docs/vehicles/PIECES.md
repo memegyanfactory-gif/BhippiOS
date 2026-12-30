@@ -158,9 +158,9 @@ stands in `FLEET.md`. 419 pieces now.
 | scooter-delivery | Lisetta Forno | Delivery scooter | 191,085 | 2.0 m |
 | moped | Pipit 50 | Moped | 147,975 | 1.8 m |
 | scooter-maxi | Corso 400 | Maxi scooter | 193,027 | 2.2 m |
-| scooter-three | Corso Tre | Three-wheel scooter | 221,623 | 2.2 m |
+| scooter-three | Corso Tre | Three-wheel scooter | 221,863 | 2.2 m |
 | scooter-electric | Luma S | Electric scooter | 134,724 | 1.9 m |
-| rickshaw-auto | Mynah 3 | Auto rickshaw | 313,235 | 2.9 m |
+| rickshaw-auto | Mynah 3 | Auto rickshaw | 313,325 | 2.9 m |
 | scooter-kick | Flit 1 | Electric scooter | 73,224 | 1.1 m |
 | monowheel | Gyre One | One-wheeler | 122,388 | 1.6 m |
 | bike-super | Vireo RR | Superbike | 198,503 | 2.0 m |
@@ -168,7 +168,7 @@ stands in `FLEET.md`. 419 pieces now.
 | bike-naked | Vireo Street | Naked bike | 185,786 | 2.0 m |
 | bike-electric | Vireo Volt | Electric motorcycle | 137,637 | 2.1 m |
 | bike-adventure | Alder Overland | Adventure motorcycle | 184,177 | 2.4 m |
-| bike-light | Lumen Arc | Light bike of the future | 118,873 | 2.8 m |
+| bike-light | Lumen Arc | Light bike of the future | 120,661 | 2.8 m |
 | bike-cruiser | Sundown 1700 | Cruiser | 197,525 | 2.4 m |
 | bike-chopper | Sundown Reach | Chopper | 157,078 | 2.5 m |
 | bike-bobber | Sundown Stub | Bobber | 176,782 | 2.3 m |
@@ -183,7 +183,7 @@ stands in `FLEET.md`. 419 pieces now.
 | bike-supermoto | Skirr 450 SM | Supermoto | 139,597 | 2.1 m |
 | bike-trial | Skirr Trial 300 | Trial bike | 111,817 | 2.0 m |
 | bicycle-road | Tarn SL | Road bicycle | 108,747 | 1.7 m |
-| bicycle-aero | Tarn Aero | Time-trial bicycle | 97,976 | 1.7 m |
+| bicycle-aero | Tarn Aero | Time-trial bicycle | 98,096 | 1.7 m |
 | bicycle-mountain | Scree 150 | Mountain bicycle | 110,973 | 1.9 m |
 | bicycle-city | Linden 7 | City bicycle | 125,608 | 1.8 m |
 | bicycle-electric | Linden E9 | Electric bicycle | 142,973 | 1.9 m |
