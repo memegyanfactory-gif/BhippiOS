@@ -1,0 +1,31 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Wet sand",
+ "kind": "ground",
+ "family": "sand",
+ "order": 622,
+ "about": "Sand the wave has just left, water still standing in the ripples.",
+ "show": {
+  "shape": "sphere",
+  "size": 1.4,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "sand",
+   "vary": 0.2,
+   "set": {
+    "ripples": 0.7,
+    "wild": 0.7,
+    "damp": 0.8,
+    "shells": 0.4
+   },
+   "colors": {
+    "main": "#8d7e6a",
+    "dark": "#594a3a",
+    "light": "#ab9d86"
+   }
+  }
+ ]
+}

@@ -1,0 +1,26 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Pavement slabs",
+ "kind": "masonry",
+ "family": "paving",
+ "order": 536,
+ "about": "Concrete slabs of a city pavement, with gum and stains.",
+ "show": {
+  "shape": "sphere",
+  "size": 1.8,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "paving",
+   "vary": 0.25,
+   "set": {
+    "pattern": 0,
+    "worn": 0.6,
+    "stains": 0.75,
+    "tones": 0.75
+   }
+  }
+ ]
+}

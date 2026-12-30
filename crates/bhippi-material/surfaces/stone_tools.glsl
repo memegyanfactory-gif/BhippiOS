@@ -35,3 +35,10 @@ vec3 over(vec3 a,vec3 b,float k){return mix(a,b,sat(k));}
 // in the stone (0 to 1), how long it is in cells, and which one it is.
 float seam_(int i,int n,float mixed,int row,int s){return float(i)+mixed*(r1(ivec2(((i%n)+n)%n,row),s)-.5);}
 vec3 lengths(float x,int n,float mixed,int row,int s){int i=int(floor(x));if(x<seam_(i,n,mixed,row,s))i-=1;else if(x>=seam_(i+1,n,mixed,row,s))i+=1;float a=seam_(i,n,mixed,row,s);float b=seam_(i+1,n,mixed,row,s);return vec3((x-a)/(b-a),b-a,float(((i%n)+n)%n));}
+// Waves side by side that bend, fork and end, as wind draws them in sand.
+// `many` to a tile (a whole number), `n` how far they agree with each other,
+// `fan` how far they turn, `wild` how many forks. Gives the place in the wave
+// (0 to 1) and how clear it stands there.
+vec2 waves(vec2 u,ivec2 n,float many,float fan,float wild,int s){vec2 p=u*vec2(n);ivec2 c=ivec2(floor(p));vec2 f=p-vec2(c);vec2 t=vec2(0);float w=0.;
+ for(int y=-1;y<=1;y++){for(int x=-1;x<=1;x++){ivec2 g=ivec2(x,y);vec4 r=r4(wr(c+g,n),s);vec2 d=f-vec2(g)-r.xy;float k=exp(-2.6*dot(d,d));float a=(r.z-.5)*fan;float h=6.2831853*(many*(dot(d,vec2(sin(a),cos(a)))+float(c.y+g.y)+r.y)/float(n.y)+wild*(r.w-.5));t+=k*vec2(cos(h),sin(h));w+=k;}}
+ return vec2(fract(atan(t.y,t.x)/6.2831853+1.),length(t)/w);}

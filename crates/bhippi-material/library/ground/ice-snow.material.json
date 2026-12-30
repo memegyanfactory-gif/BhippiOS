@@ -1,0 +1,28 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Ice under blown snow",
+ "kind": "ground",
+ "family": "snow",
+ "order": 674,
+ "about": "Milky ice, scratched by skates, snow blown over it.",
+ "show": {
+  "shape": "sphere",
+  "size": 2.0,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "ice",
+   "deep": 0.004,
+   "vary": 0.15,
+   "set": {
+    "milky": 0.8,
+    "snow": 0.55,
+    "skates": 0.8,
+    "cracks_": 0.4,
+    "bubbles": 0.15
+   }
+  }
+ ]
+}

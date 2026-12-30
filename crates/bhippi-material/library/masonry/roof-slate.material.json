@@ -1,0 +1,33 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Slate roof",
+ "kind": "masonry",
+ "family": "roofs",
+ "order": 533,
+ "about": "Split slates in blue, grey and a little green.",
+ "show": {
+  "shape": "sphere",
+  "size": 1.4,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "roof_tiles",
+   "deep": 0.032,
+   "vary": 0.25,
+   "set": {
+    "curve": 0,
+    "many": 1,
+    "old": 0.35,
+    "tones": 0.7,
+    "ragged": 0.45
+   },
+   "colors": {
+    "main": "#4c4e51",
+    "second": "#3b3c3f",
+    "third": "#5c5d59"
+   }
+  }
+ ]
+}

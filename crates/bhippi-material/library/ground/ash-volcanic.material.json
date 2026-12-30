@@ -1,0 +1,32 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Volcanic ash",
+ "kind": "ground",
+ "family": "sand",
+ "order": 624,
+ "about": "Black sand and cinders from a volcano.",
+ "show": {
+  "shape": "sphere",
+  "size": 1.4,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "sand",
+   "vary": 0.2,
+   "set": {
+    "ripples": 0.35,
+    "wild": 0.9,
+    "dents_": 0.25,
+    "shells": 1,
+    "grains": 0.9
+   },
+   "colors": {
+    "main": "#3d3b3a",
+    "dark": "#201f1f",
+    "light": "#6a6561"
+   }
+  }
+ ]
+}

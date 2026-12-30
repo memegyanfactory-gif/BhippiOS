@@ -1,0 +1,31 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Beach sand",
+ "kind": "ground",
+ "family": "sand",
+ "order": 620,
+ "about": "Pale sand, trodden, with bits of shell.",
+ "show": {
+  "shape": "sphere",
+  "size": 1.4,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "sand",
+   "vary": 0.2,
+   "set": {
+    "ripples": 0.05,
+    "dents_": 0.75,
+    "shells": 0.7,
+    "grains": 0.7
+   },
+   "colors": {
+    "main": "#a9967b",
+    "dark": "#6e5b45",
+    "light": "#c9bda6"
+   }
+  }
+ ]
+}

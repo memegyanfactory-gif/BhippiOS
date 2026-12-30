@@ -1,0 +1,60 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Dirt road",
+ "kind": "ground",
+ "family": "roads",
+ "order": 664,
+ "about": "Dry earth, trodden hard, with old tracks and small stones.",
+ "show": {
+  "shape": "sphere",
+  "size": 1.9,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "mud",
+   "deep": 0.045,
+   "vary": 0.3,
+   "set": {
+    "tracks": 0.5,
+    "water": 0,
+    "lumps": 0.35,
+    "wet": 0.05
+   },
+   "colors": {
+    "main": "#7d6c57",
+    "dark": "#5d4d3b",
+    "water": "#4a3f31"
+   }
+  },
+  {
+   "surface": "gravel",
+   "size": 0.9,
+   "set": {
+    "big": 0.2,
+    "sand": 0.8,
+    "round_": 0.3,
+    "dusty": 0.8
+   },
+   "colors": {
+    "main": "#857b6c",
+    "second": "#8d7a62",
+    "third": "#6b655d",
+    "fourth": "#a1978a",
+    "sand": "#7d6c57"
+   },
+   "mask": {
+    "amount": 0.25,
+    "noise": 0.9,
+    "noise_size": 0.8,
+    "hollows": 0.3,
+    "contrast": 0.3
+   },
+   "blend": {
+    "fill": 0.4,
+    "lift": 2
+   }
+  }
+ ]
+}

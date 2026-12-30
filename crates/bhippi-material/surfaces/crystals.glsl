@@ -2,7 +2,7 @@
 //! kind: stones
 //! about: A crust of quartz points grown together, six-sided, pale at the root and coloured at the tip, flat faces that flash.
 //! size: 0.3
-//! deep: 0.034
+//! deep: 0.022
 //! lay: up
 //! needs: stone_tools
 //! set big 0.5 0..1 Small or big points

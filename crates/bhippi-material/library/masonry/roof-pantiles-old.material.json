@@ -1,0 +1,61 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Old pantiles with lichen",
+ "kind": "masonry",
+ "family": "roofs",
+ "order": 531,
+ "about": "Pantiles after a hundred years: dark, crooked, lichen and moss.",
+ "show": {
+  "shape": "sphere",
+  "size": 1.8,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "roof_tiles",
+   "vary": 0.25,
+   "set": {
+    "curve": 1,
+    "old": 0.85,
+    "tones": 0.8,
+    "ragged": 0.6
+   },
+   "colors": {
+    "main": "#6d5348",
+    "second": "#4a3b35",
+    "third": "#84695a"
+   }
+  },
+  {
+   "surface": "lichen",
+   "size": 0.8,
+   "set": {
+    "much": 0.35,
+    "mixed": 0.12
+   },
+   "mask": {
+    "amount": 0.4,
+    "noise": 0.9,
+    "noise_size": 0.9,
+    "contrast": 0.35
+   }
+  },
+  {
+   "surface": "moss",
+   "size": 0.35,
+   "mask": {
+    "amount": -0.55,
+    "hollows": 1.0,
+    "up": 0.35,
+    "noise": 0.8,
+    "noise_size": 0.8,
+    "contrast": 0.25
+   },
+   "blend": {
+    "fill": 0.5,
+    "lift": 3
+   }
+  }
+ ]
+}

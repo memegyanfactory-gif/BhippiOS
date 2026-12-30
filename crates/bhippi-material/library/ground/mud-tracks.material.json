@@ -1,0 +1,24 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Mud with tyre tracks",
+ "kind": "ground",
+ "family": "mud",
+ "order": 605,
+ "about": "Wet earth, driven through, water in the ruts.",
+ "show": {
+  "shape": "sphere",
+  "size": 1.9,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "mud",
+   "vary": 0.25,
+   "set": {
+    "water": 0.62,
+    "wet": 0.8
+   }
+  }
+ ]
+}

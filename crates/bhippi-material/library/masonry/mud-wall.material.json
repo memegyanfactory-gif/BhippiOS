@@ -1,0 +1,35 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Mud wall",
+ "kind": "masonry",
+ "family": "plaster",
+ "order": 524,
+ "about": "Clay and chopped straw, smoothed by hand, cracked as it dried.",
+ "show": {
+  "shape": "sphere",
+  "size": 1.3,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "plaster",
+   "size": 1.4,
+   "deep": 0.012,
+   "vary": 0.35,
+   "set": {
+    "rough_cast": 0.3,
+    "trowel": 0.8,
+    "cracks_": 0.75,
+    "stains": 0.3,
+    "straw": 1
+   },
+   "colors": {
+    "main": "#766654",
+    "under": "#655544",
+    "dark": "#493b2e",
+    "straw": "#998765"
+   }
+  }
+ ]
+}

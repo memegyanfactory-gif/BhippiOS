@@ -1,0 +1,30 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Rippled sand",
+ "kind": "ground",
+ "family": "sand",
+ "order": 621,
+ "about": "Sand drawn into ripples by the wind.",
+ "show": {
+  "shape": "sphere",
+  "size": 1.4,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "sand",
+   "vary": 0.2,
+   "set": {
+    "ripples": 1,
+    "wild": 0.35,
+    "shells": 0
+   },
+   "colors": {
+    "main": "#9c876b",
+    "dark": "#6a543e",
+    "light": "#b9a588"
+   }
+  }
+ ]
+}

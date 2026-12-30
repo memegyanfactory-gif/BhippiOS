@@ -1,0 +1,30 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Paving stones",
+ "kind": "masonry",
+ "family": "paving",
+ "order": 537,
+ "about": "Small concrete stones in a bond, sand in the joints.",
+ "show": {
+  "shape": "sphere",
+  "size": 1.2,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "paving",
+   "vary": 0.25,
+   "set": {
+    "pattern": 0.5,
+    "worn": 0.6,
+    "stains": 0.5,
+    "tones": 0.5
+   },
+   "colors": {
+    "main": "#8a857d",
+    "second": "#75695f"
+   }
+  }
+ ]
+}

@@ -1,0 +1,31 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Dirty snow",
+ "kind": "ground",
+ "family": "snow",
+ "order": 672,
+ "about": "Old snow beside a road, grey with sand and soot.",
+ "show": {
+  "shape": "sphere",
+  "size": 1.6,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "snow",
+   "vary": 0.25,
+   "set": {
+    "crust": 0.95,
+    "drifts": 0.7,
+    "dirt": 0.8,
+    "prints": 0.25
+   },
+   "colors": {
+    "main": "#c9cbcc",
+    "shade": "#99a0a8",
+    "dirt": "#51483d"
+   }
+  }
+ ]
+}

@@ -1,0 +1,20 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Dried lake",
+ "kind": "ground",
+ "family": "mud",
+ "order": 607,
+ "about": "Mud that dried in the sun and broke into plates.",
+ "show": {
+  "shape": "sphere",
+  "size": 1.4,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "mud_dry",
+   "vary": 0.25
+  }
+ ]
+}

@@ -1,0 +1,32 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Brick paving in a herringbone",
+ "kind": "masonry",
+ "family": "paving",
+ "order": 538,
+ "about": "Hard red-brown paving bricks laid in a zigzag.",
+ "show": {
+  "shape": "sphere",
+  "size": 1.2,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "paving",
+   "vary": 0.25,
+   "set": {
+    "pattern": 1,
+    "worn": 0.75,
+    "stains": 0.5,
+    "tones": 0.75,
+    "grit": 0.2
+   },
+   "colors": {
+    "main": "#6c544a",
+    "second": "#4c403b",
+    "sand": "#60574a"
+   }
+  }
+ ]
+}

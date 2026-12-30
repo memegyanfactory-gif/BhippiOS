@@ -1,0 +1,25 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Trodden snow",
+ "kind": "ground",
+ "family": "snow",
+ "order": 671,
+ "about": "Snow with prints of boots.",
+ "show": {
+  "shape": "sphere",
+  "size": 1.6,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "snow",
+   "vary": 0.12,
+   "set": {
+    "prints": 0.8,
+    "drifts": 0.3,
+    "dirt": 0.12
+   }
+  }
+ ]
+}

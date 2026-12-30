@@ -1,0 +1,33 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Pebbles",
+ "kind": "ground",
+ "family": "gravel",
+ "order": 613,
+ "about": "Smooth pebbles of a beach in many colours.",
+ "show": {
+  "shape": "sphere",
+  "size": 1.3,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "gravel",
+   "size": 1.3,
+   "deep": 0.03,
+   "rough": [
+    -0.12,
+    0.95
+   ],
+   "vary": 0.2,
+   "set": {
+    "big": 1,
+    "round_": 1,
+    "sand": 0.15,
+    "tones": 0.9,
+    "dusty": 0.1
+   }
+  }
+ ]
+}

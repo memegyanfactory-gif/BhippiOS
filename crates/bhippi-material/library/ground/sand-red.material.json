@@ -1,0 +1,30 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Red desert sand",
+ "kind": "ground",
+ "family": "sand",
+ "order": 623,
+ "about": "Iron-red sand of a desert, long ripples.",
+ "show": {
+  "shape": "sphere",
+  "size": 2.0,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "sand",
+   "vary": 0.2,
+   "set": {
+    "ripples": 0.9,
+    "wild": 0.3,
+    "shells": 0.1
+   },
+   "colors": {
+    "main": "#85604b",
+    "dark": "#553829",
+    "light": "#a27f67"
+   }
+  }
+ ]
+}

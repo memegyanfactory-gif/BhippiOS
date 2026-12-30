@@ -1,0 +1,26 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Wet mud",
+ "kind": "ground",
+ "family": "mud",
+ "order": 606,
+ "about": "Soft mud with puddles.",
+ "show": {
+  "shape": "sphere",
+  "size": 1.6,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "mud",
+   "vary": 0.25,
+   "set": {
+    "tracks": 0,
+    "water": 0.6,
+    "lumps": 0.35,
+    "wet": 0.9
+   }
+  }
+ ]
+}

@@ -1,0 +1,22 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Lake ice",
+ "kind": "ground",
+ "family": "snow",
+ "order": 673,
+ "about": "Clear, dark ice with white cracks and bubbles.",
+ "show": {
+  "shape": "ball",
+  "size": 2.2
+ },
+ "layers": [
+  {
+   "surface": "ice",
+   "vary": 0.1,
+   "set": {
+    "snow": 0.1
+   }
+  }
+ ]
+}

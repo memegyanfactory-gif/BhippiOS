@@ -1,0 +1,32 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Plain clay tiles",
+ "kind": "masonry",
+ "family": "roofs",
+ "order": 532,
+ "about": "Small flat clay tiles in many tones.",
+ "show": {
+  "shape": "sphere",
+  "size": 1.4,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "roof_tiles",
+   "vary": 0.25,
+   "set": {
+    "curve": 0,
+    "many": 1,
+    "old": 0.4,
+    "tones": 0.75,
+    "ragged": 0.35
+   },
+   "colors": {
+    "main": "#6a564c",
+    "second": "#4a403b",
+    "third": "#7d6758"
+   }
+  }
+ ]
+}

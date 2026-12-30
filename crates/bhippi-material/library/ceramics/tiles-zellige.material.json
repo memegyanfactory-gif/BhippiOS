@@ -18,14 +18,16 @@
    "set": {
     "count": 0.38,
     "wave": 1,
-    "tones": 0.85,
-    "chips": 0.8,
-    "joint": 0.08,
-    "dirt": 0.4
+    "tones": 0.6,
+    "mixed": 0.85,
+    "chips": 0.75,
+    "joint": 0.03,
+    "dirt": 0.6
    },
    "colors": {
-    "main": "#3d5f58",
-    "grout": "#8d8779"
+    "main": "#3a5a55",
+    "second": "#7f9a92",
+    "grout": "#6d675c"
    },
    "look": {
     "coat": 1,

@@ -1,0 +1,42 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Wet concrete",
+ "kind": "masonry",
+ "family": "concrete",
+ "order": 516,
+ "about": "Concrete after rain, dark where the water stands.",
+ "show": {
+  "shape": "sphere",
+  "size": 1.8,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "concrete",
+   "rough": [
+    -0.42,
+    0.95
+   ],
+   "vary": 0.3,
+   "set": {
+    "polish": 0.1,
+    "holes": 0.35,
+    "runs": 0.4,
+    "stains": 1,
+    "sand": 0.3,
+    "cracks_": 0.35
+   },
+   "colors": {
+    "main": "#625f5a",
+    "dark": "#37352f",
+    "light": "#7c7972"
+   },
+   "look": {
+    "coat": 0.55,
+    "coat_rough": 0.1,
+    "coat_bump": 0.12
+   }
+  }
+ ]
+}

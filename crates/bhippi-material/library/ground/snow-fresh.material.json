@@ -1,0 +1,20 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Fresh snow",
+ "kind": "ground",
+ "family": "snow",
+ "order": 670,
+ "about": "New snow, soft and loose.",
+ "show": {
+  "shape": "sphere",
+  "size": 1.6,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "snow",
+   "vary": 0.1
+  }
+ ]
+}

@@ -3,6 +3,7 @@
 //! about: Snow that light goes into: soft drifts, grains that glitter, crumbs, prints of boots, grey and sandy where people walk.
 //! size: 1.5
 //! deep: 0.055
+//! lay: up
 //! needs: stone_tools
 //! set drifts 0.5 0..1 Flat or drifted
 //! set crust 0.35 0..1 Powder or crumbs and crust

@@ -1,0 +1,28 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Cold lava, folded",
+ "kind": "ground",
+ "family": "volcanic",
+ "order": 681,
+ "about": "Lava that ran like ropes and went cold.",
+ "show": {
+  "shape": "sphere",
+  "size": 2.0,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "lava_crust",
+   "vary": 0.3,
+   "set": {
+    "hot": 0,
+    "ash": 0.7,
+    "plates": 0.9
+   },
+   "look": {
+    "glow": 0
+   }
+  }
+ ]
+}

@@ -1,0 +1,30 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Pantiles",
+ "kind": "masonry",
+ "family": "roofs",
+ "order": 530,
+ "about": "Clay pantiles, a few years old.",
+ "show": {
+  "shape": "sphere",
+  "size": 1.8,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "roof_tiles",
+   "vary": 0.25,
+   "set": {
+    "curve": 1,
+    "old": 0.45,
+    "tones": 0.6
+   },
+   "colors": {
+    "main": "#7a5a4d",
+    "second": "#5d463d",
+    "third": "#8e6f5d"
+   }
+  }
+ ]
+}

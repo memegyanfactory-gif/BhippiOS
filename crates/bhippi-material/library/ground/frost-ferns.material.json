@@ -1,0 +1,43 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Frost flowers",
+ "kind": "ground",
+ "family": "snow",
+ "order": 675,
+ "about": "Feathers of ice on cold, dark glass.",
+ "show": {
+  "shape": "ball",
+  "size": 0.5
+ },
+ "layers": [
+  {
+   "surface": "ice",
+   "size": 0.9,
+   "vary": 0,
+   "set": {
+    "cracks_": 0,
+    "bubbles": 0,
+    "milky": 0.1,
+    "skates": 0,
+    "snow": 0
+   },
+   "colors": {
+    "main": "#10161b",
+    "milk": "#1c262c"
+   },
+   "look": {
+    "scatter": 0,
+    "coat": 1,
+    "coat_rough": 0.04
+   }
+  },
+  {
+   "surface": "frost",
+   "size": 0.4,
+   "mask": {
+    "amount": 1
+   }
+  }
+ ]
+}

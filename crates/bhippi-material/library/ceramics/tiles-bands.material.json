@@ -22,10 +22,10 @@
     "tones": 0.3
    },
    "colors": {
-    "main": "#d2cdc0",
-    "second": "#34486a",
-    "third": "#9a7b45",
-    "fourth": "#8fa3b2"
+    "main": "#cbc7bc",
+    "second": "#3f4c60",
+    "third": "#8a7a5a",
+    "fourth": "#9aa5ab"
    },
    "look": {
     "coat": 1,

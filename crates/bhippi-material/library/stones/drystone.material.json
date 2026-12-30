@@ -16,7 +16,8 @@
    "surface": "drystone",
    "vary": 0.25,
    "set": {
-    "gap": 0.25
+    "gap": 0.15,
+    "tones": 0.7
    }
   },
   {

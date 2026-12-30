@@ -16,10 +16,10 @@
    "surface": "blocks",
    "vary": 0.3,
    "set": {
-    "hewn": 0.9,
-    "worn": 0.8,
+    "hewn": 1,
+    "worn": 0.85,
     "gap": 0.5,
-    "tones": 0.6
+    "tones": 0.7
    }
   },
   {

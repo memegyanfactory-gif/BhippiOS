@@ -1,0 +1,23 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Glowing crust",
+ "kind": "ground",
+ "family": "volcanic",
+ "order": 680,
+ "about": "A crust of lava, broken; it glows below.",
+ "show": {
+  "shape": "sphere",
+  "size": 2.0,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "lava_crust",
+   "vary": 0.15,
+   "look": {
+    "glow": 1
+   }
+  }
+ ]
+}
