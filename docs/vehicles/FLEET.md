@@ -1,6 +1,12 @@
 # The fleet: every vehicle of the library
 
-STATUS: WORKING
+STATUS: PAUSED
+
+PAUSED since 30 December 2026, 20:20 (owner: "my system is crashing pause everything"). Start nothing, no build, no helper,
+no timer, until the owner says so. Then one build at a time over ALL chats (the website's and the splash screen's too),
+and `python D:/BhippiBuild/tools/light_guard2.py <pid of the session's claude.exe> 10` first: the old guard missed builds
+that a helper had started detached. Unfinished and saved: `D:/BhippiBuild/drafts/pause-2026-12-30` (the AI tools for
+materials, not compiled) and `D:/BhippiBuild/merge-main` at 95b99898 (joined, not tested).
 
 GOING ON since 30 December 2026, 13:22, "lighter": two helpers at most, one build at a time (`D:/BhippiBuild/tools/one.sh`),
 everything of this work on a third of the processor (`D:/BhippiBuild/tools/light_guard.py`).
