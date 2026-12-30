@@ -1803,6 +1803,22 @@ Added 2026-12-29 at the owner's request ("300 to 400 pieces", "properly categori
 - [ ] **G3.49b** Relatives: a settings file can start `from` another one and change it.
 - [ ] **G3.49c** Categories: fourteen of them, the same on the page and as shelves in the library.
 
+**Buildings, plants, roads and a world (owner, 2026-12-30: "now go for buildings, different style and types of buildings, then go for trees and bushes … modular so later on if needed they can be changed, and procedural too so it helps AI to do things"; later that morning: "vehicles, buildings, roads and trees, stones … we will make a template like env so people can go and see with images like in Unreal Engine they show their env")**
+
+Each is made from a few lines of settings by our own crates; the guides are `docs/buildings/GUIDE.md` and `docs/plants/GUIDE.md`. The quality bar is the cars of G3.48.
+
+- [ ] **G3.50** The building maker `bhippi-building`: a style, blocks, modules with formulas; walls with real openings, bands, corners, roofs, rooms with doors and stairs; written down as settings for the maker of the vehicles, which models, shades and packs them.
+- [ ] **G3.50a** Surfaces of true size (`skins.rs`): brick, stone, wood, roofs, floors, papers, with colour, relief and roughness, laid by second UVs in metres while light and stains keep the first ones; read by the page and by the engine (`docs/vehicles/CONTRACT.md`, "Tiles of true size").
+- [ ] **G3.51** Buildings of every type and style: homes, flats, towers, shops, offices, public buildings, works, farms, places of worship, castles, ancient, landmarks, small ones, future, fantasy. The list and its state: `docs/buildings/BUILDINGS.md`. Each looked at from all sides, near, at night and from its rooms.
+- [ ] **G3.51a** Change them later: floors, style, roof, windows, colours, wear and chance as knobs, live on the page and as a tool for every AI (`building_make`), without touching the pieces that did not change.
+- [ ] **G3.51b** Lighter versions for far away, made by the maker itself (openings painted instead of cut, no rooms).
+- [ ] **G3.52** The plant maker `bhippi-plant`: trunk, branches, twigs and leaves from a species' settings; age, season, chance, wind; lighter versions down to a card.
+- [ ] **G3.52a** About forty trees, thirty bushes, hedges, climbing plants, flowers and grasses, by kind and climate. The list and its state: `docs/plants/PLANTS.md`.
+- [ ] **G3.53** Roads and ground: lanes with markings, kerbs, pavements, crossings, junctions, bridges, tracks, laid along a line; street things (lamps, signs, benches, bins, hydrants, fences); stones, boulders, cliffs and rock groups in several kinds.
+- [ ] **G3.54** One ready-made world out of all of it (a project template): a town with streets, houses, shops and a centre, parks, a harbour with ships, an airfield, farmland, forest, rocks and mountains; vehicles that stand and drive; morning, noon, evening, night, rain. People open it, walk, drive and fly through it.
+- [ ] **G3.54a** Its showcase: a page with large pictures of the world, as Unreal shows its environments, taken in our own engine, with the pieces that are in it.
+- [ ] **G3.54b** It runs well on a normal PC: distance versions, instances, streaming by place; measured frame times written down here.
+
 ### 17.5 G4 — Editing in the viewport
 
 Approved by the owner in chat, 2026-12-16 (§17.0 and §16.2). Keep the viewport clear by default (§8). Scene and HUD edits use the same project files as the agent. Validate before saving and report conflicts if another editor changes the file. Keep play input separate from editing.
