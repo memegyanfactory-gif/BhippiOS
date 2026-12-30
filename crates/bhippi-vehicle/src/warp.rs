@@ -157,6 +157,8 @@ impl Warp<'_> {
                 }
             }
             Part::House(h) => self.at(&mut h.at),
+            Part::Pillow(w) => self.at(&mut w.at),
+            Part::Drape(w) => self.at(&mut w.at),
             Part::Wall(w) => self.at(&mut w.at),
             Part::Mold(w) => self.at(&mut w.at),
             Part::Rim(w) => self.at(&mut w.at),

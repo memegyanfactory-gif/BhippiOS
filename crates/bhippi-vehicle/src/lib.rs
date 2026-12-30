@@ -766,6 +766,15 @@ fn shape_of(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
             g.both()
         }
         Part::Handle { at, style, m: k, l, on } => {
+/// Parts on which something soft is laid, in one.
+fn pile(shop: &Shop, spec: &Spec, parts: &[Part]) -> Result<Option<Geo>, String> {
+    let mut all = Geo::default();
+    for p in parts {
+        all.add(part(shop, spec, p)?);
+    }
+    Ok((!parts.is_empty()).then_some(all))
+}
+
             trim::handle(shop, *at, style, *l, m(k)?, on.as_deref())?.both()
         }
         Part::Wheel { at, r, w, rim, rot, wheel: name, disc, both } => {
@@ -962,6 +971,14 @@ fn shape_of(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
             }
         }
         Part::Decal { v: side, at, r, d, m: k, on, both } => {
+        Part::Pillow(w) => {
+            let under = pile(shop, spec, &w.upon)?;
+            pair(parts::cloth::pillow(w, under.as_ref(), &m)?, w.both)
+        }
+        Part::Drape(w) => {
+            let under = pile(shop, spec, &w.upon)?;
+            pair(parts::cloth::drape(w, under.as_ref(), &m)?, w.both)
+        }
             let master = shop.master(on.as_deref())?;
             let put = |q: [f64; 2]| {
                 let (p, n) = master.seen(*side, at[0] + q[0], at[1] + q[1]);
