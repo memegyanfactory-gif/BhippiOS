@@ -535,6 +535,7 @@ impl Player {
     /// Real-time stepping while playing (editor mode).
     fn tick(&mut self, real: Duration) {
         let Some(game) = self.game.as_mut().filter(|g| g.playing) else { return };
+        game.rt.patient = false;
         let steps = game.rt.sim.clock.advance(real);
         if steps > 0
             && let Err(e) = self.step(u64::from(steps))
@@ -544,6 +545,9 @@ impl Player {
     }
 }
 
+/// How long until a still picture is drawn again with the models that came.
+const LOOKS_FOR_MODELS: Duration = Duration::from_millis(400);
+
 /// How long nothing may move before the full picture is drawn.
 const REST: Duration = Duration::from_millis(120);
 
@@ -551,6 +555,11 @@ const REST: Duration = Duration::from_millis(120);
 const MAX_FRAME: (u32, u32) = (3840, 2160);
 
 impl Player {
+    /// Whether the picture waits for models: it is drawn again when they come.
+    fn waits(&self) -> bool {
+        self.mode != Mode::Headless && self.renderer.as_ref().is_some_and(|r| r.awaits())
+    }
+
     /// The full picture after the quick ones of a movement.
     fn sharpen(&mut self) {
         if self.rough.take().is_some() {
@@ -592,6 +601,9 @@ impl Player {
             }
         }
         let renderer = self.renderer.as_mut().expect("made above");
+        // The many models of a world are read while it is shown already.
+        let whole = game.rt.sim.world.query::<bhippi_engine::land::Landscape>().next().is_some();
+        renderer.patient = self.mode == Mode::Headless || !whole;
         self.pick_sequence = None;
         if self.editing {
             let s = renderer.selection.get_or_insert_with(Default::default);
@@ -847,6 +859,16 @@ pub fn run(args: Vec<String>) {
                 Ok(v) => Some(v),
                 Err(mpsc::RecvTimeoutError::Timeout) => {
                     player.sharpen();
+                    continue;
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+            }
+        } else if player.waits() {
+            match rx.recv_timeout(LOOKS_FOR_MODELS) {
+                Ok(v) => Some(v),
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    player.dirty = true;
+                    player.draw();
                     continue;
                 }
                 Err(mpsc::RecvTimeoutError::Disconnected) => return,

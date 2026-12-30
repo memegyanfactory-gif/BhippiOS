@@ -55,6 +55,11 @@ pub struct Runtime {
     ui_text_seen: HashMap<String, (String, bool)>,
     /// Skeletons and clips of the models that move.
     rigs: Rigs,
+    /// The pieces of a world that somebody is near.
+    close: bhippi_engine::land::close::Close,
+    /// Waits for what must be read, so that every run is the same; a game
+    /// somebody plays goes on meanwhile.
+    pub patient: bool,
     project: PathBuf,
 }
 
@@ -113,6 +118,7 @@ impl Runtime {
             bhippi_engine::twod::build_tile_colliders(&mut world);
         }
         let mut scripts = ScriptHost::new(seed)?;
+        scripts.set_project(project);
         for file in script_files(project) {
             load_one(&mut scripts, project, &file)?;
         }
@@ -147,6 +153,8 @@ impl Runtime {
             text: TextEngine::default(),
             ui_text_seen: HashMap::new(),
             rigs,
+            close: Default::default(),
+            patient: true,
             project: project.to_path_buf(),
         })
     }
@@ -187,6 +195,8 @@ impl Runtime {
             match &mut self.physics {
                 Physics::Two(p) => p.step(&mut self.sim.world, dt),
                 Physics::Three(p) => {
+                    bhippi_engine::land::solid::under(&self.sim.world, self.rigs.project(), p);
+                    self.close.step(&mut self.sim.world, &mut self.rigs, p, self.patient);
                     p.step(&mut self.sim.world, dt);
                     bhippi_engine::wear::step(&mut self.sim.world, p, dt);
                     bhippi_engine::lamps::step(&mut self.sim.world, dt);
