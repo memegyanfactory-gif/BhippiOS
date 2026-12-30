@@ -1,9 +1,9 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 388 pieces now.
+stands in `FLEET.md`. 391 pieces now.
 
-## Race and sports cars (`sports`): 32
+## Race and sports cars (`sports`): 33
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -18,6 +18,7 @@ stands in `FLEET.md`. 388 pieces now.
 | dragster | Quarter Mile 1320 | Dragster | 150,401 | 9.8 m |
 | formula-junior | Aero F4 27 | Junior formula | 125,363 | 4.8 m |
 | racer-1930s | Silver Eight 1934 | Grand Prix racer | 119,707 | 4.0 m |
+| land-speed-car | Salt Arrow 763 | Land speed car | 121,960 | 15.1 m |
 | hot-rod | Ember 32 | Hot rod | 154,195 | 3.8 m |
 | roadster | Petrel S | Two-seat roadster | 199,340 | 4.0 m |
 | kei-sports | Tansy Spark | Kei sports car | 171,707 | 3.4 m |
@@ -78,7 +79,7 @@ stands in `FLEET.md`. 388 pieces now.
 | suv-lux | Altara | Luxury SUV | 289,216 | 4.9 m |
 | suv-box | Bastion | Boxy off-road SUV | 270,371 | 4.9 m |
 | offroad-4x4 | Burro 4x4 | Open 4x4 | 215,899 | 4.1 m |
-| dune-buggy | Sandpiper 66 | Dune buggy | 171,868 | 3.8 m |
+| dune-buggy | Surfbird 66 | Dune buggy | 171,868 | 3.8 m |
 | sand-rail | Dust Devil V8 | Sand rail | 197,649 | 4.3 m |
 | quad | Bramble 700 | Quad | 151,477 | 2.3 m |
 | snowmobile | Firn 850 | Snowmobile | 129,161 | 3.1 m |
@@ -214,7 +215,7 @@ stands in `FLEET.md`. 388 pieces now.
 | army-fuel | Dromedary | Army fuel truck 6x6 | 219,685 | 7.8 m |
 | army-rockets | Hailstorm | Rocket launcher truck | 203,226 | 7.6 m |
 
-## Planes (`planes`): 20
+## Planes (`planes`): 22
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -238,6 +239,8 @@ stands in `FLEET.md`. 388 pieces now.
 | prop-triplane | Kestrel 17 | Fighter triplane of 1917 | 85,600 | 7.3 m |
 | prop-gull | Cormorant G4 | Carrier fighter of the 1940s | 120,528 | 12.4 m |
 | prop-twinboom | Gemini P2 | Twin-boom fighter of the 1940s | 174,940 | 14.8 m |
+| prop-mail | Night Mail M7 | Mail plane of the 1930s | 110,301 | 12.5 m |
+| prop-ultralight | Breeze 2 | Ultralight | 90,199 | 9.7 m |
 
 ## Fighter jets (`jets`): 22
 
