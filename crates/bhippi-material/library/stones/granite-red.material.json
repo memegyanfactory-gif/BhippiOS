@@ -21,8 +21,9 @@
     "grain": 0.6
    },
    "colors": {
-    "second": "#8a5748",
-    "main": "#a88a7c"
+    "second": "#7e5a4e",
+    "main": "#a08a7f",
+    "quartz": "#6c6b6a"
    }
   }
  ]
