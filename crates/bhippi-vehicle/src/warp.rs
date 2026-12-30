@@ -157,6 +157,15 @@ impl Warp<'_> {
                 }
             }
             Part::House(h) => self.at(&mut h.at),
+            Part::Wall(w) => self.at(&mut w.at),
+            Part::Mold(w) => self.at(&mut w.at),
+            Part::Many { at, .. } => {
+                for a in at {
+                    let mut p = [a[0], a[1], a[2]];
+                    self.at(&mut p);
+                    a[..3].copy_from_slice(&p);
+                }
+            }
             Part::Spot(l) => self.at(&mut l.at),
             Part::Cycle(c) => crate::parts::cycle::places(c).into_iter().for_each(|p| self.at(p)),
             Part::Air(a) => self.air(a),

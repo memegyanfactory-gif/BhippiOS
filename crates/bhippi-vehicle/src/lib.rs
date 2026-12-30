@@ -12,9 +12,10 @@ mod atlas;
 mod bake;
 mod belt;
 mod face;
-mod family;
+pub mod family;
 mod flight;
 mod font;
+pub mod formula;
 pub mod gauge;
 mod lamps;
 pub mod look;
@@ -795,6 +796,14 @@ fn shape_of(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
                 rail_m: m(rail_m)?,
             };
             sea::hull(s, &look)?
+        }
+        Part::Wall(w) => pair(parts::wall::wall(w, &m)?, w.both),
+        Part::Mold(w) => pair(parts::wall::mold(w, &m)?, w.both),
+        Part::Many { parts, at, scale } => {
+            let ways = |a: &[f64; 4]| [X, Y, Z].map(|w| turn(w, Y, a[3].to_radians()));
+            let places: Vec<Stand> =
+                at.iter().map(|a| (v(a[0], a[1], a[2]), ways(a))).collect();
+            copies(shop, spec, parts, &places, *scale, false, false)?
         }
         Part::House(h) => {
             let (mut g, rooms) = house::house(h, &m)?;
@@ -1812,6 +1821,7 @@ fn named(p: &Part, g: &mut Geo) {
             | Part::Spot(_)
             | Part::Mirror { .. }
             | Part::Group { .. }
+            | Part::Many { .. }
             | Part::Along { .. }
             | Part::Air(..)
     );

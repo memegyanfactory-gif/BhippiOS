@@ -15,4 +15,6 @@ pub(crate) mod slab;
 pub(crate) mod soft;
 pub(crate) mod spot;
 pub(crate) mod trim;
+pub(crate) mod tub;
+pub(crate) mod wall;
 pub(crate) mod wheel;

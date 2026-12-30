@@ -702,6 +702,8 @@ pub struct Axle {
     /// arch.
     pub beam: bool,
     pub steer: f64,
+    /// Its well has room for the tyre turned this far, in degrees.
+    pub lock: f64,
 }
 
 impl Default for Axle {
@@ -722,6 +724,7 @@ impl Default for Axle {
             open: false,
             beam: false,
             steer: 0.0,
+            lock: 0.0,
         }
     }
 }
@@ -860,6 +863,10 @@ pub struct Cabin {
     /// The master it sits in, if that is not `body`: what lies on it is
     /// lined, round its doors and windows too.
     pub on: Option<String>,
+    /// Boxes over wheels that reach into it, on both sides: the wheel's z and
+    /// height, the box's radius, x of its inner side. Floor, walls, door
+    /// linings and mats go round them.
+    pub wells: Vec<[f64; 4]>,
 }
 
 impl Default for Cabin {
@@ -886,6 +893,7 @@ impl Default for Cabin {
             alone: false,
             low: false,
             on: None,
+            wells: Vec::new(),
         }
     }
 }
@@ -1437,6 +1445,18 @@ pub enum Part {
         rail_m: String,
     },
     House(House),
+    /// A wall of a building or a plane of its roof, with openings.
+    Wall(crate::parts::wall::Wall),
+    /// A moulding along the walls: cornice, plinth, gutter, skirting.
+    Mold(crate::parts::wall::Mold),
+    /// The same parts at many places, `[x, y, z, yaw]`. More than eight of
+    /// them share their places in the pictures.
+    Many {
+        parts: Vec<Part>,
+        at: Vec<[f64; 4]>,
+        #[serde(default = "one")]
+        scale: f64,
+    },
     /// A piece of an aircraft (`air.rs`): `i` says which.
     Air(crate::air::Air),
     /// Parts put up along a line, upright on the place each stands on. On a

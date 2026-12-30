@@ -10,9 +10,20 @@
 //! - `+`: elements to add at the end.
 //!
 //! A kit is a file in `kits/` with `parts` or `nodes` (and `with`, the
-//! values it takes: a word `"$m"` in it becomes the value of `m`).
+//! values it takes: a word `"$m"` in it becomes the value of `m`, and a word
+//! that begins with `=` is worked out: see `formula`). In its lists
+//!
+//! - `{"t": "repeat", "n": .., "as": "i", "parts": [..]}` stands for its parts
+//!   so many times, `i` counting from 0 (in `nodes`: `{"repeat": ..,
+//!   "as": "i", "nodes": [..]}`), and
+//! - `{"t": "if", "is": .., "parts": [..], "else": [..]}` for one of the two
+//!   (in `nodes`: `{"if": .., "nodes": [..], "else": [..]}`).
+//!
+//! A settings file that has a `with` of its own may do the same.
 
 use serde_json::{Map, Value, json};
+
+use crate::formula;
 
 use crate::math::{turned, v};
 
@@ -22,6 +33,10 @@ pub type Fetch<'a> = &'a dyn Fn(&str) -> Result<String, String>;
 /// A settings file with everything it builds on put in.
 pub fn whole(text: &str, fetch: Fetch<'_>) -> Result<Value, String> {
     let mut v = related(parse(text)?, fetch, 0)?;
+    if let Some(Value::Object(mut with)) = v.as_object_mut().and_then(|o| o.remove("with")) {
+        settle(&mut with)?;
+        fill(&mut v, &with)?;
+    }
     kits(&mut v, fetch, 0)?;
     Ok(v)
 }
@@ -140,8 +155,53 @@ pub fn merge(base: &mut Value, own: Value) -> Result<(), String> {
     Ok(())
 }
 
-/// Puts a kit's values in: `"$m"` becomes what `with` says of `m`.
-fn fill(v: &mut Value, with: &Map<String, Value>) -> Result<(), String> {
+fn number(v: &Value) -> Option<f64> {
+    v.as_f64().or_else(|| v.as_bool().map(|b| f64::from(u8::from(b))))
+}
+
+/// What a value is worth: a number as it is, a word that begins with `=`
+/// worked out.
+fn worth(v: &Value, with: &Map<String, Value>) -> Result<f64, String> {
+    match v.as_str().and_then(|s| s.strip_prefix('=')) {
+        Some(text) => formula::worth(text, &|name| with.get(name).and_then(number)),
+        None => number(v).ok_or_else(|| format!("{v} is no number")),
+    }
+}
+
+/// Whole numbers stay whole: some settings count.
+fn told(x: f64) -> Value {
+    if x.fract() == 0.0 && x.abs() < 1e12 { json!(x as i64) } else { json!(x) }
+}
+
+/// Values may be worked out from each other, in any order.
+pub fn settle(with: &mut Map<String, Value>) -> Result<(), String> {
+    let open = |with: &Map<String, Value>| -> Vec<String> {
+        let is = |v: &Value| v.as_str().is_some_and(|s| s.starts_with('='));
+        with.iter().filter(|(_, v)| is(v)).map(|(k, _)| k.clone()).collect()
+    };
+    let mut left = open(with);
+    while !left.is_empty() {
+        let mut why = String::new();
+        for k in &left {
+            match worth(&with[k], with) {
+                Ok(x) => {
+                    with.insert(k.clone(), told(x));
+                }
+                Err(e) => why = format!("{k}: {e}"),
+            }
+        }
+        let now = open(with);
+        if now.len() == left.len() {
+            return Err(why);
+        }
+        left = now;
+    }
+    Ok(())
+}
+
+/// Puts values in: `"$m"` becomes what `with` says of `m`, `"=a+b"` a number;
+/// repeats and choices become the parts they stand for.
+pub fn fill(v: &mut Value, with: &Map<String, Value>) -> Result<(), String> {
     match v {
         Value::String(s) => {
             if let Some(name) = s.strip_prefix('$') {
@@ -149,11 +209,66 @@ fn fill(v: &mut Value, with: &Map<String, Value>) -> Result<(), String> {
                     .get(name)
                     .cloned()
                     .ok_or_else(|| format!("it needs a value for {name}"))?;
+            } else if s.starts_with('=') {
+                *v = told(worth(v, with)?);
             }
         }
-        Value::Array(a) => a.iter_mut().try_for_each(|v| fill(v, with))?,
+        Value::Array(a) => {
+            let grows = |e: &Value| {
+                e.get("repeat").is_some()
+                    || e.get("if").is_some()
+                    || e.get("t").and_then(Value::as_str).is_some_and(|t| t == "repeat" || t == "if")
+            };
+            if a.iter().any(grows) {
+                let mut out = Vec::with_capacity(a.len() * 4);
+                for e in std::mem::take(a) {
+                    if grows(&e) { grown(e, with, &mut out)? } else { out.push(e) }
+                }
+                *a = out;
+            }
+            a.iter_mut().try_for_each(|v| fill(v, with))?;
+        }
         Value::Object(o) => o.values_mut().try_for_each(|v| fill(v, with))?,
         _ => {}
+    }
+    Ok(())
+}
+
+/// What a repeat or a choice stands for, with its values put in.
+fn grown(mut e: Value, with: &Map<String, Value>, out: &mut Vec<Value>) -> Result<(), String> {
+    let mut list = |key: &str| -> Vec<Value> {
+        match e.get_mut(key).map(Value::take) {
+            Some(Value::Array(a)) => a,
+            _ => Vec::new(),
+        }
+    };
+    let (mut own, other) = (list("parts"), list("else"));
+    own.extend(list("nodes"));
+    let is = e.get("if").or_else(|| e.get("is"));
+    if let Some(is) = is {
+        let mut one: Value = if worth(is, with)? != 0.0 { own } else { other }.into();
+        fill(&mut one, with)?;
+        if let Value::Array(a) = one {
+            out.extend(a);
+        }
+        return Ok(());
+    }
+    let n = e.get("repeat").or_else(|| e.get("n")).ok_or("a repeat without its `n`")?;
+    let n = worth(n, with)?;
+    if !(0.0..=20_000.0).contains(&n.max(0.0)) {
+        return Err(format!("a repeat of {n}"));
+    }
+    let n = (n + 1e-6).max(0.0) as usize;
+    let mut all = with.clone();
+    all.insert("n".into(), json!(n));
+    let name = e.get("as").and_then(Value::as_str).unwrap_or("i").to_string();
+    for i in 0..n {
+        all.insert(name.clone(), json!(i));
+        let mut one: Value = own.clone().into();
+        fill(&mut one, &all)?;
+        if let Value::Array(a) = one {
+            out.extend(a);
+        }
     }
     Ok(())
 }
@@ -169,6 +284,7 @@ fn kit(name: &str, with: Option<Value>, fetch: Fetch<'_>) -> Result<Value, Strin
     if let Some(Value::Object(own)) = with {
         values.extend(own);
     }
+    settle(&mut values).map_err(|e| format!("kit {name}: {e}"))?;
     fill(&mut k, &values).map_err(|e| format!("kit {name}: {e}"))?;
     Ok(k)
 }
@@ -290,6 +406,12 @@ mod tests {
                 r#"{"nodes": [{"parts": [{"t": "kit", "kit": "bar"}]}, {"n": "barrel", "at": [0, 0, 1]},
                 {"n": "tip", "of": "barrel", "aim": {"node": "", "at": [0, 1, 0]}, "follow": {"node": "barrel", "table": []}}]}"#
             }
+            "kits/sash.kit.json" => {
+                r#"{"with": {"w": 1.2, "bars": "=ceil(w/0.5)-1", "gap": "=w/(bars+1)", "wide": 0},
+                "parts": [{"t": "repeat", "n": "=bars", "as": "i", "parts": [{"t": "box", "at": ["=(i+1)*gap-w/2", 0, 0], "of": "$i"}]},
+                {"t": "if", "is": "=wide>0", "parts": [{"t": "tube"}], "else": [{"t": "bar", "w": "=w"}]}],
+                "nodes": [{"n": "a"}, {"repeat": 2, "as": "k", "nodes": [{"n": "b", "at": ["=k*2", 0, 0]}]}]}"#
+            }
             other => return Err(format!("{other} is not there")),
         }
         .into())
@@ -335,5 +457,30 @@ mod tests {
         assert_eq!(nodes[2]["of"], "turret_a_barrel");
         assert_eq!(nodes[2]["aim"]["node"], "turret_a");
         assert_eq!(nodes[2]["follow"]["node"], "turret_a_barrel");
+    }
+    #[test]
+    fn kits_work_out_their_numbers_repeat_and_choose() {
+        let own = r#"{"parts": [{"t": "kit", "kit": "sash", "with": {"w": 1.6}}]}"#;
+        let v = whole(own, &files).unwrap();
+        let parts = v["parts"][0]["parts"].as_array().unwrap();
+        // 1.6 wide: three bars, 0.4 apart.
+        assert_eq!(parts.len(), 4);
+        assert_eq!(parts[0]["at"][0].as_f64().map(|x| (x * 1e6).round() / 1e6), Some(-0.4));
+        assert_eq!((&parts[2]["of"], &parts[3]["t"]), (&json!(2), &json!("bar")));
+        assert_eq!(parts[3]["w"], 1.6);
+        let v = whole(r#"{"nodes": [{"kit": "sash", "n": "s", "with": {"wide": 1}}]}"#, &files);
+        let v = v.unwrap();
+        assert_eq!(v["nodes"].as_array().unwrap().len(), 3);
+        assert_eq!(v["nodes"][2]["at"][0], 2);
+    }
+
+    #[test]
+    fn a_file_may_work_out_its_own_numbers() {
+        let own = r#"{"with": {"a": 2, "b": "=a*3"}, "parts": [{"t": "box", "at": ["=b", "=-a", 0]}]}"#;
+        let v = whole(own, &files).unwrap();
+        assert_eq!(v["parts"][0]["at"], json!([6, -2, 0]));
+        assert!(v.get("with").is_none());
+        let round = r#"{"with": {"a": "=b", "b": "=a"}}"#;
+        assert!(whole(round, &files).is_err());
     }
 }
