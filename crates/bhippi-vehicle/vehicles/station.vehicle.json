@@ -1,5 +1,5 @@
 {
-  "format": "bhippi-vehicle", "version": 1, "name": "Meridian", "kind": "Space station", "category": "space", "order": 10300,
+  "format": "bhippi-vehicle", "version": 1, "name": "Perihelion", "kind": "Space station", "category": "space", "order": 10300,
   "about": "A station as it is put together in the hall before its parts fly: a dome with the sticks of the robot arm, a laboratory with racks on floor, walls and ceiling, a greenhouse under glass, a store, a home; eight wings of solar cells on a truss of forty-three metres, and somebody in a suit at the end of the arm.",
   "paint": {"color": "#e4e5e0", "flakes": 0, "roughness": 0.42, "coat": 0.25, "coat_roughness": 0.35},
   "paint2": {"color": "#b9bdbd", "flakes": 0, "roughness": 0.45, "coat": 0, "coat_roughness": 0.3},
@@ -2144,7 +2144,7 @@
       "t": "group",
       "parts": [
         {
-          "t": "group", "parts": [{"t": "box", "at": [-0.102, -0.153, 0], "size": [0.018, 0.0126, 0.012], "r": 0.002, "m": "tone1"}], "n": [7, 10, 1],
+          "t": "group", "parts": [{"t": "box", "at": [-0.102, -0.153, 0], "size": [0.018, 0.0126, 0.012], "r": 0, "m": "tone1"}], "n": [7, 10, 1],
           "step": [0.034, 0.034, 0]
         }
       ],
@@ -2154,7 +2154,7 @@
       "t": "group",
       "parts": [
         {
-          "t": "group", "parts": [{"t": "box", "at": [-0.068, -0.051, 0], "size": [0.018, 0.0126, 0.012], "r": 0.002, "m": "tone3"}], "n": [5, 4, 1],
+          "t": "group", "parts": [{"t": "box", "at": [-0.068, -0.051, 0], "size": [0.018, 0.0126, 0.012], "r": 0, "m": "tone3"}], "n": [5, 4, 1],
           "step": [0.034, 0.034, 0]
         }
       ],
@@ -2178,8 +2178,8 @@
           "t": "group",
           "parts": [
             {
-              "t": "group", "parts": [{"t": "box", "at": [-0.085, -0.034, 0], "size": [0.018, 0.0126, 0.012], "r": 0.002, "m": "tone3"}],
-              "n": [6, 3, 1], "step": [0.034, 0.034, 0]
+              "t": "group", "parts": [{"t": "box", "at": [-0.085, -0.034, 0], "size": [0.018, 0.0126, 0.012], "r": 0, "m": "tone3"}], "n": [6, 3, 1],
+              "step": [0.034, 0.034, 0]
             }
           ],
           "at": [-0.82, 1.24, 0.104], "rot": [0, 0, 0]
@@ -13321,7 +13321,7 @@
     }
   ],
   "livery": [
-    {"v": "s", "color": "#22303c", "text": "MERIDIAN", "at": [2.4, 7.63], "h": 0.32, "w": 0.16},
+    {"v": "s", "color": "#22303c", "text": "PERIHELION", "at": [2.4, 7.63], "h": 0.32, "w": 0.16},
     {"v": "s", "color": "#c8602a", "area": [[-9.95, 0], [-10.15, 0], [-10.15, 20], [-9.95, 20]]}
   ],
   "views": [

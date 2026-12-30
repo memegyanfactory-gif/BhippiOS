@@ -1,7 +1,7 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 403 pieces now.
+stands in `FLEET.md`. 405 pieces now.
 
 ## Race and sports cars (`sports`): 33
 
@@ -322,7 +322,7 @@ stands in `FLEET.md`. 403 pieces now.
 | probe-deep | Petrel 2 | Deep space probe | 30,602 | 11.8 m |
 | rover-moon | Pebble | Open car for the moon | 40,237 | 3.4 m |
 | rover-mars | Sandpiper | Six-wheeled Mars rover | 37,692 | 4.0 m |
-| station | Meridian | Space station | 420,858 | 43.5 m |
+| station | Perihelion | Space station | 415,674 | 43.5 m |
 | starfreighter | Drayman K-90 | Star freighter with a hold and a ramp | 272,539 | 33.0 m |
 | gunship | Hammer 21 | Gunship | 188,008 | 18.6 m |
 | racer-space | Firefinch 88 | Racing ship | 119,034 | 14.5 m |
@@ -347,7 +347,7 @@ stands in `FLEET.md`. 403 pieces now.
 | alien-fighter | Skarab | Alien fighter | 50,028 | 10.2 m |
 | alien-walker | Heron on Stilts | Alien walker | 70,474 | 12.5 m |
 
-## Flying cars (`flying`): 11
+## Flying cars (`flying`): 13
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -355,6 +355,8 @@ stands in `FLEET.md`. 403 pieces now.
 | air-taxi | Halcyon | Air taxi with eight rotors | 139,642 | 12.1 m |
 | flying-police | Kestrel 07 | Flying police car | 125,648 | 6.3 m |
 | flying-ambulance | Sister Ann | Flying ambulance | 131,673 | 8.5 m |
+| flying-sport | Nightjar S | Flying sports car | 83,533 | 4.9 m |
+| flying-retro | Cloudette 58 | Flying car of the 1950s | 74,642 | 6.5 m |
 | flying-van | Woodpecker 6 | Flying parcel van | 114,961 | 6.2 m |
 | racing-pod | Whiplash 8 | Flying race pod | 63,710 | 6.9 m |
 | hover-bike | Dragonfly | Hover bike | 30,963 | 4.0 m |
@@ -410,11 +412,11 @@ stands in `FLEET.md`. 403 pieces now.
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
-| battleship-heavy | Sovereign | Heavy battleship | 393,095 | 271.5 m |
-| battleship-colossus | Colossus | Heaviest battleship | 558,102 | 323.2 m |
-| battleship-fast | Resolute | Fast battleship | 371,533 | 255.6 m |
+| battleship-heavy | Sovereign | Heavy battleship | 393,049 | 271.5 m |
+| battleship-colossus | Colossus | Heaviest battleship | 560,310 | 323.2 m |
+| battleship-fast | Resolute | Fast battleship | 371,564 | 255.6 m |
 | battleship-1916 | Warden | Battleship of 1916 | 292,930 | 193.6 m |
-| battleship-missile | Leviathan | Missile battleship | 491,478 | 289.2 m |
+| battleship-missile | Leviathan | Missile battleship | 492,425 | 289.2 m |
 | carrier | Meridian | Aircraft carrier | 467,084 | 316.0 m |
 | destroyer | Halberd | Guided-missile destroyer | 258,564 | 157.2 m |
 | frigate | Kestrel | Frigate | 214,880 | 139.2 m |
