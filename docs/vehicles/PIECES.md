@@ -1,7 +1,7 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 670 pieces now.
+stands in `FLEET.md`. 677 pieces now.
 
 ## Race and sports cars (`sports`): 33
 
@@ -882,3 +882,15 @@ stands in `FLEET.md`. 670 pieces now.
 | furniture-trunk | Oak chest | Chest | 9,084 | 1.0 m |
 | furniture-trunk-iron | Iron-bound chest | Chest | 18,190 | 1.0 m |
 | furniture-shoerack | Shoe rack | Shoe rack | 10,564 | 1.0 m |
+
+## shapes (`shapes`): 7
+
+| Id | Name | What | Quads | Longest side |
+|---|---|---|---|---|
+| shape-ball | Ball on a foot | Shape for materials | 22,860 | 0.3 m |
+| shape-sphere | Ball | Shape for materials | 72,360 | 0.3 m |
+| shape-cube | Cube | Shape for materials | 54 | 0.3 m |
+| shape-cloth | Cloth over a ball | Shape for materials | 11,805 | 0.6 m |
+| shape-panel | Panel | Shape for materials | 80 | 0.5 m |
+| shape-gem | Cut stone | Shape for materials | 163 | 0.3 m |
+| shape-pool | Block of water | Shape for materials | 89,701 | 0.4 m |
