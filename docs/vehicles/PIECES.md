@@ -463,9 +463,9 @@ stands in `FLEET.md`. 419 pieces now.
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
-| excavator | Bruin 360 | Crawler excavator | 134,664 | 11.3 m |
+| excavator | Bruin 360 | Crawler excavator | 138,364 | 11.3 m |
 | excavator-mini | Mole 18 | Mini excavator | 107,200 | 4.1 m |
-| dozer | Rhino 500 | Bulldozer | 137,743 | 6.8 m |
+| dozer | Rhino 500 | Bulldozer | 145,179 | 6.8 m |
 | loader-wheel | Bison 24 | Wheel loader | 206,135 | 8.8 m |
 | backhoe | Stork 90 | Backhoe loader | 192,979 | 7.4 m |
 | skid-steer | Terrier S7 | Skid steer loader | 106,069 | 3.3 m |
@@ -482,9 +482,9 @@ stands in `FLEET.md`. 419 pieces now.
 | dumper | Camel 40 | Articulated dump truck | 175,015 | 11.2 m |
 | roller | Pebble R12 | Road roller | 107,108 | 5.5 m |
 | grader | Levant G14 | Motor grader | 174,054 | 9.7 m |
-| paver | Blackroad P8 | Road paver | 48,975 | 6.8 m |
-| drill-rig | Woodpecker 25 | Drilling rig | 98,008 | 16.9 m |
-| road-mill | Granite M2 | Road mill | 47,936 | 12.4 m |
+| paver | Blackroad P8 | Road paver | 77,853 | 6.8 m |
+| drill-rig | Woodpecker 25 | Drilling rig | 102,820 | 16.9 m |
+| road-mill | Granite M2 | Road mill | 82,008 | 12.4 m |
 | airport-tug | Pug 300 | Airport tug | 118,910 | 7.0 m |
 | golf-cart | Fairway 2 | Golf cart | 83,300 | 2.5 m |
 | mower | Meadow 107 | Ride-on mower | 66,001 | 2.7 m |
