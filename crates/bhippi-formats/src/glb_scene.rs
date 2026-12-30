@@ -80,6 +80,30 @@ pub struct SceneMaterial {
     /// What weather left on a tiled one: its colour times this picture, where
     /// [`CLEAN`] of 255 is a clean place.
     pub stain_texture: Option<usize>,
+    /// Of a plant: how light goes through it, its seasons, the wind.
+    pub plant: Option<ScenePlant>,
+}
+
+/// What a plant's material says beside its colour: "What the file carries" in
+/// `docs/plants/GUIDE.md`. The second UVs of such a mesh say how the wind
+/// takes each point.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ScenePlant {
+    /// One of [`PLANT_KINDS`].
+    pub kind: &'static str,
+    /// Linear RGB: the share of the light behind it that comes through.
+    pub through: [f32; 3],
+    /// The colour of its underside is its own times this.
+    pub under: [f32; 3],
+    /// How many rows of its colour picture are seasons (0: none), and which
+    /// one its UVs lie in.
+    pub seasons: u32,
+    pub season: u32,
+    /// How many leaves are gone in each of spring, summer, autumn, late
+    /// autumn and winter, 0 to 1: those whose own number is below it.
+    pub gone: [f32; 5],
+    /// How strongly the wind takes it: 0 not at all, 1 as others.
+    pub wind: f32,
 }
 
 /// The value of a clean place in a `stain_texture` as it is stored: 0.8 once
@@ -154,6 +178,7 @@ impl Default for SceneMaterial {
             lamp: None,
             tiled: false,
             stain_texture: None,
+            plant: None,
         }
     }
 }
@@ -265,6 +290,8 @@ const SURFACES: [&str; 6] = ["none", "paint", "metal", "plastic", "glass", "rubb
 /// What a lamp can do.
 pub const LAMP_FUNCTIONS: [&str; 10] =
     ["day", "beam", "high", "fog", "tail", "brake", "reverse", "turn", "flash", "engine"];
+/// What a plant's material can be.
+pub const PLANT_KINDS: [&str; 3] = ["wood", "leaf", "petal"];
 const LAMP_SIDES: [&str; 3] = ["left", "right", "both"];
 const MOTIONS: [&str; 4] = ["turn", "slide", "spin", "run"];
 const LIGHT_KINDS: [&str; 3] = ["beam", "spot", "strip"];
@@ -759,7 +786,8 @@ fn material(
         out["doubleSided"] = json!(true);
     }
     let plain = m.surface == "none" && m.flakes <= 0.0 && (m.wear_uv - 1.0).abs() <= 1e-9;
-    if !plain || m.lamp.is_some() || m.paint.is_some() || m.stain_texture.is_some() {
+    let more = m.lamp.is_some() || m.stain_texture.is_some() || m.plant.is_some();
+    if !plain || m.paint.is_some() || more {
         let mut own = json!({ "surface": m.surface, "wear_uv": short(m.wear_uv) });
         if let Some(t) = m.stain_texture {
             own["stain"] = picture(t);
@@ -773,6 +801,19 @@ fn material(
         }
         if let Some(l) = &m.lamp {
             own["lamp"] = lamp(&format!("material `{}`", m.name), l)?;
+        }
+        if let Some(p) = &m.plant {
+            let of = format!("material `{}`", m.name);
+            known(&of, "kind of plant material", p.kind, &PLANT_KINDS)?;
+            let numbers = p.through.iter().chain(&p.under).chain(&p.gone).chain([&p.wind]);
+            if numbers.into_iter().any(|v| !v.is_finite() || *v < 0.0) {
+                return Err(format!("{of}: what it says of the plant is numbers from 0 up"));
+            }
+            own["plant"] = json!({
+                "kind": p.kind, "through": shorts(p.through), "under": shorts(p.under),
+                "seasons": p.seasons, "season": p.season, "gone": shorts(p.gone),
+                "wind": short(p.wind),
+            });
         }
         out["extras"] = json!({ "dynamic": own });
     }
@@ -922,6 +963,7 @@ mod tests {
             uvs: vec![[0., 1.], [4., 1.], [4., 0.], [0., 0.], [8., 1.], [8., 0.]],
             indices: vec![0, 1, 2, 0, 2, 3, 4, 5, 2, 4, 2, 1],
             material,
+            ..SceneMesh::default()
         }
     }
 

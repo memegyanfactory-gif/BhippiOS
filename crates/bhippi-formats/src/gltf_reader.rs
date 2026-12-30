@@ -9,6 +9,7 @@
 //! cameras, morph targets, animation pointers, extra material layers, GPU
 //! texture formats) instead of refusing the file.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
@@ -17,8 +18,8 @@ use serde_json::Value;
 use crate::ReadError;
 use crate::lamps::{Lamp, LampFunction, LampLight, LampShape, LampSide};
 use crate::model::{
-    self, Bone, Clip, FLAKE_SIZE, Material, Mesh, Model, Morph, MorphChannel, MorphShape, Skin,
-    Surface, TextureSource, Track, WeightTrack,
+    self, Bone, Clip, FLAKE_SIZE, Like, Material, Mesh, Model, Morph, MorphChannel, MorphShape,
+    Skin, Surface, TextureSource, Track, WeightTrack,
 };
 use crate::motion::{Aim, Belt, Follow, Move, MoveKind, Viewpoint};
 use crate::pose;
@@ -359,6 +360,15 @@ struct ColorSource {
     transform: Option<UvTransform>,
 }
 
+/// Which of a mesh's UVs the maps of a material lie by, and how they are
+/// moved: those of its sky light, its stain and the live wear, and where it
+/// is `tiled` those of its tiles.
+#[derive(Clone, Copy, Default)]
+struct Ways {
+    first: (usize, Option<UvTransform>),
+    tiles: Option<(usize, Option<UvTransform>)>,
+}
+
 fn color_source(factor: [f32; 4], info: Option<&Value>) -> ColorSource {
     let Some(info) = info else {
         return ColorSource { factor, texture: None, tex_coord: 0, transform: None };
@@ -562,7 +572,7 @@ pub fn read(path: &Path) -> Result<Model, ReadError> {
 
     // Materials, and the images their base colours use (each decoded once).
     let mut image_slot: HashMap<usize, Option<usize>> = HashMap::new();
-    let mut colors = Vec::new();
+    let mut ways = Vec::new();
     for m in arr(&doc.json, "materials") {
         let mut color = material_color(m);
         let mut load = |out: &mut Model, img: usize| {
@@ -579,39 +589,47 @@ pub fn read(path: &Path) -> Result<Model, ReadError> {
         };
         let slot =
             color.texture.and_then(|t| texture_image(&doc, t)).and_then(|img| load(&mut out, img));
-        // The other maps, when they use the same UVs as the colour (a mesh
-        // here has one set).
-        let mut map = |info: Option<&Value>, what: &str| {
+        // What docs/vehicles/CONTRACT.md adds.
+        let own = dynamic(m);
+        let pbr = m.get("pbrMetallicRoughness");
+        let rough = pbr.and_then(|p| p.get("metallicRoughnessTexture"));
+        let [sky, relief, shine] = ["occlusionTexture", "normalTexture", "emissiveTexture"]
+            .map(|name| m.get(name));
+        let stain = own.get("stain");
+        // Which UVs each lies by. A mesh here has two sets: tiles may lie by
+        // others than what is there once only.
+        let set = |info: Option<&Value>| {
+            let source = color_source([1.0; 4], info);
+            texture_image(&doc, source.texture?)?;
+            Some(source.tex_coord)
+        };
+        let coloured = color.texture.map(|_| color.tex_coord);
+        let tiles = coloured.or_else(|| set(rough)).or_else(|| set(relief));
+        let live = own.is_object().then_some(0);
+        let first = set(sky).or_else(|| set(stain)).or(live).or(tiles).unwrap_or(0);
+        let tiles = tiles.unwrap_or(first);
+        let tiled = tiles != first;
+        let mut map = |info: Option<&Value>, what: &str, sets: &[usize]| {
             let source = color_source([1.0; 4], info);
             let img = texture_image(&doc, source.texture?)?;
-            if color.texture.is_some() && source.tex_coord != color.tex_coord {
+            if !sets.contains(&source.tex_coord) {
                 out.warnings.push(format!("the {what} map uses other UVs and is not shown"));
                 return None;
             }
             load(&mut out, img)
         };
-        let metal_rough = map(
-            m.get("pbrMetallicRoughness").and_then(|p| p.get("metallicRoughnessTexture")),
-            "roughness",
-        );
-        let occlusion = map(m.get("occlusionTexture"), "occlusion");
-        let normal = map(m.get("normalTexture"), "normal");
-        let glow = map(m.get("emissiveTexture"), "emissive");
-        let pbr = m.get("pbrMetallicRoughness");
+        let metal_rough = map(rough, "roughness", &[tiles]);
+        let occlusion = map(sky, "occlusion", &[first]);
+        let normal = map(relief, "normal", &[tiles]);
+        let glow = map(shine, "emissive", &[first, tiles]);
+        let stained = map(stain.filter(|_| tiled), "stain", &[first]);
         let (transmission, ior) = glass(m);
         let (clearcoat, clearcoat_roughness) = clear_coat(m);
         let strength = glow_strength(m);
-        // What docs/vehicles/CONTRACT.md adds.
-        let own = dynamic(m);
         let wear_uv = num(own, "wear_uv", 1.0);
         // What else lies on this surface keeps its place when only the
         // colour is laid down more often; otherwise all go along.
-        let others = [
-            pbr.and_then(|p| p.get("metallicRoughnessTexture")),
-            m.get("occlusionTexture"),
-            m.get("normalTexture"),
-            m.get("emissiveTexture"),
-        ];
+        let others = [rough, sky.filter(|_| !tiled), relief, shine.filter(|_| !tiled)];
         let moved = |t: &Value| t["extensions"].get("KHR_texture_transform").is_some();
         let plain = own.is_object() || others.into_iter().flatten().any(|t| !moved(t));
         let alone = color.transform.and_then(|t| t.only_scales()).filter(|_| plain);
@@ -621,7 +639,6 @@ pub fn read(path: &Path) -> Result<Model, ReadError> {
         // How often one is laid down on the UVs as they come out of here.
         let once = |t: Option<UvTransform>| t.map_or(Some(1.0), |t| t.only_scales());
         let often = |info| once(color_source([1.0; 4], info).transform);
-        let rough = pbr.and_then(|p| p.get("metallicRoughnessTexture"));
         let coat = m["extensions"]["KHR_materials_clearcoat"].get("clearcoatTexture");
         let shows = |info: Option<&Value>| texture_image(&doc, uint(info?, "index")?);
         out.materials.push(Material {
@@ -657,8 +674,18 @@ pub fn read(path: &Path) -> Result<Model, ReadError> {
             wear_uv: if wear_uv > 0.0 { wear_uv } else { 1.0 },
             paint: numbers(&own["paint"]),
             lamp: lamp(&own["lamp"]),
+            tiled,
+            glow_tiled: tiled && set(shine) == Some(tiles),
+            stain_texture: stained,
         });
-        colors.push(color);
+        let by_tiles = (tiles, color.transform);
+        ways.push(if tiled {
+            let moved = sky.filter(|_| !own.is_object());
+            let first = (first, color_source([1.0; 4], moved).transform);
+            Ways { first, tiles: Some(by_tiles) }
+        } else {
+            Ways { first: by_tiles, tiles: None }
+        });
     }
 
     // Bones: every node of the scene, parents first.
@@ -751,7 +778,8 @@ pub fn read(path: &Path) -> Result<Model, ReadError> {
         doc: &doc,
         bone_of: &bone_of,
         animated: !animations.is_empty(),
-        colors: &colors,
+        ways: &ways,
+        first: RefCell::default(),
     };
 
     // Meshes, once every bone exists (a skin's joints may sit anywhere).
@@ -818,7 +846,10 @@ struct Ctx<'a> {
     doc: &'a Doc,
     bone_of: &'a HashMap<usize, usize>,
     animated: bool,
-    colors: &'a [ColorSource],
+    ways: &'a [Ways],
+    /// The first mesh of the model made of each of the file's (its number,
+    /// the primitive, and whether it is mirrored), and where it stands.
+    first: RefCell<HashMap<(usize, usize, bool), (usize, M4)>>,
 }
 
 fn add_mesh(
@@ -875,17 +906,21 @@ fn add_mesh(
             .filter(|v| v.len() == n)
             .unwrap_or_default();
         let material = uint(prim, "material").filter(|&m| m < out.materials.len());
-        let color = material.and_then(|m| ctx.colors.get(m));
-        let tex_coord = color.map_or(0, |c| c.tex_coord);
-        let mut uvs: Vec<[f32; 2]> = attr(&format!("TEXCOORD_{tex_coord}"))
-            .and_then(|a| doc.read::<2>(a))
-            .filter(|v| v.len() == n)
-            .unwrap_or_default();
-        if let Some(t) = color.and_then(|c| c.transform) {
-            for uv in &mut uvs {
-                *uv = t.apply(*uv);
+        let ways = material.and_then(|m| ctx.ways.get(m)).copied().unwrap_or_default();
+        let by = |(set, moved): (usize, Option<UvTransform>)| {
+            let mut uvs: Vec<[f32; 2]> = attr(&format!("TEXCOORD_{set}"))
+                .and_then(|a| doc.read::<2>(a))
+                .filter(|v| v.len() == n)
+                .unwrap_or_default();
+            if let Some(t) = moved {
+                for uv in &mut uvs {
+                    *uv = t.apply(*uv);
+                }
             }
-        }
+            uvs
+        };
+        let uvs = by(ways.first);
+        let uvs2 = ways.tiles.map_or_else(Vec::new, by);
         let raw: Vec<u32> = match uint(prim, "indices") {
             Some(a) => match doc.read_indices(a) {
                 Some(ix) => ix,
@@ -903,7 +938,8 @@ fn add_mesh(
         let normals: Vec<[f32; 3]> =
             local_normals.iter().map(|&v| model::transform_dir(&world, v)).collect();
         // A mirrored transform flips the winding.
-        if determinant(&world) < 0.0 {
+        let mirrored = determinant(&world) < 0.0;
+        if mirrored {
             for t in indices.as_chunks_mut::<3>().0.iter_mut() {
                 t.swap(1, 2);
             }
@@ -962,7 +998,23 @@ fn add_mesh(
                 morphs.push(Morph { channel: base + k, shapes: vec![shape] });
             }
         }
+        // A node that shares its mesh with an earlier one looks like that.
+        let alone = bone.is_none() || skin.is_some() || !morphs.is_empty();
+        let like = if alone {
+            None
+        } else {
+            let mut first = ctx.first.borrow_mut();
+            match first.get(&(mesh_index, pi, mirrored)) {
+                Some((mesh, at)) => model::inverse(at)
+                    .map(|back| Like { mesh: *mesh, place: model::mul(&world, &back) }),
+                None => {
+                    first.insert((mesh_index, pi, mirrored), (out.meshes.len(), world));
+                    None
+                }
+            }
+        };
         out.meshes.push(Mesh {
+            like,
             morphs,
             name: match mesh_name {
                 Some(name) if pi == 0 => name.to_string(),
@@ -972,6 +1024,7 @@ fn add_mesh(
             positions,
             normals,
             uvs,
+            uvs2,
             indices,
             material,
             skin,
@@ -1307,6 +1360,80 @@ mod tests {
             "KHR_materials_transmission": {}, "KHR_materials_ior": {}
         }});
         assert_eq!(glass(&bare), (0.0, 1.5));
+    }
+
+    /// A wall of bricks and two windows that are one: tiles by the second
+    /// UVs, sky light and stain by the first, and the second window as the
+    /// first one once more.
+    #[test]
+    fn tiles_stain_and_shared_meshes_come_back() {
+        use crate::glb_scene::*;
+        let picture = |v: u8| {
+            let mut bytes = std::io::Cursor::new(Vec::new());
+            let one = image::RgbImage::from_pixel(1, 1, image::Rgb([v; 3]));
+            one.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+            SceneTexture { name: format!("p{v}"), bytes: bytes.into_inner(), mime: "image/png" }
+        };
+        let quad = |material: usize| SceneMesh {
+            positions: vec![[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [2.0, 1.0, 0.0], [0.0, 1.0, 0.0]],
+            normals: vec![[0.0, 0.0, 1.0]; 4],
+            uvs: vec![[0.0, 1.0], [0.5, 1.0], [0.5, 0.5], [0.0, 0.5]],
+            indices: vec![0, 1, 2, 0, 2, 3],
+            material,
+            ..SceneMesh::default()
+        };
+        let tiles = vec![[0.0, 0.0], [4.0, 0.0], [4.0, -2.0], [0.0, -2.0]];
+        let wall = SceneMaterial {
+            tiled: true,
+            base_color_texture: Some(0),
+            metal_rough_texture: Some(1),
+            normal_texture: Some(1),
+            occlusion_texture: Some(2),
+            stain_texture: Some(3),
+            surface: "rubber",
+            ..SceneMaterial::default()
+        };
+        let node = |name: &str, x: f32, meshes, like| SceneNode {
+            name: name.into(),
+            translation: [x, 0.0, 0.0],
+            meshes,
+            like,
+            ..SceneNode::default()
+        };
+        let scene = Scene {
+            textures: [10, 20, 30, CLEAN].map(picture).to_vec(),
+            materials: vec![wall, SceneMaterial::default()],
+            nodes: vec![
+                node("body", 0.0, vec![SceneMesh { uvs2: tiles.clone(), ..quad(0) }], None),
+                node("window", 3.0, vec![quad(1)], None),
+                node("window 2", 7.0, Vec::new(), Some(1)),
+            ],
+            ..Scene::default()
+        };
+        let path = std::env::temp_dir().join(format!("tiles-{}.glb", std::process::id()));
+        std::fs::write(&path, write_scene(&scene).unwrap()).unwrap();
+        let model = read(&path).unwrap();
+        std::fs::remove_file(&path).ok();
+        assert_eq!(model.warnings, Vec::<String>::new());
+        let (wall, plain) = (&model.materials[0], &model.materials[1]);
+        assert!(wall.tiled && !wall.glow_tiled && !plain.tiled);
+        let shows = [
+            wall.base_color_texture,
+            wall.metal_rough_texture,
+            wall.normal_texture,
+            wall.occlusion_texture,
+            wall.stain_texture,
+        ];
+        assert!(shows.iter().all(Option::is_some), "{shows:?}");
+        assert_eq!(plain.stain_texture, None);
+        let [body, window, again] = &model.meshes[..] else { panic!("{}", model.meshes.len()) };
+        assert_eq!((&body.uvs, &body.uvs2), (&quad(0).uvs, &tiles));
+        assert!(window.uvs2.is_empty() && window.like.is_none() && body.like.is_none());
+        let like = again.like.expect("the second window is the first once more");
+        assert_eq!(like.mesh, 1);
+        let moved: Vec<_> =
+            window.positions.iter().map(|p| model::transform_point(&like.place, *p)).collect();
+        assert_eq!((moved, again.positions[0]), (again.positions.clone(), [7.0, 0.0, 0.0]));
     }
 
     #[test]

@@ -7,15 +7,15 @@
 use crate::ReadError;
 use crate::lamps::{Lamp, LampFunction, LampLight, LampShape, LampSide};
 use crate::model::{
-    Bone, Clip, Material, Mesh, Model, Morph, MorphChannel, MorphShape, Skin, Stats, Surface,
+    Bone, Clip, Like, Material, Mesh, Model, Morph, MorphChannel, MorphShape, Skin, Stats, Surface,
     Texture, Track, WeightTrack,
 };
 use crate::motion::{Aim, Belt, Follow, Move, MoveKind, Viewpoint};
 
 const MAGIC: &[u8; 4] = b"BHMD";
-const VERSION: u32 = 12;
+const VERSION: u32 = 13;
 /// Changes whenever the encoding or what readers produce changes (cache keys use it).
-pub const FORMAT_TAG: &str = "bhmd-12-belts-2026-12-30";
+pub const FORMAT_TAG: &str = "bhmd-13-tiles-2026-12-30";
 
 type M4 = [[f32; 4]; 4];
 
@@ -173,12 +173,15 @@ pub fn encode(m: &Model) -> Vec<u8> {
         w.floats(&mesh.positions);
         w.floats(&mesh.normals);
         w.floats(&mesh.uvs);
+        w.floats(&mesh.uvs2);
         w.len(mesh.indices.len());
         for i in &mesh.indices {
             w.u32(*i);
         }
         w.opt(mesh.material);
         w.opt(mesh.node);
+        w.opt(mesh.like.map(|l| l.mesh));
+        w.floats(mesh.like.as_ref().map_or(&[], |l| &l.place[..]));
         match &mesh.skin {
             None => w.u8(0),
             Some(s) => {
@@ -254,6 +257,8 @@ pub fn encode(m: &Model) -> Vec<u8> {
                 w.floats(l.gives(f).as_slice());
             }
         }
+        w.u8(u8::from(mat.tiled) | u8::from(mat.glow_tiled) << 1);
+        w.opt(mat.stain_texture);
     }
     w.len(m.textures.len());
     for t in &m.textures {
@@ -385,6 +390,7 @@ pub fn decode(bytes: &[u8]) -> Result<Model, ReadError> {
         let positions = r.floats::<3>()?;
         let normals = r.floats::<3>()?;
         let uvs = r.floats::<2>()?;
+        let uvs2 = r.floats::<2>()?;
         let n = r.len(4)?;
         let mut indices = Vec::with_capacity(n);
         for _ in 0..n {
@@ -392,6 +398,12 @@ pub fn decode(bytes: &[u8]) -> Result<Model, ReadError> {
         }
         let material = r.opt()?;
         let node = r.opt()?;
+        let of = r.opt()?;
+        let place = r.floats::<4>()?;
+        let like = match of {
+            Some(mesh) => Some(Like { mesh, place: place.try_into().map_err(|_| bad())? }),
+            None => None,
+        };
         let skin = match r.u8()? {
             0 => None,
             _ => {
@@ -457,11 +469,13 @@ pub fn decode(bytes: &[u8]) -> Result<Model, ReadError> {
             positions,
             normals,
             uvs,
+            uvs2,
             indices,
             material,
             skin,
             node,
             morphs,
+            like,
         });
     }
     let materials = r.len(8)?;
@@ -473,7 +487,7 @@ pub fn decode(bytes: &[u8]) -> Result<Model, ReadError> {
         let metallic = r.f32()?;
         let roughness = r.f32()?;
         let emissive = *r.floats::<3>()?.first().ok_or_else(bad)?;
-        m.materials.push(Material {
+        let mut mat = Material {
             name,
             base_color,
             base_color_texture,
@@ -512,7 +526,12 @@ pub fn decode(bytes: &[u8]) -> Result<Model, ReadError> {
                     Some(lamp)
                 }
             },
-        });
+            ..Material::default()
+        };
+        let tiled = r.u8()?;
+        (mat.tiled, mat.glow_tiled) = (tiled & 1 != 0, tiled & 2 != 0);
+        mat.stain_texture = r.opt()?;
+        m.materials.push(mat);
     }
     let textures = r.len(16)?;
     for _ in 0..textures {
@@ -669,6 +688,14 @@ mod tests {
         };
         let mut model = model;
         model.meshes[0].node = Some(3);
+        let mut again = model.meshes[0].clone();
+        again.uvs2 = vec![[0.5, 2.0]; again.positions.len()];
+        let mut place = crate::model::IDENTITY;
+        place[3] = [1.0, 2.0, 3.0, 1.0];
+        again.like = Some(Like { mesh: 0, place });
+        model.meshes.push(again);
+        let tiled = Material { tiled: true, stain_texture: Some(0), ..Material::default() };
+        model.materials.push(tiled);
         let bytes = encode(&model);
         assert_eq!(decode(&bytes).expect("decode"), model);
         // Damage anywhere is an error, never a panic.

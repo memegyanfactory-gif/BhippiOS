@@ -89,7 +89,20 @@ pub struct Material {
     /// What it can do as a lamp (`extras.dynamic`). `emissive` is how it looks
     /// where nothing says which of it is on.
     pub lamp: Option<Lamp>,
+    /// Its colour, roughness and relief lie by the mesh's second UVs
+    /// (`Mesh::uvs2`): tiles of true size, brick after brick. Its sky light,
+    /// its stain and the live wear lie by the first ones.
+    pub tiled: bool,
+    /// Of a tiled one: its glow lies with the tiles too.
+    pub glow_tiled: bool,
+    /// What weather left on a tiled one (`extras.dynamic`, sRGB): its colour
+    /// times this picture, divided by [`CLEAN_STAIN`].
+    pub stain_texture: Option<usize>,
 }
+
+/// What a clean place in a `stain_texture` is as linear light: less is dirt,
+/// more is bleached.
+pub const CLEAN_STAIN: f32 = 0.8;
 
 /// What mud, dust, scratches and dents do to a surface goes by what it is
 /// (docs/vehicles/CONTRACT.md).
@@ -136,13 +149,14 @@ impl Surface {
 
 impl Material {
     /// Every texture slot it uses.
-    pub fn texture_slots(&mut self) -> [&mut Option<usize>; 5] {
+    pub fn texture_slots(&mut self) -> [&mut Option<usize>; 6] {
         [
             &mut self.base_color_texture,
             &mut self.metal_rough_texture,
             &mut self.occlusion_texture,
             &mut self.normal_texture,
             &mut self.emissive_texture,
+            &mut self.stain_texture,
         ]
     }
 }
@@ -177,6 +191,9 @@ impl Default for Material {
             wear_uv: 1.0,
             paint: None,
             lamp: None,
+            tiled: false,
+            glow_tiled: false,
+            stain_texture: None,
         }
     }
 }
@@ -191,6 +208,9 @@ pub struct Mesh {
     pub positions: Vec<[f32; 3]>,
     pub normals: Vec<[f32; 3]>,
     pub uvs: Vec<[f32; 2]>,
+    /// The second ones, where the tiles of a `tiled` material lie; empty
+    /// for all others.
+    pub uvs2: Vec<[f32; 2]>,
     /// Triangles.
     pub indices: Vec<u32>,
     pub material: Option<usize>,
@@ -201,6 +221,18 @@ pub struct Mesh {
     pub node: Option<usize>,
     /// Blend shapes (morph targets), applied before skinning.
     pub morphs: Vec<Morph>,
+    /// It is an earlier mesh once more: nodes that share one, as the windows
+    /// of a house do.
+    pub like: Option<Like>,
+}
+
+/// Where a mesh stands that is an earlier one of the model once more.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Like {
+    /// Its place in the model's meshes; that one is like no other.
+    pub mesh: usize,
+    /// What takes the points of that mesh to those of this one.
+    pub place: [[f32; 4]; 4],
 }
 
 /// A blend shape of one mesh: its offsets, driven by one of the model's
@@ -443,6 +475,25 @@ impl Model {
         out
     }
 
+    /// Only the meshes `keep` says yes to. One that looked like a mesh that
+    /// went stands for itself then.
+    pub fn keep_meshes(&mut self, keep: impl Fn(&Mesh) -> bool) {
+        let mut left = 0;
+        let place: Vec<Option<usize>> = (self.meshes.iter())
+            .map(|m| {
+                let stays = keep(m);
+                left += usize::from(stays);
+                stays.then(|| left - 1)
+            })
+            .collect();
+        let mut stays = place.iter();
+        self.meshes.retain(|_| stays.next().is_some_and(Option::is_some));
+        for mesh in &mut self.meshes {
+            let new = |l: Like| Some(Like { mesh: *place.get(l.mesh)?.as_ref()?, ..l });
+            mesh.like = mesh.like.and_then(new);
+        }
+    }
+
     /// Adds a texture slot to be decoded later; returns the slot.
     pub fn pending_texture(&mut self, source: TextureSource, label: impl Into<String>) -> usize {
         let slot = self.textures.len();
@@ -538,8 +589,10 @@ impl Model {
             if mesh.normals.len() != mesh.positions.len() {
                 mesh.normals = smooth_normals(&mesh.positions, &mesh.indices);
             }
-            if !mesh.uvs.is_empty() && mesh.uvs.len() != mesh.positions.len() {
-                mesh.uvs.clear();
+            for uvs in [&mut mesh.uvs, &mut mesh.uvs2] {
+                if uvs.len() != mesh.positions.len() {
+                    uvs.clear();
+                }
             }
             if mesh.material.is_some_and(|m| m >= self.materials.len()) {
                 mesh.material = None;
@@ -607,7 +660,7 @@ impl Model {
                 clip.duration = 0.0;
             }
         }
-        self.meshes.retain(|m| !m.indices.is_empty());
+        self.keep_meshes(|m| !m.indices.is_empty());
         for material in &mut self.materials {
             let count = self.textures.len();
             for slot in material.texture_slots() {
@@ -701,6 +754,31 @@ pub fn mul(a: &[[f32; 4]; 4], b: &[[f32; 4]; 4]) -> [[f32; 4]; 4] {
     out
 }
 
+/// What undoes `m`, which may turn, stretch, lean and move; none when it
+/// presses things flat.
+pub fn inverse(m: &[[f32; 4]; 4]) -> Option<[[f32; 4]; 4]> {
+    let v = |c: usize| [m[c][0], m[c][1], m[c][2]].map(f64::from);
+    let cross = |a: [f64; 3], b: [f64; 3]| {
+        [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+    };
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let rows = [cross(v(1), v(2)), cross(v(2), v(0)), cross(v(0), v(1))];
+    let size = dot(v(0), rows[0]);
+    let most = (0..3).map(|c| dot(v(c), v(c))).fold(0.0, f64::max);
+    if size.abs() <= most.powf(1.5) * 1e-12 {
+        return None;
+    }
+    let rows = rows.map(|r| r.map(|x| x / size));
+    let mut out = IDENTITY;
+    for (r, row) in rows.iter().enumerate() {
+        for (c, x) in row.iter().enumerate() {
+            out[c][r] = *x as f32;
+        }
+        out[3][r] = -dot(*row, v(3)) as f32;
+    }
+    Some(out)
+}
+
 pub const IDENTITY: [[f32; 4]; 4] =
     [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
 
@@ -757,6 +835,20 @@ mod tests {
     }
 
     #[test]
+    fn meshes_that_go_leave_the_others_their_likeness() {
+        let mesh = |name: &str, like: Option<usize>| Mesh {
+            name: name.into(),
+            like: like.map(|mesh| Like { mesh, place: IDENTITY }),
+            ..Mesh::default()
+        };
+        let meshes = vec![mesh("a", None), mesh("b", None), mesh("b2", Some(1)), mesh("a2", Some(0))];
+        let mut model = Model { meshes, ..Model::default() };
+        model.keep_meshes(|m| m.name != "a");
+        let left: Vec<_> = model.meshes.iter().map(|m| m.like.map(|l| l.mesh)).collect();
+        assert_eq!(left, [None, Some(0), None]);
+    }
+
+    #[test]
     fn matrices_compose() {
         let t = [
             [1.0, 0.0, 0.0, 0.0],
@@ -765,5 +857,12 @@ mod tests {
             [5.0, 0.0, 0.0, 1.0],
         ];
         assert_eq!(transform_point(&mul(&t, &IDENTITY), [1.0, 2.0, 3.0]), [6.0, 2.0, 3.0]);
+        let leaning =
+            [[0.0, 2.0, 0.0, 0.0], [-3.0, 0.0, 0.5, 0.0], [0.1, 0.0, 1.0, 0.0], [4.0, 5.0, 6.0, 1.0]];
+        let back = mul(&inverse(&leaning).unwrap(), &leaning);
+        for (a, b) in back.as_flattened().iter().zip(IDENTITY.as_flattened()) {
+            assert!((a - b).abs() < 1e-5, "{back:?}");
+        }
+        assert_eq!(inverse(&[[0.0; 4]; 4]), None);
     }
 }

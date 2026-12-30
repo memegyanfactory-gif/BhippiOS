@@ -578,8 +578,8 @@ impl Pictures {
             // Never so faint that it cannot be seen.
             let through = (clear.iter().sum::<f32>() / clear.len() as f32).max(0.25);
             let solid: Vec<bool> = model.meshes.iter().map(|m| alpha(m) >= 0.98).collect();
-            let mut solid = solid.into_iter();
-            model.meshes.retain(|_| solid.next().unwrap_or(true));
+            let solid = std::cell::RefCell::new(solid.into_iter());
+            model.keep_meshes(|_| solid.borrow_mut().next().unwrap_or(true));
             let behind = draw(&model)?;
             for (a, b) in all.iter_mut().zip(behind.iter()) {
                 *a = (f32::from(*a) * through + f32::from(*b) * (1. - through)).round() as u8;

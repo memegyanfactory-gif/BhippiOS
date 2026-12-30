@@ -28,8 +28,8 @@ use std::path::Path;
 
 pub use lamps::{Lamp, LampFunction, LampLight, LampShape, LampSide};
 pub use model::{
-    Bone, Clip, FLAKE_SIZE, Material, Mesh, Model, Morph, MorphChannel, MorphShape, Skin, Stats,
-    Surface, Texture, Track, WeightTrack, smooth_normals,
+    Bone, CLEAN_STAIN, Clip, FLAKE_SIZE, Like, Material, Mesh, Model, Morph, MorphChannel,
+    MorphShape, Skin, Stats, Surface, Texture, Track, WeightTrack, smooth_normals,
 };
 pub use motion::{Aim, Belt, Follow, Move, MoveKind, Viewpoint};
 
