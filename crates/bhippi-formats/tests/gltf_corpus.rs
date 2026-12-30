@@ -96,3 +96,57 @@ fn every_sample_model_opens() {
     }
     assert!(failures.is_empty(), "{} files did not open", failures.len());
 }
+
+/// The models of our website (engine plan G3.56): the small ones are packed
+/// for the web. Each opens without a word and is as large as the website's
+/// list says.
+///   set BHIPPI_WEB_MODELS=<folder with library.json, light and fast>
+#[test]
+fn every_small_model_of_the_website_opens() {
+    let Some(dir) = std::env::var_os("BHIPPI_WEB_MODELS").map(PathBuf::from) else {
+        eprintln!("BHIPPI_WEB_MODELS not set: skipped");
+        return;
+    };
+    let list: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.join("library.json")).unwrap()).unwrap();
+    let items = list["items"].as_array().unwrap();
+    let (next, wrong) = (std::sync::atomic::AtomicUsize::new(0), std::sync::Mutex::new(vec![]));
+    let look = |id: &str, size: &str, want: &[f64]| -> Result<(), String> {
+        let model = bhippi_formats::read(&dir.join(size).join(format!("{id}.glb")))
+            .map_err(|e| e.to_string())?;
+        if !model.warnings.is_empty() {
+            return Err(model.warnings.join("; "));
+        }
+        let (lo, hi) = model.bounds().ok_or("nothing in it")?;
+        for k in 0..3 {
+            let is = f64::from(hi[k] - lo[k]);
+            // The list rounds to a centimetre; small pieces may be left out.
+            if (is - want[k]).abs() > 0.03 + want[k] * 0.03 {
+                return Err(format!("{is:.2} m instead of {:.2} m along {k}", want[k]));
+            }
+        }
+        Ok(())
+    };
+    std::thread::scope(|s| {
+        for _ in 0..4 {
+            s.spawn(|| {
+                while let Some(item) =
+                    items.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+                {
+                    let id = item["id"].as_str().unwrap();
+                    let size = item["size_m"].as_array().unwrap().iter();
+                    let size: Vec<f64> = size.map(|v| v.as_f64().unwrap()).collect();
+                    for which in ["fast", "light"] {
+                        if let Err(e) = look(id, which, &size) {
+                            wrong.lock().unwrap().push(format!("{which}/{id}: {e}"));
+                        }
+                    }
+                }
+            });
+        }
+    });
+    let mut wrong = wrong.into_inner().unwrap();
+    wrong.sort();
+    println!("{} models, {} of 2 each wrong", items.len(), wrong.len());
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
