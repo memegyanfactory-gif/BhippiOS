@@ -11,6 +11,7 @@ Written 2026-11-27, updated 2026-12-29. Read this first, then `PLAN.md` (§11 st
 - `docs/video-plan.md` — the Video section (2026-12-26): being built since 2026-12-27.
 - `docs/media-tools-plan.md` — picture, video and sound tools for every agent; built in a chat of its own.
 - `docs/ui-fixes-plan.md` — app polish and bug fixes the owner listed.
+- `docs/vehicles/FLEET.md` — the 3D fleet: about 400 vehicles in fourteen groups, made by `crates/bhippi-vehicle`.
 - `AGENTS.md` — the short rules every agent follows.
 
 ## START HERE: state on 2026-12-29, version 0.1.47
@@ -56,6 +57,24 @@ build: 137 programs, **3,946 passed, 2 failed**, 69 ignored. Both ran out of tim
 
 `cargo test -p bhippi-core --test steering_live -- --ignored` tries Stop, messages meanwhile and monitors with the real
 Claude Code on its smallest model (a few cents). Use it after every change to `lib.rs`' turn handling or the Claude adapter.
+
+### The 3D fleet (branch `feat/vehicles`, 2026-12-30; not merged, not in the installed app)
+
+The owner asked for 15 vehicles first, then for 300 to 400 of every kind, inside and outside, all at the cars' quality.
+
+- **See them:** `python -m http.server 8731 --bind 127.0.0.1 --directory docs/vehicles` in the branch's folder, then
+  http://localhost:8731. The page's data (about 6 GB) is not in git: `vehicles FILE --viewer docs/vehicles/data` makes a
+  piece again, `python docs/vehicles/viewer/pack.py --thumbs` its picture. How: `docs/vehicles/FLEET.md`.
+- **Made by** `crates/bhippi-vehicle` from one settings file each (`vehicles/*.vehicle.json`, shared parts in
+  `vehicles/kits/`). Guide `docs/vehicles/SETTINGS.md`, what a file holds `CONTRACT.md`, paint and wear `SHADING.md`,
+  every piece with its numbers `PIECES.md`.
+- **In the engine:** car paint, live mud, dust, scratches and dents, lamps, moving parts, places to sit; the pieces are in
+  the library on fourteen shelves, made when they are added (engine plan G3.48 to G3.49c say what is proven and what is not).
+- **The owner's rules for them:** the cars are the yardstick for every piece; no "Bhippi" on or in a model, so that people
+  can use them freely; not too clean (grime, chips, skid marks); photos of real things are the measure, not Codex's cars;
+  every lamp must switch on.
+- **Not done:** doors, bonnets and boots of the cars do not open yet (vans, buses, lorries, aircraft and ships do); tracks
+  of tanks do not run round; colliders do not follow moving parts or dents; the app's library panel has no shelves yet.
 
 ### Left open
 
