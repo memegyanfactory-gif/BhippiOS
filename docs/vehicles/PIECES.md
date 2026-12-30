@@ -125,7 +125,7 @@ stands in `FLEET.md`. 419 pieces now.
 | truck-snow | Dunmore Winter 26 | Snow plough | 307,615 | 10.7 m |
 | truck-carrier | Dunmore Autohaul | Car carrier | 572,135 | 10.2 m |
 | trailer-box | Longway 53 | Box trailer | 311,973 | 14.8 m |
-| trailer-curtain | Linea 136 Curtain | Curtain trailer | 249,981 | 13.8 m |
+| trailer-curtain | Linea 136 Curtain | Curtain trailer | 249,987 | 13.8 m |
 | trailer-tanker | Lattea 30 | Milk tank trailer | 152,486 | 13.5 m |
 | trailer-flatbed | Plateau 136 | Flat bed trailer | 221,436 | 13.7 m |
 | trailer-container | Selkirk Box 40 | Container trailer | 175,973 | 12.5 m |
