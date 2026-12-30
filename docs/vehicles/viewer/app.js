@@ -182,7 +182,7 @@
     // A building or a tree from where one would take its picture. `eye`: how high
     // one stands, in metres; `most`: how far off at most, then one looks up at it.
     stand(car, yaw, eye, fov, fill = 0.86, most = 1e9) {
-      const at = this.centre(car), g = car.ground; let pitch = 0, dist = 1; yaw *= RAD;
+      const at = this.centre(car), g = 0; let pitch = 0, dist = 1; yaw *= RAD;
       for (let i = 0; i < 6; i++) { dist = this.distance(car, yaw, pitch, fov, at, fill); if (dist > most) { dist = most; at[1] = Math.min(at[1], g + eye + most * 0.46); } pitch = Math.asin(Math.max(-0.95, Math.min(0.95, (g + eye - at[1]) / dist))); }
       return { yaw, pitch, at, fov, dist };
     }
@@ -199,9 +199,11 @@
     static viewFor(car, name) { const as = { vehicles: { street: 'wheel', below: 'wheel', wall: 'paint', bark: 'paint', air: 'top' }, buildings: { wheel: 'street', below: 'street', paint: 'wall', bark: 'wall', top: 'air' }, plants: { wheel: 'below', street: 'below', paint: 'bark', wall: 'bark', top: 'air', cabin: 'front34' } }; return (car && as[car.sort][name]) || name; }
     preset(name, car = this.car) {
       name = App.viewFor(car, name); if (car.rooted && name !== 'cabin') {
-        const H = car.hi[1] - car.base, W = Math.max(car.size[0], car.size[2]), eye = Math.max(Math.min(1.65, 0.6 * H), Math.min(9, 0.42 * H)), lens = 25 * RAD;
+        const H = car.hi[1] - car.base, W = Math.max(car.size[0], car.size[2]), eye = Math.max(Math.min(1.65, 0.6 * H), Math.min(9, 0.42 * H)), lens = 25 * RAD, flat = H < W / 6, above = (y, p) => { const at = this.centre(car), yaw = y * RAD, pitch = p * RAD; return { yaw, pitch, at, fov: lens, dist: this.distance(car, yaw, pitch, lens, at, 0.88) }; };
+        // Something flat, a road or a square, is seen from above.
+        if (flat && ['front34', 'side', 'front', 'rear34', 'rear'].includes(name)) return above({ front34: 37, side: 90, front: 0, rear34: 145, rear: 180 }[name], 30);
         switch (name) {
-          case 'side': return this.stand(car, 90, eye, lens); case 'front': return this.stand(car, 0, eye, lens); case 'rear': return this.stand(car, 180, eye, lens); case 'rear34': return this.stand(car, 145, eye, lens); case 'high34': case 'air': { const at = this.centre(car), yaw = 38 * RAD, pitch = 36 * RAD; return { yaw, pitch, at, fov: lens, dist: this.distance(car, yaw, pitch, lens, at, 0.88) }; }
+          case 'side': return this.stand(car, 90, eye, lens); case 'front': return this.stand(car, 0, eye, lens); case 'rear': return this.stand(car, 180, eye, lens); case 'rear34': return this.stand(car, 145, eye, lens); case 'high34': case 'air': return above(38, flat ? 55 : 36);
           case 'street': return this.stand(car, 27, Math.min(1.65, 0.6 * H), 56 * RAD, 0.94, Math.max(9, 0.5 * W + 26));
           case 'below': return { yaw: 25 * RAD, pitch: -50 * RAD, at: [car.mid[0], car.ground + Math.max(0.4 * H, 1), car.mid[2]], fov: 62 * RAD, dist: Math.max(0.6, (Math.max(0.4 * H, 1) - Math.min(1.4, 0.2 * H)) / Math.sin(50 * RAD)) };
           case 'wall': case 'bark': { const { at, wide } = this.closeTo(car); return { yaw: 32 * RAD, pitch: 4 * RAD, at, fov: lens, dist: wide / (2 * Math.tan(lens / 2)) }; }

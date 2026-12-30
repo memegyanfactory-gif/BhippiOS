@@ -217,6 +217,8 @@
       this.big = Math.max(wide < 3.6 ? wide / 3.6 : Math.max(1, wide / 6), this.size[1] / 3.4);
       // Buildings and plants are rooted: no wheels, no water, a ground of their own.
       this.sort = BV.sectionOf ? BV.sectionOf(entry) : 'vehicles'; this.rooted = this.sort !== 'vehicles'; this.land = this.big > 13 ? '^^' : '^';
+      // Roads and the like have their top at 0 and reach into the ground: it lies at their foot.
+      this.under = this.rooted && ['roads', 'street', 'stones', 'ground'].includes(cat) ? Math.min(0, this.lo[1]) : 0;
       // Boats float (`water`), up to their water line; what flies may leave the ground.
       this.swims = !this.rooted && (cat === 'boats' || cat === 'ships' || (told !== undefined && this.lo[1] < told - 0.02)); this.flies = !this.rooted && ['planes', 'jets', 'helicopters', 'space', 'flying'].includes(cat); this.line = told ?? this.lo[1] + 0.085 * Math.pow(wide, 0.85); this.water = false; this.lift = 0;
       const buffer = (data, to = gl.ARRAY_BUFFER) => { const b = gl.createBuffer(); gl.bindBuffer(to, b); gl.bufferData(to, data, gl.STATIC_DRAW); return b; };
@@ -369,12 +371,12 @@
     // How high the ground or the water lies, seen from the vehicle; as shown
     // now, or as it will be in a place.
     // A ship is drawn with its water line at zero: on a floor it stands on its keel.
-    get ground() { return this.water ? this.line : (this.swims ? this.lo[1] : 0) - this.lift; }
+    get ground() { if (this.rooted) return this.under; return this.water ? this.line : (this.swims ? this.lo[1] : 0) - this.lift; }
     groundIn(place) { return place.p.water ? this.line : (this.swims ? this.lo[1] : 0) - this.lift; }
     litKey(place) { return place.key + '@' + this.groundIn(place).toFixed(3) + '/' + this.litPose + '#' + this.coatN; }
     // The lowest part one sees: a floating hull begins at the water.
     // What a building has under the ground does not count.
-    get base() { return this.water ? this.line : this.rooted ? Math.max(0, this.lo[1]) : this.lo[1]; }
+    get base() { return this.water ? this.line : this.rooted ? (this.under < 0 ? this.under : Math.max(0, this.lo[1])) : this.lo[1]; }
     // What it stands on, and how far that reaches: its middle and half its size;
     // 0 grass, 1 slabs, 2 asphalt, 3 gravel; how round the corners are; the slabs.
     yard() {
