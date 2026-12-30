@@ -1033,6 +1033,9 @@ fn item(
                 let high = w.min(h) * 0.16;
                 let lid = blob([w * 0.90, h * 0.90, high * 2.0], 3.2, 5, clear_of(color, room));
                 made.soft.add(lid.moved(|p| aim.face(at, v(p.x, p.y, p.z.max(0.0) + 0.0012))));
+                if room.tinted && m == Mat::LampReverse {
+                    made.cut.add(window(room, q, a, it.size, m));
+                }
                 for (does, _) in m.lamp() {
                     if *does != "turn" || share >= 0.0 {
                         let p = [at - aim.dir * (deep * 0.7)];
@@ -1081,6 +1084,28 @@ fn item(
         }
     }
     Ok(())
+}
+
+/// A clear pane let into a coloured cover, in front of a white light at `q`:
+/// through red plastic it would shine red.
+fn window(room: &Room<'_>, q: P2, from: P2, [w, h]: P2, m: Mat) -> Geo {
+    let (n, k) = (((w / 0.0032).round() as usize).clamp(6, 16) + 2, 6);
+    at_once(
+        grid(n, k, m, |i, j| {
+            // The outermost row goes down into the cover.
+            let edge = i == 0 || i == n || j == 0 || j == k;
+            let t =
+                |i: usize, n: usize| (i.clamp(1, n - 1) - 1) as f64 / (n - 2) as f64 * 2.0 - 1.0;
+            let (x, y) = (t(i, n), t(j, k));
+            let round = |a: f64, b: f64| a * (1.0 - 0.16 * b.powi(4) * a.powi(4));
+            let s = if edge { 1.02 } else { 1.0 };
+            let o = [q[0] + round(x, y) * w * 0.5 * s, q[1] + round(y, x) * h * 0.5 * s];
+            let (p, n) = room.cover(room.find(o, from));
+            // Moulded in fine ribs.
+            p + n * if edge { -0.0008 } else { 0.0006 + 0.0010 * (i % 2) as f64 }
+        })
+        .looking(room.aim.dir),
+    )
 }
 
 /// All of it blinks at once.
