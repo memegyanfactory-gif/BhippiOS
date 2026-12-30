@@ -2,15 +2,19 @@
 
 STATUS: WORKING
 
-PAUSED on 30 December 2026 at 13:02 by the owner: the PC lagged. Nothing is built, drawn or tested until they say to go on;
-both wake-up timers are off. While they are at the PC: one or two helpers, one build at a time with few threads.
+GOING ON since 30 December 2026, 13:22, "lighter": two helpers at most, one build at a time (`D:/BhippiBuild/tools/one.sh`),
+everything of this work on a third of the processor (`D:/BhippiBuild/tools/light_guard.py`).
 
-NEXT, when it goes on: everything that is on the page, with its numbers, stands in `PIECES.md` (written by
+NEXT: everything that is on the page, with its numbers, stands in `PIECES.md` (written by
 `python docs/vehicles/viewer/pieces.py`; run it after packing).
-1. The 50 sculpted cars with clean meshes: 16 are remade and on the page, 34 are not. The bumper of `wedge-1980s` folds
-   with the newest maker (e4f68d4b). Then the same faults on the other vehicles, and all checks.
-2. Furniture made once, with its own section; more buildings; the world from what exists; the material library.
-3. With the chat "Splash screen redesign": merge `main` (63cb971b) into `feat/vehicles`; it clashes in six files (engine
+1. The world (`tools/library/world.py` writes `data/world.js`; run it again whenever more light copies are ready; it says how
+   many vehicles have their place). The light copies come from `viewer/far.py`. Open: painted bands and names smear on the
+   nearest copy, large bare paving in the town, its frame time is not measured.
+2. All 50 sculpted cars are remade and on the page. Left on them: wing struts through the blade of the two hypercars, the fin
+   tip of the 1950s car, a notch at the tailgate glass of the estates. Then the same faults on aircraft, spacecraft and ships:
+   the maker is mended (walls behind openings), they are not remade yet.
+3. More buildings and furniture; the material library.
+4. With the chat "Splash screen redesign": merge `main` (63cb971b) into `feat/vehicles`; it clashes in six files (engine
    `render/mod.rs`, `script/mod.rs`, `viewer.rs`; game `library_vehicles.rs`; player `lib.rs`, `runtime.rs`). Run all checks,
    then name them the commit they can take: they wait for it. Their ten props (`tools/library/props/basics.py`) are settings of
    our building maker and belong on the page and in the world, so the well begun here is left out. Chair, stool, table and
