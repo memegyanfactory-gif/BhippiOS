@@ -1,0 +1,24 @@
+{
+  "format": "bhippi-plant",
+  "version": 1,
+  "name": "Italian cypress",
+  "kind": "Conifer",
+  "category": "conifers",
+  "order": 41200,
+  "about": "A dark narrow flame, closed from the ground to the tip.",
+  "habit": "spread",
+  "seed": 3,
+  "age": 0.8,
+  "height": 13,
+  "crown": {"shape": "column", "width": 2.1, "from": 0.015, "full": 1.0, "lumps": 0.35, "billows": 40, "shell": 0.9},
+  "trunk": {"r": 0.17, "taper": 0.9, "lean": 2, "bend": 1, "flare": 0.5, "roots": 6, "fork": 0.95},
+  "branches": [
+    {"n": 60, "angle": [9, 20], "length": 0.9, "up": 0.7, "gnarl": 0.15},
+    {"n": 5, "angle": [15, 30], "length": 0.8, "up": 0.7, "gnarl": 0.2},
+    {"up": 0.8, "gnarl": 0.2}
+  ],
+  "bark": "cypress",
+  "leaf": {"kind": "cypress", "size": 0.012, "n": 9000000, "per": 90, "shoot": 0.26, "twigs": 8, "way": "alternate", "angle": 24, "droop": -0.1, "sky": 0.1, "fine": 0.006, "fork": 28},
+  "season": "summer",
+  "wind": 0.5
+}

@@ -161,15 +161,16 @@ impl Crown {
     }
 }
 
-struct Nodes {
-    p: Vec<V>,
+#[derive(Default)]
+pub struct Nodes {
+    pub p: Vec<V>,
     up: Vec<usize>,
     kids: Vec<u8>,
     limb: Vec<f64>,
 }
 
 impl Nodes {
-    fn add(&mut self, p: V, up: usize, limb: f64) -> usize {
+    pub fn add(&mut self, p: V, up: usize, limb: f64) -> usize {
         self.p.push(p);
         self.up.push(up);
         self.kids.push(0);
@@ -252,7 +253,9 @@ pub fn spread(s: &Spec) -> Result<Grown, String> {
             let w = wander(far / (wide * 0.055), own);
             let k = (step / (wide * 0.02)).min(1.5);
             d = (d + w * (o.gnarl * 0.34 * k) + Y * (o.up * 0.075 * k)).unit();
-            if p.y < crown.low + 0.06 * (crown.high - crown.low) && d.y < 0.5 {
+            if p.y < crown.low + 0.06 * (crown.high - crown.low)
+                && d.y < if s.crown.from < 0.35 { 0.5 } else { 0.05 }
+            {
                 // Below the crown they rise into it.
                 d = (d + Y * 0.16).unit();
             }
@@ -360,10 +363,14 @@ pub fn spread(s: &Spec) -> Result<Grown, String> {
         goals.push(q);
     }
     colonise(&mut n, goals, step, kill, &fine, Rng::part(seed, 4));
-    Ok(finish(s, &n, &crown, step))
+    let mut g = wooden(s, &n, step);
+    roots(s, &mut g);
+    hang(s, &mut g, &crown);
+    shoots(s, &mut g, &crown);
+    Ok(g)
 }
 
-fn colonise(n: &mut Nodes, mut goals: Vec<V>, step: f64, kill: f64, o: &Order, mut rng: Rng) {
+pub fn colonise(n: &mut Nodes, mut goals: Vec<V>, step: f64, kill: f64, o: &Order, mut rng: Rng) {
     let reach = kill * 7.0;
     let mut near: Vec<(usize, f64)> = vec![(0, f64::MAX); goals.len()];
     let mut from = 0;
@@ -545,8 +552,8 @@ pub fn tiers(s: &Spec) -> Result<Grown, String> {
     Ok(g)
 }
 
-/// Thickness, branches one after the other, and where shoots stand.
-fn finish(s: &Spec, n: &Nodes, crown: &Crown, step: f64) -> Grown {
+/// Thickness, and branches one after the other.
+pub fn wooden(s: &Spec, n: &Nodes, step: f64) -> Grown {
     let count = n.p.len();
     let stems = n.up.iter().filter(|u| **u == usize::MAX).count().max(1);
     let mut tips = vec![0.0f64; count];
@@ -641,11 +648,7 @@ fn finish(s: &Spec, n: &Nodes, crown: &Crown, step: f64) -> Grown {
         todo.extend(later);
     }
     swayed(&mut out);
-    let mut g = Grown { branches: out, shoots: Vec::new(), step };
-    roots(s, &mut g);
-    hang(s, &mut g, crown);
-    shoots(s, &mut g, crown);
-    g
+    Grown { branches: out, shoots: Vec::new(), step }
 }
 
 /// How far each place goes with the wind: thin wood more than thick.
@@ -825,6 +828,34 @@ fn shoots(s: &Spec, g: &mut Grown, crown: &Crown) {
         });
     }
     bare(g, &used, thin);
+}
+
+/// Where flowers stand: at the ends of the outermost shoots.
+pub fn flowering(s: &Spec, o: &Leaves, g: &Grown) -> Vec<Shoot> {
+    let wanted = ((o.n as f64 / o.on_shoot()).round() as usize).max(1);
+    let score = |sh: &Shoot| {
+        let own =
+            hash((sh.at.x * 911.0) as i64, (sh.at.y * 911.0) as i64, (sh.at.z * 911.0) as i64);
+        sh.seen + 0.35 * sh.out.y * o.stand.max(0.0) + 0.55 * own
+    };
+    let mut all: Vec<&Shoot> = g.shoots.iter().collect();
+    all.sort_by(|a, b| score(b).total_cmp(&score(a)));
+    let mut rng = Rng::part(s.seed, 9);
+    all.into_iter()
+        .take(wanted)
+        .map(|sh| {
+            let dir =
+                (sh.dir * (1.0 - o.stand.abs()) + Y * o.stand + sh.out * 0.35 + rng.way() * 0.15)
+                    .unit();
+            Shoot {
+                at: sh.at + sh.dir * (sh.long * rng.from(0.55, 0.95)),
+                dir,
+                long: o.shoot * rng.from(0.8, 1.2),
+                hangs: false,
+                ..*sh
+            }
+        })
+        .collect()
 }
 
 /// Takes away thin wood that bears nothing: in the shade twigs die and fall.

@@ -1,0 +1,23 @@
+{
+  "format": "bhippi-leaf",
+  "name": "Date leaflet",
+  "half": [
+    [[0, 0], [0.022, 0.08], [0.026, 0.45], [0, 0.45]],
+    [[0, 0.45], [0.026, 0.45], [0.004, 1], [0, 1]]
+  ],
+  "stalk": [0, 0],
+  "fold": 34,
+  "curl": 6,
+  "veins": "line",
+  "vein_n": 2,
+  "vein_angle": 30,
+  "late": ["#94804f", "#77643e"],
+  "vein": "#a9b78a",
+  "through": [0.12, 0.16, 0.06],
+  "under": 0.2,
+  "rough": 0.42,
+  "spring": ["#6f8a5c", "#506c48"],
+  "summer": ["#6f8a5c", "#506c48"],
+  "autumn": ["#6f8a5c", "#506c48"],
+  "evergreen": true
+}

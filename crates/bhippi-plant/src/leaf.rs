@@ -206,6 +206,7 @@ pub fn pictures(l: &LeafSpec, cell: usize) -> Result<[Picture; 2], String> {
     let two = |c: &[String; 2]| -> Result<[[f64; 3]; 2], String> { Ok([hex(&c[0])?, hex(&c[1])?]) };
     let colors = [two(&l.spring)?, two(&l.summer)?, two(&l.autumn)?, two(&l.late)?];
     let pale = hex(&l.vein)?;
+    let foot = if l.foot.is_empty() { None } else { Some(hex(&l.foot)?) };
     let place = |x: usize, y: usize| {
         let (cx, cy) = (x / cell, y / cell);
         let u = ((x % cell) as f64 + 0.5) / cell as f64;
@@ -241,7 +242,11 @@ pub fn pictures(l: &LeafSpec, cell: usize) -> Result<[Picture; 2], String> {
                 let how = rim * if season == 3 { 0.85 } else { 0.30 };
                 c = [0, 1, 2].map(|i| mix(c[i], brown[i], how));
             }
-            let c = [0, 1, 2].map(|i| mix(c[i], rib[i], near));
+            let mut c = [0, 1, 2].map(|i| mix(c[i], rib[i], near));
+            if let Some(foot) = foot {
+                let on = smooth(0.42, 0.10, py + 0.10 * (blot - 0.5));
+                c = [0, 1, 2].map(|i| mix(c[i], foot[i], on));
+            }
             // A few spots where something ate or fell.
             let spot = noise(px * 26.0 + 9.0, py * 23.0 + 5.0, 999, 999, seed + 5);
             let k = 1.0 - 0.45 * smooth(0.86, 0.93, spot) * if look == 3 { 1.0 } else { 0.4 };

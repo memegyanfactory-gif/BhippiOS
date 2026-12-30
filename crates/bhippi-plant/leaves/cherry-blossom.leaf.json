@@ -1,0 +1,31 @@
+{
+  "format": "bhippi-leaf",
+  "name": "Cherry blossom",
+  "half": [
+    [[0, 0], [0.21, 0.3], [0.27, 0.62], [0, 0.62]],
+    [[0, 0.62], [0.27, 0.62], [0.16, 0.96], [0, 0.9]]
+  ],
+  "parts": [
+    [0, 0, 0, 0.52],
+    [0, 0, 72, 0.52],
+    [0, 0, 144, 0.52],
+    [0, 0, 216, 0.52],
+    [0, 0, 288, 0.52]
+  ],
+  "stalk": [0.55, 0.03],
+  "fold": 10,
+  "curl": 22,
+  "veins": "feather",
+  "vein_n": 4,
+  "vein_angle": 35,
+  "spring": ["#f6dfe4", "#eec3cf"],
+  "summer": ["#f6dfe4", "#eec3cf"],
+  "autumn": ["#f6dfe4", "#eec3cf"],
+  "late": ["#f6dfe4", "#eec3cf"],
+  "vein": "#f3d3db",
+  "through": [0.5, 0.4, 0.42],
+  "under": 0.0,
+  "rough": 0.6,
+  "petal": true,
+  "foot": "#b8506a"
+}

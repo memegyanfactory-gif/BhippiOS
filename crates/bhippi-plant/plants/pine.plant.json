@@ -1,0 +1,25 @@
+{
+  "format": "bhippi-plant",
+  "version": 1,
+  "name": "Scots pine",
+  "kind": "Conifer",
+  "category": "conifers",
+  "order": 41100,
+  "about": "A bare red-barked stem and an open, uneven crown of long needles high up.",
+  "habit": "spread",
+  "seed": 5,
+  "age": 0.8,
+  "height": 17,
+  "crown": {"shape": "egg", "width": 8.4, "from": 0.5, "full": 0.7, "lumps": 1.0, "billows": 18, "shell": 0.75},
+  "trunk": {"r": 0.25, "taper": 0.8, "lean": 2, "bend": 5, "flare": 0.4, "roots": 6, "fork": 0.93},
+  "branches": [
+    {"n": 17, "angle": [52, 92], "length": 0.85, "up": 0.03, "gnarl": 0.8},
+    {"n": 5, "angle": [35, 60], "length": 0.8, "up": 0.25, "gnarl": 0.7},
+    {"up": 0.25, "gnarl": 0.4}
+  ],
+  "bark": "pine",
+  "leaf": {"kind": "pine", "size": 0.062, "n": 2600000, "per": 150, "shoot": 0.24, "twigs": 4, "way": "brush", "angle": 36, "droop": -0.05, "sky": 0.3, "fine": 0.008, "fork": 42},
+  "season": "summer",
+  "wind": 0.8,
+  "upper": ["pine-top", 0.42]
+}

@@ -28,13 +28,21 @@ pub struct Spec {
     pub branches: Vec<Order>,
     pub bark: String,
     pub leaf: Leaves,
-    pub flower: Option<Extra>,
+    /// Flowers, set out like leaves: `kind` names petals in `leaves/`.
+    pub flower: Option<Leaves>,
     pub fruit: Option<Extra>,
     pub season: String,
     pub wind: f64,
     /// Share of the leaves that is there.
     pub full: f64,
     pub tuft: Option<Tuft>,
+    /// Palms and ferns.
+    pub frond: Option<Frond>,
+    /// Hedges, clipped balls and cones.
+    pub fill: Option<Fill>,
+    /// Another bark higher up (Scots pine): which, and from which share of
+    /// the height.
+    pub upper: Option<(String, f64)>,
 }
 
 impl Default for Spec {
@@ -62,6 +70,9 @@ impl Default for Spec {
             wind: 1.0,
             full: 1.0,
             tuft: None,
+            frond: None,
+            fill: None,
+            upper: None,
         }
     }
 }
@@ -191,7 +202,8 @@ pub struct Leaves {
     pub fork: f64,
     /// How they sit on it: `alternate`, `opposite` (pairs, each across the
     /// last), `flat` (left and right), `rosette` (at the end), `brush` (long
-    /// needles), `tufts` (whorls on short knobs).
+    /// needles), `tufts` (whorls on short knobs), `bloom` (the petals of one
+    /// flower).
     pub way: String,
     /// Away from the shoot, in degrees.
     pub angle: f64,
@@ -206,6 +218,14 @@ pub struct Leaves {
     /// Share of the shoots whose leaves are cut out of quads: those one may
     /// stand beside. The others are pictures of such shoots, with holes.
     pub fine: f64,
+    /// Flowers: 1 upright, 0 as their shoot, -1 hanging.
+    pub stand: f64,
+    /// The way `bloom`: how closed the inner petals are, 0 shut to 1 as open
+    /// as the outer ones.
+    pub inner: f64,
+    /// How many are gone in spring, summer, autumn, late autumn and winter,
+    /// if not as usual for their kind.
+    pub gone: Option<[f64; 5]>,
 }
 
 impl Default for Leaves {
@@ -225,12 +245,93 @@ impl Default for Leaves {
             hang: 0.0,
             hangs: 0,
             fine: 0.04,
+            stand: 0.0,
+            inner: 0.2,
+            gone: None,
+        }
+    }
+}
+
+/// A shape that leaves close.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Fill {
+    /// Boxes that run into one another: from x, y, z to x, y, z in metres.
+    pub boxes: Vec<[f64; 6]>,
+    /// Or something round that stands on the ground: half its width, half its
+    /// height, half its length.
+    pub ball: Option<[f64; 3]>,
+    /// It comes to a point.
+    pub cone: bool,
+    /// How deep the leaves go, in metres.
+    pub deep: f64,
+    /// How uneven the shears left it, in metres.
+    pub rough: f64,
+    /// From one stem to the next, in metres.
+    pub gap: f64,
+}
+
+impl Default for Fill {
+    fn default() -> Self {
+        Self { boxes: Vec::new(), ball: None, cone: false, deep: 0.22, rough: 0.05, gap: 0.33 }
+    }
+}
+
+/// The long leaves of palms and ferns.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Frond {
+    pub n: usize,
+    /// Metres.
+    pub long: f64,
+    /// How far they lean from upright, in degrees: the youngest, the oldest.
+    pub up: P2,
+    /// How far each bends down along its length, in degrees.
+    pub bow: f64,
+    /// Share of its stalk that bears nothing.
+    pub bare: f64,
+    /// Pairs of leaflets, or half the rays of a fan.
+    pub pairs: usize,
+    /// Leaflets away from the stalk, in degrees, at its foot and at its tip;
+    /// of a fan, how far it opens to each side.
+    pub angle: P2,
+    /// Both rows raised like a V (1), level (0), hanging (below 0).
+    pub lift: f64,
+    /// Leaflets stand in several planes (date palm).
+    pub many: bool,
+    pub fan: bool,
+    /// Radius of the stalk at its foot, in metres.
+    pub r: f64,
+    /// Dead ones that hang below the others.
+    pub dead: usize,
+    /// Stubs of older ones on the stem, and on which share of it.
+    pub stubs: usize,
+    pub stub_share: f64,
+}
+
+impl Default for Frond {
+    fn default() -> Self {
+        Self {
+            n: 24,
+            long: 4.0,
+            up: [12.0, 105.0],
+            bow: 60.0,
+            bare: 0.18,
+            pairs: 60,
+            angle: [62.0, 28.0],
+            lift: 0.1,
+            many: false,
+            fan: false,
+            r: 0.035,
+            dead: 0,
+            stubs: 0,
+            stub_share: 0.4,
         }
     }
 }
 
 /// Flowers or fruit on the shoots.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Extra {
     pub kind: String,
@@ -238,8 +339,26 @@ pub struct Extra {
     pub size: f64,
     pub color: String,
     pub second: String,
-    /// The seasons it is there; none: always.
-    pub when: Vec<String>,
+    /// How much longer than wide.
+    pub long: f64,
+    pub rough: f64,
+    /// So many together.
+    pub bunch: usize,
+}
+
+impl Default for Extra {
+    fn default() -> Self {
+        Self {
+            kind: "ball".into(),
+            n: 40,
+            size: 0.07,
+            color: "#a03024".into(),
+            second: String::new(),
+            long: 1.0,
+            rough: 0.4,
+            bunch: 1,
+        }
+    }
 }
 
 /// Grasses, reeds and flowers: many stems from one foot.
@@ -311,6 +430,10 @@ pub struct LeafSpec {
     pub rough: f64,
     /// Stays in winter.
     pub evergreen: bool,
+    /// The petals of a flower: there in spring only, and its colour at the
+    /// foot.
+    pub petal: bool,
+    pub foot: String,
 }
 
 impl Default for LeafSpec {
@@ -337,6 +460,8 @@ impl Default for LeafSpec {
             under: 0.25,
             rough: 0.5,
             evergreen: false,
+            petal: false,
+            foot: String::new(),
         }
     }
 }

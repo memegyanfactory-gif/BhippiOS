@@ -47,6 +47,47 @@ impl Mesh {
         self.p.len() as u32 - 1
     }
 
+    /// Takes some of its quads out into a mesh of their own.
+    pub fn split(&mut self, take: impl Fn(V) -> bool) -> Mesh {
+        let mut out = Mesh::default();
+        let mut new: std::collections::HashMap<u32, u32> = std::collections::HashMap::new();
+        let mut stay = Vec::with_capacity(self.q.len());
+        for q in std::mem::take(&mut self.q) {
+            let mid = q.iter().fold(V::default(), |a, i| a + self.p[*i as usize] * 0.25);
+            if !take(mid) {
+                stay.push(q);
+                continue;
+            }
+            let all = q.map(|i| {
+                *new.entry(i).or_insert_with(|| {
+                    let k = i as usize;
+                    out.point(self.p[k], self.n[k], self.uv[k], self.w[k])
+                })
+            });
+            out.q.push(all);
+        }
+        self.q = stay;
+        self.tidy();
+        out
+    }
+
+    /// Leaves out the points no quad uses.
+    fn tidy(&mut self) {
+        let mut new = vec![u32::MAX; self.p.len()];
+        let mut to = Mesh::default();
+        for q in &self.q {
+            let all = q.map(|i| {
+                let k = i as usize;
+                if new[k] == u32::MAX {
+                    new[k] = to.point(self.p[k], self.n[k], self.uv[k], self.w[k]);
+                }
+                new[k]
+            });
+            to.q.push(all);
+        }
+        *self = to;
+    }
+
     pub fn scene(&self, name: &str, material: usize) -> SceneMesh {
         SceneMesh {
             name: name.into(),

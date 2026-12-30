@@ -1,0 +1,24 @@
+{
+  "format": "bhippi-plant",
+  "version": 1,
+  "name": "Date palm",
+  "kind": "Palm",
+  "category": "palms",
+  "order": 42100,
+  "about": "A stout stem with the stubs of old leaves, stiff grey-green feathers that arch, dates in bunches.",
+  "habit": "fronds",
+  "seed": 3,
+  "age": 0.8,
+  "height": 12,
+  "crown": {"shape": "ball", "width": 7.5},
+  "trunk": {"r": 0.24, "taper": 0.1, "lean": 2, "bend": 3, "flare": 0.35, "roots": 10, "fork": 0.74},
+  "branches": [
+    {}
+  ],
+  "bark": "date",
+  "frond": {"n": 46, "long": 3.7, "up": [8, 128], "bow": 44, "bare": 0.14, "pairs": 66, "angle": [48, 24], "lift": 0.45, "many": true, "r": 0.036, "dead": 6, "stubs": 230, "stub_share": 0.75},
+  "leaf": {"kind": "date", "size": 0.5, "droop": 0.02},
+  "fruit": {"kind": "ball", "n": 420, "size": 0.036, "color": "#b5642a", "second": "#8f4420", "long": 1.5, "rough": 0.35, "bunch": 70},
+  "season": "summer",
+  "wind": 0.8
+}

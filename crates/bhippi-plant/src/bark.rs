@@ -141,7 +141,7 @@ fn place(b: &BarkSpec, t: &Tones, x: f64, y: f64) -> Px {
         let d = (q - q.round()).abs();
         let step = 1.0 - smooth(0.0, 0.16, d);
         h -= step * b.rings[1];
-        c = blend(c, t.crack, step * 0.6);
+        c = blend(c, t.crack, step * 0.38);
     }
     if b.marks[0] > 0.0 {
         // Lenticels: short lines across, pores of the bark.

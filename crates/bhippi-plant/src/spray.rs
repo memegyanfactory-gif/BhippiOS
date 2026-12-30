@@ -37,7 +37,7 @@ const NONE: Dot = Dot { z: f32::MIN, uv: [0.0; 2], n: [0.0; 3], twig: false };
 /// Draws one shoot of each look. `d` dresses for summer; the other seasons
 /// take the same leaves in their own colours.
 pub fn draw(d: &Dress<'_>, leaf: &Picture, twig: [f64; 3], cell: usize) -> Result<Spray, String> {
-    let long = d.s.leaf.shoot;
+    let long = d.o.shoot;
     let mut leaves = 0;
     let many: Vec<[Mesh; 2]> = (0..LOOKS)
         .map(|k| {
@@ -187,6 +187,7 @@ fn lay(m: &[Mesh; 2], x: f64, y: P2, side: usize) -> Vec<Dot> {
 }
 
 /// Puts one on a plant: two quads folded along the shoot, or one flat one.
+#[derive(Clone, Copy)]
 pub struct Card {
     pub at: V,
     pub way: V,

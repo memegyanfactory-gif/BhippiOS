@@ -2,7 +2,7 @@
 
 use std::f64::consts::TAU;
 
-use crate::grow::{Grown, Shoot};
+use crate::grow::Shoot;
 use crate::leaf::{Blade, LOOKS, Stand, blade};
 use crate::math::*;
 use crate::mesh::{Mesh, Sway};
@@ -34,6 +34,8 @@ pub fn stem(to: &mut Mesh, a: V, b: V, r: [f64; 2], n: usize, sway: [Sway; 2], t
 /// one takes, by its own number.
 pub fn season(s: &Spec, l: &LeafSpec, own: f64) -> Option<usize> {
     match s.season.as_str() {
+        "spring" if l.petal => Some(0),
+        "autumn" if l.petal => Some(2),
         "spring" => (own < 0.86).then_some(0),
         "autumn" if !l.evergreen => (own > 0.10).then_some(if own < 0.38 { 3 } else { 2 }),
         "winter" if !l.evergreen => None,
@@ -60,6 +62,7 @@ impl Leaves {
 
 pub struct Dress<'a> {
     pub s: &'a Spec,
+    pub o: &'a Leaves,
     pub l: &'a LeafSpec,
     blades: Vec<Blade>,
 }
@@ -76,19 +79,19 @@ pub struct Green {
 }
 
 impl<'a> Dress<'a> {
-    pub fn new(s: &'a Spec, l: &'a LeafSpec) -> Dress<'a> {
+    pub fn new(s: &'a Spec, o: &'a Leaves, l: &'a LeafSpec) -> Dress<'a> {
         let blades = [(0.6, 0.4), (1.0, 1.0), (1.5, 0.7), (0.8, 1.7), (1.2, -0.3), (1.0, 1.3)]
             .iter()
             .map(|(f, c)| blade(l, l.fold * f, l.curl * c))
             .collect();
-        Dress { s, l, blades }
+        Dress { s, o, l, blades }
     }
 
     /// Leaves on all shoots. `far`: at most so many pictures and nothing
     /// else, each as much larger as there are fewer.
     pub fn shoots(
         &self,
-        g: &Grown,
+        all: &[Shoot],
         spray: &Spray,
         far: Option<usize>,
         to: &mut Green,
@@ -96,12 +99,11 @@ impl<'a> Dress<'a> {
     ) {
         let mut rng = Rng::part(self.s.seed, 8);
         if let Some(most) = far {
-            let all = g.shoots.len().max(1);
-            let each = (all as f64 / most as f64).max(1.0);
+            let each = (all.len() as f64 / most as f64).max(1.0);
             let scale = each.sqrt().min(3.2) * 1.12;
             let mut k = 0.0;
-            while (k as usize) < all {
-                self.card(&g.shoots[k as usize], spray, scale, 0.0, &mut to.spray, &mut rng);
+            while (k as usize) < all.len() {
+                self.card(&all[k as usize], spray, scale, 0.0, &mut to.spray, &mut rng);
                 k += each;
             }
             return;
@@ -111,13 +113,13 @@ impl<'a> Dress<'a> {
             let some = hash((sh.at.x * 997.0) as i64, (sh.at.z * 997.0) as i64, 3);
             sh.at.y - 5.0 * sh.seen - 1.4 * some
         };
-        let mut order: Vec<f64> = g.shoots.iter().map(low).collect();
+        let mut order: Vec<f64> = all.iter().map(low).collect();
         order.sort_by(f64::total_cmp);
-        let share = (order.len() as f64 * self.s.leaf.fine) as usize;
+        let share = (order.len() as f64 * self.o.fine) as usize;
         let edge = order.get(share).copied().unwrap_or(f64::MAX);
         // Large ones are folded along their shoot.
         let o_fold = if spray.x > 0.30 { 0.42 } else { 0.0 };
-        for sh in &g.shoots {
+        for sh in all {
             if low(sh) < edge {
                 to.n += self.shoot(sh, Y, &mut to.leaf, thin, &mut rng);
             } else {
@@ -127,8 +129,16 @@ impl<'a> Dress<'a> {
         }
     }
 
+    /// All of them cut out of quads.
+    pub fn cut(&self, all: &[Shoot], to: &mut Green, thin: &mut Mesh) {
+        let mut rng = Rng::part(self.s.seed, 8);
+        for sh in all {
+            to.n += self.shoot(sh, Y, &mut to.leaf, thin, &mut rng);
+        }
+    }
+
     fn card(&self, sh: &Shoot, spray: &Spray, scale: f64, fold: f64, to: &mut Mesh, rng: &mut Rng) {
-        let o = &self.s.leaf;
+        let o = self.o;
         let own = rng.next();
         let (a, b, c) = (rng.near(), rng.near(), rng.near());
         let light = (1.0 - sh.seen) * 2.0 + 1.6 * rng.next();
@@ -145,6 +155,11 @@ impl<'a> Dress<'a> {
             row,
         };
         spray.put(to, &card, Sway { own, ..sh.sway }, sh.out, 0.62);
+        if self.l.petal {
+            // Flowers are round: a second one across the first.
+            let up = card.way.cross(card.up);
+            spray.put(to, &Card { up, ..card }, Sway { own, ..sh.sway }, sh.out, 0.62);
+        }
     }
 
     /// One shoot with its side twigs and its leaves; how many. `sky`: where up
@@ -157,7 +172,7 @@ impl<'a> Dress<'a> {
         thin: &mut Mesh,
         rng: &mut Rng,
     ) -> usize {
-        let o = &self.s.leaf;
+        let o = self.o;
         let mut n = self.twig(sh, sky, leaf, thin, rng);
         let flat = sh.dir.cross(sky.across(sh.dir).unit());
         for k in 0..o.twigs {
@@ -183,7 +198,7 @@ impl<'a> Dress<'a> {
             stem(thin, sh.at, end, [r, r * 0.5], 3, [sh.sway; 2], 0.2);
         }
         let mut n = 0;
-        let o = &self.s.leaf;
+        let o = self.o;
         let per = ((o.per as f64 * sh.long / o.shoot).round() as usize).max(1);
         let x = beside(sh.dir);
         let turned = rng.next() * TAU;
@@ -208,13 +223,16 @@ impl<'a> Dress<'a> {
                 }
                 // Long needles round the young end (pine).
                 "brush" => (0.30 + 0.70 * (k as f64 + 1.0) / per as f64, k as f64 * 2.399_963),
+                // The petals of one bloom, the inner ones first.
+                "bloom" => (1.0, k as f64 * 2.399_963),
                 "rosette" => (0.72 + 0.28 * (k as f64 + 1.0) / per as f64, k as f64 * 2.399_963),
                 _ => ((k as f64 + 0.8) / per as f64, k as f64 * 2.399_963),
             };
             let own = rng.next();
             let (a, b, c, e) = (rng.near(), rng.near(), rng.next(), rng.near());
             let Some(row) = season(self.s, self.l, own) else { continue };
-            let end = !sh.hangs && k + 1 == per && o.way != "opposite";
+            let bloom = o.way == "bloom";
+            let end = !sh.hangs && k + 1 == per && o.way != "opposite" && !bloom;
             let at = sh.at + sh.dir * (sh.long * t.min(1.0));
             let side = if o.way == "flat" {
                 // The plane lies towards the sky.
@@ -223,12 +241,21 @@ impl<'a> Dress<'a> {
             } else {
                 turn(x, sh.dir, turned + round + a * 0.3)
             };
-            let open = if end { 0.15 } else { (o.angle + 14.0 * b).to_radians() };
+            let part = k as f64 / (per - 1).max(1) as f64;
+            let open = match () {
+                () if end => 0.15,
+                () if bloom => (o.angle * mix(o.inner, 1.0, part.powf(0.8)) + 5.0 * b).to_radians(),
+                () => (o.angle + 14.0 * b).to_radians(),
+            };
             let mut way = sh.dir * open.cos() + side * open.sin();
             way = (way - sky * (o.droop * 1.1) + sh.out * 0.18).unit();
             let want = sky * (0.35 + o.sky) + sh.out * 0.55 + v(a, b, e) * (0.75 * (1.1 - o.sky));
+            let want = if bloom { sh.dir } else { want };
             let up = want.across(way).unit();
-            let size = o.size * (0.80 + 0.36 * c) * if end { 0.85 } else { 1.0 };
+            let size = o.size
+                * if bloom { mix(0.5 + 0.5 * o.inner, 1.0, part) } else { 1.0 }
+                * (0.80 + 0.36 * c)
+                * if end { 0.85 } else { 1.0 };
             // In the sun paler, in the shade dark.
             let light = (1.0 - sh.seen) * 1.9 + 2.0 * rng.next() - 0.3 * up.dot(sky);
             let look = (light.max(0.0) * LOOKS as f64 / 3.0) as usize;

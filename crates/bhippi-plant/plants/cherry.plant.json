@@ -1,0 +1,24 @@
+{
+  "format": "bhippi-plant",
+  "version": 1,
+  "name": "Cherry in blossom",
+  "kind": "Broadleaf tree",
+  "category": "fruit",
+  "order": 43000,
+  "about": "A spreading cherry in spring: every twig full of pale pink blossom.",
+  "habit": "spread",
+  "seed": 6,
+  "age": 0.8,
+  "height": 6.2,
+  "crown": {"shape": "vase", "width": 8.6, "from": 0.24, "full": 0.8, "lumps": 0.9, "billows": 20, "shell": 0.62},
+  "trunk": {"r": 0.19, "taper": 0.6, "lean": 4, "bend": 9, "flare": 0.45, "roots": 6, "fork": 0.26},
+  "branches": [
+    {"n": 7, "angle": [34, 62], "length": 0.92, "up": 0.12, "gnarl": 0.7},
+    {"n": 7, "angle": [30, 55], "length": 0.85, "up": 0.15, "gnarl": 0.7},
+    {"up": 0.1, "gnarl": 0.4}
+  ],
+  "bark": "cherry",
+  "leaf": {"kind": "cherry-blossom", "size": 0.04, "n": 150000, "per": 30, "shoot": 0.26, "twigs": 3, "way": "alternate", "angle": 66, "droop": 0.05, "sky": 0.25, "fine": 0.022},
+  "season": "spring",
+  "wind": 1.0
+}
