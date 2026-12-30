@@ -1,0 +1,25 @@
+//! name: Split slate
+//! kind: stones
+//! about: Stone split along its beds: flat steps, thin leaves broken at the edges, a silky grain, rust here and there.
+//! size: 1.2
+//! deep: 0.010
+//! needs: stone_tools
+//! set steps 0.5 0..1 Few or many steps
+//! set silk 0.5 0..1 Silky shine
+//! set iron 0.3 0..1 Rust between the beds
+//! set tones 0.5 0..1 Clouds of other tones
+//! color main #4a4e53 The stone
+//! color second #5f5b54 Other beds
+//! color light #7d8186 Broken edges
+//! color iron #7c5b3e Rust
+void surface(vec2 u,inout Surf s){
+ vec4 a=f4(u,ivec2(2),6,.55,3);vec4 b=f4(u,ivec2(17),5,.62,23);vec4 c=f4(u,ivec2(200),2,.85,41);
+ // Contour lines of a slow noise are where one bed breaks off.
+ float n=mix(3.,9.,steps);float t=(.5+.45*a.x)*n+.32*b.x+.05*c.x;float id=floor(t);float f=t-id;float t2=(.5+.45*a.y)*n*2.6+.45*b.y+.09*c.y;float id2=floor(t2);float f2=t2-id2;float up=smoothstep(0.,.10,f);float up2=smoothstep(0.,.12,f2);
+ vec4 r=r4(ivec2(int(id),3),31);vec4 r_=r4(ivec2(int(id)-1,3),31);vec4 k=r4(ivec2(int(id2),7),33);vec4 k_=r4(ivec2(int(id2)-1,7),33);
+ float silkG=fbm(rot(.35)*u*1.,ivec2(9,120),3,.7,51);float bed=(id+up)/n;float bed2=(id2+up2)/(n*2.6);
+ float h=.5+.62*(bed-.5)+.26*(bed2-.5)+.022*b.z+.012*c.z;float lip=(1.-smoothstep(.10,.34,f))*smoothstep(0.,.08,f);float lip2=(1.-smoothstep(.12,.34,f2))*smoothstep(0.,.10,f2);
+ vec3 col=mix(c_main,c_second,sat(tones*(mix(r_.x,r.x,up)*.9+.35*a.z+.2*(mix(k_.x,k.x,up2)-.5)-.12)));col*=1.+.22*(mix(r_.y,r.y,up)-.5)+.14*(mix(k_.y,k.y,up2)-.5)+.08*b.w+.09*c.w+.05*silkG;
+ col=over(col,c_light,.42*lip*(.6+.6*b.y)+.22*lip2);col=over(col,c_iron*(1.+.25*c.x),iron*smoothstep(.15,1.1,a.w+.5*b.w+.35*lip));col=over(col,c_main*.35,.55*(1.-smoothstep(0.,.05,f))+.35*(1.-smoothstep(0.,.06,f2)));
+ s.col=col;s.h=h;s.rough=mix(.82,.52,silk)+.08*b.x+.05*silkG+.10*lip;s.ao=1.-.3*(1.-smoothstep(0.,.05,f));
+}

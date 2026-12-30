@@ -1,19 +1,28 @@
 //! name: Plaster
 //! kind: masonry
-//! about: Plaster on a wall: smooth, sponged, thrown on rough, or with the arcs of the trowel.
-//! size: 1.4
-//! deep: 0.004
-//! set rough_cast 0.35 0..1 Grain thrown on the wall
-//! set trowel 0.35 0..1 Arcs of the trowel
+//! about: Plaster on a wall: smooth, thrown on rough or drawn with the trowel; a coat of paint that comes off, and holes down to what is under it.
+//! size: 1.6
+//! deep: 0.006
+//! lay: up
+//! needs: stone_tools
+//! set rough_cast 0.2 0..1 Grain thrown on the wall
+//! set trowel 0.35 0..1 Strokes of the trowel
 //! set cracks_ 0.15 0..1 Fine cracks
-//! set stains 0.3 0..1 Dirt and damp
-//! color main #d8cfc0 The plaster
-//! color dark #a08f78 Dirt
+//! set stains 0.4 0..1 Dirt, damp and mould
+//! set peel 0.0 0..1 Paint come off
+//! set gone 0.0 0..1 Fallen off down to what is under it
+//! color main #cdc6b8 The paint
+//! color under #a69c8a The plaster under it
+//! color dark #6f6350 Dirt
 void surface(vec2 u,inout Surf s){
- float slow=fbm(u,ivec2(2),5,.56,3);float mid=fbm(u,ivec2(10),5,.62,5);float fine=fbm(u,ivec2(130),3,.8,7);
- Cel g=cel(bend(u,ivec2(80),2,.4,9),ivec2(90),1.,11);Cel g2=cel(bend(u,ivec2(120),2,.4,13),ivec2(150),1.,15);float grain=max(sat(1.-g.f1*1.5)*r1(g.id,17),.7*sat(1.-g2.f1*1.5)*r1(g2.id,19));
- Cel a=cel(u,ivec2(5),.9,21);vec4 r=r4(a.id,23);float far=length(a.to-(r.xy-.5)*1.4);float arc=gn(vec2(far*.35,atan(a.to.y,a.to.x)*.1+r.z),ivec2(80,3),25)*.6+gn(vec2(far*.35+r.w,.5),ivec2(23,3),27)*.8;arc*=smoothstep(0.,.10,a.edge);float lip=(1.-smoothstep(.0,.05,a.edge))*r.w;
- float cr=cracks_*cracks(u,ivec2(4),.010,.35*cracks_+.12,29);float dirt=stains*smoothstep(.0,.9,slow+.35*mid);
- vec3 col=mix(c_main,c_dark,.55*dirt);col*=1.+.05*fine+.05*mid+.07*slow;col=mix(col,c_dark*.5,.8*cr);
- s.col=col;s.h=.40+.10*slow+.10*mid+.55*rough_cast*grain+.24*trowel*arc+.26*trowel*lip+.02*fine-.3*cr;s.rough=.90;
+ vec4 a=f4(u,ivec2(2,3),6,.60,3);vec4 b=f4(u,ivec2(15),5,.64,23);vec4 c=f4(u,ivec2(180),2,.85,41);vec4 v=g4(u+vec2(.015*b.z,0),ivec2(20,1),61)+.6*g4(u,ivec2(64,2),63);
+ float grain=0.;if(rough_cast>.01){Cel g=cell(u+.0016*b.xy,ivec2(130),1.,11);vec4 r=r4(g.id,17);grain=sqrt(sat(1.-sq(g.f1*(1.15+.9*r.x))))*(.35+.65*r.y);}
+ // The trowel: long flat strokes that lie over each other.
+ vec4 t=broken(u+.012*a.xy,ivec2(5,7),.95,26.,.8,.35,21);float line=fbm(rot(t.z*6.28)*u,ivec2(3,90),2,.7,int(t.w*7.)+25);float stroke=trowel*(.16*t.x+.10*smoothstep(.35,1.,t.y)+.035*line);
+ float cr=0.;if(cracks_>.01)cr=max(rift(u,ivec2(3,2),.0060,.20+.5*cracks_,71),.6*rift(u+.3,ivec2(8),.011,.65*cracks_,73));
+ float damp=stains*smoothstep(-.15,1.1,a.x+.30*b.x);float run=stains*smoothstep(.25,1.3,v.x+.45*a.y);
+ float f=a.z+.30*b.z+.06*c.z;float bare=peel<.005?0.:smoothstep(0.,.035,f*.55+peel*1.15-.62);float open_=gone<.005?0.:smoothstep(0.,.030,a.w*.55+.17*b.w+.03*c.w+gone*1.2-.68);float near_=gone<.005?0.:smoothstep(-.22,0.,a.w*.55+.17*b.w+gone*1.2-.68);
+ vec3 top=c_main*(1.+.05*a.y+.045*b.y+.035*c.y);vec3 low=c_under*(1.+.12*b.x+.12*c.x+.10*a.y)*(1.+.16*(sat(c.z-.3)-sat(-c.z-.3)));vec3 col=mix(top,low,max(bare,.55*near_*(1.-bare)*smoothstep(-.2,.6,b.y)));
+ col=over(col,c_dark,.62*damp*(.75+.35*b.w)+.45*run);col=over(col,vec3(.045,.043,.032),stains*.55*smoothstep(.55,1.2,a.x+.55*b.w+.25*c.w));col=over(col,c_dark*.35,.75*cr);
+ s.col=col;s.h=.74+.045*a.x+.03*b.x+.012*c.x+.42*rough_cast*(grain-.3)+stroke-.11*bare+.02*bare*(b.x+c.x)-.30*cr-.45*open_;s.rough=mix(.80,.94,max(bare,rough_cast))+.05*b.w-.06*damp;s.ao=1.-.4*cr;s.alpha=1.-open_;
 }
