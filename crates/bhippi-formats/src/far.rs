@@ -217,10 +217,18 @@ impl Soup {
         let two_sided: Vec<bool> = self.of.iter().map(|m| cuts(model.materials.get(*m))).collect();
         let pane: Vec<bool> =
             self.of.iter().map(|m| model.materials.get(*m).is_some_and(see_through)).collect();
-        let views: Vec<V3> = (0..VIEWS)
+        let lamp: Vec<bool> =
+            self.of.iter().map(|m| Shines::of(model.materials.get(*m)).is_some()).collect();
+        let from_below = if lamp.contains(&true) { 8 } else { 0 };
+        let views: Vec<V3> = (0..VIEWS + from_below)
             .map(|i| {
-                // All around, and from below only at a slant.
-                let y = 1.0 - (i as f32 + 0.5) / VIEWS as f32 * 1.4;
+                // All around, and from below only at a slant; but one looks
+                // up at a lamp from right below it.
+                let y = if i < VIEWS {
+                    1.0 - (i as f32 + 0.5) / VIEWS as f32 * 1.4
+                } else {
+                    -0.55 - (i - VIEWS) as f32 * 0.06
+                };
                 let turn = i as f32 * 2.399_963;
                 let r = (1.0 - y * y).max(0.0).sqrt();
                 [r * turn.cos(), y, r * turn.sin()]
@@ -258,7 +266,7 @@ impl Soup {
                 let c = corners(f);
                 let turned = (c[1][0] - c[0][0]) * (c[2][1] - c[0][1])
                     - (c[1][1] - c[0][1]) * (c[2][0] - c[0][0]);
-                if turned <= 0.0 && !two_sided[i] {
+                if (turned <= 0.0 && !two_sided[i]) || (d[1] < -0.5 && !lamp[i]) {
                     continue;
                 }
                 let mid = [0, 1, 2].map(|k| (c[0][k] + c[1][k] + c[2][k]) / 3.0);
@@ -1558,6 +1566,7 @@ impl Net {
     fn simplify(&mut self, most: usize, off: f64, plain: bool) {
         self.measure();
         let small = off * off * 0.2;
+        let held = self.thin(off, most);
         // In each round the cheapest moves that do not touch each other.
         for _ in 0..90 {
             let left = self.faces.len();
@@ -1568,7 +1577,7 @@ impl Net {
             let mut pairs: Vec<u64> = self.edges().into_iter().map(|e| e.0).collect();
             pairs.dedup();
             let over = left.saturating_sub(most);
-            let mut folds = self.weigh(&pairs, &ring, small, plain);
+            let mut folds = self.weigh(&pairs, &ring, small, plain, &held);
             folds.retain(|f| f.free || (over > 0 && f.cost.is_finite()));
             folds.sort_unstable_by(|a, b| {
                 a.cost.total_cmp(&b.cost).then((a.from, a.to).cmp(&(b.from, b.to)))
@@ -1615,8 +1624,81 @@ impl Net {
         }
     }
 
+    /// Posts, pipes and rails: long, and just thick enough to be seen where
+    /// `off` is a pixel. For each point the square of how far it may move
+    /// (infinite for all else), so that they do not fall flat and vanish.
+    fn thin(&self, off: f64, most: usize) -> Vec<f64> {
+        let n = self.points.len();
+        let mut up: Vec<u32> = (0..n as u32).collect();
+        let top = |up: &mut [u32], mut i: u32| {
+            while up[i as usize] != i {
+                up[i as usize] = up[up[i as usize] as usize];
+                i = up[i as usize];
+            }
+            i
+        };
+        for f in &self.faces {
+            let [a, b, c] = f.map(|c| self.point(c));
+            let a = top(&mut up, a);
+            for other in [b, c] {
+                let o = top(&mut up, other);
+                up[o as usize] = a;
+            }
+        }
+        // Of each piece the box around it, its surface and its volume.
+        #[derive(Clone)]
+        struct Piece {
+            lo: [f64; 3],
+            hi: [f64; 3],
+            area: f64,
+            volume: f64,
+        }
+        let none = Piece { lo: [f64::MAX; 3], hi: [f64::MIN; 3], area: 0.0, volume: 0.0 };
+        let mut all: HashMap<u32, Piece> = HashMap::new();
+        for (i, p) in self.points.iter().enumerate() {
+            let piece = all.entry(top(&mut up, i as u32)).or_insert_with(|| none.clone());
+            for k in 0..3 {
+                piece.lo[k] = piece.lo[k].min(p[k]);
+                piece.hi[k] = piece.hi[k].max(p[k]);
+            }
+        }
+        for f in &self.faces {
+            let Some(piece) = all.get_mut(&top(&mut up, self.point(f[0]))) else { continue };
+            let middle = [0, 1, 2].map(|k| (piece.lo[k] + piece.hi[k]) * 0.5);
+            let [a, b, c] = f.map(|c| sub64(self.at(c), middle));
+            let n = cross64(sub64(b, a), sub64(c, a));
+            piece.area += dot64(n, n).sqrt() * 0.5;
+            piece.volume += dot64(a, n) / 6.0;
+        }
+        let long = |p: &Piece| {
+            let d = sub64(p.hi, p.lo);
+            dot64(d, d).sqrt()
+        };
+        let mut thin: Vec<(u32, f64, f64)> = all
+            .iter()
+            .filter_map(|(k, p)| {
+                let radius = 2.0 * p.volume.abs() / p.area.max(1e-12);
+                let shows = radius > 1e-4 && radius > off * 0.17 && radius < off * 3.0;
+                (shows && long(p) > off * 6.0).then(|| (*k, long(p), radius))
+            })
+            .collect();
+        // Not so many that nothing is left for the rest.
+        thin.sort_unstable_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+        thin.truncate(most / 26);
+        let held: HashMap<u32, f64> =
+            thin.into_iter().map(|(k, _, r)| (k, (r * 0.45).powi(2) * 0.2)).collect();
+        (0..n as u32).map(|i| *held.get(&top(&mut up, i)).unwrap_or(&f64::INFINITY)).collect()
+    }
+
     /// What each edge would cost, folded its cheaper way.
-    fn weigh(&self, pairs: &[u64], ring: &Ring, small: f64, plain: bool) -> Vec<Fold> {
+    fn weigh(
+        &self,
+        pairs: &[u64],
+        ring: &Ring,
+        small: f64,
+        plain: bool,
+        held: &[f64],
+    ) -> Vec<Fold> {
         let threads = std::thread::available_parallelism().map_or(2, |n| n.get().clamp(1, 5));
         let part = pairs.len().div_ceil(threads).max(1);
         std::thread::scope(|scope| {
@@ -1633,7 +1715,11 @@ impl Net {
                                 if one <= two { (one, a, b) } else { (two, b, a) };
                             let much =
                                 self.quadrics[a as usize].0[10] + self.quadrics[b as usize].0[10];
-                            let free = cost <= small * much;
+                            let free =
+                                cost <= small.min(held[a as usize].min(held[b as usize])) * much;
+                            // What is thin may not fall flat.
+                            let most = held[a as usize].min(held[b as usize]);
+                            let cost = if cost > most * much { f64::INFINITY } else { cost };
                             out.push(Fold { cost: cost as f32, free, from, to });
                         }
                         out
@@ -2005,6 +2091,33 @@ mod tests {
             assert!(looks(-1.0) && !looks(1.0), "{:?}", mesh.normals);
             let low = mesh.positions.iter().map(|p| p[1]).fold(9.0, f32::min);
             assert!(low < 7.991, "before the lens: {low}");
+        }
+    }
+
+    #[test]
+    fn a_post_stays_when_all_else_gets_plain() {
+        let mut post = Mesh { material: Some(0), ..Mesh::default() };
+        for i in 0..=40u32 {
+            for k in 0..16u32 {
+                let (s, c) = (k as f32 / 16.0 * std::f32::consts::TAU).sin_cos();
+                post.positions.push([s * 0.05, i as f32 * 0.2, c * 0.05]);
+                post.normals.push([s, 0.0, c]);
+                post.uvs.push([k as f32 / 16.0, i as f32 / 40.0]);
+                if i < 40 {
+                    let (a, b) = (i * 16 + k, i * 16 + (k + 1) % 16);
+                    post.indices.extend([a, b, b + 16, a, b + 16, a + 16]);
+                }
+            }
+        }
+        let meshes = vec![post, block([-0.1, 7.9, -0.1], [0.1, 8.1, 0.6], 0)];
+        let materials = vec![Material::default()];
+        let mut model = Model { meshes, materials, ..Model::default() };
+        model.finish(0);
+        for file in versions(&mut model).unwrap() {
+            let far = read_back(&file);
+            let low = |m: &Mesh| m.positions.iter().map(|p| p[1]).fold(9.0, f32::min);
+            assert!(far.meshes.iter().map(low).fold(9.0, f32::min) < 0.3);
+            assert!(far.stats.triangles < 700, "{}", far.stats.triangles);
         }
     }
 

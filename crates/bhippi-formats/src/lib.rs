@@ -30,7 +30,7 @@ use std::path::Path;
 pub use lamps::{Lamp, LampFunction, LampLight, LampShape, LampSide};
 pub use model::{
     Bone, CLEAN_STAIN, Clip, FLAKE_SIZE, Like, Material, Mesh, Model, Morph, MorphChannel,
-    MorphShape, Skin, Stats, Surface, Texture, Track, WeightTrack, smooth_normals,
+    MorphShape, Skin, Stats, Surface, Texture, TextureSource, Track, WeightTrack, smooth_normals,
 };
 pub use motion::{Aim, Belt, Follow, Move, MoveKind, Viewpoint};
 
@@ -39,7 +39,7 @@ pub use motion::{Aim, Belt, Follow, Move, MoveKind, Viewpoint};
 /// read models (the app's model cache) never serve an older result.
 pub const READERS_TAG: &str = "usd-primitives-and-own-transform-2026-12-10+picture-textures-2026-12-11+obj-faces-2026-12-16\
      +material-maps-2026-12-16+clear-coat-and-wear-2026-12-29+lamps-that-flash-2026-12-29+moving-parts-2026-12-29\
-     +baked-wear-2026-12-29";
+     +baked-wear-2026-12-29+belts-and-tiles-of-true-size-2026-12-30+leaves-2026-12-30";
 
 /// File extensions the viewer opens (lower case, without the dot).
 pub const EXTENSIONS: &[&str] = &[
