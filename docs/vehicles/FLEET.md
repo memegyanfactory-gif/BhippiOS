@@ -212,3 +212,7 @@ fittings, never only in colour. Counted with waves 1 and 2. A piece of this list
 | jetpack | Jet pack with two fans | flying | [x] Grasshopper: 36,310 quads, no shut lines; looked at from all four sides, near, with the straps on, sunny (not at night) |
 | flying-police | Flying police car | flying | [x] Kestrel 07: 125,648 quads, 94 mm uneven in 70 m (at the ends of four seams), 0 folds; looked at from all sides, near, from the driver's seat and from behind the mesh, sunny and at night |
 | flying-ambulance | Flying ambulance | flying | [x] Sister Ann: 131,673 quads, 23 mm uneven in 87 m, 0 folds; looked at from all sides, near, from the pilot's seat, beside the patient and on the stretcher, sunny and at night |
+| flying-van | Flying parcel van | flying | [x] Woodpecker 6: 114,961 quads, 23 mm uneven in 84 m, 0 folds; looked at from all sides, near, from below, from the driver's seat and in the hold from both ends, sunny and at night |
+| hover-board | Hover board | flying | [x] Skimmer: 51,250 quads, no shut lines; looked at from all sides, near, from below, standing on it, sunny and at night with the coils alight |
+| racing-pod | Flying race pod | flying | [x] Whiplash 8: 63,710 quads, 0 mm uneven, 0 folds; looked at from all sides, near, from the seat with the glass open and shut, sunny and at night |
+| drone-cargo | Heavy freight drone | flying | [x] Stevedore H8: 107,565 quads, 0 mm uneven, 0 folds; looked at from all sides, near, from below, inside the container with its doors open and shut, sunny and at night |

@@ -1,7 +1,7 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 391 pieces now.
+stands in `FLEET.md`. 395 pieces now.
 
 ## Race and sports cars (`sports`): 33
 
@@ -339,7 +339,7 @@ stands in `FLEET.md`. 391 pieces now.
 | alien-fighter | Skarab | Alien fighter | 50,028 | 10.2 m |
 | alien-walker | Heron on Stilts | Alien walker | 70,474 | 12.5 m |
 
-## Flying cars (`flying`): 7
+## Flying cars (`flying`): 11
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -347,9 +347,13 @@ stands in `FLEET.md`. 391 pieces now.
 | air-taxi | Halcyon | Air taxi with eight rotors | 139,642 | 12.1 m |
 | flying-police | Kestrel 07 | Flying police car | 125,648 | 6.3 m |
 | flying-ambulance | Sister Ann | Flying ambulance | 131,673 | 8.5 m |
+| flying-van | Woodpecker 6 | Flying parcel van | 114,961 | 6.2 m |
+| racing-pod | Whiplash 8 | Flying race pod | 63,710 | 6.9 m |
 | hover-bike | Dragonfly | Hover bike | 30,963 | 4.0 m |
+| hover-board | Skimmer | Hover board | 51,250 | 1.2 m |
 | flying-quad | Mayfly | One-seat multicopter | 36,587 | 4.2 m |
 | jetpack | Grasshopper | Jet pack with two fans | 36,310 | 2.1 m |
+| drone-cargo | Stevedore H8 | Heavy freight drone | 107,565 | 11.5 m |
 
 ## Boats and jet skis (`boats`): 38
 
