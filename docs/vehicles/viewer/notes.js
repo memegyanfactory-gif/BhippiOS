@@ -1,8 +1,9 @@
-// Feedback on every vehicle, kept in this browser.
+// Feedback on every piece, kept in this browser.
 'use strict';
 (() => {
   const BV = window.BV, KEY = 'bhippi-vehicle-feedback';
-  BV.TOPICS = { shape: 'Shape', wheels: 'Wheels', paint: 'Paint', interior: 'Interior', details: 'Details', wireframe: 'Wireframe' };
+  BV.TOPICS = { vehicles: { shape: 'Shape', wheels: 'Wheels', paint: 'Paint', interior: 'Interior', details: 'Details', wireframe: 'Wireframe' }, buildings: { shape: 'Shape', walls: 'Walls and roof', openings: 'Windows and doors', interior: 'Rooms', details: 'Details', wireframe: 'Wireframe' }, plants: { shape: 'Shape', leaves: 'Leaves', bark: 'Bark and branches', blossom: 'Flowers and fruit', details: 'Details', wireframe: 'Wireframe' } };
+  BV.topicsOf = (v) => BV.TOPICS[BV.sectionOf(v)];
   BV.MAKERS = { claude: 'Claude', codex: 'Codex' };
   BV.PAIRS = { race: 'Race car', sedan: 'Sports sedan', suv: 'SUV' };
   BV.pairName = (p) => BV.PAIRS[p] || p.charAt(0).toUpperCase() + p.slice(1).replace(/[-_]/g, ' ');
@@ -29,18 +30,19 @@
 
     text() {
       const L = [], day = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }), means = ['claude', 'codex'].map((m) => [m, this.mean(m)]).filter(([, q]) => q);
-      L.push('# Vehicle feedback', '', day, '');
+      const told = Object.keys(BV.SECTIONS).filter((s) => this.list.some((v) => BV.sectionOf(v) === s && this.has(v.id))), many = (l) => Object.keys(BV.SECTIONS).map((s) => [l.filter((v) => BV.sectionOf(v) === s).length, BV.SECTIONS[s]]).filter(([n]) => n).map(([n, S]) => `${n} ${n === 1 ? S.one : S.many}`).join(', ');
+      L.push(told.length < 2 ? `# ${{ buildings: 'Building', plants: 'Plant' }[told[0]] || 'Vehicle'} feedback` : `# Feedback: ${told.map((s) => BV.SECTIONS[s].many).join(', ')}`, '', day, '');
       if (means.length) L.push(...means.map(([m, q]) => `- ${BV.MAKERS[m]}: ${q.mean.toFixed(1)} of 5 on average (${q.n} rated)`), '');
       const pairs = Object.entries(this.data.pairs); if (pairs.length) { L.push('## Side by side', ''); for (const [p, w] of pairs) L.push(`- ${BV.pairName(p)}: ${w === 'same' ? 'both the same' : BV.MAKERS[w] + ' is better'}`); L.push(''); }
       for (const v of this.list) {
-        if (!this.has(v.id)) continue; const n = this.of(v.id), pick = (k) => Object.keys(BV.TOPICS).filter((t) => n.marks[t] === k).map((t) => BV.TOPICS[t].toLowerCase());
-        L.push(`## ${v.name} (${BV.catName(v)}; made by ${BV.MAKERS[v.maker]}, id \`${v.id}\`)`, ''); if (n.stars) L.push(`- Rating: ${n.stars} of 5`);
+        if (!this.has(v.id)) continue; const n = this.of(v.id), T = BV.topicsOf(v), pick = (k) => Object.keys(T).filter((t) => n.marks[t] === k).map((t) => T[t].toLowerCase());
+        L.push(`## ${v.name} (${told.length > 1 ? BV.words(v).one + ', ' : ''}${BV.catName(v)}; made by ${BV.MAKERS[v.maker]}, id \`${v.id}\`)`, ''); if (n.stars) L.push(`- Rating: ${n.stars} of 5`);
         const good = pick('good'), fix = pick('fix'); if (good.length) L.push(`- Good: ${good.join(', ')}`); if (fix.length) L.push(`- To fix: ${fix.join(', ')}`);
         if (n.text.trim()) L.push(`- Note: ${n.text.trim().replace(/\s*\n\s*/g, ' / ')}`);
         if (n.pins.length) { L.push('- Pinned:'); n.pins.forEach((p, i) => L.push(`  ${i + 1}. ${(p.text || '').trim().replace(/\s*\n\s*/g, ' / ') || '(no words)'} (${p.part.charAt(0).toLowerCase() + p.part.slice(1)}; x ${p.at[0].toFixed(2)}, y ${p.at[1].toFixed(2)}, z ${p.at[2].toFixed(2)} m; surface "${p.mat || '?'}")`)); }
         L.push('');
       }
-      const none = this.list.filter((v) => !this.has(v.id)); if (none.length && none.length < this.list.length) L.push('## Not looked at yet', '', none.length > 40 ? `${none.length} vehicles` : none.map((v) => `${v.name} (${BV.MAKERS[v.maker]})`).join(', '), '');
+      const none = this.list.filter((v) => !this.has(v.id)); if (none.length && none.length < this.list.length) L.push('## Not looked at yet', '', none.length > 40 ? many(none) : none.map((v) => `${v.name} (${BV.MAKERS[v.maker]})`).join(', '), '');
       return L.join('\n').trim() + '\n';
     }
   }

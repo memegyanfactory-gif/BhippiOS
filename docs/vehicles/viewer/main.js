@@ -5,8 +5,8 @@
   if (q.has('hold')) { document.title = 'ready'; return; }
   const fail = (text) => { const e = document.createElement('div'); e.className = 'wait on bad'; e.style.left = '50%'; e.innerHTML = BV.svg('warn', 22) + '<b>The page could not start</b><small></small>'; e.querySelector('small').textContent = text; document.body.append(e); document.title = 'error: ' + text; };
   try {
-    window.VEHICLES = (window.VEHICLES || []).map((v, i) => ({ ...v, order: v.order ?? i })).sort((a, b) => a.order - b.order);
-    if (!window.VEHICLES.length) { fail('No vehicles are packed yet (docs/vehicles/data/index.js is missing or empty).'); return; }
+    window.VEHICLES = (window.VEHICLES || []).map((v, i) => ({ ...v, section: BV.sectionOf(v), maker: v.maker || 'claude', order: v.order ?? i })).sort((a, b) => a.order - b.order);
+    if (!window.VEHICLES.length) { fail('Nothing is packed yet (docs/vehicles/data/index.js is missing or empty).'); return; }
     if (bare) document.body.classList.add('shot');
     const app = (BV.app = new BV.App(document.getElementById('stage')));
     app.tools = new BV.Tools(app); app.drive = new BV.Drive(app); app.listen('rest', () => { if (app.shotMode && !app.setting) document.title = 'ready'; });
