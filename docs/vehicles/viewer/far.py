@@ -19,7 +19,7 @@ LIGHT = DATA / 'light'
 # What the plant maker writes for a distance (docs/plants/GUIDE.md, --far and --card).
 PLANTS = Path(os.environ.get('BHIPPI_PLANTS', 'D:/BhippiBuild/plants'))
 START = '''(async()=>{const c=document.createElement('canvas');c.width=c.height=64;window.G=new BV.Gpu(c);
-window.makeOne=async(id,own)=>{const e=window.VEHICLES.find((v)=>v.id===id);if(!e)return JSON.stringify({error:'no piece of that name'});try{const b=await BV.unpack(await BV.fetchPiece(e)),glb=await BV.readGlb(b),r=await BV.makeFar(G,glb,e);for(const i of glb.images)i.close();if(own){const read=(t)=>BV.readGlb(Uint8Array.from(atob(t),(c)=>c.charCodeAt(0)).buffer),two=BV.joined(await read(own[0]),await read(own[1])),f=await BV.makeFar(G,two,e);r.far=f.far;Object.assign(r.pics,f.pics);for(const k of ['l1','l2','l3'])r.say[k]=f.say[k];}return JSON.stringify(r);}catch(x){return JSON.stringify({error:x.message+' '+(x.stack||'').split('\\n').slice(1,3).join(' ')});}};return 1;})()'''
+window.makeOne=async(id,own)=>{const e=window.VEHICLES.find((v)=>v.id===id);if(!e)return JSON.stringify({error:'no piece of that name'});try{const b=await BV.unpack(await BV.fetchPiece(e)),glb=await BV.readGlb(b),r=await BV.makeFar(G,glb,e);for(const i of glb.images)i.close();if(own){const read=(t)=>BV.readGlb(Uint8Array.from(atob(t),(c)=>c.charCodeAt(0)).buffer),two=BV.joined(await read(own[0]),await read(own[1])),f=await BV.makeFar(G,two,e);r.far=f.far;r.near=f.near;r.pics=f.pics;r.say={...f.say};}return JSON.stringify(r);}catch(x){return JSON.stringify({error:x.message+' '+(x.stack||'').split('\\n').slice(1,3).join(' ')});}};return 1;})()'''
 
 
 def ids_of_world():

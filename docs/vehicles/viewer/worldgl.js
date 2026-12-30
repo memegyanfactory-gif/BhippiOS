@@ -64,9 +64,9 @@ void main(){One o=one();vec3 p=aP.xyz*uBox.w+uBox.xyz,n=aN;part(p,n,o);
 #endif
  int m=int(aC.w*255.+.5);vM=uMat0+m;vec3 P=o.at.xyz+turn(o.q,p*o.at.w);vN=turn(o.q,n);
 #ifdef PLANT
- P=blown(P,o.at.xyz,texelFetch(tMats,ivec2(3,vM),0).x);
+ P=blown(P,o.at.xyz,texelFetch(tMats,ivec2(3+(vM>>13)*4,vM&8191),0).x);
 #endif
- vW=P;vC=mix(aC.rgb/12.92,pow((aC.rgb+.055)/1.055,vec3(2.4)),step(.04045,aC.rgb));if(o.tint.w>.5&&texelFetch(tMats,ivec2(3,vM),0).y>.5)vC=o.tint.rgb;vU=aU*uUvBox.z+uUvBox.xy;vA=aO;vI=vec4(o.more.zw,o.at.xz);gl_Position=uVP*vec4(P,1.);}`;
+ vW=P;vC=mix(aC.rgb/12.92,pow((aC.rgb+.055)/1.055,vec3(2.4)),step(.04045,aC.rgb));if(o.tint.w>.5&&texelFetch(tMats,ivec2(3+(vM>>13)*4,vM&8191),0).y>.5)vC=o.tint.rgb;vU=aU*uUvBox.z+uUvBox.xy;vA=aO;vI=vec4(o.more.zw,o.at.xz);gl_Position=uVP*vec4(P,1.);}`;
 
   // What shines from below in something smooth: the ground beside it, in its own
   // colour and with the shadows on it.
@@ -85,7 +85,7 @@ in vec3 vP,vNo;flat in vec4 vQ;vec3 turn(vec4 q,vec3 v){return v+2.*cross(q.xyz,
 in vec3 vW,vN,vC;in vec2 vU;in float vA;flat in int vM;flat in vec4 vI;out vec4 o;
 uniform highp sampler2D tMats;uniform sampler2DArray tTileC,tTileR,tTileN;uniform float uClear,uGround;uniform vec4 uCarLamps;
 void main(){
- vec4 m0=texelFetch(tMats,ivec2(0,vM),0),m1=texelFetch(tMats,ivec2(1,vM),0),m2=texelFetch(tMats,ivec2(2,vM),0),m3=texelFetch(tMats,ivec2(3,vM),0);
+ vec4 m0=texelFetch(tMats,ivec2(0+(vM>>13)*4,vM&8191),0),m1=texelFetch(tMats,ivec2(1+(vM>>13)*4,vM&8191),0),m2=texelFetch(tMats,ivec2(2+(vM>>13)*4,vM&8191),0),m3=texelFetch(tMats,ivec2(3+(vM>>13)*4,vM&8191),0);
  vec3 E=uEye-vW,v=normalize(E),N=normalize(vN),alb=vC;float rough=m0.x,metal=m0.y,coat=m0.z,ao=vA,glass=m0.w,far_=length(E);bool leaf=m3.x>.5;
  if((m2.w>.5||leaf)&&dot(N,v)<0.)N=-N;vec3 G=N;
  if(m2.x>=0.){

@@ -175,7 +175,7 @@ for s in range(4):
     street(0, -220 - 20 * s, False)
     street(-220 - 20 * s, 0, True)
     street(220 + 20 * s, 0, True)
-put('road-end', 0, -300, 0, y=H)
+put('road-end', 0, -290, 0, y=H)
 put('road-end', -300, 0, 90, y=H)
 put('road-end', 300, 0, 270, y=H)
 
@@ -337,7 +337,7 @@ for k in range(4):
                 q += 1
 
 # ---------------------------------------------------------------- the airfield
-rect('concrete', -470, -466, 470, -308)
+rect('concrete', -470, -466, 470, -306)
 rect('asphalt', -640, -572, 640, -522)
 rect('asphalt', -470, -500, 470, -480)
 for x in (-460, -240, 0, 240, 460):
@@ -382,7 +382,7 @@ for q, a in enumerate([a for a in of('flying') if there(a) and a not in ('jetpac
 
 # ---------------------------------------------------------------- the army's camp, west of the town
 rect('gravel', -650, -130, -326, 118)
-rows(sorted(of('army'), key=lambda a: size(a)[2]), -606, -372, 84, 4.2, -1, 0)
+rows(sorted(of('army'), key=lambda a: size(a)[2]), -560, -400, 88, 4.2, -1, 0)
 for x in range(-648, -326, 3):
     for z, yaw in ((-128, 180), (116, 0)):
         put('fence-wire', x, z, yaw)
@@ -454,10 +454,10 @@ claim('warehouse-brick', -70, 244, 180)
 claim('warehouse-brick', -20, 244, 180)
 for q, a in enumerate(['truck-fridge', 'trailer-box', 'van-box', 'truck-skip', 'forklift', 'trailer-curtain', 'pallets', 'crates', 'drums']):
     claim(a, -138 + q * 15, 266, 0)
-berth = [('ship-container', 110, 326), ('cruise-ship', -150, 332)]
+berth = [('ship-container', 196, 326), ('cruise-ship', -172, 332), ('yacht-super', 404, 344)]
 for a, x, z in berth:
     claim(a, x, z, 90, y=0)
-ships = sorted([a for a in of('ships') if a not in ('ship-container', 'cruise-ship')], key=lambda a: -size(a)[2])
+ships = sorted([a for a in of('ships') if a not in ('ship-container', 'cruise-ship', 'yacht-super')], key=lambda a: -size(a)[2])
 x, z, far = -780, 440, 0
 for a in [a for a in ships if there(a)]:
     w, _, d = size(a)
@@ -467,7 +467,7 @@ for a in [a for a in ships if there(a)]:
         break
     claim(a, x + d / 2, z + w / 2, 90, y=0)
     x, far = x + d + 45, max(far, w)
-boats = [a for a in of('boats') if there(a)]
+boats = [a for a in of('boats') if there(a) and a != 'yacht-super']
 for q, a in enumerate(boats):
     # A marina before the beach.
     claim(a, -640 + (q % 19) * 17, 345 + (q // 19) * 42, 0 if q // 19 else 180, y=0)
@@ -503,20 +503,20 @@ for _ in range(260):
         put(R.choice([a for a in ('grass-tall', 'birch', 'oak', 'hazel', 'poplar') if there(a)]), x, z, R.uniform(0, 360), scale=R.uniform(0.8, 1.2))
 
 views = [
-    {'n': 'Main street, morning', 'at': [-31, H + 1.75, 1.2], 'to': [90, H + 8, -5], 'time': 8.4},
-    {'n': 'The town from the harbour', 'at': [-70, 74, 372], 'to': [10, 12, 0], 'time': 18.2},
+    {'n': 'Main street, morning', 'at': [-46, H + 2.4, 4.4], 'to': [40, H + 6.5, -4], 'time': 9.4},
+    {'n': 'The town from the harbour', 'at': [18, 104, 500], 'to': [8, 6, 90], 'time': 17.6},
     {'n': 'The square at noon', 'at': [-76, H + 1.8, 74], 'to': [-30, H + 5, 30], 'time': 12.6},
-    {'n': 'Quay and container ship', 'at': [16, H + 7, 292], 'to': [150, 16, 300], 'time': 17.4},
-    {'n': 'The airfield', 'at': [14, 11, -286], 'to': [-30, 3, -380], 'time': 9.2},
+    {'n': 'Quay and container ship', 'at': [14, H + 9, 290], 'to': [150, 17, 301], 'time': 16.6},
+    {'n': 'The airfield', 'at': [46, 9.5, -292], 'to': [-20, 3, -352], 'time': 9.4},
     {'n': 'Airliners', 'at': [-440, 13, -374], 'to': [-300, 7, -440], 'time': 10.5},
     {'n': 'The car meet', 'at': [352, H + 4.2, -8], 'to': [404, H, -58], 'time': 16.6},
-    {'n': 'The camp', 'at': [-476, H + 6.5, 106], 'to': [-500, H + 1, 40], 'time': 7.9},
+    {'n': 'The camp', 'at': [-536, H + 6.2, 103], 'to': [-500, H + 1, 60], 'time': 8.6},
     {'n': 'The launch site', 'at': [476, 12, -330], 'to': [570, 46, -440], 'time': 18.6},
     {'n': 'The fleet', 'at': [-420, 62, 392], 'to': [120, 6, 560], 'time': 17.7},
     {'n': 'Town at night', 'at': [-118, 34, 128], 'to': [30, 16, -40], 'time': 21.6},
-    {'n': 'Rain in the street', 'at': [3.8, H + 1.8, 70], 'to': [-3, H + 5, -40], 'time': 15.5, 'rain': True},
+    {'n': 'Rain in the street', 'at': [2.4, H + 1.9, 86], 'to': [-1.5, H + 5, -40], 'time': 15.5, 'rain': True},
     {'n': 'The building site', 'at': [-452, H + 7, 226], 'to': [-470, H + 2, 170], 'time': 11.5},
-    {'n': 'Visitors over the field', 'at': [-372, H + 3, -156], 'to': [-450, 34, -230], 'time': 19.6},
+    {'n': 'Visitors over the field', 'at': [-392, H + 2.2, -176], 'to': [-462, 26, -236], 'time': 19.3},
 ]
 world = {
     'name': 'Harbour town',

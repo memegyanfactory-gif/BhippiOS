@@ -9,6 +9,10 @@
   const RADII = [13, 46, 170, 820], ATLAS = 4096, HALF = ATLAS / 2, MOST = 16;
   // A step is good enough where its error stays below this many pixels.
   const PIXELS = 1.3, EYE = 1.7;
+  // So many different walls, roofs and leaves fit on the card at once.
+  const PICTURES = 480;
+  // Materials stand in columns of 8192: a world of all pieces has more than twenty thousand.
+  const COLUMNS = 4;
   const clamp = (x, a, b) => Math.max(a, Math.min(b, x)), mix = (a, b, t) => a + (b - a) * t, soft = (x) => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
   const quat = (yaw, pitch = 0, roll = 0) => { const [a, b, c] = [yaw / 2, pitch / 2, roll / 2].map((x) => [Math.sin(x), Math.cos(x)]); return [a[1] * b[0] * c[1] + a[0] * b[1] * c[0], a[0] * b[1] * c[1] - a[1] * b[0] * c[0], a[1] * b[1] * c[0] - a[0] * b[0] * c[1], a[1] * b[1] * c[1] + a[0] * b[0] * c[0]]; };
 
@@ -49,7 +53,7 @@
     // The number of the layer that holds these three.
     layer(keys) {
       const k = keys.join(); if (!this.of.has(k)) this.of.set(k, (async () => {
-        const pics = await Promise.all(keys.map((x, i) => this.picture(x, i))); if (this.gone) return 0; const gl = this.g.gl; if (this.n === this.cap) this.grow(Math.min(200, Math.ceil(this.cap * 1.7))); const at = this.n++;
+        const pics = await Promise.all(keys.map((x, i) => this.picture(x, i))); if (this.gone) return 0; const gl = this.g.gl; if (this.n === this.cap) { if (this.cap >= PICTURES) { console.warn('no room for another picture'); return -1; } this.grow(Math.min(PICTURES, Math.ceil(this.cap * 1.4))); } const at = this.n++;
         if (keys[2]) pics[2] = this.high(pics[2]);
         gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); pics.forEach((p, i) => { gl.activeTexture(this.g.spare); gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.tex[i]); gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, at, 512, 512, 1, gl.RGBA, gl.UNSIGNED_BYTE, p); if (p.close) p.close(); }); this.stale = true; return at;
       })()); return this.of.get(k);
@@ -126,7 +130,7 @@
       for (const s of sets) { const p = piece(s.id); for (const a of s.at) { const [x, y, z, yaw = 0, scale = 1, color] = a, o = k * 16; I.set([x, y ?? this.ground(x, z), z, scale, ...quat(yaw * RAD), 0, 0, r(), 0], o); tint(o, color); p.insts.push(k++); } }
       this.movers = moving.map((m) => { const p = piece(m.id), o = k * 16; I.set([0, 0, 0, m.scale || 1, 0, 0, 0, 1, 0, 0, r(), 1], o); tint(o, m.color); p.insts.push(k); return this.path(m, p, k++); });
       const g = this.g; this.tInst = g.texture({ w: 1024, h: Math.ceil((this.count * 4) / 1024) || 1, data: I.subarray(0, (Math.ceil((this.count * 4) / 1024) || 1) * 4096), format: 'RGBA32F', nearest: true }); this.vis = new Uint32Array(1024 * 64); this.tVis = g.texture({ w: 1024, h: 64, format: 'R32UI' });
-      this.partRows = 1; this.matRows = 0; this.tParts = g.texture({ w: 4, h: 8192, format: 'RGBA32F', nearest: true }); this.tMats = g.texture({ w: 4, h: 8192, format: 'RGBA32F', nearest: true }); this.tiles = new Tiles(g); this.todo = [...this.pieces.values()].filter((p) => p.state === 'none').length; this.done = 0; this.missing = [...this.pieces.values()].filter((p) => !p.entry).map((p) => p.id); this.tell('load');
+      this.partRows = 1; this.matRows = 0; this.tParts = g.texture({ w: 4, h: 8192, format: 'RGBA32F', nearest: true }); this.tMats = g.texture({ w: 4 * COLUMNS, h: 8192, format: 'RGBA32F', nearest: true }); this.tiles = new Tiles(g); this.todo = [...this.pieces.values()].filter((p) => p.state === 'none').length; this.done = 0; this.missing = [...this.pieces.values()].filter((p) => !p.entry).map((p) => p.id); this.tell('load');
     }
     // A way through points, its corners rounded, measured along.
     path(m, piece, k) {
@@ -162,7 +166,7 @@
       if (what === 'near') { p.steps[0] = steps[0]; p.near = 'here'; p.seen = performance.now(); return; }
       const layers = await Promise.all(head.tiles.map((t) => this.tiles.layer(t))); if (!this.on || !this.tiles) return; const g = this.g, gl = g.gl;
       const mats = new Float32Array(head.mats.length * 16); head.mats.forEach((m, i) => mats.set([m.rough, m.metal, m.coat, m.glass, ...m.emit, m.func, m.tile >= 0 ? layers[m.tile] : -1, m.scale, m.bump, m.two, m.leaf, m.paint ? 1 : 0, m.cut || 0, 0], i * 16)); const parts = new Float32Array(head.parts.length * 16); head.parts.forEach((q, i) => parts.set([...q.at, q.kind, ...q.axis, q.kind === 2 ? q.rate : q.r, q.steer, 0, 0, 0], i * 16));
-      p.mat0 = this.matRows; p.part0 = this.partRows; this.matRows += head.mats.length; this.partRows += head.parts.length; for (const [t, d, y, n] of [[this.tMats, mats, p.mat0, head.mats.length], [this.tParts, parts, p.part0, head.parts.length]]) { gl.activeTexture(g.spare); gl.bindTexture(gl.TEXTURE_2D, t); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, y, 4, n, gl.RGBA, gl.FLOAT, d); }
+      if ((this.matRows & 8191) + head.mats.length > 8192) this.matRows = (this.matRows | 8191) + 1; if (this.matRows + head.mats.length > 8192 * COLUMNS) throw new Error('no room for its materials'); p.mat0 = this.matRows; p.part0 = this.partRows; this.matRows += head.mats.length; this.partRows += head.parts.length; for (const [t, d, y, n] of [[this.tMats, mats, p.mat0, head.mats.length], [this.tParts, parts, p.part0, head.parts.length]]) { const x = t === this.tMats ? (y >> 13) * 4 : 0; gl.activeTexture(g.spare); gl.bindTexture(gl.TEXTURE_2D, t); gl.texSubImage2D(gl.TEXTURE_2D, 0, x, t === this.tMats ? y & 8191 : y, 4, n, gl.RGBA, gl.FLOAT, d); }
       p.head = head; p.steps = [null, ...steps]; p.lo = head.lo; p.hi = head.hi; p.mid = V.mix(p.lo, p.hi, 0.5); p.size = V.len(V.sub(p.hi, p.lo)) / 2; p.plant = head.mats.some((m) => m.leaf); p.foot = [p.mid[0], p.mid[2], (p.hi[0] - p.lo[0]) / 2, (p.hi[2] - p.lo[2]) / 2]; p.low = p.lo[1]; const zs = head.parts.filter((q) => q.kind === 1).map((q) => q.at[2]); if (zs.length) p.axles = [Math.max(...zs), Math.min(...zs)]; if (p.axles && p.axles[0] - p.axles[1] < 0.3) p.axles = [p.axles[0] + 0.8, p.axles[1] - 0.8]; if (!p.axles) p.axles = [p.size * 0.4, -p.size * 0.4];
       p.state = 'here'; this.done++; this.lampsOld = true; this.shadeOld = true;
     }
