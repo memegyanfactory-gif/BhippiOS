@@ -10,6 +10,7 @@
 pub mod air;
 mod atlas;
 mod bake;
+mod belt;
 mod face;
 mod family;
 mod flight;
@@ -1081,6 +1082,11 @@ struct Piece {
     ways: [V; 3],
     /// Which of the shop's lights are on it, or on what is fixed to it.
     lit: [usize; 2],
+    /// Its parts are links that run.
+    belt: Option<belt::Belt>,
+    /// Of a wheel inside a belt: the belt's name, and how far that goes while
+    /// the wheel turns once.
+    on_belt: Option<(String, f64)>,
 }
 
 /// What each piece goes far with, if it does: a turret itself, and the gun and
@@ -1115,6 +1121,8 @@ impl Default for Piece {
             shut: 0.0,
             ways: [X, Y, Z],
             lit: [0; 2],
+            belt: None,
+            on_belt: None,
         }
     }
 }
@@ -1302,7 +1310,12 @@ fn again(
             shut: p.shut,
             ways: p.ways,
             lit: [before, shop.lights.borrow().len()],
+            belt: p.belt.clone(),
+            on_belt: None,
         };
+        if copy.belt.is_some() && (go.ways[0] - X).len() + (go.ways[1] - Y).len() > 1e-6 {
+            return Err(format!("the belt {} would stand turned", p.name));
+        }
         go.piece(&mut copy);
         more.push(copy);
     }
@@ -1340,7 +1353,12 @@ fn moving(
     let before = shop.lights.borrow().len();
     // What is fixed to a thing of its own; its numbers count from itself, 0.
     let mut own_pieces: Vec<Piece> = Vec::new();
+    let mut belt = None;
+    let runs = n.motion.as_ref().is_some_and(|m| m.kind == "run");
     let whole = !(n.air.is_empty() && n.nodes.is_empty() && n.room.is_empty());
+    if runs && (whole || !n.local || n.aim.is_some() || n.follow.is_some()) {
+        return Err("a belt is `local` and has links, and nothing besides".into());
+    }
     if whole && !n.local {
         return Err("only a `local` node has pieces, nodes and a room of its own".into());
     }
@@ -1356,6 +1374,14 @@ fn moving(
             let (geo, solid) = (first.geo, first.solid);
             let none = (BTreeMap::new(), BTreeMap::new());
             (place, Work { geo, solid, taken: none.0, backs: none.1, rooms: Geo::default() })
+        } else if runs {
+            let mut place = Shop::new(&own)?;
+            place.counts = std::cell::RefCell::new(asked.then(Vec::new));
+            let (geo, made) = links(&place, &own, &stand)?;
+            belt = Some(made);
+            let none = (BTreeMap::new(), BTreeMap::new());
+            let rooms = Geo::default();
+            (place, Work { geo, solid: u32::MAX, taken: none.0, backs: none.1, rooms })
         } else {
             let mut place = Shop::new(&own)?;
             place.counts = std::cell::RefCell::new(asked.then(Vec::new));
@@ -1419,9 +1445,9 @@ fn moving(
     }
     let motion = |side: f64| -> Result<Option<SceneMotion>, String> {
         let Some(m) = &n.motion else { return Ok(None) };
-        let kind = ["turn", "slide", "spin"].into_iter().find(|k| *k == m.kind);
+        let kind = ["turn", "slide", "spin", "run"].into_iter().find(|k| *k == m.kind);
         let kind =
-            kind.ok_or_else(|| format!("it cannot {}; it can turn, slide or spin", m.kind))?;
+            kind.ok_or_else(|| format!("it cannot {}; it can turn, slide, spin or run", m.kind))?;
         let mut axis = stand.way(V::of(m.axis));
         if side < 0.0 {
             // Mirrored: what slides goes the other way across, what turns
@@ -1491,6 +1517,7 @@ fn moving(
         shut: n.motion.as_ref().map_or(0.0, |m| m.shut.to_radians()),
         ways: stand.ways,
         lit: [before, middle],
+        belt: belt.clone(),
         ..Piece::default()
     });
     if let Some(geo) = mirror {
@@ -1509,6 +1536,8 @@ fn moving(
             shut: n.motion.as_ref().map_or(0.0, |m| m.shut.to_radians()),
             ways: stand.ways.map(V::mirrored),
             lit: [middle, middle * 2 - before],
+            belt,
+            on_belt: None,
         });
     }
     if own_pieces.is_empty() {
@@ -1551,6 +1580,8 @@ fn moving(
             shut: p.shut,
             ways: p.ways.map(V::mirrored),
             lit: [0; 2],
+            belt: p.belt.clone(),
+            on_belt: None,
         };
         other.goes_by(|to| side("r", to));
         right.push(other);
@@ -1562,6 +1593,55 @@ fn moving(
     pieces.append(&mut own_pieces);
     pieces.append(&mut right);
     Ok(())
+}
+
+/// The links of a belt, each drawn by itself, and the way they go.
+fn links(shop: &Shop, own: &Spec, stand: &Footing) -> Result<(Geo, belt::Belt), String> {
+    let (mut geo, mut lies, mut firsts) = (Geo::default(), Vec::new(), Vec::new());
+    for (i, p) in own.parts.iter().enumerate() {
+        let wrong = |what: &str| Err(format!("link {i}: {what}"));
+        let Part::Group { at, rot, n: [1, 1, 1], round: 0 | 1, both: false, .. } = p else {
+            return wrong("each link is one kit or group, on this side alone");
+        };
+        let [x, z] = [X, Z].map(|w| stand.way(turned(w, *rot)));
+        if (x - X).len() > 1e-6 {
+            return wrong("the links of a belt are turned about x alone");
+        }
+        let at = stand.way(V::of(*at));
+        let g = part(shop, own, p).map_err(|e| format!("link {i}: {e}"))?;
+        if g.p.is_empty() {
+            return wrong("there is nothing in it");
+        }
+        shop.count(|| [format!("link {i}"), String::new()], g.q.len());
+        lies.push([at.y, at.z, (-z.y).atan2(z.z)]);
+        firsts.push(geo.islands());
+        geo.add(g);
+    }
+    Ok((geo, belt::Belt::new(&lies, firsts)?))
+}
+
+/// The wheels inside each belt turn with it: those that it bends round by its
+/// links, the others on their rims.
+fn wheels_in_belts(pieces: &mut [Piece]) {
+    let most = |p: &Piece, f: fn(V) -> f64| p.geo.p.iter().fold(0.0, |w: f64, q| w.max(f(*q)));
+    for k in 0..pieces.len() {
+        let Some(belt) = &pieces[k].belt else { continue };
+        let (name, at, of) = (pieces[k].name.clone(), pieces[k].at, &pieces[k].of);
+        let wide = most(&pieces[k], |q| q.x.abs());
+        let found: Vec<(usize, f64)> = (pieces.iter().enumerate())
+            .filter(|(_, p)| p.motion.as_ref().is_some_and(|m| m.kind == "spin"))
+            .filter(|(_, p)| p.of == *of && (p.at.x - at.x).abs() < wide)
+            .map(|(i, p)| (i, p, [p.at.y - at.y, p.at.z - at.z]))
+            .filter(|(.., axle)| belt.holds(*axle))
+            .map(|(i, p, axle)| {
+                let rim = || most(p, |q| q.y.hypot(q.z)) * std::f64::consts::TAU;
+                (i, belt.around(axle).unwrap_or_else(rim))
+            })
+            .collect();
+        for (i, around) in found {
+            pieces[i].on_belt = Some((name.clone(), around));
+        }
+    }
 }
 
 /// Whether words of the livery lie on this piece or on its other one: seen
@@ -2063,6 +2143,7 @@ fn pieces(spec: &Spec, count: bool) -> Result<(Shop, Vec<Piece>), String> {
             ..Piece::default()
         });
     }
+    wheels_in_belts(&mut pieces);
     Ok((shop, pieces))
 }
 
@@ -2116,6 +2197,9 @@ pub fn make_at(spec: &Spec, most: u32) -> Result<Vehicle, String> {
     let (shop, mut pieces) = pieces(&spec, false)?;
     spec.views.splice(0..0, shop.views.take());
     if spec.upright {
+        if pieces.iter().any(|p| p.belt.is_some()) {
+            return Err("what stands on its tail has no belts".into());
+        }
         spec = stood(&spec, &shop, &mut pieces);
     }
     let spec = &spec;
@@ -2228,11 +2312,13 @@ fn smokes(spec: &Spec, pieces: &[Piece]) -> Vec<(V, V, f64)> {
 
 /// Unwraps, bakes, and puts the file's lists together.
 fn finish(spec: &Spec, mut pieces: Vec<Piece>, limit: u32) -> Result<Vehicle, String> {
-    // Nothing without a size, and nothing twice.
+    // Nothing without a size, and nothing twice; but the ends of two links
+    // that touch come apart where the belt bends.
     for p in &mut pieces {
         let g = &mut p.geo;
         let sized = |q: &[u32; 4]| g.face_normal(*q).len() > 1e-10;
-        let keep: Vec<bool> = g.q.iter().zip(g.twice()).map(|(q, t)| !t && sized(q)).collect();
+        let twice = if p.belt.is_some() { vec![false; g.q.len()] } else { g.twice() };
+        let keep: Vec<bool> = g.q.iter().zip(twice).map(|(q, t)| !t && sized(q)).collect();
         let mut k = keep.iter();
         g.q.retain(|_| *k.next().unwrap_or(&true));
         let mut k = keep.iter();
@@ -2386,7 +2472,9 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>, limit: u32) -> Result<Vehicle, St
             continue;
         }
         let g = &p.geo;
-        let turns = p.spins() || p.name.starts_with("wheel_");
+        // What goes round is dirty all over, not by where it lies at rest.
+        let rolls = p.name.starts_with("wheel_") || p.belt.is_some();
+        let turns = p.spins() || rolls;
         let (light, tree) = &lights[k];
         let edge = bake::edges(g);
         let sharp = if ways.none { Vec::new() } else { wear::sharp(g) };
@@ -2403,7 +2491,7 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>, limit: u32) -> Result<Vehicle, St
                     p: ids.map(|i| g.p[i] + at),
                     n: ids.map(|i| g.n[i]),
                     k: ids.map(|i| {
-                        let mud = if p.name.starts_with("wheel_") {
+                        let mud = if rolls {
                             0.85
                         } else {
                             bake::mud_at(g.p[i] + p.at, g.n[i], &wheels, (lo.z, hi.z))
@@ -2427,7 +2515,7 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>, limit: u32) -> Result<Vehicle, St
                 }
                 let uv = ids.map(|i| place.uv(g.uv[i]));
                 let value = ids.map(|i| {
-                    let mud = if !p.name.starts_with("wheel_") {
+                    let mud = if !rolls {
                         bake::mud_at(g.p[i] + p.at, g.n[i], &wheels, (lo.z, hi.z))
                     } else {
                         0.85
@@ -2738,10 +2826,11 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>, limit: u32) -> Result<Vehicle, St
     for (k, p) in pieces.iter().enumerate() {
         let g = &p.geo;
         let from = p.as_piece.unwrap_or(k);
-        let mut parts: BTreeMap<usize, (SceneMesh, HashMap<u32, u32>)> = BTreeMap::new();
+        type Made = (SceneMesh, HashMap<u32, u32>, Vec<u16>);
+        let mut parts: BTreeMap<usize, Made> = BTreeMap::new();
         for (q, m) in g.q.iter().zip(&g.m) {
             let at = keys[&(*m, p.inside, p.half(q, *m), shrink(k, p, q, *m))];
-            let (mesh, names) = parts.entry(at).or_insert_with(|| {
+            let (mesh, names, on) = parts.entry(at).or_insert_with(|| {
                 (
                     SceneMesh {
                         name: format!("{}_{}", p.name, m.name()),
@@ -2749,6 +2838,7 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>, limit: u32) -> Result<Vehicle, St
                         ..SceneMesh::default()
                     },
                     HashMap::new(),
+                    Vec::new(),
                 )
             });
             let ids = q.map(|i| {
@@ -2763,6 +2853,7 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>, limit: u32) -> Result<Vehicle, St
                     let mapped = place.used && !p.inside && materials[at].surface != "none";
                     let uv = if mapped { place.uv(g.uv[i]) } else { g.uv[i] };
                     mesh.uvs.push([(uv[0] * tiling[at]) as f32, (uv[1] * tiling[at]) as f32]);
+                    on.extend(p.belt.as_ref().map(|b| b.link(g.isl[i])));
                     mesh.positions.len() as u32 - 1
                 })
             });
@@ -2780,7 +2871,8 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>, limit: u32) -> Result<Vehicle, St
             facts.quads += 1;
             facts.triangles += 2;
         }
-        let meshes: Vec<SceneMesh> = parts.into_values().map(|p| p.0).collect();
+        let (meshes, on): (Vec<SceneMesh>, Vec<Vec<u16>>) =
+            parts.into_values().map(|p| (p.0, p.2)).unzip();
         facts.vertices += meshes.iter().map(|m| m.positions.len()).sum::<usize>();
         let parent = p.of.as_ref().and_then(|of| pieces[..k].iter().position(|p| p.name == *of));
         let find = |name: &String| {
@@ -2802,6 +2894,11 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>, limit: u32) -> Result<Vehicle, St
             motion: p.motion.clone(),
             aim: p.aim.as_ref().map(aim).transpose()?,
             follow: p.follow.as_ref().map(follow).transpose()?,
+            belt: p.belt.as_ref().map(|b| b.told(on)),
+            on_belt: match &p.on_belt {
+                Some((name, around)) => Some((find(name)?, *around as f32)),
+                None => None,
+            },
         });
     }
     facts.quad_share = facts.quads as f64 / f64::from(faces.max(1));

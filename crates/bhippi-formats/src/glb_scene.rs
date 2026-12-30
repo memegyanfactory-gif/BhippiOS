@@ -176,6 +176,28 @@ pub struct SceneNode {
     pub aim: Option<SceneAim>,
     /// Its motion goes by where another node is.
     pub follow: Option<SceneFollow>,
+    /// Its meshes are the links of a belt, which run one after the other. Its
+    /// motion is a `run` then.
+    pub belt: Option<SceneBelt>,
+    /// Of a wheel inside a belt: the belt's node, and how far that goes while
+    /// the wheel turns once, in metres.
+    pub on_belt: Option<(usize, f32)>,
+}
+
+/// The links of a belt and the way they go: "Belts that run" in
+/// `docs/vehicles/CONTRACT.md`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SceneBelt {
+    /// How many links there are.
+    pub links: usize,
+    /// Once round, in metres.
+    pub length: f32,
+    /// Places on the way, evenly spaced, the same number to each link: y, z
+    /// and the turn about x in degrees, seen from the node. The links are
+    /// drawn as they stand on the first of theirs each.
+    pub path: Vec<[f32; 3]>,
+    /// For each mesh of the node: which link each of its points is on.
+    pub on: Vec<Vec<u16>>,
 }
 
 /// A place on another node, in that node's own coordinates.
@@ -196,12 +218,13 @@ pub struct SceneFollow {
 /// `docs/vehicles/CONTRACT.md`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SceneMotion {
-    /// `turn` (degrees), `slide` (metres) or `spin` (turns by itself).
+    /// `turn` (degrees), `slide` (metres), `spin` (turns by itself) or `run`
+    /// (a belt).
     pub kind: &'static str,
     /// The way it turns about or slides along.
     pub axis: [f32; 3],
     /// Its ends; as it is written, it stands at 0. For `spin`: turns a
-    /// second at rest and at full speed.
+    /// second at rest and at full speed; for `run` metres a second.
     pub range: [f32; 2],
     /// What to call it: "Turret".
     pub name: String,
@@ -224,7 +247,7 @@ const SURFACES: [&str; 6] = ["none", "paint", "metal", "plastic", "glass", "rubb
 pub const LAMP_FUNCTIONS: [&str; 10] =
     ["day", "beam", "high", "fog", "tail", "brake", "reverse", "turn", "flash", "engine"];
 const LAMP_SIDES: [&str; 3] = ["left", "right", "both"];
-const MOTIONS: [&str; 3] = ["turn", "slide", "spin"];
+const MOTIONS: [&str; 4] = ["turn", "slide", "spin", "run"];
 const LIGHT_KINDS: [&str; 3] = ["beam", "spot", "strip"];
 
 /// An error when `name` is not in `list`.
@@ -283,6 +306,8 @@ pub fn write_scene(scene: &Scene) -> Result<Vec<u8>, String> {
     let (mut nodes, mut meshes) = (Vec::new(), Vec::new());
     let mut children = vec![Vec::new(); scene.nodes.len()];
     let mut tops = Vec::new();
+    // Belts: their links are nodes of their own, after all others.
+    let (mut more, mut skins, mut animations) = (Vec::new(), Vec::new(), Vec::new());
     for (i, node) in scene.nodes.iter().enumerate() {
         match node.parent {
             Some(p) if p < i => children[p].push(i),
@@ -310,6 +335,14 @@ pub fn write_scene(scene: &Scene) -> Result<Vec<u8>, String> {
         if let Some(a) = &node.aim {
             out["extras"]["dynamic"]["aim"] = json!({ "node": other(a.node)?, "at": shorts(a.at) });
         }
+        if let Some((belt, around)) = node.on_belt {
+            let runs = scene.nodes.get(belt).is_some_and(|n| n.belt.is_some());
+            if !runs || node.motion.is_none() || around.is_nan() || around <= 0.0 {
+                return Err(format!("node `{}` turns with no belt", node.name));
+            }
+            out["extras"]["dynamic"]["move"]["belt"] =
+                json!({ "node": other(belt)?, "around": short(around) });
+        }
         if let Some(f) = &node.follow {
             let rises = f.table.windows(2).all(|p| p[0][0] < p[1][0]);
             if f.table.is_empty() || !rises || node.motion.is_none() {
@@ -323,6 +356,44 @@ pub fn write_scene(scene: &Scene) -> Result<Vec<u8>, String> {
             out["translation"] = shorts(node.translation);
         }
         let mut primitives = Vec::new();
+        if (node.motion.as_ref().is_some_and(|m| m.kind == "run")) != node.belt.is_some() {
+            return Err(format!("node `{}`: a belt runs, and nothing else does", node.name));
+        }
+        if let Some(belt) = &node.belt {
+            let at = std::iter::successors(Some(i), |k| scene.nodes[*k].parent)
+                .map(|k| scene.nodes[k].translation)
+                .fold([0.0; 3], |a, t| [a[0] + t[0], a[1] + t[1], a[2] + t[2]]);
+            let first = scene.nodes.len() + more.len();
+            let made = links(node, belt, at, first, &mut bin, &mut accessors)?;
+            let own = &mut out["extras"]["dynamic"]["move"];
+            own["length"] = short(belt.length);
+            own["path"] = belt.path.iter().map(|p| shorts(*p)).collect();
+            for (mesh, on) in node.meshes.iter().zip(&belt.on) {
+                let mut placed = mesh.clone();
+                for p in &mut placed.positions {
+                    *p = [p[0] + at[0], p[1] + at[1], p[2] + at[2]];
+                }
+                let materials = scene.materials.len();
+                let mut out = primitive(&placed, materials, &mut bin, &mut accessors)?;
+                let own = bound(on, &mut bin, &mut accessors);
+                (out["attributes"]["JOINTS_0"], out["attributes"]["WEIGHTS_0"]) = own;
+                primitives.push(out);
+            }
+            children[i].extend(first..first + belt.links);
+            more.extend(made.links);
+            tops.push(scene.nodes.len() + more.len());
+            let name = format!("{}_links", node.name);
+            more.push(json!({ "name": name, "mesh": meshes.len(), "skin": skins.len() }));
+            meshes.push(json!({ "name": name, "primitives": primitives }));
+            let joints: Vec<usize> = (first..first + belt.links).collect();
+            skins.push(json!({
+                "name": node.name, "joints": joints, "skeleton": i,
+                "inverseBindMatrices": made.binds,
+            }));
+            animations.push(made.run);
+            nodes.push(out);
+            continue;
+        }
         for mesh in &node.meshes {
             primitives.push(primitive(mesh, scene.materials.len(), &mut bin, &mut accessors)?);
         }
@@ -357,6 +428,7 @@ pub fn write_scene(scene: &Scene) -> Result<Vec<u8>, String> {
             node["children"] = json!(own);
         }
     }
+    nodes.append(&mut more);
     // One thing for programs that show a file as one.
     let top = nodes.len();
     nodes.push(json!({ "name": scene.name, "children": tops }));
@@ -367,6 +439,10 @@ pub fn write_scene(scene: &Scene) -> Result<Vec<u8>, String> {
         "nodes": nodes, "meshes": meshes, "accessors": accessors, "bufferViews": bin.views,
         "buffers": [{ "byteLength": bin.bytes.len() }],
     });
+    if !skins.is_empty() {
+        root["skins"] = json!(skins);
+        root["animations"] = json!(animations);
+    }
     if !materials.is_empty() {
         root["materials"] = json!(materials);
     }
@@ -381,6 +457,143 @@ pub fn write_scene(scene: &Scene) -> Result<Vec<u8>, String> {
         root["extensionsUsed"] = used.keys().cloned().collect();
     }
     pack(&root, &bin.bytes)
+}
+
+/// What a belt is in the file besides its meshes.
+struct Links {
+    /// A node for each link, where it stands at rest.
+    links: Vec<Value>,
+    /// The accessor of what brings a point of the scene to its link.
+    binds: usize,
+    /// The animation that takes each link to the place of the next one.
+    run: Value,
+}
+
+/// The links of a belt whose node stands at `at` in the scene; the first of
+/// them is the file's node number `first`.
+fn links(
+    node: &SceneNode,
+    belt: &SceneBelt,
+    at: [f32; 3],
+    first: usize,
+    bin: &mut Binary,
+    accessors: &mut Vec<Value>,
+) -> Result<Links, String> {
+    let wrong = |what: &str| Err(format!("belt `{}`: {what}", node.name));
+    let (n, all) = (belt.links, belt.path.len());
+    if n < 2 || n > 65_535 || all < n || !all.is_multiple_of(n) {
+        return wrong("its path has the same number of places for each of two links or more");
+    }
+    if belt.length.is_nan() || belt.length <= 0.0 || !belt.length.is_finite() {
+        return wrong("it has no length");
+    }
+    if belt.path.as_flattened().iter().any(|v| !v.is_finite()) {
+        return wrong("a place on its path is not a number");
+    }
+    let fits = |(m, on): (&SceneMesh, &Vec<u16>)| {
+        m.positions.len() == on.len() && on.iter().all(|k| usize::from(*k) < n)
+    };
+    if belt.on.len() != node.meshes.len() || !node.meshes.iter().zip(&belt.on).all(fits) {
+        return wrong("each point of its meshes is on one of its links");
+    }
+    if node.meshes.is_empty() {
+        return wrong("it has no links to see");
+    }
+    // About x: where a link looks, as sine and cosine.
+    let turn = |deg: f32, part: f64| (f64::from(deg).to_radians() * part).sin_cos();
+    let half = |deg: f32| {
+        let (s, c) = turn(deg, 0.5);
+        [s as f32, 0.0, 0.0, c as f32]
+    };
+    let to = all / n;
+    let mut nodes = Vec::with_capacity(n);
+    let mut binds: Vec<[f32; 16]> = Vec::with_capacity(n);
+    for (k, [y, z, deg]) in belt.path.iter().step_by(to).enumerate() {
+        let mut out = json!({
+            "name": format!("{}_{k:03}", node.name), "translation": shorts([0.0, *y, *z]),
+        });
+        if *deg != 0.0 {
+            out["rotation"] = shorts(half(*deg));
+        }
+        nodes.push(out);
+        // Back to the link's own place, then turned back.
+        let (s, c) = turn(*deg, 1.0);
+        let (y, z) = (f64::from(at[1]) + f64::from(*y), f64::from(at[2]) + f64::from(*z));
+        let m = [
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, c, -s, 0.0],
+            [0.0, s, c, 0.0],
+            [-f64::from(at[0]), -(c * y + s * z), s * y - c * z, 1.0],
+        ];
+        let mut flat = [0.0; 16];
+        flat.iter_mut().zip(m.as_flattened()).for_each(|(f, v)| *f = *v as f32);
+        binds.push(flat);
+    }
+    let mut add = |bin: &mut Binary, bytes: &[u8], count: usize, kind: &str, ends: [f32; 2]| {
+        let mut out = json!({
+            "bufferView": bin.add(bytes, None), "componentType": 5126, "count": count, "type": kind,
+        });
+        if ends != [0.0; 2] {
+            (out["min"], out["max"]) = (json!([short(ends[0])]), json!([short(ends[1])]));
+        }
+        accessors.push(out);
+        accessors.len() - 1
+    };
+    let raw = |all: &[f32]| -> Vec<u8> { all.iter().flat_map(|v| v.to_le_bytes()).collect() };
+    let binds = add(bin, &raw(binds.as_flattened()), n, "MAT4", [0.0; 2]);
+    // A metre a second, from each place of the path to the next.
+    let lasts = belt.length / n as f32;
+    let times: Vec<f32> = (0..=to).map(|k| lasts * k as f32 / to as f32).collect();
+    let keys = add(bin, &raw(&times), to + 1, "SCALAR", [0.0, lasts]);
+    let (mut channels, mut samplers) = (Vec::new(), Vec::new());
+    for k in 0..n {
+        let places: Vec<[f32; 3]> = (0..=to).map(|j| belt.path[(k * to + j) % all]).collect();
+        let mut channel = |what: &str, output: usize| {
+            channels.push(json!({
+                "sampler": samplers.len(), "target": { "node": first + k, "path": what },
+            }));
+            samplers.push(json!({ "input": keys, "output": output }));
+        };
+        let way: Vec<f32> = places.iter().flat_map(|p| [0.0, p[0], p[1]]).collect();
+        channel("translation", add(bin, &raw(&way), to + 1, "VEC3", [0.0; 2]));
+        if places.iter().any(|p| p[2] != places[0][2]) {
+            // Neighbours by the shorter way round: a turn runs on past 360.
+            let mut turns: Vec<[f32; 4]> = places.iter().map(|p| half(p[2])).collect();
+            for j in 1..turns.len() {
+                let near: f32 = turns[j].iter().zip(&turns[j - 1]).map(|(a, b)| a * b).sum();
+                if near < 0.0 {
+                    turns[j] = turns[j].map(|v| -v);
+                }
+            }
+            channel("rotation", add(bin, &raw(turns.as_flattened()), to + 1, "VEC4", [0.0; 2]));
+        }
+    }
+    let run = json!({ "name": node.name, "channels": channels, "samplers": samplers });
+    Ok(Links { links: nodes, binds, run })
+}
+
+/// Which link each point of a mesh is on, wholly: joints and weights.
+fn bound(on: &[u16], bin: &mut Binary, accessors: &mut Vec<Value>) -> (Value, Value) {
+    let small = on.iter().all(|k| *k < 256);
+    let joints: Vec<u8> = if small {
+        on.iter().flat_map(|k| [*k as u8, 0, 0, 0]).collect()
+    } else {
+        on.iter().flat_map(|k| [*k, 0, 0, 0]).flat_map(u16::to_le_bytes).collect()
+    };
+    let weights: Vec<u8> = on.iter().flat_map(|_| [255, 0, 0, 0]).collect();
+    let mut add = |out: Value| {
+        accessors.push(out);
+        json!(accessors.len() - 1)
+    };
+    let joints = add(json!({
+        "bufferView": bin.add(&joints, Some(34_962)),
+        "componentType": if small { 5121 } else { 5123 }, "count": on.len(), "type": "VEC4",
+    }));
+    let weights = add(json!({
+        "bufferView": bin.add(&weights, Some(34_962)), "componentType": 5121,
+        "normalized": true, "count": on.len(), "type": "VEC4",
+    }));
+    (joints, weights)
 }
 
 fn slots(m: &SceneMaterial) -> [Option<usize>; 6] {
@@ -1036,5 +1249,117 @@ mod tests {
         assert!(refused(&|s| s.lights[1].p.clear()).contains("no place"));
         assert!(refused(&|s| s.lights[1].dir = [0.0; 3]).contains("no direction"));
         assert!(refused(&|s| s.nodes[0].name = "hull".into()).contains("`body`"));
+
+        let belt = |change: &dyn Fn(&mut SceneNode)| {
+            refused(&|s| {
+                s.nodes.push(belt());
+                change(&mut s.nodes[2]);
+            })
+        };
+        assert!(belt(&|n| n.motion = None).contains("a belt runs"));
+        assert!(belt(&|n| n.belt = None).contains("a belt runs"));
+        let bent = |change: &dyn Fn(&mut SceneBelt)| {
+            belt(&|n| change(n.belt.as_mut().unwrap()))
+        };
+        assert!(bent(&|b| b.path.truncate(15)).contains("same number of places"));
+        assert!(bent(&|b| b.length = 0.0).contains("no length"));
+        assert!(bent(&|b| b.path[3][2] = f32::NAN).contains("not a number"));
+        assert!(bent(&|b| b.on[0][5] = 4).contains("on one of its links"));
+        let wheel = |s: &mut Scene| s.nodes[1].on_belt = Some((0, 1.0));
+        assert!(refused(&wheel).contains("turns with no belt"));
+    }
+
+    /// Four links round a square of a metre, a plate each, on the body.
+    fn belt() -> SceneNode {
+        let mut path = Vec::new();
+        for k in 0..16u8 {
+            let (side, f) = (k / 4, f32::from(k % 4) / 4.0);
+            let [y, z] = match side {
+                0 => [0.0, 1.0 - f],
+                1 => [f, 0.0],
+                2 => [1.0, f],
+                _ => [1.0 - f, 1.0],
+            };
+            path.push([y, z, 90.0 * (f32::from(side) + f)]);
+        }
+        // As they stand at rest: the corners of each about its own place.
+        let (mut mesh, mut on) = (quads(0), Vec::new());
+        (mesh.positions, mesh.normals, mesh.uvs, mesh.indices) = Default::default();
+        for k in 0..4u16 {
+            let [y, z, deg] = path[usize::from(k) * 4];
+            let (s, c) = deg.to_radians().sin_cos();
+            for [x, w] in [[-0.2, -0.1], [0.2, -0.1], [0.2, 0.1], [-0.2, 0.1]] {
+                mesh.positions.push([x, y - s * w, z + c * w]);
+                mesh.normals.push([0.0, c, s]);
+                mesh.uvs.push([x, w]);
+                on.push(k);
+            }
+            let i = u32::from(k) * 4;
+            mesh.indices.extend([i, i + 1, i + 2, i, i + 2, i + 3]);
+        }
+        let run =
+            SceneMotion { kind: "run", axis: [1.0, 0.0, 0.0], range: [0.0, 14.0], name: "Track".into() };
+        SceneNode {
+            name: "track_l".into(),
+            parent: Some(0),
+            translation: [1.0, 0.2, 0.5],
+            meshes: vec![mesh],
+            motion: Some(run),
+            belt: Some(SceneBelt { links: 4, length: 4.0, path, on: vec![on] }),
+            ..SceneNode::default()
+        }
+    }
+
+    /// A tank's track: its links are bones, its mesh hangs on them.
+    #[test]
+    fn the_links_of_a_belt_read_back_and_run_round() {
+        let mut scene = vehicle();
+        scene.nodes[0].translation = [0.0, 0.5, 2.0];
+        scene.nodes[1].motion = Some(SceneMotion {
+            kind: "spin",
+            axis: [1.0, 0.0, 0.0],
+            range: [0.0, 8.0],
+            name: "Wheels".into(),
+        });
+        scene.nodes[1].on_belt = Some((2, 2.25));
+        scene.nodes.push(belt());
+        let bytes = write_scene(&scene).unwrap();
+        assert_eq!(bytes, write_scene(&scene).unwrap(), "the same bytes each time");
+        let model = read_back("belt", bytes);
+        let bone = |name: &str| model.bones.iter().position(|b| b.name == name).unwrap();
+        let [wheel, run] = &model.moves[..] else { panic!("{:?}", model.moves) };
+        assert_eq!((wheel.kind, wheel.belt), (MoveKind::Spin, Some((run.node, 2.25))));
+        assert_eq!(run.belt, None);
+        assert_eq!((run.node, run.kind, run.range), (bone("track_l"), MoveKind::Run, [0.0, 14.0]));
+        let [track] = &model.belts[..] else { panic!("{:?}", model.belts) };
+        assert_eq!((track.node, track.length, track.path.len()), (run.node, 4.0, 16));
+        let names = track.links.iter().map(|b| model.bones[*b].name.as_str());
+        assert!(names.eq(["track_l_000", "track_l_001", "track_l_002", "track_l_003"]));
+        // Its own animation is for programs that know no belts.
+        assert!(model.clips.is_empty() && model.meshes[0].skin.is_none());
+
+        // Drawn where it was put: node, body and all.
+        let mesh = model.meshes.iter().find(|m| m.skin.is_some()).unwrap();
+        let skin = mesh.skin.as_ref().unwrap();
+        assert!(skin.skinned && skin.bones == track.links);
+        let was = &scene.nodes[2].meshes[0];
+        for (p, q) in mesh.positions.iter().zip(&was.positions) {
+            let q = [q[0] + 1.0, q[1] + 0.7, q[2] + 2.5];
+            assert!((0..3).all(|k| (p[k] - q[k]).abs() < 1e-5), "{p:?} {q:?}");
+        }
+        // A link on, each stands where the next one was; half a link on,
+        // between them; and once round all are back.
+        for (k, next) in [(0, 1), (1, 2), (3, 0)] {
+            let [at, there] = [track.at(k, 0.25), track.at(next, 0.0)];
+            assert!((0..2).all(|i| (at[i] - there[i]).abs() < 1e-5), "{at:?} {there:?}");
+            assert!((at[2] - there[2]).rem_euclid(360.0) < 1e-3, "{at:?} {there:?}");
+        }
+        assert_eq!(track.at(0, 0.125), [0.0, 0.5, 45.0]);
+        assert_eq!(track.at(2, 1.0), track.at(2, 0.0));
+        let last = track.at(3, 0.24);
+        assert!(last[2] > 355.0 && last[2] < 360.0, "it turns on, not back: {last:?}");
+
+        let again = crate::wire::decode(&crate::wire::encode(&model)).unwrap();
+        assert_eq!((again.moves, again.belts), (model.moves, model.belts));
     }
 }

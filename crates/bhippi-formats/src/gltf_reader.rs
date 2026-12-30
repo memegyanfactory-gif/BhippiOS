@@ -20,7 +20,7 @@ use crate::model::{
     self, Bone, Clip, FLAKE_SIZE, Material, Mesh, Model, Morph, MorphChannel, MorphShape, Skin,
     Surface, TextureSource, Track, WeightTrack,
 };
-use crate::motion::{Aim, Follow, Move, MoveKind, Viewpoint};
+use crate::motion::{Aim, Belt, Follow, Move, MoveKind, Viewpoint};
 use crate::pose;
 
 type M4 = [[f32; 4]; 4];
@@ -488,11 +488,37 @@ fn movement(node: &Value, bone: usize, local: &M4) -> Option<Move> {
         axis: axis.map(|v| v / long),
         range: floats(own, "range", [0.0; 2]),
         name: name.unwrap_or_default().to_string(),
+        belt: None,
     })
 }
 
+/// The links of a node that says it is a belt: its children that are joints,
+/// in their order, and the way they go.
+fn belt(
+    node: &Value,
+    bone: usize,
+    joints: &HashSet<usize>,
+    bone_of: &HashMap<usize, usize>,
+) -> Option<Belt> {
+    let own = &dynamic(node)["move"];
+    if own["kind"].as_str() != Some(MoveKind::Run.name()) {
+        return None;
+    }
+    let path: Vec<[f32; 3]> = arr(own, "path").iter().map(numbers).collect::<Option<_>>()?;
+    let links: Vec<usize> = (index_list(node, "children").iter())
+        .filter(|c| joints.contains(c))
+        .filter_map(|c| bone_of.get(c).copied())
+        .collect();
+    let length = num(own, "length", 0.0);
+    let whole = links.len() > 1 && path.len() >= links.len() && length > 0.0;
+    whole.then_some(Belt { node: bone, links, length, path })
+}
+
+/// What it points at, what it goes by, and the belt it is in.
+type Tied = (Option<Aim>, Option<Follow>, Option<(usize, f32)>);
+
 /// What a node points at, and what it goes by: other nodes, by their names.
-fn tied(node: &Value, bone: usize, bones: &[Bone]) -> (Option<Aim>, Option<Follow>) {
+fn tied(node: &Value, bone: usize, bones: &[Bone]) -> Tied {
     let other = |of: &Value| {
         let name = of["node"].as_str()?;
         bones.iter().position(|b| b.name == name).filter(|b| *b != bone)
@@ -503,7 +529,9 @@ fn tied(node: &Value, bone: usize, bones: &[Bone]) -> (Option<Aim>, Option<Follo
     let table: Vec<[f32; 2]> = arr(follow, "table").iter().filter_map(numbers).collect();
     let rises = !table.is_empty() && table.windows(2).all(|p| p[0][0] < p[1][0]);
     let follow = other(follow).filter(|_| rises).map(|lead| Follow { node: bone, lead, table });
-    (aim, follow)
+    let belt = &own["move"]["belt"];
+    let around = Some(num(belt, "around", 0.0)).filter(|m| *m > 0.0);
+    (aim, follow, other(belt).zip(around))
 }
 
 /// The places to look from of a node that stands at `world`.
@@ -684,10 +712,26 @@ pub fn read(path: &Path) -> Result<Model, ReadError> {
     }
     // What points at other parts or goes by them, once all have their bones.
     for &(ni, bone, _) in &placed {
-        let (aim, follow) = tied(&nodes[ni], bone, &out.bones);
+        let (aim, follow, on) = tied(&nodes[ni], bone, &out.bones);
         out.aims.extend(aim);
         out.follows.extend(follow);
+        out.belts.extend(belt(&nodes[ni], bone, &joints, &bone_of));
+        out.moves.iter_mut().filter(|m| m.node == bone).for_each(|m| m.belt = on);
     }
+    // Without links or a way there is nothing that runs.
+    let belts = &out.belts;
+    let runs = |bone: usize| belts.iter().any(|b| b.node == bone);
+    out.moves.retain(|m| m.kind != MoveKind::Run || runs(m.node));
+    for m in &mut out.moves {
+        m.belt = m.belt.filter(|(bone, _)| runs(*bone));
+    }
+    // A belt's own animation is for programs that know no belts.
+    let animations: Vec<(usize, &Value)> = (arr(&doc.json, "animations").iter().enumerate())
+        .filter(|(_, a)| {
+            let name = a.get("name").and_then(Value::as_str);
+            !out.belts.iter().any(|b| name == Some(out.bones[b.node].name.as_str()))
+        })
+        .collect();
     // Blend-shape channels: one per morph target of each node's mesh (its
     // weights are the node's, else the mesh's).
     let mut morph_base: HashMap<usize, (usize, usize)> = HashMap::new();
@@ -706,7 +750,7 @@ pub fn read(path: &Path) -> Result<Model, ReadError> {
     let ctx = Ctx {
         doc: &doc,
         bone_of: &bone_of,
-        animated: !arr(&doc.json, "animations").is_empty(),
+        animated: !animations.is_empty(),
         colors: &colors,
     };
 
@@ -728,7 +772,7 @@ pub fn read(path: &Path) -> Result<Model, ReadError> {
         }
     }
 
-    for (i, anim) in arr(&doc.json, "animations").iter().enumerate() {
+    for (i, anim) in animations {
         let name = anim
             .get("name")
             .and_then(Value::as_str)

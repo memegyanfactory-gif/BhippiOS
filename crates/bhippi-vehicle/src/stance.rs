@@ -44,6 +44,10 @@ pub(crate) fn tip(made: &mut Vehicle, [degrees, y, z]: [f64; 3]) {
         if let Some(m) = &mut n.motion {
             m.axis = small(way(wide(m.axis)));
         }
+        for p in n.belt.iter_mut().flat_map(|b| &mut b.path) {
+            let q = way([0.0, f64::from(p[0]), f64::from(p[1])]);
+            *p = [q[1] as f32, q[2] as f32, p[2] - degrees as f32];
+        }
     }
     for k in 0..made.scene.nodes.len() {
         let Some(node) = made.scene.nodes[k].aim.as_ref().map(|a| a.node) else { continue };

@@ -1,8 +1,8 @@
 //! Parts of vehicles that move, and places to look from
 //! (docs/vehicles/CONTRACT.md), in the game's picture.
 use bhippi_formats::glb_scene::{
-    Scene as File, SceneLamp, SceneLight, SceneMaterial, SceneMesh, SceneMotion, SceneNode,
-    SceneView, write_scene,
+    Scene as File, SceneBelt, SceneLamp, SceneLight, SceneMaterial, SceneMesh, SceneMotion,
+    SceneNode, SceneView, write_scene,
 };
 
 use super::lamps::{called, night};
@@ -10,7 +10,7 @@ use super::worn::{block, model, picture};
 use super::*;
 use crate::anim::{self, Rigs, Socket};
 use crate::lamps::{self, Lamps};
-use crate::moves::Moves;
+use crate::moves::{self, Moves};
 
 /// A black box and a red gun on it that points ahead, a blue light at its
 /// muzzle: the turret under the gun turns, the gun slides back.
@@ -145,4 +145,82 @@ fn a_turret_turns_with_all_that_is_on_it() {
     w.get_mut::<Socket>(seat).unwrap().bone = "Drivr".into();
     anim::follow(&mut w, &mut rigs);
     assert!(rigs.errors[0].contains("Did you mean \"Driver\""), "{:?}", rigs.errors);
+}
+
+/// The links of a track are bones: each comes to where the next one was, over
+/// the places between them, and once round it is back.
+#[test]
+fn a_track_runs_round_link_by_link() {
+    let dir = project("track");
+    let Some(mut r) = renderer(&dir) else { return };
+    // Four links round a square of a metre, back along the ground first.
+    let place = |k: usize| {
+        let (side, f) = (k / 4, (k % 4) as f32 / 4.);
+        let [y, z] = [[0., 1. - f], [f, 0.], [1., f], [1. - f, 1.]][side];
+        [y, z, 90. * (side as f32 + f)]
+    };
+    let link = |k: usize| {
+        let [y, z, _] = place(k * 4);
+        let mut m = block([0.3, 0.2, 0.2], 1, usize::from(k == 0));
+        m.positions.iter_mut().for_each(|p| (p[1], p[2]) = (p[1] + y - 0.1, p[2] + z));
+        m
+    };
+    let meshes: Vec<SceneMesh> = (0..4).map(link).collect();
+    let on = (0..4u16).map(|k| vec![k; meshes[0].positions.len()]).collect();
+    let run =
+        SceneMotion { kind: "run", axis: [1., 0., 0.], range: [0., 2.], name: "Track".into() };
+    let track = SceneNode {
+        name: "track".into(),
+        parent: Some(0),
+        meshes,
+        motion: Some(run),
+        belt: Some(SceneBelt { links: 4, length: 4., path: (0..16).map(place).collect(), on }),
+        ..Default::default()
+    };
+    let body = SceneNode {
+        name: "body".into(),
+        meshes: vec![block([0.1, 0.1, 0.1], 1, 0)],
+        ..Default::default()
+    };
+    let shine = |emissive: V3| SceneMaterial {
+        base_color: [0., 0., 0., 1.],
+        emissive,
+        ..Default::default()
+    };
+    let materials = vec![shine([0.; 3]), shine([1., 0.02, 0.02])];
+    let file =
+        File { name: "track".into(), nodes: vec![body, track], materials, ..Default::default() };
+    std::fs::write(dir.join("track.glb"), write_scene(&file).unwrap()).unwrap();
+
+    let mut w = World::new();
+    night(&mut w);
+    // From its left: ahead (+Z) is to the left in the picture.
+    let (sin, cos) = 45f32.to_radians().sin_cos();
+    let aside = Transform {
+        translation: [3., 0.5, 0.5],
+        rotation: [0., sin, 0., cos],
+        ..Default::default()
+    };
+    let camera = put(&mut w, "camera", aside);
+    w.insert(camera, Camera { fov: 60., ..Default::default() });
+    let track = model(&mut w, "track.glb", [0.; 3]);
+    let half = (3. - 0.15) * 30f32.to_radians().tan();
+    let mut seen = |w: &World| {
+        let f = picture(&mut r, w, (120, 120));
+        let at = |v: f32| (((0.5 - v) / half * 0.5 + 0.5) * 120.) as u32;
+        [[0., 1.], [0., 0.5], [0., 0.], [1., 0.], [1., 1.]]
+            .map(|[y, z]| called(px(&f, at(z), at(y))) == "red")
+    };
+    let only = |k: usize| std::array::from_fn(|i| i == k);
+    assert_eq!(seen(&w), only(0), "without `moves` as it was made");
+    w.insert(track, Moves { to: [("Track".into(), 1.)].into(), ..Default::default() });
+    let mut rigs = Rigs::new(&dir);
+    // Half a metre each time: half a link.
+    for (steps, there) in [(1, 1), (1, 2), (2, 3), (2, 4), (2, 0)] {
+        (0..steps).for_each(|_| moves::step(&mut w, &mut rigs, 0.25));
+        assert_eq!(seen(&w), only(there), "{steps} more");
+    }
+    // Dust lies on it as on wheels: no side of it is always up.
+    let parts = &r.models["track.glb"].as_ref().unwrap().parts;
+    assert_eq!(parts.iter().map(|p| p.wheel).collect::<Vec<_>>(), [false, true, true, true, true]);
 }

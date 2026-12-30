@@ -161,11 +161,12 @@ pub struct Follow {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Motion {
-    /// `turn` (degrees), `slide` (metres), `spin` (turns by itself).
+    /// `turn` (degrees), `slide` (metres), `spin` (turns by itself), `run`
+    /// (a belt: each of the node's parts is one link, in their order).
     pub kind: String,
     pub axis: P3,
     /// Its ends; it is drawn as it stands at 0. For `spin` the turns a
-    /// second at rest and at full speed.
+    /// second at rest and at full speed, for `run` metres a second.
     pub range: P2,
     /// What the page calls it: "Turret".
     pub name: String,

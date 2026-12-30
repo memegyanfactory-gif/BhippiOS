@@ -208,8 +208,9 @@ declare const engine: {
     get(id: EntityId): (Required<Components["moves"]>
       & { now: Record<string, number>; ends: Record<string, [number, number]> }) | undefined;
     /** Takes a part to a place within `over` seconds (else the component's):
-     *  degrees, metres, or 0 to 1 for the speed of what spins. null lets go
-     *  of it: it goes back to how the file has it, a wheel rolls by itself. */
+     *  degrees, metres, or 0 to 1 for the speed of what spins or runs. null
+     *  lets go of it: it goes back to how the file has it, a wheel or a track
+     *  runs by itself. */
     set(id: EntityId, part: string, to: number | null, over?: number): boolean;
     /** Turns what steers by so many degrees; left is +. */
     steer(id: EntityId, degrees: number): boolean;

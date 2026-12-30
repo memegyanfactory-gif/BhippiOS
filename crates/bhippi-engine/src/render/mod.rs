@@ -244,6 +244,13 @@ struct Part {
     edges: Option<(wgpu::Buffer, u32)>,
 }
 
+impl Part {
+    /// Its vertices are on bones.
+    fn hangs(&self) -> bool {
+        self.moving.as_ref().is_some_and(|m| m.skinned.is_some())
+    }
+}
+
 struct GpuMaterial {
     color: [f32; 4],
     metallic: f32,
@@ -1464,7 +1471,12 @@ impl GameRenderer {
                         );
                         part.node = mesh.node;
                         let on = mesh.node.zip(rig.as_ref()).map(|(n, rig)| rig.chain(n));
-                        part.wheel = on.is_some_and(|mut c| c.any(|b| moves::is_wheel(&b.name)));
+                        // What goes round has no side that lies up for dust.
+                        let first = mesh.skin.as_ref().and_then(|s| s.bones.first());
+                        let runs = first
+                            .is_some_and(|bone| m.belts.iter().any(|b| b.links.contains(bone)));
+                        part.wheel =
+                            runs || on.is_some_and(|mut c| c.any(|b| moves::is_wheel(&b.name)));
                         part.moving = self.moving(mesh);
                         part
                     })

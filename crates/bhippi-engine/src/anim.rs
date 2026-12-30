@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use bhippi_formats::{Aim, Bone, Clip, Model, MorphChannel, Viewpoint, pose as posing};
+use bhippi_formats::{Aim, Belt, Bone, Clip, Model, MorphChannel, Viewpoint, pose as posing};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -166,6 +166,7 @@ pub struct Rig {
     pub movers: Vec<Mover>,
     /// What keeps pointing at another part.
     pub aims: Vec<Aim>,
+    pub belts: Vec<Belt>,
     pub views: Vec<Viewpoint>,
     root: M4,
 }
@@ -179,6 +180,7 @@ impl Rig {
             channels: model.morph_channels.clone(),
             movers: moves::movers(model),
             aims: model.aims.clone(),
+            belts: model.belts.clone(),
             views: model.views.clone(),
             root: model.root,
         }
@@ -213,11 +215,13 @@ impl Rig {
         ))
     }
 
-    /// What a socket can follow.
+    /// What a socket can follow; the links of belts are too many to name.
     fn stands(&self) -> impl Iterator<Item = &str> + Clone {
         self.bones
             .iter()
-            .map(|b| &b.name)
+            .enumerate()
+            .filter(|(i, _)| !self.belts.iter().any(|b| b.links.contains(i)))
+            .map(|(_, b)| &b.name)
             .chain(self.views.iter().map(|v| &v.name))
             .map(|n| n.as_str())
     }

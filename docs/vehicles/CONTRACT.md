@@ -143,8 +143,13 @@ A node that moves by itself says how:
     follows the speed as wheels do: where the vehicle has two belts, each one that of its side, so in a turn they run at
     different speeds and on the spot against each other. `range` is metres a second at rest and at full speed.
   - The file carries one glTF animation for each belt, named like its node, that moves every link on to the next one's place in
-    `length / n / 1` seconds (a metre a second), with four keys, so other programs can run it too: played on and on it has no seam.
-  - Wheels inside the belt (`wheel_sprocket`, `wheel_idler`, `wheel_road…`) roll as other wheels do.
+    `length / n / 1` seconds (a metre a second), with five keys (its own place, three on the way, the next one's), so other
+    programs can run it too: played on and on it has no seam. A program that runs the belts itself passes over them.
+  - Wheels inside the belt (`wheel_sprocket`, `wheel_idler`, `wheel_road…`) have
+    `"move": { "kind": "spin", …, "belt": { "node": "track_l", "around": 2.142 } }`: such a wheel turns once while that belt goes
+    `around` metres, so after `d` metres it has turned `d / around` times, by hand as well as when driving. It has no speed and
+    no slider of its own. For the wheels the belt bends round it is a whole number of links, which keeps the teeth of a sprocket
+    between them; the others roll on their rims.
 - The node `body` may list places to look from, inside and out: `"views": [{ "n": "Bridge", "at": [0, 31.5, 40], "to": [0, 30.5,
   90] }]`, in the vehicle's coordinates.
 - The livery of a vehicle with a skin (rivets, plates) is sampled with `KHR_texture_transform` on `baseColorTexture`: a scale

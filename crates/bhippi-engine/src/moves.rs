@@ -12,7 +12,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use bhippi_formats::{Follow, Model, MoveKind, pose as posing};
+use bhippi_formats::{Belt, Follow, Model, MoveKind, pose as posing};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -31,7 +31,7 @@ pub struct Moves {
     /// Where parts should be, by name: "Turret", or as the node in the file
     /// is called. A name without its `_l` or `_r` is both of a pair, "gear"
     /// is all whose name begins with it. Degrees for what turns, metres for
-    /// what slides, 0 to 1 for the speed of what spins; each stops at its
+    /// what slides, 0 to 1 for the speed of what spins or runs; each stops at its
     /// ends. What is not named stands as the file has it.
     pub to: BTreeMap<String, f32>,
     /// Seconds in which a part gets there; 0 is at once.
@@ -42,7 +42,7 @@ pub struct Moves {
     /// How fast the engine turns rotors and propellers, 0 to 1. `engine` in
     /// `lamps` does the same.
     pub engine: f32,
-    /// Wheels roll by themselves, as far as they are driven.
+    /// Wheels roll and tracks run by themselves, as far as they are driven.
     pub auto: bool,
 }
 
@@ -121,9 +121,15 @@ enum By {
     },
     Road(Wheel),
     Engine,
+    /// A wheel inside a belt goes with that: which of the parts it is, and
+    /// how many times the wheel turns while it goes round once.
+    Belt {
+        of: usize,
+        turns: f32,
+    },
 }
 
-/// What a wheel needs to roll, in the model's coordinates.
+/// What a wheel, or a belt, needs to roll, in the model's coordinates.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Wheel {
     radius: f32,
@@ -167,25 +173,37 @@ pub(crate) fn movers(model: &Model) -> Vec<Mover> {
         let up = move |b: &usize| model.bones[*b].parent.filter(|p| p < b);
         std::iter::successors(Some(bone), up)
     };
-    let road = |bone: usize, axis: V3, most: f32| {
+    // Of a belt it is known how far it goes, for a wheel what it rolls on.
+    let road = |bone: usize, axis: V3, most: f32, round: Option<f32>| {
         let m = &rest[bone];
         let hub = [m[3][0], m[3][1], m[3][2]];
         let axle = math::normalize(math::sub(math::point(m, axis), hub));
         // As far as its meshes reach from the axle.
-        let far = (model.meshes.iter())
-            .filter(|mesh| mesh.node.is_some_and(|n| above(n).any(|b| b == bone)))
-            .flat_map(|mesh| &mesh.positions)
-            .map(|p| math::cross(math::sub(*p, hub), axle))
-            .map(|v| math::dot(v, v))
-            .fold(0.0, f32::max);
-        By::Road(Wheel { radius: far.sqrt(), hub, ahead: math::cross(axle, [0.0, 1.0, 0.0]), most })
+        let far = || {
+            (model.meshes.iter())
+                .filter(|mesh| mesh.node.is_some_and(|n| above(n).any(|b| b == bone)))
+                .flat_map(|mesh| &mesh.positions)
+                .map(|p| math::cross(math::sub(*p, hub), axle))
+                .map(|v| math::dot(v, v))
+                .fold(0.0, f32::max)
+                .sqrt()
+        };
+        let radius = round.map_or_else(far, |round| round / std::f32::consts::TAU);
+        By::Road(Wheel { radius, hub, ahead: math::cross(axle, [0.0, 1.0, 0.0]), most })
     };
+    let belt = |bone: usize| model.belts.iter().find(|b| b.node == bone);
     let mut out: Vec<Mover> = Vec::new();
     for m in model.moves.iter().filter(|m| m.node < rest.len()) {
         let node = name(m.node);
-        let spins = m.kind == MoveKind::Spin;
-        let by = if spins && is_wheel(node) {
-            road(m.node, m.axis, m.range[0].abs().max(m.range[1].abs()))
+        let spins = m.kind.endless();
+        // Of a belt metres a second, here as well how often round.
+        let length = belt(m.node).filter(|_| m.kind == MoveKind::Run).map(|b| b.length);
+        let [a, b] = m.range.map(|v| v / length.unwrap_or(1.0));
+        let by = if length.is_some() {
+            // What lies on the ground never slips, however fast it is driven.
+            road(m.node, m.axis, f32::INFINITY, length)
+        } else if spins && is_wheel(node) {
+            road(m.node, m.axis, a.abs().max(b.abs()), None)
         } else if spins
             && says(node, |w| w.starts_with("rotor") || w.starts_with("prop") || w == "fan")
         {
@@ -198,7 +216,6 @@ pub(crate) fn movers(model: &Model) -> Vec<Mover> {
         } else {
             By::Nothing
         };
-        let [a, b] = m.range;
         out.push(Mover {
             bone: m.node,
             above: above(m.node).skip(1).collect(),
@@ -218,6 +235,15 @@ pub(crate) fn movers(model: &Model) -> Vec<Mover> {
         let (Some(i), Some(lead)) = (find(f.node), find(f.lead)) else { continue };
         let (own, pair, by) = (Vec::new(), Vec::new(), By::Nothing);
         out[i] = Mover { own, pair, by, lead: Some((lead, f.clone())), ..out[i].clone() };
+    }
+    for m in &model.moves {
+        let Some((bone, around)) = m.belt else { continue };
+        let find = |bone: usize| out.iter().position(|m| m.bone == bone && m.kind.endless());
+        if let (Some(i), Some(of), Some(belt)) = (find(m.node), find(bone), belt(bone)) {
+            // It has no name of its own: nobody turns it but the belt.
+            let by = By::Belt { of, turns: belt.length / around };
+            out[i] = Mover { own: Vec::new(), pair: Vec::new(), by, ..out[i].clone() };
+        }
     }
     let firsts: Vec<f32> = (out.iter())
         .map(|m| out.iter().find(|o| o.label == m.label).map_or(0.0, Mover::far))
@@ -258,7 +284,7 @@ pub(crate) fn movers(model: &Model) -> Vec<Mover> {
         }
         if is_wheel(name(bone)) {
             let axle = [1.0, 0.0, 0.0];
-            let by = road(bone, axle, f32::INFINITY);
+            let by = road(bone, axle, f32::INFINITY, None);
             out.push(part(MoveKind::Spin, axle, [0.0, SPINS], by));
         }
     }
@@ -284,7 +310,7 @@ impl Mover {
         } else if self.pair.iter().any(is) {
             2
         } else {
-            let group = self.kind != MoveKind::Spin && self.own.iter().any(|n| begins(n, name));
+            let group = !self.kind.endless() && self.own.iter().any(|n| begins(n, name));
             u8::from(group)
         }
     }
@@ -292,7 +318,7 @@ impl Mover {
     /// Its other end, when it stands at one of them.
     fn far(&self) -> f32 {
         let [a, b] = self.ends;
-        if self.kind != MoveKind::Spin && a * b == 0.0 { a + b } else { 0.0 }
+        if !self.kind.endless() && a * b == 0.0 { a + b } else { 0.0 }
     }
 
     pub(crate) fn answers(&self, name: &str) -> bool {
@@ -308,7 +334,7 @@ impl Mover {
     fn within(&self, v: f32) -> f32 {
         let [lo, hi] = self.ends;
         match self.kind {
-            MoveKind::Spin => v.clamp(0.0, 1.0),
+            MoveKind::Spin | MoveKind::Run => v.clamp(0.0, 1.0),
             _ if lo == hi => v,
             _ if self.round() => lo + (v - lo).rem_euclid(360.0),
             _ => v.clamp(lo, hi),
@@ -351,11 +377,23 @@ impl Mover {
             }
             MoveKind::Turn => at.now.to_radians(),
             MoveKind::Spin => at.round * std::f32::consts::TAU,
+            // Its links move, each its own way (`run`).
+            MoveKind::Run => return None,
         };
         let (sin, cos) = (angle / 2.0).sin_cos();
         let [x, y, z] = math::scale(self.axis, sin);
         (angle != 0.0).then(|| posing::trs([0.0; 3], [x, y, z, cos], [1.0; 3]))
     }
+}
+
+/// What takes the link `k` of a belt from where it hangs to where it is once
+/// the belt has gone `gone` of its way round, in the link's own coordinates.
+fn run(belt: &Belt, k: usize, gone: f32) -> M4 {
+    let ([y, z, rest], [to_y, to_z, now]) = (belt.at(k, 0.0), belt.at(k, gone));
+    let (s, c) = rest.to_radians().sin_cos();
+    let (up, on) = (to_y - y, to_z - z);
+    let (sin, cos) = ((now - rest).to_radians() / 2.0).sin_cos();
+    posing::trs([0.0, up * c + on * s, on * c - up * s], [sin, 0.0, 0.0, cos], [1.0; 3])
 }
 
 /// What `all` says of each part, by the name that fits it best, and whether
@@ -393,7 +431,7 @@ fn begins(name: &str, with: &str) -> bool {
 /// it was going and comes to rest there.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct At {
-    /// Degrees or metres; of what spins, its speed from 0 to 1.
+    /// Degrees or metres; of what spins or runs, its speed from 0 to 1.
     now: f32,
     /// By how much that changes a second.
     pace: f32,
@@ -401,7 +439,7 @@ struct At {
     /// Where and with which pace the way began, and the seconds gone of all.
     from: [f32; 2],
     gone: [f32; 2],
-    /// Of what spins: how far round it is, 0 to 1.
+    /// Of what spins or runs: how far round it is, 0 to 1.
     round: f32,
     /// Where the hub of a wheel was a step ago.
     stood: Option<V3>,
@@ -579,7 +617,11 @@ pub fn step(world: &mut World, rigs: &mut Rigs, dt: f32) {
         // How far the wheel that comes next is turned by the steering.
         let mut steered = (usize::MAX, 0.0);
         let to = said(&rig.movers, &moves.to).into_iter().zip(ways);
-        for ((mover, at), (told, way)) in rig.movers.iter().zip(&mut now.at).zip(to) {
+        // How far round each part went.
+        let mut went = vec![0.0; rig.movers.len()];
+        for (((mover, at), went), (told, way)) in
+            rig.movers.iter().zip(&mut now.at).zip(&mut went).zip(to)
+        {
             if mover.lead.is_some() {
                 continue;
             }
@@ -608,9 +650,14 @@ pub fn step(world: &mut World, rigs: &mut Rigs, dt: f32) {
                     turns = if moves.auto { wheel.rolls(&m, last, turned, dt) } else { 0.0 };
                 }
             }
-            if mover.kind == MoveKind::Spin {
-                at.round = (at.round + turns).rem_euclid(1.0);
-            }
+            *went = turns;
+        }
+        for (i, mover) in rig.movers.iter().enumerate().filter(|(_, m)| m.kind.endless()) {
+            let turns = match mover.by {
+                By::Belt { of, turns } => went[of] * turns,
+                _ => went[i],
+            };
+            now.at[i].round = (now.at[i].round + turns).rem_euclid(1.0);
         }
         led(&rig.movers, &mut now.at);
         // Nothing is written while nothing moves.
@@ -636,6 +683,13 @@ pub fn shifts(world: &World, e: Entity, rig: &Rig) -> Vec<Option<M4>> {
         let running = world.get::<Running>(e).filter(|r| r.at.len() == rig.movers.len());
         let still = running.map_or_else(|| standing(rig, moves), |_| Vec::new());
         let at = running.map_or(&still, |r| &r.at);
+        for belt in &rig.belts {
+            let of = rig.movers.iter().zip(at).find(|(m, _)| m.bone == belt.node);
+            let gone = of.map_or(0.0, |(_, at)| at.round);
+            for (k, link) in belt.links.iter().enumerate().filter(|_| gone != 0.0) {
+                out[*link] = out[*link].or_else(|| Some(run(belt, k, gone)));
+            }
+        }
         for (mover, at) in rig.movers.iter().zip(at).filter(|(m, _)| placed(m.bone).is_none()) {
             if let Some(by) = mover.matrix(at) {
                 let before = out[mover.bone];
@@ -673,7 +727,7 @@ pub fn now(world: &World, e: Entity) -> Option<Now> {
     let labels = |m: &Mover| rig.movers.iter().filter(|o| o.label() == m.label()).count();
     for (mover, at) in rig.movers.iter().zip(all) {
         let Some(label) = mover.label() else { continue };
-        let ends = if mover.kind == MoveKind::Spin { [0.0, 1.0] } else { mover.ends };
+        let ends = if mover.kind.endless() { [0.0, 1.0] } else { mover.ends };
         for name in
             [Some(label), mover.own.first().map(String::as_str).filter(|_| labels(mover) > 1)]
         {
@@ -750,7 +804,8 @@ mod tests {
             joint: false,
         };
         let motion = |(node, kind, axis, range, name): &(usize, MoveKind, V3, [f32; 2], &str)| {
-            Move { node: *node, kind: *kind, axis: *axis, range: *range, name: name.to_string() }
+            let name = name.to_string();
+            Move { node: *node, kind: *kind, axis: *axis, range: *range, name, belt: None }
         };
         Model {
             bones: nodes.iter().map(bone).collect(),
@@ -1176,6 +1231,175 @@ mod tests {
         let rear = round_of(&w, e, 5);
         step(&mut w, &mut rigs, DT);
         assert_eq!(round_of(&w, e, 5), rear);
+    }
+
+    const LINKS: usize = 16;
+    /// How far it is round a tracked thing's belt: two wheels of half a metre
+    /// two metres apart.
+    const ROUND: f32 = 4.0 + std::f32::consts::PI;
+
+    /// Where the way of the belt is after `s` metres from the middle of its
+    /// upper run: height, how far ahead, degrees.
+    fn way(s: f32) -> V3 {
+        let half = std::f32::consts::PI * 0.5;
+        let round = |s: f32| (s / 0.5).sin_cos();
+        match s.rem_euclid(ROUND) {
+            s if s < 1.0 => [1.0, s, 0.0],
+            s if s < 1.0 + half => {
+                let (sin, cos) = round(s - 1.0);
+                [0.5 + 0.5 * cos, 1.0 + 0.5 * sin, ((s - 1.0) / 0.5).to_degrees()]
+            }
+            s if s < 3.0 + half => [0.0, 2.0 + half - s, 180.0],
+            s if s < 3.0 + 2.0 * half => {
+                let (sin, cos) = round(s - 3.0 - half);
+                let turn = 180.0 + ((s - 3.0 - half) / 0.5).to_degrees();
+                [0.5 - 0.5 * cos, -1.0 - 0.5 * sin, turn]
+            }
+            s => [1.0, s - ROUND, 360.0],
+        }
+    }
+
+    /// Two belts, each round two wheels.
+    fn tracked() -> Model {
+        let wheels = ["wheel_front_l", "wheel_rear_l", "wheel_front_r", "wheel_rear_r"];
+        let mut nodes = vec![
+            ("body", None, [0.0; 3]),
+            ("track_l", Some(0), X),
+            ("track_r", Some(0), [-1.0, 0.0, 0.0]),
+        ];
+        for (i, name) in wheels.into_iter().enumerate() {
+            let side = if i < 2 { 1.0 } else { -1.0 };
+            nodes.push((name, Some(0), [side, 0.5, if i % 2 == 0 { 1.0 } else { -1.0 }]));
+        }
+        let mut moving = vec![
+            (1, MoveKind::Run, X, [0.0, 2.0], "Track left"),
+            (2, MoveKind::Run, X, [0.0, 2.0], "Track right"),
+        ];
+        moving.extend((3..7).map(|n| (n, MoveKind::Spin, X, [0.0, 1.0], "Wheels")));
+        let mut m = model(&nodes, &moving);
+        let path: Vec<V3> =
+            (0..LINKS * 4).map(|k| way(k as f32 * ROUND / (LINKS * 4) as f32)).collect();
+        for side in [1, 2] {
+            let first = m.bones.len();
+            for k in 0..LINKS {
+                let [y, z, turn] = path[k * 4];
+                let (sin, cos) = (turn.to_radians() / 2.0).sin_cos();
+                m.bones.push(Bone {
+                    name: format!("link_{k}"),
+                    parent: Some(side),
+                    rest: posing::trs([0.0, y, z], [sin, 0.0, 0.0, cos], [1.0; 3]),
+                    inherit: true,
+                    joint: true,
+                });
+            }
+            let links = (first..first + LINKS).collect();
+            m.belts.push(Belt { node: side, links, length: ROUND, path: path.clone() });
+        }
+        for i in 2..6 {
+            m.moves[i].belt = Some((1 + (i - 2) / 2, std::f32::consts::PI));
+        }
+        m
+    }
+
+    /// Where the middle of a link is now, and what was above it.
+    fn link(w: &World, e: Entity, rig: &Rig, side: usize, k: usize) -> [V3; 2] {
+        let all = shifts(w, e, rig);
+        let bone = rig.belts[side].links[k];
+        let still = posing::trs([0.0; 3], [0.0, 0.0, 0.0, 1.0], [1.0; 3]);
+        let by = all.get(bone).copied().flatten().unwrap_or(still);
+        let there = |p: V3| math::point(&rig.bones[bone].rest, math::point(&by, p));
+        [there([0.0; 3]), math::sub(there(Y), there([0.0; 3]))]
+    }
+
+    #[test]
+    fn tracks_run_as_far_as_they_are_driven() {
+        let tank = tracked();
+        let rig = Rig::of(&tank);
+        let near = |a: V3, b: V3, off: f32| {
+            assert!(length(math::sub(a, b)) < off, "{a:?} instead of {b:?}");
+        };
+        let (mut w, mut rigs, e) = put(&tank, Moves::default());
+        let step_to = |w: &mut World, rigs: &mut Rigs, z: f32| {
+            w.insert(e, Transform { translation: [0.0, 0.0, z], ..Transform::default() });
+            step(w, rigs, DT);
+        };
+        step_to(&mut w, &mut rigs, 0.0);
+        let rest: Vec<_> = (0..LINKS).map(|k| link(&w, e, &rig, 0, k)).collect();
+        // Half a link on: the lower run goes back, each link is halfway to
+        // where the next one was.
+        let half = ROUND / LINKS as f32 / 2.0;
+        (1..=10).for_each(|i| step_to(&mut w, &mut rigs, half * i as f32 / 10.0));
+        for side in [0, 1] {
+            for k in 0..LINKS {
+                let [y, z, turn] = way((k * 2 + 1) as f32 * half);
+                let (sin, cos) = turn.to_radians().sin_cos();
+                let [at, up] = link(&w, e, &rig, side, k);
+                near(at, [0.0, y, z], 1e-3);
+                near(up, [0.0, cos, sin], 1e-3);
+            }
+        }
+        let [low, _] = link(&w, e, &rig, 0, 7);
+        assert!(low[1].abs() < 1e-4 && low[2] < rest[7][0][2] - half * 0.99, "{low:?}");
+        // A wheel turns once for every 3.14 m, whatever it measures itself.
+        let turned = |w: &World, k: usize| w.get::<Running>(e).unwrap().at[k].round;
+        for k in 2..6 {
+            assert!((turned(&w, k) - half / std::f32::consts::PI).abs() < 1e-5);
+        }
+        // Once round, faster than it runs by hand, and every link is back.
+        (1..=100).for_each(|i| {
+            step_to(&mut w, &mut rigs, half + (ROUND - half) * i as f32 / 100.0);
+        });
+        for (k, [at, up]) in rest.iter().enumerate() {
+            let now = link(&w, e, &rig, 1, k);
+            near(now[0], *at, 2e-3);
+            near(now[1], *up, 4e-3);
+        }
+    }
+
+    /// Turning on the spot the two run against each other, equally far.
+    #[test]
+    fn tracks_turn_a_tank_on_the_spot() {
+        let (mut w, mut rigs, e) = put(&tracked(), Moves::default());
+        for i in 0..=20 {
+            // To the left: what is on the left goes back.
+            let (sin, cos) = (0.01 * i as f32).sin_cos();
+            w.insert(e, Transform { rotation: [0.0, sin, 0.0, cos], ..Transform::default() });
+            step(&mut w, &mut rigs, DT);
+        }
+        let round = |k: usize| {
+            let at = w.get::<Running>(e).unwrap().at[k].round;
+            if at > 0.5 { at - 1.0 } else { at }
+        };
+        let far = 0.4 / ROUND;
+        assert!((round(0) + far).abs() < 1e-3, "{}", round(0));
+        assert!((round(1) - far).abs() < 1e-3, "{}", round(1));
+        assert!(round(2) < 0.0 && round(3) < 0.0 && round(4) > 0.0 && round(5) > 0.0);
+    }
+
+    /// By hand a track runs at a share of its speed, and its wheels with it;
+    /// those have no name of their own.
+    #[test]
+    fn a_track_runs_by_hand() {
+        let (mut w, mut rigs, e) =
+            put(&tracked(), Moves { auto: false, ..told(&[("Track", 0.5)]) });
+        step(&mut w, &mut rigs, 0.0);
+        let names: Vec<_> = now(&w, e).unwrap().ends.into_iter().collect();
+        let ends = |name: &str| (name.to_string(), [0.0, 1.0]);
+        assert_eq!(names, ["Track", "track_l", "track_r"].map(ends));
+        (0..60).for_each(|_| step(&mut w, &mut rigs, DT));
+        // Half of two metres a second, for a second.
+        for k in 0..6 {
+            let far = if k < 2 { 1.0 / ROUND } else { 1.0 / std::f32::consts::PI };
+            assert!((round_of(&w, e, k) - far).abs() < 1e-3, "{k}: {}", round_of(&w, e, k));
+        }
+        // One side alone.
+        set(&mut w, e, "Track", None, None).unwrap();
+        set(&mut w, e, "track_r", Some(1.0), None).unwrap();
+        let before = round_of(&w, e, 0);
+        (0..30).for_each(|_| step(&mut w, &mut rigs, DT));
+        assert_eq!(round_of(&w, e, 0), before);
+        assert!((round_of(&w, e, 1) - 2.0 / ROUND).abs() < 1e-3);
+        assert!(set(&mut w, e, "wheel_front_l", Some(1.0), None).is_err());
     }
 
     /// The wheels of an axle point at one middle: the inner one turns more.

@@ -1,7 +1,7 @@
 //! The internal model every reader produces.
 
 use crate::lamps::{Lamp, LampLight};
-use crate::motion::{Aim, Follow, Move, Viewpoint};
+use crate::motion::{Aim, Belt, Follow, Move, Viewpoint};
 
 /// A decoded image, RGBA 8-bit, sRGB for colour maps.
 #[derive(Debug, Clone, PartialEq)]
@@ -346,6 +346,8 @@ pub struct Model {
     /// Which parts point at others, and which go by others.
     pub aims: Vec<Aim>,
     pub follows: Vec<Follow>,
+    /// Links that run round, such as a tank's tracks.
+    pub belts: Vec<Belt>,
     pub views: Vec<Viewpoint>,
     /// Applied after posing: the reader's axis and unit conversion (bones
     /// and bind vertices stay in the file's own space).
@@ -377,6 +379,7 @@ impl Default for Model {
             moves: Vec::new(),
             aims: Vec::new(),
             follows: Vec::new(),
+            belts: Vec::new(),
             views: Vec::new(),
             root: IDENTITY,
             joint_count: 0,

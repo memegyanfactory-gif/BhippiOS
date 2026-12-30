@@ -148,9 +148,13 @@ impl GameRenderer {
                     }
                     // Without an animation a model stands as its file shows it.
                     let shifts = rig.map_or_else(Vec::new, |rig| moves::shifts(world, e, rig));
-                    let pose = world.get::<anim::Animation>(e).zip(rig);
-                    let pose = pose.map(|(a, rig)| {
-                        let mut pose = anim::pose(rig, Some(a));
+                    // What hangs on bones, as a tank's tracks do, goes along
+                    // with those that moved.
+                    let clip = world.get::<anim::Animation>(e);
+                    let hangs = || model.parts.iter().any(|p| p.hangs());
+                    let posed = clip.is_some() || !shifts.is_empty() && hangs();
+                    let pose = rig.filter(|_| posed).map(|rig| {
+                        let mut pose = anim::pose(rig, clip);
                         anim::place(rig, &shifts, &mut pose.bones);
                         pose
                     });
