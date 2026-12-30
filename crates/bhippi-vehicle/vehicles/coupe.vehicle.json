@@ -90,7 +90,7 @@
     {"n":"glass_q", "s":["belt", "~", "dlotop", "bp_r"], "m":"glass", "q":0.02, "rim":[0.01, "frit"]}
   ],
   "join": [["quarter", "frame"]],
-  "cabin": {"style":"sport", "floor":0.19, "hip":0.4, "rows":[[-0.3, 2]], "seat_x":0.37, "dash":[0.4, 0.875, 0.695], "ends":[0.78, -1.46], "belt":[0.772, 0.918], "roof":1.255, "roof_ends":[0.06, -0.94], "roof_x":0.5, "m":"leather", "m2":"leather2"},
+  "cabin": {"style":"sport", "floor":0.19, "hip":0.4, "rows":[[-0.3, 2]], "seat_x":0.37, "dash":[0.4, 0.875, 0.695], "ends":[0.78, -1.46], "belt":[0.772, 0.918], "roof":1.255, "roof_ends":[0.13, -0.94], "roof_x":0.5, "m":"leather", "m2":"leather2"},
   "parts": [
     {"t":"floor", "y":0.165, "ends":[2.07, -2.29], "x":0.775, "fins":0},
     {"t":"grille", "c":"recess", "dir":[0, 0, -1], "style":"none", "back":0.004, "d":0.004, "room":0.026, "m":"paint"},

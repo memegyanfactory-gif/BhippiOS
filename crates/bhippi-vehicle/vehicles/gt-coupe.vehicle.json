@@ -121,7 +121,7 @@
     {"n":"pillar_b", "s":["belt","bp_r","dlotop","bp_f"], "m":"gloss", "q":0.02},
     {"n":"glass_q", "s":["belt","~","dlotop","bp_r"], "m":"glass", "q":0.02, "rim":[0.010,"frit"]}
   ],
-  "cabin": {"style":"sport", "floor":0.17, "hip":0.34, "rows":[[-0.60,2]], "seat_x":0.38, "dash":[0.12,0.835,0.68], "ends":[0.50,-1.50], "belt":[0.765,0.900], "roof":1.165, "roof_ends":[-0.24,-0.98], "roof_x":0.47, "m":"leather", "m2":"leather2"},
+  "cabin": {"style":"sport", "floor":0.17, "hip":0.34, "rows":[[-0.60,2]], "seat_x":0.38, "dash":[0.12,0.835,0.68], "ends":[0.50,-1.50], "belt":[0.765,0.900], "roof":1.165, "roof_ends":[-0.145,-0.98], "roof_x":0.47, "m":"leather", "m2":"leather2"},
   "parts": [
     {"t":"floor", "y":0.14, "ends":[1.98,-2.26], "x":0.80, "fins":0},
     {"t":"lamp", "c":"lamp_f", "dir":[0.45,0.10,1], "depth":0.11, "items":[

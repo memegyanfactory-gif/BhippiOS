@@ -96,7 +96,7 @@
     {"n":"glass_q", "s":["belt", "~", "dlotop", "bp_r"], "m":"glass", "q":0.02, "rim":[0.01, "frit"]}
   ],
   "join": [["quarter", "frame"]],
-  "cabin": {"style":"sport", "floor":0.17, "hip":0.34, "rows":[[-0.6, 2]], "seat_x":0.38, "dash":[0.12, 0.835, 0.68], "ends":[0.5, -1.5], "belt":[0.765, 0.9], "roof":1.165, "roof_ends":[-0.24, -0.98], "roof_x":0.47, "m":"leather", "m2":"leather2"},
+  "cabin": {"style":"sport", "floor":0.17, "hip":0.34, "rows":[[-0.6, 2]], "seat_x":0.38, "dash":[0.12, 0.835, 0.68], "ends":[0.5, -1.5], "belt":[0.765, 0.9], "roof":1.165, "roof_ends":[-0.145, -0.98], "roof_x":0.47, "m":"leather", "m2":"leather2"},
   "parts": [
     {"t":"floor", "y":0.14, "ends":[1.98, -2.26], "x":0.798, "fins":0},
     {"t":"lamp", "c":"lamp_f", "dir":[0.45, 0.1, 1], "depth":0.11, "items":[{"i":"projector", "at":[0.3, 0.56], "r":0.026, "d":0.04, "m":"satin", "f":"high"}, {"i":"projector", "at":[0.55, 0.56], "r":0.026, "d":0.045, "m":"satin"}, {"i":"led", "p":[[0.03, 0.15], [0.4, 0.13], [0.75, 0.16], [0.965, 0.4]], "w":0.008, "d":0.01, "m":"led_white"}]},

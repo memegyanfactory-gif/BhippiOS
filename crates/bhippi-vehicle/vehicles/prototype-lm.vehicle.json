@@ -78,7 +78,7 @@
     {"n":"glass_f", "s":["belt", "~", "dlotop", "sail"], "m":"glass", "rim":[0.012, "frit"]}
   ],
   "join": [["quarter", "frame"]],
-  "cabin": {"style":"race", "floor":0.115, "hip":0.215, "rows":[[-0.14, 1]], "seat_x":0.3, "dash":[0.68, 0.72, 0.66], "ends":[0.9, -0.62], "belt":[0.735, 0.752], "roof":1.03, "roof_ends":[0.28, -0.66], "roof_x":0.42, "m":"fabric", "m2":"fabric", "cage":true},
+  "cabin": {"style":"race", "floor":0.115, "hip":0.215, "rows":[[-0.14, 1]], "seat_x":0.3, "dash":[0.68, 0.72, 0.66], "ends":[0.9, -0.62], "belt":[0.735, 0.752], "roof":1.03, "roof_ends":[0.375, -0.66], "roof_x":0.42, "m":"fabric", "m2":"fabric", "cage":true},
   "parts": [
     {"t":"floor", "y":0.085, "ends":[2.21, -2.71], "x":0.798, "fins":0},
     {"t":"grille", "c":"louv", "dir":[0, 1, 0], "style":"slats", "size":0.085, "w":0.01, "d":0.065, "back":0.006, "m":"carbon"},
