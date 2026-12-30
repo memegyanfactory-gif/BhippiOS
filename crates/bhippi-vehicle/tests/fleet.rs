@@ -136,6 +136,12 @@ fn track_only(spec: &Spec) -> bool {
     spec.category == "bikes" && !serde_json::to_string(spec).unwrap().contains(r#""t":"plate""#)
 }
 
+/// A kart, a dragster, a record car and a single-seater never see a road: like
+/// the real ones they carry no lamps, or a red one at the tail alone.
+fn race_only(id: &str) -> bool {
+    ["kart", "dragster", "formula-junior", "racer-1930s", "land-speed-car"].contains(&id)
+}
+
 /// Which corners a function has a light at.
 fn corners(lights: &[Light], does: &str) -> Vec<&'static str> {
     let at = |left: bool, front: bool| {
@@ -155,7 +161,7 @@ fn road_vehicles_signal_at_all_four_corners_and_have_what_a_road_asks_for() {
     let mut faults = Vec::new();
     for One { id, spec, lamps } in fleet() {
         let road = ["sports", "cars", "offroad", "trucks", "bikes"];
-        if !road.contains(&spec.category.as_str()) || has_pedals(spec) {
+        if !road.contains(&spec.category.as_str()) || has_pedals(spec) || race_only(id) {
             continue;
         }
         let turn = corners(&lamps.lights, "turn");

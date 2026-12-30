@@ -208,6 +208,44 @@ openings of all panels on it are lined. Any other room gets its walls from the b
 Boats and ships are drawn with the waterline at y 0: the keel lies below it. `"water": 0.4` says something else (a car that
 swims). An open boat has an inner lining or a closed deck, so that no water shows inside.
 
+**`hull`** makes the ship itself from a few curves, each a list of `[z, value]` from stern to bow: `keel` (its lowest
+point), `deck` (how high the side reaches), `wide` (half the breadth up there), `water` and `flat` (half the breadth at the
+waterline and of the flat bottom), `flare` (2 is a hollow bow), `full` (1 a V, 2 a round bilge, 4 a tanker), `sunk` with
+`thick` (a bulwark, a boat's sole lying lower than its side), `boot` (the stripe at the waterline), `stem`, `over` (the
+stern hangs over), `n` (columns, rows below and above the water). Decks inside it, their walls and their caps are part
+`hull` again (`decks`, `wall`, `cap`, `m`).
+
+**`house`** is a deckhouse, a cabin, a turret: `plan` (corners at the foot `[x, z, radius]`, the left half from the front
+middle to the rear middle, or with `whole` all the way round), `h` and `levels` (storeys), `back` and `lean` (how far
+each storey stands back and the walls lean in: front, sides, rear), `rows` of windows (`on` `front side rear left right`,
+`y w h step`, `round`), `doors`, `rail` round the roof. Walls with openings are `thick` and get a `lining`, a `ceiling`
+and a `floor`; `roof: "none"` leaves the walls without a roof, `"open"` without a ceiling too.
+
+**`along`** sets a group of parts up many times on a line of points: `p`, how many (`n`) or how far apart (`step`), on a
+master seen from `v`, or in space with `up`. Balconies, lifeboats, track links, port-holes and rivets are made that way.
+
+## Shells, nets and wheels of machines
+
+- `{"t": "cycle", "i": "shell"}` is a skin through a net of points: `p` rows of points, `mid` (only the left half is
+  given, up to the middle line), `cut` `[[rows], [columns]]` keeps those lines sharp, `face` (which way its outer side
+  looks), `thick`, `round` (its four corners), `q` (the size of its quads), `m`, `inner`. Two shells that meet need the
+  same points along their common edge and the same `q`, or the gap between them is uneven.
+- `sheet` with `row` goes through a net too: bent plates, funnels, heaps of gravel.
+- `wheels`: `heavy` is a work machine's wheel (broad rim, lock ring, a deep disc on its nuts, the case of the final
+  drive). `tread` knows `slick sport road all mud truck rain tractor loader rock turf solid`. `cover` with `ribs` is a
+  pressed cap, `white` a band on the tyre, `nuts: 0` with `lock: true` a single nut in the middle.
+- `wear.alloy` names materials that never rust: aluminium, stainless steel, carbon.
+
+## The kits there are
+
+By the first word of their name: `air_` (a V12, a radial, a turbine, hoists, stretchers), `army_` and `tank_` (helmets,
+periscopes, track links, ammunition, radios), `boat_` (outboards, winches, cleats, compasses), `bus_`, `coach_` and
+`school_` (seats, berths), `cargo_` and `load_` (what is carried), `cruise_`, `deck_` (what stands on decks, with a
+helicopter and a jet), `gear_` (rescue and fire gear), `gun_` (turrets and mounts of warships), `mach_` (cab, lamps, seat
+and levers of work machines), `medic_`, `open_` (engines, seats, lamps and mirrors of cars without bodywork), `room_`
+(furniture), `ship_` (bridge, engine room, masts, boats), `space_` (thrusters, dishes, racks), `sub_` (periscopes,
+valves, berths). `ls crates/bhippi-vehicle/vehicles/kits` shows all.
+
 ## Numbers to keep
 
 - 60,000 to 400,000 triangles; up to 900,000 for the largest ships. Quads only. Round things get enough sides: 24 for a wheel hub,
