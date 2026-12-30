@@ -88,13 +88,14 @@
   class Place {
     // `where`: '' on the runway, '~' on water, '^' on land, '^^' the same with
     // its wood farther off, for what is very large.
-    constructor(g, key, where = '') {
-      const water = where === '~', land = where[0] === '^', gl = g.gl, p = (this.p = water ? { ...BV.PLACES[key], floor: SEA, water: true } : land && LAND[key] ? { ...BV.PLACES[key], ...LAND[key] } : BV.PLACES[key]), SIZE = 1024, LEVELS = 7;
+    // `own`: a place that is not in the list, and how far off its wood stands.
+    constructor(g, key, where = '', own = null) {
+      const water = where === '~', land = where[0] === '^', gl = g.gl, p = (this.p = own ? own.p : water ? { ...BV.PLACES[key], floor: SEA, water: true } : land && LAND[key] ? { ...BV.PLACES[key], ...LAND[key] } : BV.PLACES[key]), SIZE = 1024, LEVELS = 7;
       this.key = key + where; this.name = key; this.g = g; this.land = land;
       const room = p.room || [[-1, 0, -1], [1, 1, 1]];
       this.lo = [...room[0], 0]; this.hi = [...room[1], p.room ? (p.n === 4 ? 2 : 1) : 0];
       this.sun = p.open ? aim(p.open.turn, p.open.up) : p.sun ? V.unit(p.sun.dir) : SUN_NONE; this.sunC = p.sun ? p.sun.color || [0, 0, 0] : [0, 0, 0];
-      this.defs = land && p.open ? { ENV: p.n, LAND: 1 } : { ENV: p.n }; this.shore = !p.open ? 1 : water ? 5 : where === '^^' ? 4 : 1;
+      this.defs = land && p.open ? { ENV: p.n, LAND: 1 } : { ENV: p.n }; this.shore = own ? own.shore : !p.open ? 1 : water ? 5 : where === '^^' ? 4 : 1;
       const make = (size, levels, inner) => {
         const t = gl.createTexture();
         gl.activeTexture(g.spare); gl.bindTexture(gl.TEXTURE_CUBE_MAP, t);
@@ -240,7 +241,7 @@
       this.mats = glb.mats.map((m) => {
         const f0 = ((m.ior - 1) / (m.ior + 1)) ** 2, on = (t) => (t ? t.set + 1 : 0), lit = m.emit[0] + m.emit[1] + m.emit[2] > 0, name = m.name.toLowerCase();
         const amber = lit && m.emit[0] > m.emit[2] * 4 && m.emit[1] > m.emit[0] * 0.08 && m.emit[1] < m.emit[0] * 0.75, screen = /screen|lcd|display|gauge|readout/.test(name);
-        const u = new Float32Array(44);
+        const u = new Float32Array(52), leaf = m.plant && (m.plant.kind === 'leaf' || m.plant.kind === 'petal'), three = (v, d) => (Array.isArray(v) && v.length > 2 ? v.slice(0, 3).map(Number) : d); u.set([m.cut, ...three(leaf && m.plant.under, [1, 1, 1]), ...three(leaf && m.plant.through, [0, 0, 0]), leaf ? 1 : 0], 44);
         u.set([...m.base], 0); u.set([m.metal, m.rough, m.coat, m.coatRough], 4); const beam = lit && !amber && !screen && /beam|projector|bulb/.test(name), most = Math.max(...m.emit), glow = beam ? Math.max(1, 3.5 / most) : 1;
         u.set([...m.emit.map((x) => x * glow), !lit ? 0 : amber ? 2 : screen ? 3 : beam ? 5 : 1], 8);
         u.set([m.surface, m.flakes, m.flake, m.wearUv], 12); u.set([f0, m.trans, m.normalScale, m.tGuide ? m.occ : 0], 16);
@@ -261,7 +262,7 @@
       const solid = [], list = []; let at = 0;
       for (const q of this.groups) {
         q.solid = { first: at, count: 0 };
-        for (const p of q.prims) { p.id = list.length; p.group = q; p.inside = this.isInside(p, glb); list.push(p); if (!this.mats[p.mat].clear) { solid.push(glb.idx.subarray(p.first, p.first + p.count)); at += p.count; q.solid.count += p.count; } }
+        for (const p of q.prims) { p.id = list.length; p.group = q; p.inside = this.isInside(p, glb); list.push(p); if (this.mats[p.mat].cut) (q.cut || (q.cut = [])).push(p); else if (!this.mats[p.mat].clear) { solid.push(glb.idx.subarray(p.first, p.first + p.count)); at += p.count; q.solid.count += p.count; } }
         q.anim = M.id();
       }
       // How far each part that moves reaches, as it was made.
@@ -442,10 +443,13 @@
     }
     table() {
       const t = this.tree, at = t.mats * 4;
-      this.mats.forEach((m, i) => { const u = m.u; const c = this.paint && this.coats.has(i) && !this.tiled(m) ? { metal: u[4], rough: u[5] } : m.clean; t.data.set([u[0], u[1], u[2], c.metal, u[8], u[9], u[10], u[11], ...Car.through(m), m.clear ? 1 : 0, c.rough, u[16], u[6], u[7]], at + i * 16); });
+      this.mats.forEach((m, i) => { const u = m.u; const c = this.paint && this.coats.has(i) && !this.tiled(m) ? { metal: u[4], rough: u[5] } : m.clean; t.data.set([u[0], u[1], u[2], c.metal, u[8], u[9], u[10], u[11], ...(Car.leafy(m) ? (m.cut ? [0.50, 0.55, 0.46] : [0.20, 0.27, 0.15]) : Car.through(m)), m.clear ? 1 : 0, c.rough, u[16], u[6], u[7]], at + i * 16); });
       const area = [0, 0, 0, 0]; this.mats.forEach((m) => { if (m.clear && !/lens|lamp|optic|light/i.test(m.name)) { const c = Car.through(m); for (let k = 0; k < 3; k++) area[k] += c[k] * m.area; area[3] += m.area; } }); this.pane = area[3] ? area.slice(0, 3).map((c) => Math.pow(c / area[3], 1.5)) : [0.8, 0.82, 0.8];
     }
-    static runs(glb) { const r = []; for (const q of glb.groups) for (const p of q.prims) r.push(p.first, p.count, p.mat, glb.mats[p.mat].clear ? 1 : 0); return new Uint32Array(r); }
+    static runs(glb) { const r = []; for (const q of glb.groups) for (const p of q.prims) r.push(p.first, p.count, p.mat, glb.mats[p.mat].clear || Car.leafy(glb.mats[p.mat]) ? 1 : 0); return new Uint32Array(r); }
+    // Leaves do not shut the light off: each one before a place dims it, so that
+    // a crown gets darker towards its middle, but never black.
+    static leafy(m) { return m.cut > 0 || !!(m.plant && m.plant.kind !== 'wood'); }
 
     // Where eyes are, for the view from each seat: as the file's own views say,
     // the same ones a game engine reads; for older files as the card says, or
@@ -860,6 +864,8 @@
         g.bind('tShade', null); g.bind('tShadeZ', null); gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.disable(gl.CULL_FACE); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.5, 2); gl.enable(gl.SCISSOR_TEST);
         g.bind('tDents', car.dentTex); g.bind('tBelt', car.tBelt || g.black); const p = g.use(g.program(S.depthV, S.none), { uSoft: car.dentN ? 1 : 0, uDentN: car.dentN }); gl.bindVertexArray(car.solid);
         for (const i of todo) { g.into(car.fSun, SIZE, SIZE, 0, SIZE * i); gl.scissor(0, SIZE * i, SIZE, SIZE); gl.clear(gl.DEPTH_BUFFER_BIT); g.put(p, { uVP: maps[i].clip }); for (const q of car.groups) { g.put(p, { uAnim: q.anim, uBelt: BV.Belt.told({ group: q }) }); gl.drawElements(gl.TRIANGLES, q.solid.count, gl.UNSIGNED_INT, q.solid.first * 4); } }
+        // What is cut out of pictures throws the shadow of its leaves.
+        if (car.groups.some((q) => q.cut)) { const c = g.use(g.program(S.depthCutV, S.depthCutF), { uSoft: 0, uDentN: 0 }); gl.bindVertexArray(car.all); for (const i of todo) { g.into(car.fSun, SIZE, SIZE, 0, SIZE * i); gl.scissor(0, SIZE * i, SIZE, SIZE); g.put(c, { uVP: maps[i].clip }); for (const q of car.groups) for (const r of q.cut || []) { const n = car.mats[r.mat]; g.bind('tBase', n.tex.tBase || g.white); g.put(c, { uAnim: q.anim, uBelt: BV.Belt.told({ group: q }), uCut: [n.cut, n.tBase ? n.tBase.set + 1 : 0, n.tBase ? n.tBase.scale : 1] }); gl.drawElements(gl.TRIANGLES, r.count, gl.UNSIGNED_INT, r.first * 4); } } }
         gl.disable(gl.SCISSOR_TEST); gl.disable(gl.POLYGON_OFFSET_FILL); car.sunKey = key; car.nearKey = nearKey; car.moved = false;
       }
       const all = new Float32Array(48), how = new Float32Array(12), tan = Math.tan(place.p.sun.size * RAD);

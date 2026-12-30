@@ -76,7 +76,7 @@
   const HEAD = '#version 300 es\nprecision highp float;precision highp int;precision highp sampler2D;precision highp samplerCube;precision highp sampler3D;precision highp sampler2DShadow;precision highp usampler2D;\n';
 
   // Every picture has its own fixed unit, so nothing has to be told twice.
-  const UNITS = { tBase: 0, tMR: 1, tNor: 2, tGuide: 3, tEmi: 4, tEnv: 5, tShade: 6, tShadeZ: 7, tFloorE: 8, tBake: 9, tWear: 10, tDetail: 11, tSlope: 12, tDents: 13, tPeel: 14, tMirror: 15, tA: 0, tB: 1, tC: 2, tCube: 2, tIdx: 1, tPos: 2, tDir: 3, tTree: 16, tSkinA: 17, tSkinB: 18, tLean: 19, tRoom: 20, tAlb: 21, tE0: 22, tE1: 23, tX0: 24, tR0: 25, tR1: 26, tM0: 27, tM1: 28, tPts: 30, tShineF: 16, tShineG: 17, tHull: 28, tWaves: 27, tL0: 22, tL1: 23, tL2: 24, tL3: 25, tL4: 26, tL5: 27, tAir: 0, tFoam: 1, tBelt: 18, tRound: 21, tPlan: 3, tStones: 22, tMacro: 23, tTurf: 24, tVol: 29, tStart: 29, tProbe: 12, tG0: 20, tG1: 21, tG2: 22, tG3: 23, tG4: 24, tG5: 25, tG6: 26, tOpen: 27 };
+  const UNITS = { tBase: 0, tMR: 1, tNor: 2, tGuide: 3, tEmi: 4, tEnv: 5, tShade: 6, tShadeZ: 7, tFloorE: 8, tBake: 9, tWear: 10, tDetail: 11, tSlope: 12, tDents: 13, tPeel: 14, tMirror: 15, tA: 0, tB: 1, tC: 2, tCube: 2, tIdx: 1, tPos: 2, tDir: 3, tTree: 16, tSkinA: 17, tSkinB: 18, tLean: 19, tRoom: 20, tAlb: 21, tE0: 22, tE1: 23, tX0: 24, tR0: 25, tR1: 26, tM0: 27, tM1: 28, tPts: 30, tShineF: 16, tShineG: 17, tHull: 28, tWaves: 27, tL0: 22, tL1: 23, tL2: 24, tL3: 25, tL4: 26, tL5: 27, tAir: 0, tFoam: 1, tBelt: 18, tRound: 21, tPlan: 3, tStones: 22, tMacro: 23, tTurf: 24, tVol: 29, tStart: 29, tProbe: 12, tG0: 20, tG1: 21, tG2: 22, tG3: 23, tG4: 24, tG5: 25, tG6: 26, tOpen: 27, tVis: 0, tInst: 1, tParts: 2, tMats: 3, tTileC: 8, tTileR: 9, tTileN: 10, tPool: 11, tNearPool: 12, tHill: 13, tPaint: 14, tLamps: 0 };
 
   class Gpu {
     constructor(canvas) {
@@ -173,7 +173,7 @@
       const gl = this.gl, u = UNITS[name], was = this.units[u];
       if (was && was[0] === tex && was[1] === sampler) return;
       gl.activeTexture(gl.TEXTURE0 + u);
-      gl.bindTexture(cube === 3 ? gl.TEXTURE_3D : cube ? gl.TEXTURE_CUBE_MAP : gl.TEXTURE_2D, tex);
+      gl.bindTexture(cube === 3 ? gl.TEXTURE_3D : cube === 2 ? gl.TEXTURE_2D_ARRAY : cube ? gl.TEXTURE_CUBE_MAP : gl.TEXTURE_2D, tex);
       gl.bindSampler(u, sampler);
       this.units[u] = [tex, sampler];
     }
@@ -186,7 +186,7 @@
       const [inner, fmt, type] = {
         RGBA8: [gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE], SRGB: [gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE], R8: [gl.R8, gl.RED, gl.UNSIGNED_BYTE], RG8: [gl.RG8, gl.RG, gl.UNSIGNED_BYTE],
         RGBA16F: [gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT], RGBA32F: [gl.RGBA32F, gl.RGBA, gl.FLOAT], R11: [gl.R11F_G11F_B10F, gl.RGB, gl.HALF_FLOAT], R16F: [gl.R16F, gl.RED, gl.HALF_FLOAT],
-        R32UI: [gl.R32UI, gl.RED_INTEGER, gl.UNSIGNED_INT], DEPTH: [gl.DEPTH_COMPONENT24, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT],
+        R32UI: [gl.R32UI, gl.RED_INTEGER, gl.UNSIGNED_INT], R8UI: [gl.R8UI, gl.RED_INTEGER, gl.UNSIGNED_BYTE], DEPTH: [gl.DEPTH_COMPONENT24, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT],
       }[format];
       gl.activeTexture(this.spare); gl.bindTexture(gl.TEXTURE_2D, t);
       const n = levels || (mips ? Math.floor(Math.log2(Math.max(w, h))) + 1 : 1);
@@ -197,7 +197,7 @@
         else gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, h, fmt, data instanceof Float32Array ? gl.FLOAT : type, data);
         if (mips) gl.generateMipmap(gl.TEXTURE_2D);
       }
-      const hard = nearest || format === 'R32UI' || format === 'DEPTH';
+      const hard = nearest || format === 'R32UI' || format === 'R8UI' || format === 'DEPTH';
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, hard ? gl.NEAREST : gl.LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, hard ? gl.NEAREST : n > 1 ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap ? gl.REPEAT : gl.CLAMP_TO_EDGE);

@@ -169,12 +169,14 @@
       return {
         name, surface, base: p.baseColorFactor || [1, 1, 1, 1], metal: p.metallicFactor === undefined ? 1 : p.metallicFactor, rough: p.roughnessFactor === undefined ? 1 : p.roughnessFactor,
         ior: e.KHR_materials_ior ? e.KHR_materials_ior.ior || 1.5 : 1.5, coat: c.clearcoatFactor || 0, coatRough: c.clearcoatRoughnessFactor || 0,
-        trans, clear: blend || trans > 0, blend, twoSided: !!m.doubleSided,
+        trans, clear: blend || trans > 0, blend, cut: m.alphaMode === 'MASK' ? m.alphaCutoff ?? 0.5 : 0, twoSided: !!m.doubleSided,
         emit: (m.emissiveFactor || [0, 0, 0]).map((v) => v * strength), flakes: x.flakes || 0, flake: (x.flake_size_mm || 0.35) / 1000, wearUv: x.wear_uv === undefined ? 1 : x.wear_uv, lamp: x.lamp || null,
         normalScale: m.normalTexture && m.normalTexture.scale !== undefined ? m.normalTexture.scale : 1, occ: m.occlusionTexture && m.occlusionTexture.strength !== undefined ? m.occlusionTexture.strength : 1,
         tBase: tex(p.baseColorTexture), tMR: tex(p.metallicRoughnessTexture), tNor: tex(m.normalTexture), tGuide: tex(m.occlusionTexture), tEmi: tex(m.emissiveTexture), tCoat: tex(c.clearcoatTexture), tStain: tex(x.stain),
         // What its colour picture shows where the paint is clean; the rest of it is dirt.
         paint: Array.isArray(x.paint) && x.paint.length > 2 ? x.paint.slice(0, 3).map(Number) : null,
+        // Leaves and petals: what light does in them, how they move, when they fall.
+        plant: x.plant || null,
       };
     });
     const images = await Promise.all((j.images || []).map((im) => {

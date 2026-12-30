@@ -444,6 +444,9 @@ void main(){vec3 q=aP;if(uSoft>.5)for(int i=0;i<int(uDentN);i++){vec3 g,w;float 
  if(uBelt.x>.5){vec3 t;vec4 r=carry(linkOf(aN.w),t);q=turned(r,q)+t;}
  gl_Position=uVP*(uAnim*vec4(q,1.));}`;
   S.none = `void main(){}`;
+  // The same for what is cut out of a picture.
+  S.depthCutV = S.depthV.replace('uniform mat4 uVP,uAnim;', 'layout(location=2)in vec4 aU;uniform mat4 uVP,uAnim;out vec4 vU;').replace('vec3 q=aP;', 'vec3 q=aP;vU=aU;');
+  S.depthCutF = `in vec4 vU;uniform sampler2D tBase;uniform vec3 uCut;void main(){if(texture(tBase,(uCut.y>1.5?vU.zw:vU.xy)*uCut.z).a<uCut.x)discard;}`;
 
   // Light on a place: the sun with soft shadows, the floor, the surroundings.
   const LIGHT = `
@@ -534,7 +537,7 @@ int domeAt(vec3 p,out vec3 c,out vec4 f){for(int i=0;i<4;i++)if(uBeam[i].w>0.){f
   // Walls have tiles of true size for their colour, and what weather left there
   // is a picture of its own: it stands where others keep the one that glows.
   const SKIN = `
-uniform vec4 uM[11];uniform sampler2D tBase,tMR,tEmi;
+uniform vec4 uM[13];uniform sampler2D tBase,tMR,tEmi;
 vec2 setOf(float k){return k>1.5?vU.zw:vU.xy;}
 vec3 repaint(vec3 p,vec3 now,float on){vec3 was=max(uM[9].rgb,vec3(.002)),k=p/was;float q=min(k.r,min(k.g,k.b)),s=min(q,on<0.?1.2:1.15*(1.-on));vec3 r=max(p-s*was,0.);
  if(on>=0.)return now*s+r*smoothstep(0.,.3,on);
@@ -707,6 +710,11 @@ void main(){
  vec3 nDent=n;
  // The material, as the file has it.
  vec4 base;float metal,rough,coat,coatR=uM[1].w;skin(base,metal,rough,coat);
+ // Leaves and needles are cut out of their picture. Its small copies hold less
+ // of them, so that a crown would get thin far off: they count for more there.
+ bool thin=uM[12].w>.5;
+ if(uM[11].x>0.){vec2 q=setOf(uM[5].x)*uM[6].w*vec2(textureSize(tBase,0)),x=dFdx(q),y=dFdy(q);if(base.a*(1.+.25*max(0.,.5*log2(max(max(dot(x,x),dot(y,y)),1e-6))))<uM[11].x)discard;}
+ if(thin&&!gl_FrontFacing)base.rgb*=uM[11].yzw;
  vec3 nc=n;
  if(uM[5].z>.5&&uCheap<.5){vec3 t=texture(tNor,setOf(uM[5].z)*uM[8].y).xyz*2.-1.;t.xy*=uM[4].z;t.y=-t.y;n=normalize(frame(n,vP,setOf(uM[5].z))*t);}
  vec2 wuv=vU.xy*uM[3].w;
@@ -858,7 +866,7 @@ void main(){
  const bool hall=false;
 #endif
  float seen=0.;vec3 L=uSun;float nl=dot(N,L),ng=dot(Ng,L);
- if(uSunS[0].w>0.&&(ng>0.||nl>0.))seen=sunSeen(vW,Ng)*smoothstep(-.02,.06,ng)*(in_?uPane.g:1.);
+ if(uSunS[0].w>0.&&(ng>0.||nl>0.||thin))seen=thin?sunSeen(vW,ng>0.?Ng:-Ng):sunSeen(vW,Ng)*smoothstep(-.02,.06,ng)*(in_?uPane.g:1.);
  float cf=(.04+.96*pow(1.-ncv,5.))*coat;
  float so=openTo(nv,ao,rough),sc=openTo(ncv,ao,coatR);
  // What reflects below the horizon of the smooth surface is not there.
@@ -873,6 +881,14 @@ void main(){
  #define SEEN seen
  vec3 col=diff*(E+uSunC*max(nl,0.)*seen)/PI;
 #endif
+ // A leaf lets a part of the light through that falls on its other side.
+ if(thin&&uMode!=1){
+#ifdef PHOTO
+  wd+=uM[12].rgb*.8;sun+=uM[12].rgb*uSunC*max(-nl,0.)/PI;cut=1.;
+#else
+  col+=uM[12].rgb*(E*.8+uSunC*max(-nl,0.)*seen)/PI;
+#endif
+ }
  vec3 R=reflect(-V,N);vec2 ab=dfg(nv,rough);vec3 spec=F0*ab.x+ab.y;
 #ifdef HALL
  #define INSIDE(R,r) (hall?roomGlow(R,r):within(R,E,M,r,open_))
@@ -1389,7 +1405,7 @@ void main(){
  float v=max(best,sum);if(v<=.002)discard;
  o=vec4(v);}`;
   S.settleV = `layout(location=0)in vec3 aP;layout(location=1)in vec4 aN;layout(location=2)in vec4 aU;uniform float uWear;out vec4 vU;out float vUp;void main(){vU=aU;vUp=max(normalize(aN.xyz).y,0.);gl_Position=vec4(aU.xy*uWear*2.-1.,0.,1.);}`;
-  S.settleF = `in vec4 vU;in float vUp;out vec4 o;uniform sampler2D tGuide;uniform vec4 uM[11];uniform vec2 uLv;
+  S.settleF = `in vec4 vU;in float vUp;out vec4 o;uniform sampler2D tGuide;uniform vec4 uM[13];uniform vec2 uLv;
 void main(){float b=uM[5].w>.5?texture(tGuide,uM[5].w>1.5?vU.zw:vU.xy*uM[3].w).b:.35;o=vec4(uLv.x*(.2+1.5*b),uLv.y*(.35+.65*vUp),0.,0.);}`;
   S.coverV = `layout(location=0)in vec3 aP;layout(location=2)in vec4 aU;uniform float uWear;void main(){gl_Position=vec4(aU.xy*uWear*2.-1.,0.,1.);}`;
   S.coverF = `out vec4 o;void main(){o=vec4(1);}`;

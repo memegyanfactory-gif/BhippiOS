@@ -21,6 +21,8 @@
     document.head.append(s);
   });
 
+  BV.fetchPiece = fetchCar;
+
   class App {
     constructor(canvas) {
       this.canvas = canvas; this.g = new BV.Gpu(canvas); this.early(); this.shared = new BV.Shared(this.g);
@@ -158,7 +160,7 @@
       const c = this.canvas, dpr = Math.min(2, window.devicePixelRatio || 1), k = Math.min(1, Math.sqrt(8.4e6 / Math.max(1, c.clientWidth * c.clientHeight * dpr * dpr)));
       const w = Math.max(16, Math.round(c.clientWidth * dpr * k)), h = Math.max(16, Math.round(c.clientHeight * dpr * k));
       if (!force && c.width === w && c.height === h) return;
-      this.ratio = dpr * k; c.width = w; c.height = h; this.settleView(); this.redraw(); this.tell('size');
+      this.ratio = dpr * k; c.width = w; c.height = h; if (this.world && this.world.on) { this.world.changed(); return; } this.settleView(); this.redraw(); this.tell('size');
     }
     area(i) { const n = this.slots.length, w = this.canvas.width, h = this.canvas.height; if (n === 1) return { x: 0, y: 0, w, h }; const m = Math.floor(w / 2); return i ? { x: m, y: 0, w: w - m, h } : { x: 0, y: 0, w: m, h }; }
     // The part of a half that no panel covers, as a shift of the picture.
@@ -289,7 +291,7 @@
       const was = p.share; p.share = p.list.reduce((a, b) => a + b.q.share, 0) / p.list.length; p.done = p.list.every((b) => b.q.done); if (p.done || Math.floor(p.share * 200) !== Math.floor(was * 200)) this.tell('photo'); return !p.done;
     }
     // `still`: only an indicator goes on or off, the rest of the picture rests.
-    wake(still) { if (!this.raf && !document.hidden) this.raf = requestAnimationFrame((t) => { try { this.frame(t); } catch (e) { console.error(e); if (this.shotMode) document.title = 'error: ' + e.message; this.tell('error', e.message); } }); if (!still) this.resting = false; }
+    wake(still) { if (this.world && this.world.on) return; if (!this.raf && !document.hidden) this.raf = requestAnimationFrame((t) => { try { this.frame(t); } catch (e) { console.error(e); if (this.shotMode) document.title = 'error: ' + e.message; this.tell('error', e.message); } }); if (!still) this.resting = false; }
     frame(now) {
       this.raf = 0;
       const dt = Math.min(0.05, this.last ? (now - this.last) / 1000 : 0.016); let moving = false; this.last = now;
@@ -372,6 +374,7 @@
   // What the address says of the lamps.
   BV.lampsFrom = (q) => { const num = (k) => Math.max(0, Math.min(1, Number(q.get(k)) || 0)); return { lights: { off: 0, day: 1, low: 2, high: 3 }[q.get('lights')] ?? (num('lamps') > 0.4 ? 2 : 0), brake: num('brake'), reverse: num('reverse'), fog: num('fog'), turn: ['left', 'right', 'hazard'].includes(q.get('turn')) ? q.get('turn') : '', flash: num('flash'), engine: num('engine') }; };
   BV.go = async (query) => {
+    if (new URLSearchParams(query).get('sec') === 'world') return BV.goWorld(new URLSearchParams(query)); if (BV.app.world && BV.app.world.on) BV.app.world.close();
     const app = BV.app, q = new URLSearchParams(query), num = (k) => Math.max(0, Math.min(1, Number(q.get(k)) || 0));
     // Until all is set, a picture that has come to rest is not yet the one asked for.
     document.title = 'busy'; app.shotMode = app.setting = true; app.endPhoto(); if (q.has('tone')) BV.tone = Number(q.get('tone'));
