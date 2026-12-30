@@ -1526,7 +1526,13 @@ fn moving(
         let side = |s: &str, name: &str| format!("{name}_{s}");
         let of = p.of.clone().unwrap_or_default();
         let named = |s: &str, m: SceneMotion| {
-            let name = if m.name.is_empty() { String::new() } else { format!("{} {s}", m.name) };
+            // The landing gear goes in and out as one, whatever holds it.
+            let name = match m.name.as_str() {
+                "" => String::new(),
+                n if n.starts_with("Landing gear doors") => "Landing gear doors".into(),
+                n if n.starts_with("Landing gear") => "Landing gear".into(),
+                n => format!("{n} {s}"),
+            };
             SceneMotion { name, ..m }
         };
         let mut other = Piece {
