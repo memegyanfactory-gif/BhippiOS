@@ -90,7 +90,7 @@
     // its wood farther off, for what is very large.
     // `own`: a place that is not in the list, and how far off its wood stands.
     constructor(g, key, where = '', own = null) {
-      const water = where === '~', land = where[0] === '^', gl = g.gl, p = (this.p = own ? own.p : water ? { ...BV.PLACES[key], floor: SEA, water: true } : land && LAND[key] ? { ...BV.PLACES[key], ...LAND[key] } : BV.PLACES[key]), SIZE = 1024, LEVELS = 7;
+      const water = where === '~', land = where[0] === '^', gl = g.gl, p = (this.p = own ? own.p : water ? { ...BV.PLACES[key], floor: SEA, water: true } : land && LAND[key] ? { ...BV.PLACES[key], ...LAND[key] } : BV.PLACES[key]), SIZE = (own && own.size) || 1024, LEVELS = Math.round(Math.log2(SIZE)) - 3, WIDE = SIZE / 2, READ = Math.log2(WIDE / 64);
       this.key = key + where; this.name = key; this.g = g; this.land = land;
       const room = p.room || [[-1, 0, -1], [1, 1, 1]];
       this.lo = [...room[0], 0]; this.hi = [...room[1], p.room ? (p.n === 4 ? 2 : 1) : 0];
@@ -103,7 +103,7 @@
         gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_MIN_FILTER, levels > 1 ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR); gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
         return t;
       };
-      const rough = make(512, 10, gl.R11F_G11F_B10F), cube = (this.cube = make(SIZE, LEVELS, gl.RGBA16F)), f = gl.createFramebuffer();
+      const rough = make(WIDE, Math.log2(WIDE) + 1, gl.R11F_G11F_B10F), cube = (this.cube = make(SIZE, LEVELS, gl.RGBA16F)), f = gl.createFramebuffer();
       gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
       const faces = (tex, level, size, prog, values) => {
         g.use(prog, values); g.into(f, size, size);
@@ -115,7 +115,7 @@
       const read = () => {
         dirs.length = 0; g.mips(rough, true); gl.bindFramebuffer(gl.FRAMEBUFFER, f);
         for (let i = 0; i < 6; i++) {
-          gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_CUBE_MAP_POSITIVE_X + i, rough, 3);
+          gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_CUBE_MAP_POSITIVE_X + i, rough, READ);
           gl.readPixels(0, 0, R, R, gl.RGBA, gl.FLOAT, px);
           for (let y = 0; y < R; y++) for (let x = 0; x < R; x++) {
             const u = ((x + 0.5) / R) * 2 - 1, v = ((y + 0.5) / R) * 2 - 1, k = 1 / (1 + u * u + v * v), o = (y * R + x) * 4;
@@ -133,18 +133,18 @@
         const o = p.open, sky = o.dusk ? BV.dusk() : BV.air(o.up, o.haze), k = o.white.map((x) => x * o.light); this.sunC = sky.sun.map((x, c) => x * k[c] * (o.sunny ?? 1)); 
         const air = g.texture({ w: sky.w, h: sky.h, data: sky.data.map((x, i) => (i % 4 < 3 ? x * k[i % 4] : 0)), format: 'RGBA16F' }), foam = g.foam || (g.foam = BV.foam(g)), same = g.program(S.fill, S.sameCube);
         const all = { ...base, uSunDir: this.sun, uSunC: this.sunC, uSkyE: this.sunC.map((x) => x * 0.2 + 0.4 * (o.grey || 0)), uHaze: o.hills, uCloud: o.cloud, uVeil: [...o.veil, 0], uGrey: o.grey || 0, uFloorL: this.floorL, uFloorA: p.floor, uShore: this.shore }, lay = () => { g.bind('tAir', air); g.bind('tFoam', foam, 3); };
-        lay(); faces(rough, 0, 512, draw, all); read(); level(); Object.assign(all, { uSkyE: this.floorE0, uFloorL: this.floorL });
+        lay(); faces(rough, 0, WIDE, draw, all); read(); level(); Object.assign(all, { uSkyE: this.floorE0, uFloorL: this.floorL });
         this.back = make(SIZE, 1, gl.R11F_G11F_B10F); lay(); faces(this.back, 0, SIZE, draw, all); this.plant(f, SIZE, all);
-        gl.disable(gl.DEPTH_TEST); g.bind('tCube', this.back, true); faces(rough, 0, 512, same, {}); read(); level(); g.bind('tCube', this.back, true); faces(cube, 0, SIZE, same, {}); gl.deleteTexture(air);
+        gl.disable(gl.DEPTH_TEST); g.bind('tCube', this.back, true); faces(rough, 0, WIDE, same, {}); read(); level(); g.bind('tCube', this.back, true); faces(cube, 0, SIZE, same, {}); gl.deleteTexture(air);
       } else {
         // Twice: the floor can only be told once the light on it is known.
-        faces(rough, 0, 512, draw, { ...base, uFloorL: this.floorL }); read(); level();
-        faces(rough, 0, 512, draw, { ...base, uFloorL: this.floorL }); read();
+        faces(rough, 0, WIDE, draw, { ...base, uFloorL: this.floorL }); read(); level();
+        faces(rough, 0, WIDE, draw, { ...base, uFloorL: this.floorL }); read();
         faces(cube, 0, SIZE, draw, { ...base, uFloorL: this.floorL });
       }
       g.bind('tCube', rough, true);
       const blur = g.program(S.fill, S.blurCube);
-      for (let l = 1; l < LEVELS; l++) faces(cube, l, SIZE >> l, blur, { uRough: (1.7 - Math.sqrt(2.89 - (2.8 * l) / (LEVELS - 1))) / 1.4, uSize: 512 });
+      for (let l = 1; l < LEVELS; l++) faces(cube, l, SIZE >> l, blur, { uRough: (1.7 - Math.sqrt(2.89 - (2.8 * l) / (LEVELS - 1))) / 1.4, uSize: WIDE });
       this.lods = LEVELS - 1;
       // Outdoors: what is seen behind the car, before the lens blurs it.
       if (p.n > 3) { this.back = make(SIZE, 1, gl.R11F_G11F_B10F); faces(this.back, 0, SIZE, draw, { ...base, uBehind: 1, uFloorL: this.floorL }); }

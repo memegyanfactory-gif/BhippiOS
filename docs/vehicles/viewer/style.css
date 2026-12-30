@@ -234,3 +234,16 @@ textarea:focus{border-color:#5a5a5a}textarea::placeholder{color:#757575}
 .switch{display:flex;align-items:center;justify-content:space-between;padding:6px;border-radius:9px;color:var(--muted);text-align:left}.switch:hover{background:var(--hover);color:var(--text)}.switch .name{display:flex;align-items:center;gap:8px}
 .switch i{flex:none;width:30px;height:18px;border-radius:9px;background:#3a3a3a;box-shadow:inset 0 0 0 1px var(--edge);position:relative;transition:background .15s}.switch i::after{content:'';position:absolute;left:3px;top:3px;width:12px;height:12px;border-radius:50%;background:#a5a5a5;transition:transform .15s,background .15s}
 .switch.on{color:var(--text)}.switch.on i{background:color-mix(in srgb,var(--green) 34%,#2a2a2a)}.switch.on i::after{transform:translateX(12px);background:var(--green)}
+
+/* The world */
+.worldshelf,.wtitle,.wtop,.wbar,.wwait{display:none}
+.world .lower,.world .titles,.world .top:not(.wtop),.world .bar:not(.wbar),.world .panel,.world .seat,.world .photo,.world .pins,.world .ring,.world .split,.world .wait:not(.wwait){display:none!important}
+.world .worldshelf{display:flex;min-height:0}.world .wtitle,.world .wtop,.world .wbar,.world .wwait.on{display:flex}.world .wwait.on{display:grid}
+.worldshelf header{padding-bottom:3px}.worldshelf>.about{padding:0 13px 10px;font-size:12.5px}
+.views{gap:6px}.view{grid-template-columns:1fr auto}.view kbd{margin-right:4px;opacity:.75}.view .thumb svg{opacity:.7}
+.wfacts{flex:none;display:grid;gap:5px;padding:10px 13px 12px;border-top:1px solid var(--line);background:var(--side);font-size:12px}
+.wtitle{min-width:210px;justify-content:center;padding:6px 14px 7px}
+.hour{display:flex;align-items:center;gap:9px;padding:0 9px 0 5px}.hour input{width:min(210px,19vw)}.hour output{font-weight:600;font-variant-numeric:tabular-nums;font-size:12.5px;min-width:36px;text-align:right}
+.spot{position:fixed;width:1px;height:1px}.what_{display:grid;gap:9px;min-width:232px;padding:2px}.what_ .who b{font-size:14px}.what_ .ib{justify-self:start;margin-top:3px}
+.sheet.wide_{width:min(1320px,100%)}.wall{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(380px,100%),1fr));gap:12px}.wall .item b{font-size:14px}.sheet .count{margin-left:8px}
+.mid .worldshelf>.about,.mid .wfacts,.mid .view kbd{display:none}.small .wtop .ib:nth-child(-n+3),.small .wtop .sep{display:none}.small .hour input{width:120px}

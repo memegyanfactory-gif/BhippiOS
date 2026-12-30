@@ -5,11 +5,11 @@
   class Hands {
     constructor(app, el) {
       this.app = app; this.el = el; this.down = new Map(); this.glide = [0, 0]; this.zoom = 0; this.hoverAt = null;
-      el.addEventListener('contextmenu', (e) => e.preventDefault());
-      el.addEventListener('pointerdown', (e) => this.start(e)); el.addEventListener('pointermove', (e) => this.move(e)); el.addEventListener('pointerleave', () => { this.hoverAt = null; app.tell('hover', null); });
-      for (const t of ['pointerup', 'pointercancel']) el.addEventListener(t, (e) => this.stop(e));
-      el.addEventListener('wheel', (e) => { e.preventDefault(); const k = e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? 400 : 1; this.wheel(e, Math.max(-240, Math.min(240, e.deltaY * k)) * (e.ctrlKey ? 0.0075 : 0.0013)); }, { passive: false });
-      el.addEventListener('dblclick', (e) => { if (!app.tools.on && !app.pinning) this.focus(e); });
+      el.addEventListener('contextmenu', (e) => e.preventDefault()); const here = (f) => (e) => { if (!app.world || !app.world.on) f(e); };
+      el.addEventListener('pointerdown', here((e) => this.start(e))); el.addEventListener('pointermove', here((e) => this.move(e))); el.addEventListener('pointerleave', () => { this.hoverAt = null; app.tell('hover', null); });
+      for (const t of ['pointerup', 'pointercancel']) el.addEventListener(t, here((e) => this.stop(e)));
+      el.addEventListener('wheel', (e) => { if (app.world && app.world.on) return; e.preventDefault(); const k = e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? 400 : 1; this.wheel(e, Math.max(-240, Math.min(240, e.deltaY * k)) * (e.ctrlKey ? 0.0075 : 0.0013)); }, { passive: false });
+      el.addEventListener('dblclick', (e) => { if (app.world && app.world.on) return; if (!app.tools.on && !app.pinning) this.focus(e); });
       this.coast = this.coast.bind(this); this.ease = this.ease.bind(this);
     }
     // Which half, and where in it from -1 to 1.

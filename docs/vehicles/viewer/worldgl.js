@@ -28,10 +28,15 @@ vec3 hazed(vec3 c,vec3 P){vec3 d=P-uEye;float l=length(d);d/=l;float h=max(uEye.
 vec2 dfg(float nv,float r){vec4 q=r*vec4(-1,-.0275,-.572,.022)+vec4(1,.0425,1.04,-.04);float a=min(q.x*q.x,exp2(-9.28*nv))*q.x+q.y;return vec2(-1.04,1.04)*a+q.zw;}
 float ggx(float nh,float a){float d=(nh*a*nh-nh)*nh+1.;return a/(PI*d*d);}
 float smith(float nv,float nl,float a){return .5/max(nl*sqrt((nv-nv*a)*nv+a)+nv*sqrt((nl-nl*a)*nl+a),1e-5);}
+// The sky, and what the sunlit ground and walls round about give back.
+vec3 skyE(vec3 n){return shE(n)+uSunC*max(uSun.y,.0)*vec3(1.,.90,.76)*(.050+.045*(1.-abs(n.y)));}
 vec3 mirror(vec3 R,float rough){return textureLod(tEnv,R,uLods*rough*(1.7-.7*rough)).rgb;}
 // Finished light the way the last step wants it: squeezed below one, with the share that shines by itself.
 vec4 kept(vec3 c,float own){c=min(max(c,0.),vec3(4000.));float m=max(c.r,max(c.g,c.b));return vec4(c/(1.+m),clamp(own/max(m,1e-4),0.,1.));}
 `;
+  const HILL = `uniform highp sampler2D tHill;uniform vec4 uHill,uHillN;
+// Height at a place, and which way the land falls: tHill holds both at the corners of its squares.
+vec4 hill(vec2 p){vec2 t=(p-uHill.xy)/uHill.z;t=clamp(t,vec2(0),uHillN.xy-1.);return texture(tHill,(t+.5)/uHillN.xy);}`;
   // One of many: which one, where it stands, how its wheels are turned.
   const ONE = `
 uniform highp usampler2D tVis;uniform highp sampler2D tInst,tParts;uniform int uBase,uPart0;uniform vec4 uBox,uUvBox,uWind;uniform float uClock;
@@ -56,7 +61,13 @@ void main(){One o=one();vec3 p=aP.xyz*uBox.w+uBox.xyz,n=aN;part(p,n,o);int m=int
 #endif
  vW=P;vC=mix(aC.rgb/12.92,pow((aC.rgb+.055)/1.055,vec3(2.4)),step(.04045,aC.rgb));if(o.tint.w>.5&&texelFetch(tMats,ivec2(3,vM),0).y>.5)vC=o.tint.rgb;vU=aU*uUvBox.z+uUvBox.xy;vA=aO;vI=vec4(o.more.zw,o.at.xz);gl_Position=uVP*vec4(P,1.);}`;
 
-  S.manyF = NOISE + AIR + `
+  // What shines from below in something smooth: the ground beside it, in its own
+  // colour and with the shadows on it.
+  const BELOW = `uniform highp usampler2D tPaint;uniform vec4 uPaintR;
+vec3 soilOf(vec2 p){ivec2 n=textureSize(tPaint,0),c=clamp(ivec2((p-uPaintR.xy)/uPaintR.z),ivec2(0),n-1);int k=int(texelFetch(tPaint,c,0).r);return k==0?vec3(.075,.095,.030):k==1?vec3(.115,.115,.045):k==2?vec3(.140,.100,.065):k==3?vec3(.44,.37,.26):k==4?vec3(.25,.24,.22):k==5?vec3(.29,.28,.26):k==6?vec3(.10,.10,.10):k==7?vec3(.32,.29,.25):k==8?vec3(.10,.10,.04):k==9?vec3(.33,.325,.31):vec3(.045,.045,.020);}
+vec3 shine(vec3 P,vec3 R,float rough){vec3 c=mirror(vec3(R.x,max(R.y,-.02-rough*.3),R.z),rough);float w=smoothstep(.04+rough*.4,-.08-rough*.5,R.y);if(w<=0.)return c;float h=max(P.y-hill(P.xz).x,.02),t=min(h/max(-R.y,.02),60.);vec3 q=P+R*t;q.y=P.y-h;float near_=exp(-t*1.3);vec3 e=(skyE(vec3(0,1,0))*(1.-.72*near_)+uSunC*max(uSun.y,0.)*sunSeen(q,vec3(0,1,0)))+pool(q,vec3(0,1,0),1.);return mix(c,soilOf(q.xz)*e/PI,w);}
+`;
+  S.manyF = NOISE + AIR + HILL + BELOW + `
 in vec3 vW,vN,vC;in vec2 vU;in float vA;flat in int vM;flat in vec4 vI;out vec4 o;
 uniform highp sampler2D tMats;uniform sampler2DArray tTileC,tTileR,tTileN;uniform float uClear,uGround;uniform vec4 uCarLamps;
 void main(){
@@ -72,11 +83,11 @@ void main(){
  float sun=sunSeen(vW,G),nl=dot(N,uSun),nv=max(dot(N,v),1e-3),a=max(rough*rough,.002);a*=a;vec3 f0=mix(vec3(.04),alb,metal),dif=alb*(1.-metal)/PI,h=normalize(v+uSun),lamps=pool(vW,N,0.);
  if(glass>.5){dif*=.25;}
  float nl0=max(nl,0.),nh=max(dot(N,h),0.);vec3 fr=f0+(1.-f0)*pow(1.-max(dot(h,v),0.),5.);
- vec3 sky=shE(N),c=dif*(uSunC*nl0*sun*(1.)+sky*ao+lamps*mix(.5,1.,ao));
- if(leaf){float back=max(dot(-N,uSun),0.);c+=alb/PI*vec3(1.25,1.35,.55)*(uSunC*back*sun*.75+shE(-N)*ao*.35);}
- vec3 R=reflect(-v,N);R.y=mix(R.y,abs(R.y),.0);float so=clamp(pow(nv+ao,exp2(-16.*rough-1.))-1.+ao,0.,1.);vec2 g=dfg(nv,rough);vec3 env=mirror(R,rough);env*=mix(1.,smoothstep(-.4,.15,R.y)*.75+.25,.6);
+ vec3 sky=skyE(N),c=dif*(uSunC*nl0*sun*(1.)+sky*ao+lamps*mix(.5,1.,ao));
+ if(leaf){float back=max(dot(-N,uSun),0.);c+=alb/PI*vec3(1.25,1.35,.55)*(uSunC*back*sun*.75+skyE(-N)*ao*.35);}
+ vec3 R=reflect(-v,N);R.y=mix(R.y,abs(R.y),.0);float so=clamp(pow(nv+ao,exp2(-16.*rough-1.))-1.+ao,0.,1.);vec2 g=dfg(nv,rough);vec3 env=rough<.6?shine(vW,R,rough):mirror(R,rough)*mix(1.,smoothstep(-.4,.15,R.y)*.75+.25,.6);
  vec3 spec=env*(f0*g.x+g.y)*so+uSunC*sun*nl0*min(ggx(nh,a)*smith(nv,max(nl0,1e-3),a),60.)*fr;
- if(coat>.01){float f=(.04+.96*pow(1.-nv,5.))*coat,b=.0009;vec3 R2=reflect(-v,G);c*=1.-f;spec*=1.-f;spec+=mirror(R2,.03)*f*so*mix(1.,smoothstep(-.4,.15,R2.y)*.75+.25,.6)+uSunC*sun*max(dot(G,uSun),0.)*min(ggx(max(dot(G,h),0.),b)*.25/max(nv*nl0,.05),80.)*(.04+.96*pow(1.-max(dot(h,v),0.),5.))*coat;}
+ if(coat>.01){float f=(.04+.96*pow(1.-nv,5.))*coat,b=.0009;vec3 R2=reflect(-v,G);c*=1.-f;spec*=1.-f;spec+=shine(vW,R2,.03)*f*so+uSunC*sun*max(dot(G,uSun),0.)*min(ggx(max(dot(G,h),0.),b)*.25/max(nv*nl0,.05),80.)*(.04+.96*pow(1.-max(dot(h,v),0.),5.))*coat;}
  c+=spec;float own=0.;int fn=int(m1.w+.5);
  if(fn>0){float k=0.,seed=vI.x;
   if(fn==1)k=vI.y>1.5?uLamp:uLamp;else if(fn==9){vec3 r=rnd(ivec3(ivec2(floor(vW.xz*.31+vI.zw*.1)),int(floor(vW.y*.34))+int(seed*97.)));k=uLamp*step(r.x,.62)*(.35+.85*r.y);}
@@ -101,9 +112,6 @@ void main(){int i=uBase+gl_InstanceID,id=int(texelFetch(tVis,ivec2(i&1023,i>>10)
   S.footF = `in vec2 vL;flat in vec3 vH;in vec3 vW;out vec4 o;uniform float uK;void main(){vec2 q=abs(vL)-vH.xy;float d=length(max(q,0.))+min(max(q.x,q.y),0.),k=1.-smoothstep(-vH.z*.6,vH.z,d);o=vec4(0,0,0,uK*k*k);}`;
 
   // ---- the land
-  const HILL = `uniform highp sampler2D tHill;uniform vec4 uHill,uHillN;
-// Height at a place, and which way the land falls: tHill holds both at the corners of its squares.
-vec4 hill(vec2 p){vec2 t=(p-uHill.xy)/uHill.z;t=clamp(t,vec2(0),uHillN.xy-1.);return texture(tHill,(t+.5)/uHillN.xy);}`;
   S.landscapeV = HILL + `uniform mat4 uVP;out vec3 vW;void main(){
  ivec2 n=ivec2(uHillN.xy)+1;int q=gl_VertexID/6,v=gl_VertexID%6;ivec2 c=ivec2(q%n.x,q/n.x)+ivec2(v==1||v==2||v==4?1:0,v==2||v==4||v==5?1:0);
  vec2 g=vec2(c)-1.;vec2 p=uHill.xy+g*uHill.z;float out_=0.;if(c.x==0)p.x-=uHill.w,out_=1.;if(c.x==n.x)p.x+=uHill.w,out_=1.;if(c.y==0)p.y-=uHill.w,out_=1.;if(c.y==n.y)p.y+=uHill.w,out_=1.;
@@ -144,7 +152,7 @@ void main(){
  // The two kinds that count most here; where they meet the border is ragged.
  vec2 q=(p-uPaintR.xy)/uPaintR.z-.5,f=fract(q);ivec2 ce=ivec2(floor(q));float w[4];int k[4];w[0]=(1.-f.x)*(1.-f.y);w[1]=f.x*(1.-f.y);w[2]=(1.-f.x)*f.y;w[3]=f.x*f.y;int A=0,B=0;float a=-1.,b=-1.;
  for(int i=0;i<4;i++)k[i]=kindAt(ce+ivec2(i&1,i>>1));for(int i=0;i<4;i++){float s=0.;for(int j=0;j<4;j++)if(k[j]==k[i])s+=w[j];if(k[i]==A&&a>=0.)continue;if(s>a){B=A;b=a;A=k[i];a=s;}else if(k[i]!=A&&s>b){B=k[i];b=s;}}
- float rag=(vn(vec3(p*1.3,2.))-.5)*.30+(vn(vec3(p*5.,4.))-.5)*.18*clamp(1.-wide*3.,0.,1.),t=b<0.?0.:clamp((b-a+rag)*4.+.5,0.,1.);
+ float rag=(vn(vec3(p*1.3,2.))-.5)*.30+(vn(vec3(p*5.,4.))-.5)*.18*clamp(1.-wide*3.,0.,1.),t=b<0.?0.:clamp((b-a+rag)*4.+.5,0.,1.);if((t>.5?B:A)==11)discard;if(A==11){A=B;t=0.;}else if(B==11)t=0.;
  // Steep places lose their grass.
  float steep=smoothstep(.80,.70,up.y+.08*(vn(vec3(p*.4,6.))-.5));Soil s=soil(A,p,m);if(t>.01){Soil r=soil(B,p,m);s.alb=mix(s.alb,r.alb,t);s.n=normalize(mix(s.n,r.n,t));s.rough=mix(s.rough,r.rough,t);s.pits=mix(s.pits,r.pits,t);s.low=mix(s.low,r.low,t);}
  if(steep>.01&&A!=4){Soil r=soil(4,p,m);s.alb=mix(s.alb,r.alb,steep);s.n=normalize(mix(s.n,r.n,steep));s.pits=mix(s.pits,r.pits,steep);}
@@ -152,7 +160,7 @@ void main(){
  float shore=uWater>-900.?smoothstep(.35,.0,vW.y-uWater):0.,wet=max(uWet,shore),pool_=smoothstep(.425+.03*uWet,.405+.03*uWet,s.low)*step(.01,uWet)*smoothstep(.985,.998,up.y),damp=max(pool_,wet*smoothstep(1.0,.44,s.low));damp=max(damp,shore);
  vec3 T=normalize(vec3(1.,-up.x/up.y,0.)),Bt=normalize(cross(T,up)),N=normalize(T*s.n.x+up*s.n.y-Bt*s.n.z),v=toEye;
  s.alb*=mix(1.,.44,damp);s.rough=mix(s.rough,.24,damp*.8);N=normalize(mix(N,up,max(pool_,damp*.35)));float pits=mix(s.pits,1.,pool_);
- float sun=sunSeen(vW,up),nl=max(dot(N,uSun),0.),nv=max(dot(N,v),.02);vec3 c=s.alb/PI*(uSunC*nl*sun*mix(1.,pits,.55)+shE(N)*pits+pool(vW,N,1.)*pits);
+ float sun=sunSeen(vW,up),nl=max(dot(N,uSun),0.),nv=max(dot(N,v),.02);vec3 c=s.alb/PI*(uSunC*nl*sun*mix(1.,pits,.55)+skyE(N)*pits+pool(vW,N,1.)*pits);
  vec3 R=reflect(-v,N);R.y=abs(R.y);float f0=.04,r=s.rough;vec2 g=dfg(nv,r);float gls=mix(.15,1.,damp);c+=mirror(R,r)*(f0*g.x+g.y)*gls*mix(pits,1.,.4);
  if(uLamp>0.&&damp>.05)c+=pool(vW+vec3(R.x,0.,R.z)*2.,N,1.)*.10*damp*(f0+(1.-f0)*pow(1.-nv,4.))*6.;
  vec3 h=normalize(v+uSun);float al=max(r*r,.03);al*=al;c+=uSunC*nl*sun*min(ggx(max(dot(N,h),0.),al)*smith(nv,max(nl,1e-3),al),30.)*(f0+(1.-f0)*pow(1.-max(dot(h,v),0.),5.))*mix(.10,1.,damp);
@@ -164,8 +172,11 @@ void main(){
 vec2 wave(vec2 p,float T,vec2 go,out float v){vec2 q=p/T+go*uTime/T;vec4 t=texture(tWaves,q);v=t.z-dot(t.xy,t.xy);return t.xy;}
 void main(){
  vec3 E=uEye-vW;float d=length(E);vec3 v=E/d;vec4 h=hill(vW.xz);bool out_=any(lessThan(vW.xz,uHill.xy))||any(greaterThan(vW.xz,uHill.xy+uHill.z*(uHillN.xy-1.)));float deep=out_?20.:max(uSeaR_y(vW.y,h.x),0.);
- float a,b,c;vec2 s=wave(vW.xz,23.,vec2(1.1,.5),a)*.055+wave(vW.zx*vec2(1,-1),7.1,vec2(-.55,.75),b)*.050+wave(vW.xz*mat2(.8,.6,-.6,.8),2.3,vec2(.35,.40),c)*.035*clamp(1.-d/90.,0.,1.);s*=uRough.x*smoothstep(0.,.8,deep+.15);
- float var=(max(a,0.)*.003+max(b,0.)*.0025+.0016)*uRough.x*uRough.x+.0004;vec3 N=normalize(vec3(-s.x,1.,-s.y));float nv=max(dot(N,v),.02),F=.02+.98*pow(1.-nv,5.)*(1./(1.+18.*var*0.));
+ // The picture of the waves repeats; bent a little, turned and stronger here and
+ // weaker there it is not seen to.
+ vec2 wp=vW.xz+9.*(vec2(vn(vec3(vW.xz*.011,3.)),vn(vec3(vW.xz*.011,8.)))-.5);float gust=.55+.9*vn(vec3(vW.xz*.0065+uTime*.004,2.));mat2 r1=mat2(.921,.389,-.389,.921),r2=mat2(-.292,.956,-.956,-.292),r3=mat2(.731,.682,-.682,.731);
+ float a,b,c,e;vec2 s=transpose(r1)*wave(r1*wp,31.,vec2(1.2,.5),a)*.050*clamp(1.6-d/900.,.25,1.)+transpose(r2)*wave(r2*wp,7.3,vec2(-.55,.75),b)*.052+transpose(r3)*wave(r3*wp,2.37,vec2(.35,.40),c)*.035*clamp(1.-d/90.,0.,1.)+transpose(r2)*wave(r2*wp,137.,vec2(1.9,-.8),e)*.030*smoothstep(60.,400.,d);s*=gust*uRough.x*smoothstep(0.,.8,deep+.15);
+ float var=(max(a,0.)*.003+max(b,0.)*.0025+.0016)*gust*uRough.x*uRough.x+.0004;vec3 N=normalize(vec3(-s.x,1.,-s.y));float nv=max(dot(N,v),.02),F=.02+.98*pow(1.-nv,5.)*(1./(1.+18.*var*0.));
  vec3 R=reflect(-v,N);R.y=abs(R.y)+.02;float sun=sunSeen(vW,vec3(0,1,0));vec3 sky=mirror(normalize(R),clamp(sqrt(var)*2.2,.02,.35));
  vec3 hf=normalize(v+uSun);float al=clamp(var*3.,.0006,.05),sp=min(ggx(max(dot(N,hf),0.),al)*.25/max(nv,.06),400.);vec3 c0=sky*F+uSunC*sun*max(uSun.y,0.)*sp*(.02+.98*pow(1.-max(dot(hf,v),0.),5.));
  vec3 body=(shE(vec3(0,1,0))+uSunC*max(uSun.y,0.)*sun)*vec3(.010,.032,.036)/PI*1.6;vec3 thr=exp(-vec3(1.1,.42,.36)*deep*(1.+.6/max(v.y,.15)));float al_=1.-dot(thr,vec3(.33));

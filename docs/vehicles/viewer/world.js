@@ -81,8 +81,8 @@
 
     // ---- opening and closing
     async open() {
-      this.on = true; this.last = 0; if (this.ready) { this.changed(); return; } this.tell('state');
-      const w = (this.data = await readWorld()); if (!this.on) return; this.name = w.name || 'World'; this.lay(w); this.stand(w); this.start(w); this.views = (w.views || []).map((v, i) => ({ ...v, i })); this.ready = true;
+      this.on = true; this.last = 0; this.fault = ''; if (this.ready) { this.changed(); return; } this.moved0 = false; this.clock = 0; this.keys.clear(); this.tell('state');
+      let w; try { w = this.data = await readWorld(); } catch (e) { this.fault = e.message; this.tell('state'); throw e; } if (!this.on) return; this.name = w.name || 'World'; this.lay(w); this.stand(w); this.start(w); this.views = (w.views || []).map((v, i) => ({ ...v, i })); this.ready = true;
       const v = this.views[0]; if (v) this.to(v, true); else this.look([0, 30, this.size[1] * 0.4], [0, 0, 0]); this.tell('state'); this.changed();
     }
     // Everything on the card is let go; the file stays read.
@@ -113,7 +113,7 @@
     // ---- what stands on it
     stand(w) {
       const list = this.app.list, sets = (w.sets || []).filter((s) => s.at && s.at.length), moving = w.moving || [], n = sets.reduce((s, q) => s + q.at.length, 0); this.fixed = n; this.count = n + moving.length; const N = Math.ceil((this.count * 4) / 1024) * 256 || 256, I = (this.inst = new Float32Array(N * 16)), r = BV.chance(77); this.pieces.clear(); let k = 0;
-      const piece = (id) => { if (!this.pieces.has(id)) { const e = list.find((v) => v.id === id); this.pieces.set(id, { id, entry: e, insts: [], state: e ? 'none' : 'missing', steps: null, near: 'none' }); } return this.pieces.get(id); }, tint = (o, c) => { if (typeof c === 'string') { const t = BV.hex(c); I.set([...t, 1], o + 12); } };
+      const piece = (id) => { if (!this.pieces.has(id)) { const e = list.find((v) => v.id === id) || (w.cards && w.cards[id] ? { id, section: 'buildings', ...w.cards[id] } : null); this.pieces.set(id, { id, entry: e, insts: [], state: e ? 'none' : 'missing', steps: null, near: 'none' }); } return this.pieces.get(id); }, tint = (o, c) => { if (typeof c === 'string') { const t = BV.hex(c); I.set([...t, 1], o + 12); } };
       for (const s of sets) { const p = piece(s.id); for (const a of s.at) { const [x, y, z, yaw = 0, scale = 1, color] = a, o = k * 16; I.set([x, y ?? this.ground(x, z), z, scale, ...quat(yaw * RAD), 0, 0, r(), 0], o); tint(o, color); p.insts.push(k++); } }
       this.movers = moving.map((m) => { const p = piece(m.id), o = k * 16; I.set([0, 0, 0, m.scale || 1, 0, 0, 0, 1, 0, 0, r(), 1], o); tint(o, m.color); p.insts.push(k); return this.path(m, p, k++); });
       const g = this.g; this.tInst = g.texture({ w: 1024, h: Math.ceil((this.count * 4) / 1024) || 1, data: I.subarray(0, (Math.ceil((this.count * 4) / 1024) || 1) * 4096), format: 'RGBA32F', nearest: true }); this.vis = new Uint32Array(1024 * 64); this.tVis = g.texture({ w: 1024, h: 64, format: 'R32UI' });
@@ -162,15 +162,16 @@
     start() { this.shade = this.g.texture({ w: ATLAS, h: ATLAS, format: 'DEPTH' }); this.fShade = this.g.target([], this.shade); this.pool = this.g.texture({ w: 1024, h: 1024, format: 'R11' }); this.fPool = this.g.target([this.pool]); this.near = this.g.texture({ w: 512, h: 512, format: 'R11' }); this.fNear = this.g.target([this.near]); this.casc = [null, null, null, null]; this.lampsOld = true; }
     setTime(t, wait = 0) { this.time = ((t % 24) + 24) % 24; this.tell('time'); clearTimeout(this.later); const go = () => { this.skyOld = true; this.changed(); }; if (wait) this.later = setTimeout(go, wait); else go(); }
     setRain(on) { this.rain = on; this.skyOld = true; this.tell('time'); this.changed(); }
-    daylight() {
-      const t0 = performance.now(), p = heaven(this.time, this.rain), was = this.place; this.place = new BV.Place(this.g, 'world', '^', { p, shore: 9 }); if (was) was.free(); const q = this.place; this.night = p.night; this.lit = p.lamps; this.skyOld = false; this.shadeOld = true;
-      const s = sunAt(this.time), moon = V.unit([0.45, 0.62, 0.50]); this.moon = moon; if (p.night) { this.sun = moon; this.sunC = [0.10, 0.135, 0.20].map((x) => x * (this.rain ? 0.2 : 1) * p.night); } else { this.sun = q.sun; this.sunC = q.sunC; } const E = q.floorE0.map((e, c) => e + this.sunC[c] * Math.max(0.12, this.sun[1])), lum = E[0] * 0.3 + E[1] * 0.6 + E[2] * 0.1; this.E = lum; this.exp = clamp(3.4 * Math.pow(lum, -0.80), 0.1, 4.6) ; this.cost = performance.now() - t0; void s;
+    // `quick`: a small sky, while the hand is on the slider.
+    daylight(quick) {
+      const t0 = performance.now(), p = heaven(this.time, this.rain), was = this.place; this.place = new BV.Place(this.g, 'world', '^', { p, shore: 9, size: quick ? 256 : 1024 }); this.rough = !!quick; if (was) was.free(); const q = this.place; this.night = p.night; this.lit = p.lamps; this.skyOld = false; this.shadeOld = true;
+      const s = sunAt(this.time), moon = V.unit([0.45, 0.62, 0.50]); this.moon = moon; if (p.night) { this.sun = moon; this.sunC = [0.10, 0.135, 0.20].map((x) => x * (this.rain ? 0.2 : 1) * p.night); } else { this.sun = q.sun; this.sunC = q.sunC; } const E = q.floorE0.map((e, c) => e + this.sunC[c] * Math.max(0.12, this.sun[1])), lum = E[0] * 0.3 + E[1] * 0.6 + E[2] * 0.1; this.E = lum; this.exp = clamp(3.05 * Math.pow(lum, -0.80), 0.1, 4.6) ; this.cost = performance.now() - t0; void s;
     }
     // Pools of light under the street lamps, once for all; those of driving
     // vehicles and near ones again and again.
     pools(all) {
       const g = this.g, gl = g.gl, I = this.inst, rows = [], add = (x, z, h, reach, c, kind, k = [0, 0]) => rows.push(x, z, h, reach, ...c, kind, ...k, 0, 0, 0, 0, 0, 0);
-      if (all) for (const p of this.pieces.values()) { if (p.state !== 'here' || BV.sectionOf(p.entry) === 'vehicles') continue; const L = p.head.lamps.filter((l) => l.f === 1 || l.f === 2 || l.f === 8); if (!L.length) continue; for (const k of p.insts) { const o = k * 16, s = I[o + 3], q = [I[o + 4], I[o + 5], I[o + 6], I[o + 7]]; for (const l of L.slice(0, 4)) { const at = this.turned(q, V.mul(l.p, s)), x = I[o] + at[0], z = I[o + 2] + at[2], h = Math.max(0.8, I[o + 1] + at[1] - this.ground(x, z)), top = Math.max(...l.c, 1e-6), c = l.c.map((v) => (v / top) * 0.95 * h * h * Math.min(1, h / 3)); add(x, z, h, h * 4.2, c, 0); } } }
+      if (all) for (const p of this.pieces.values()) { if (p.state !== 'here' || BV.catOf(p.entry) !== 'street') continue; const L = p.head.lamps.filter((l) => l.f === 1 || l.f === 2 || l.f === 8); if (!L.length) continue; for (const k of p.insts) { const o = k * 16, s = I[o + 3], q = [I[o + 4], I[o + 5], I[o + 6], I[o + 7]]; for (const l of L.slice(0, 4)) { const at = this.turned(q, V.mul(l.p, s)), x = I[o] + at[0], z = I[o + 2] + at[2], h = Math.max(0.8, I[o + 1] + at[1] - this.ground(x, z)), top = Math.max(...l.c, 1e-6), c = l.c.map((v) => (v / top) * 0.95 * h * h * Math.min(1, h / 3)); add(x, z, h, h * 4.2, c, 0); } } }
       else for (const w of this.movers) { if (!w.at || w.flies || w.piece.state !== 'here') continue; const L = w.piece.head.lamps.some((l) => l.f === 2 || l.f === 1), d = Math.hypot(w.at[0] - this.cam.at[0], w.at[2] - this.cam.at[2]); if (!L || d > 90) continue; const z = w.piece.hi[2]; add(w.at[0] + w.way[0] * z, w.at[2] + w.way[1] * z, 0.6, 24, [0.95, 0.90, 0.78], 1, w.way); add(w.at[0] - w.way[0] * -w.piece.lo[2], w.at[2] - w.way[1] * -w.piece.lo[2], 0.7, 3, [0.10, 0.004, 0.002], 0); }
       const n = rows.length / 16, R = all ? [0, 0, this.size[0], this.size[1]] : [this.cam.at[0], this.cam.at[2], 128, 128]; if (all) this.uPoolR = R; else this.uNearR = R; g.into(all ? this.fPool : this.fNear, all ? 1024 : 512, all ? 1024 : 512); gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); if (!n) return;
       const t = g.texture({ w: 4, h: n, data: new Float32Array(rows), format: 'RGBA32F', nearest: true }); g.bind('tLamps', t); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.bindVertexArray(g.empty); g.use(g.program(S.splatV, S.splatF), { uR: R, uFrom: 0 }); gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, n); gl.disable(gl.BLEND); g.bind('tLamps', null); gl.deleteTexture(t);
@@ -182,22 +183,43 @@
     look(at, to) { const d = V.sub(to, at); Object.assign(this.cam, { at: at.slice(), yaw: Math.atan2(d[0], d[2]), pitch: Math.atan2(d[1], Math.hypot(d[0], d[2])) }); this.changed(); }
     to(v, now) {
       const at = v.at.slice(); if (at[1] === null) at[1] = this.ground(at[0], at[2]) + EYE; const d = V.sub(v.to, at), goal = { at, yaw: Math.atan2(d[0], d[2]), pitch: Math.atan2(d[1], Math.hypot(d[0], d[2])), fov: (v.lens || 55) * RAD }; this.view = v.i ?? null; this.walk = false; const light = () => { let old = false; if (v.time !== undefined && Math.abs(v.time - this.time) > 0.01) { this.time = v.time; old = true; } if (!!v.rain !== this.rain) { this.rain = !!v.rain; old = true; } if (old) { this.skyOld = true; this.tell('time'); } };
-      if (now) { Object.assign(this.cam, goal); this.goal = null; light(); } else { const from = { ...this.cam }, far = V.len(V.sub(at, from.at)); goal.yaw = from.yaw + Math.atan2(Math.sin(goal.yaw - from.yaw), Math.cos(goal.yaw - from.yaw)); this.goal = { from, to: goal, t: 0, long: clamp(0.9 + far / 260, 1.1, 3.2), rise: Math.min(60, far * 0.12), light }; } this.tell('state'); this.changed();
+      if (now) { Object.assign(this.cam, goal); this.goal = null; light(); } else { const from = { ...this.cam }, far = V.len(V.sub(at, from.at)); goal.yaw = from.yaw + Math.atan2(Math.sin(goal.yaw - from.yaw), Math.cos(goal.yaw - from.yaw)); this.goal = { from, to: goal, t: 0, long: clamp(0.9 + far / 260, 1.1, 3.2), rise: Math.min(60, far * 0.12), light, then: () => { this.view = v.i ?? null; this.tell('state'); } }; } this.going = false; this.tell('state'); this.changed();
     }
-    setWalk(on) { this.walk = on; this.goal = null; this.view = null; if (on) { this.cam.at[1] = this.floor(this.cam.at[0], this.cam.at[2]) + EYE; } this.tell('state'); this.changed(); }
+    // Glides there from where one is.
+    fly(to, then, long) { const from = { ...this.cam }, goal = { ...from, ...to }; goal.yaw = from.yaw + Math.atan2(Math.sin(goal.yaw - from.yaw), Math.cos(goal.yaw - from.yaw)); this.goal = { from, to: goal, t: 0, long: long || clamp(0.5 + V.len(V.sub(goal.at, from.at)) / 90, 0.6, 2.6), rise: 0, light: null, then }; this.view = null; this.changed(); }
+    // Down onto one's feet, or up again.
+    setWalk(on, now) {
+      const c = this.cam, [x, , z] = c.at, f = this.floor(x, z), end = () => { this.walk = on; this.tell('state'); }; this.going = on; this.view = null; if (now) { this.goal = null; if (on) c.at[1] = f + EYE; end(); this.changed(); return; }
+      if (on) this.fly({ at: [x, f + EYE, z], pitch: clamp(c.pitch, -0.1, 0.12), fov: 62 * RAD }, end); else { this.walk = false; this.fly({ at: [x, Math.max(c.at[1], f + 7), z], pitch: Math.min(c.pitch, -0.12), fov: 55 * RAD }, end); } this.tell('state');
+    }
+    // From a point of the picture (-1 to 1) into the scene: which way it lies.
+    ray(sx, sy) { const c = this.cam, d = this.dir, r = V.unit(V.cross(d, [0, 1, 0])), u = V.cross(r, d), t = Math.tan(c.fov / 2), a = this.app.canvas.width / this.app.canvas.height; return V.unit(V.add(d, V.add(V.mul(r, sx * t * a), V.mul(u, sy * t)))); }
+    // Where that way meets the ground or the water.
+    land(d, most = 3000) { const e = this.cam.at, h = (s) => e[1] + d[1] * s - Math.max(this.ground(e[0] + d[0] * s, e[2] + d[2] * s), this.water ?? -1e9); let a = 0, s = 0.3; while (s < most) { if (h(s) < 0) { for (let i = 0; i < 18; i++) { const m = (a + s) / 2; if (h(m) < 0) s = m; else a = m; } return s; } a = s; s = s * 1.03 + 0.25; } return Infinity; }
+    // Which piece lies there: the box round each, turned as it stands.
+    piece(d) {
+      let best = null, least = this.land(d) + 0.5; const I = this.inst, e = this.cam.at; for (const p of this.pieces.values()) { if (p.state !== 'here' || p.hi[1] - p.lo[1] < 0.35) continue; for (const k of p.insts) { const o = k * 16, s = I[o + 3], q = [-I[o + 4], -I[o + 5], -I[o + 6], I[o + 7]], w = [e[0] - I[o], e[1] - I[o + 1], e[2] - I[o + 2]], b = V.dot(w, d), r = (p.size + V.len(p.mid)) * s; if (V.dot(w, w) - b * b > r * r) continue; const a = this.turned(q, w), c = this.turned(q, d); let n = 0.01, f = least; for (let i = 0; i < 3 && n < f; i++) { const x0 = (p.lo[i] * s - a[i]) / c[i], x1 = (p.hi[i] * s - a[i]) / c[i]; n = Math.max(n, Math.min(x0, x1)); f = Math.min(f, Math.max(x0, x1)); } if (n < f && n > 0.011) { least = n; best = { p, k, s: n }; } } } return best;
+    }
     floor(x, z) { const h = this.ground(x, z); return this.water === null ? h : Math.max(h, this.water - 0.9); }
     // Whether something moved the eye.
     steer(dt) {
       const c = this.cam, q = this.goal;
-      if (q) { q.t = Math.min(1, q.t + dt / q.long); const e = soft(q.t), rise = Math.sin(Math.PI * e) * q.rise; Object.assign(c, { at: V.mix(q.from.at, q.to.at, e), yaw: mix(q.from.yaw, q.to.yaw, e), pitch: mix(q.from.pitch, q.to.pitch, e), fov: mix(q.from.fov, q.to.fov, e) }); c.at[1] += rise; if (q.t > 0.5 && q.light) { q.light(); q.light = null; } if (q.t >= 1) this.goal = null; return true; }
-      const K = this.keys, on = (...k) => k.some((x) => K.has(x)), f = (on('w', 'arrowup') ? 1 : 0) - (on('s', 'arrowdown') ? 1 : 0), r = (on('d', 'arrowright') ? 1 : 0) - (on('a', 'arrowleft') ? 1 : 0), u = (on('e', ' ') ? 1 : 0) - (on('q') ? 1 : 0); const was = this.go || [0, 0, 0], fast = on('shift') ? 3.2 : 1, v = this.walk ? 1.9 * (on('shift') ? 2.6 : 1) : this.speed * fast; let d = this.walk ? [Math.sin(c.yaw), 0, Math.cos(c.yaw)] : this.dir; const side = [-Math.cos(c.yaw), 0, Math.sin(c.yaw)]; let want = V.add(V.mul(d, f * v), V.mul(side, r * v)); if (!this.walk) want[1] += u * v * 0.7;
-      const k = 1 - Math.exp(-dt * 9), go = (this.go = V.mix(was, want, k)); if (V.len(go) < 0.01 && !f && !r && !u) { this.go = [0, 0, 0]; return this.swung(dt); } this.view = null; c.at = V.add(c.at, V.mul(go, dt)); this.hold(); this.swung(dt); return true;
+      if (q) { q.t = Math.min(1, q.t + dt / q.long); const e = soft(q.t), rise = Math.sin(Math.PI * e) * q.rise; Object.assign(c, { at: V.mix(q.from.at, q.to.at, e), yaw: mix(q.from.yaw, q.to.yaw, e), pitch: mix(q.from.pitch, q.to.pitch, e), fov: mix(q.from.fov, q.to.fov, e) }); c.at[1] += rise; if (q.t > 0.5 && q.light) { q.light(); q.light = null; } if (q.t >= 1) { this.goal = null; if (q.then) q.then(); } return true; }
+      let pushed = false; if (Math.abs(this.push || 0) > 0.002) { const s = this.push * (1 - Math.exp(-dt * 11)); this.push -= s; if (this.walk) c.fov = clamp(c.fov * Math.exp(-s * 0.22), 16 * RAD, 80 * RAD); else this.dolly(s); pushed = true; }
+      const K = this.keys, on = (...k) => k.some((x) => K.has(x)), f = (on('w', 'arrowup') ? 1 : 0) - (on('s', 'arrowdown') ? 1 : 0), r = (on('d', 'arrowright') ? 1 : 0) - (on('a', 'arrowleft') ? 1 : 0), u = (on('e', ' ') ? 1 : 0) - (on('q') ? 1 : 0); const was = this.go || [0, 0, 0], fast = on('shift') ? 3.2 : 1, v = this.walk ? 1.9 * (on('shift') ? 2.6 : 1) : clamp(5 + 0.5 * (c.at[1] - this.floor(c.at[0], c.at[2])), 5, 70) * fast; let d = this.walk ? [Math.sin(c.yaw), 0, Math.cos(c.yaw)] : this.dir; const side = [-Math.cos(c.yaw), 0, Math.sin(c.yaw)]; let want = V.add(V.mul(d, f * v), V.mul(side, r * v)); if (!this.walk) want[1] += u * v * 0.7;
+      const k = 1 - Math.exp(-dt * 9), go = (this.go = V.mix(was, want, k)); if (V.len(go) < 0.01 && !f && !r && !u) { this.go = [0, 0, 0]; return this.swung(dt) || pushed; } if (this.view !== null) { this.view = null; this.tell('state'); } c.at = V.add(c.at, V.mul(go, dt)); this.hold(); this.swung(dt); return true;
     }
     swung() { const s = this.turning; this.turning = false; return !!s; }
     hold() { const c = this.cam, W = this.size[0] / 2 + 150, D = this.size[1] / 2 + 150; c.at[0] = clamp(c.at[0], -W, W); c.at[2] = clamp(c.at[2], -D, D); const f = this.floor(c.at[0], c.at[2]); if (this.walk) c.at[1] = f + EYE; else c.at[1] = clamp(c.at[1], Math.max(f, this.water ?? -1e9) + 0.4, 900); }
-    turn(dx, dy) { const c = this.cam; this.goal = null; this.view = null; c.yaw += dx; c.pitch = clamp(c.pitch + dy, -1.5, 1.5); this.turning = true; this.changed(); }
+    turn(dx, dy) { const c = this.cam; this.goal = null; if (this.view !== null) { this.view = null; this.tell('state'); } c.yaw += dx; c.pitch = clamp(c.pitch + dy, -1.5, 1.5); this.turning = true; this.changed(); }
+    slide(dx, dy) { const c = this.cam, k = clamp((c.at[1] - this.floor(c.at[0], c.at[2])) * 0.0026, 0.006, 0.4); this.goal = null; if (this.view !== null) { this.view = null; this.tell('state'); } c.at = V.add(c.at, V.add([Math.cos(c.yaw) * dx * k, 0, -Math.sin(c.yaw) * dx * k], [0, dy * k, 0])); this.hold(); this.changed(); }
+    // Somebody is there. After some minutes without a hand on it the world
+    // stands still, so that a page left open costs nothing.
+    touched() { this.hand = performance.now(); if (this.sleeping) { this.sleeping = false; this.tell('sleep'); this.changed(); } }
+    // The picture of just now once more, to be copied from the canvas.
+    again() { const c = this.app.canvas; if (this.hdr) this.show(this.lively ? this.hdr : this.acc, c.width, c.height, this.lively); }
     // Ahead along what one looks at; the wheel of the mouse.
-    dolly(k) { if (this.walk) return; const c = this.cam, h = Math.max(2, c.at[1] - this.floor(c.at[0], c.at[2])); this.goal = null; this.view = null; c.at = V.add(c.at, V.mul(this.dir, k * clamp(h * 0.5 + 3, 3, 70))); this.hold(); this.turning = true; this.changed(); }
+    dolly(k) { const c = this.cam, h = Math.max(2, c.at[1] - this.floor(c.at[0], c.at[2])); this.goal = null; if (this.view !== null) { this.view = null; this.tell('state'); } c.at = V.add(c.at, V.mul(this.dir, k * clamp(h * 0.5 + 3, 3, 70))); this.hold(); }
 
     // ---- when to draw
     changed() { this.n = 0; this.wake(); }
@@ -206,10 +228,10 @@
     get lively() { return this.alive && !this.shot && !document.hidden && !this.sleeping; }
     frame(now) {
       this.raf = 0; if (!this.on || !this.ready) return; const dt0 = this.last ? now - this.last : 16.7; if (this.last && dt0 < 15.2 && !this.shot) { this.wake(); return; } const dt = Math.min(0.05, dt0 / 1000); this.last = now;
-      const lively = this.lively, moved = this.steer(dt); if (lively) { this.clock += dt; this.move(dt); } else if (!this.moved0) { this.move(0); } this.moved0 = true; if (moved || lively) this.n = 0; if (this.skyOld || !this.place) this.daylight();
+      if (this.hand && now - this.hand > 180000 && !this.sleeping && this.alive) { this.sleeping = true; this.tell('sleep'); } const lively = this.lively, moved = this.steer(dt); if (lively) { this.clock += dt; this.move(dt); } else if (!this.moved0) { this.move(0); } this.moved0 = true; if (moved || lively) this.n = 0; if (this.skyOld || !this.place) this.daylight(this.sliding && !!this.place); else if (this.rough && !this.sliding) { this.n = 0; this.daylight(); }
       if ((this.feeds = (this.feeds || 0) + 1) % 12 === 1) this.feed();
-      if (this.n < MOST) { this.draw(lively || moved); this.n++; }
-      this.tick(dt0); if (lively || moved || this.n < MOST || this.casOld) this.wake(); else this.last = 0;
+      if (this.n < MOST) { if (!this.n) this.rested = false; this.draw(lively || moved); this.n++; }
+      this.tick(dt0); if (lively || moved || this.n < MOST || this.casOld) this.wake(); else { this.last = 0; if (this.n >= MOST && !this.rested) { this.rested = true; this.tell('rest'); } }
     }
     tick(dt) { this.times = this.times || []; this.times.push(dt); if (this.times.length >= 30) { this.fps = 1000 / (this.times.reduce((a, b) => a + b) / this.times.length); this.times.length = 0; this.tell('fps'); } }
 
@@ -271,7 +293,7 @@
       // Everything the shaders share.
       const pl = this.place, C = this.casc, casc = new Float32Array(64), ck = new Float32Array(16); C.forEach((q, i) => { casc.set(q.m, i * 16); ck.set([q.texel, (1.7 / HALF) * (i ? 1 : 1.6), 2 / HALF, (q.texel * 0.8) / (2 * q.deep)], i * 4); });
       const all = { uVP: vp, uEye: c.at, uSun: this.sun, uSunC: this.sunC, uSH: pl.sh, uLods: pl.lods, uSeed: this.n % 64, uWet: this.rain ? 1 : 0, uTime: this.clock, uClock: this.clock, uLamp: this.lit ? 1 : 0, uCasc: casc, uCascK: ck, uPoolR: this.uPoolR || [0, 0, 1, 1], uNearR: this.uNearR || [0, 0, 1, 1], uHaze: [this.rain ? 0.0011 : this.night ? 0.00030 : 0.00022, 1 / 260, 0, 0], uWind: this.wind(), uHill: this.uHill, uHillN: this.uHillN, uPaintR: this.uPaintR, uWater: this.water ?? -1e4, uGround: 0 };
-      const lay = () => { g.bind('tEnv', pl.cube, true); g.bind('tShade', this.shade, false, g.shadow); g.bind('tPool', this.pool); g.bind('tNearPool', this.near); g.bind('tVis', this.tVis); g.bind('tInst', this.tInst); g.bind('tParts', this.tParts); g.bind('tMats', this.tMats); g.bind('tHill', this.tHill); }; lay();
+      const lay = () => { g.bind('tEnv', pl.cube, true); g.bind('tShade', this.shade, false, g.shadow); g.bind('tPool', this.pool); g.bind('tNearPool', this.near); g.bind('tVis', this.tVis); g.bind('tInst', this.tInst); g.bind('tParts', this.tParts); g.bind('tMats', this.tMats); g.bind('tHill', this.tHill); g.bind('tPaint', this.tPaint); }; lay();
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.ms); gl.viewport(0, 0, W, H); gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.clearDepth(this.zero ? 0 : 1); gl.depthFunc(this.zero ? gl.GEQUAL : gl.LEQUAL); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       // Pieces first: what they hide of the ground costs nothing.
       g.bind('tTileC', this.tiles.tex[0], 2); g.bind('tTileR', this.tiles.tex[1], 2); g.bind('tTileN', this.tiles.tex[2], 2); draws.sort((a, b) => a.p.way - b.p.way);
@@ -294,7 +316,7 @@
     show(from, W, H, stirs) {
       const g = this.g, gl = g.gl, one = [1, 1]; let src = from, sw = W, sh = H; g.bind('tC', g.black); this.blooms.forEach((b, i) => { g.into(b.f, b.w, b.h); g.bind('tA', src); g.bind('tC', g.black); g.use(g.program(S.fill, S.downF), { uPx: [1 / sw, 1 / sh], uUv: one, uFirst: i ? 0 : 1, uAlso: 0 }); g.fill(); src = b.t; sw = b.w; sh = b.h; });
       gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); for (let i = this.blooms.length - 1; i > 0; i--) { const a = this.blooms[i], b = this.blooms[i - 1]; g.into(b.f, b.w, b.h); g.bind('tA', a.t); g.use(g.program(S.fill, S.upF), { uPx: [1 / a.w, 1 / a.h], uUv: one, uK: 0.62 }); g.fill(); } gl.disable(gl.BLEND);
-      g.into(null, W, H); g.bind('tA', from); g.bind('tB', this.blooms[0].t); g.bind('tC', g.black); g.use(g.program(S.fill, S.postF), { uUv: one, uUvB: one, uPx: [1 / W, 1 / H], uExp: this.exp, uAlso: 0, uLamp: this.night ? [0.85, 0.34] : [0.7, 0.16], uFlat: 0, uSharp: stirs ? 0.05 : 0.10, uSat: 1.2, uTone: 0, uAspect: [Math.min(1.6, W / H), 1] }); g.fill();
+      g.into(null, W, H); g.bind('tA', from); g.bind('tB', this.blooms[0].t); g.bind('tC', g.black); g.use(g.program(S.fill, S.postF), { uUv: one, uUvB: one, uPx: [1 / W, 1 / H], uExp: this.exp, uAlso: 0, uLamp: this.night ? [0.85, 0.34] : [0.7, 0.16], uFlat: 0, uSharp: stirs ? 0.05 : 0.10, uSat: 1.24, uTone: -1.10, uAspect: [Math.min(1.6, W / H), 1] }); g.fill();
     }
   }
   BV.World = World;

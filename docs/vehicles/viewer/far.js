@@ -23,10 +23,10 @@ void main(){vec3 n=normalize(aN.xyz);vec4 q=uVP*vec4(aP+n*uK,1.);vQ=q.xyz*.5+.5;
     const gl = g.gl, T = tn, lo = glb.lo, hi = glb.hi, mid = V.mix(lo, hi, 0.5), size = V.sub(hi, lo), R0 = V.len(size) / 2 + 1e-3, R = R0 > 14 ? 2048 : 1024, N = R0 > 14 ? 220 : 150;
     const order = []; for (const want of [0, 1]) for (let t = 0; t < T; t++) if (clear[t] === want) order.push(t); let solid = 0; for (let t = 0; t < T; t++) if (!clear[t]) solid++;
     const P = new Float32Array(T * 9); for (let i = 0; i < T; i++) { const t = order[i]; for (let k = 0; k < 3; k++) { const v = tv[t * 3 + k] * 3; P[i * 9 + k * 3] = glb.pos[v]; P[i * 9 + k * 3 + 1] = glb.pos[v + 1]; P[i * 9 + k * 3 + 2] = glb.pos[v + 2]; } }
-    const buf = (d) => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, d, gl.STATIC_DRAW); return b; }, bP = buf(P), bQ = buf(glb.pos), bN = buf(glb.nor);
+    const buf = (d) => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, d, gl.STATIC_DRAW); return b; }, bP = buf(P), NP = glb.count, all = NP + T, posA = new Float32Array(all * 3), norA = new Int16Array(all * 4); posA.set(glb.pos.subarray(0, NP * 3)); norA.set(glb.nor.subarray(0, NP * 4)); for (let t = 0; t < T; t++) { const a = tv[t * 3], b = tv[t * 3 + 1], c = tv[t * 3 + 2], o = NP + t; for (let i = 0; i < 3; i++) { posA[o * 3 + i] = (glb.pos[a * 3 + i] + glb.pos[b * 3 + i] + glb.pos[c * 3 + i]) / 3; norA[o * 4 + i] = (glb.nor[a * 4 + i] + glb.nor[b * 4 + i] + glb.nor[c * 4 + i]) / 3; } } const bQ = buf(posA), bN = buf(norA);
     const vT = gl.createVertexArray(); gl.bindVertexArray(vT); gl.bindBuffer(gl.ARRAY_BUFFER, bP); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
     const vV = gl.createVertexArray(); gl.bindVertexArray(vV); gl.bindBuffer(gl.ARRAY_BUFFER, bQ); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0); gl.bindBuffer(gl.ARRAY_BUFFER, bN); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.SHORT, true, 0, 0); gl.bindVertexArray(null);
-    const rows = Math.ceil(glb.count / 1024), ids = g.texture({ w: R, h: R, nearest: true }), z = g.texture({ w: R, h: R, format: 'DEPTH' }), sum = g.texture({ w: 1024, h: rows, format: 'RGBA16F', nearest: true }), fI = g.target([ids], z), fS = g.target([sum]);
+    const rows = Math.ceil(all / 1024), ids = g.texture({ w: R, h: R, nearest: true }), z = g.texture({ w: R, h: R, format: 'DEPTH' }), sum = g.texture({ w: 1024, h: rows, format: 'RGBA16F', nearest: true }), fI = g.target([ids], z), fS = g.target([sum]);
     const px = new Uint8Array(R * R * 4), px32 = new Uint32Array(px.buffer), seen = [new Uint8Array(T), new Uint8Array(T)], pI = g.program(S.farIdV, S.farIdF), pS = g.program(S.farSkyV, S.farSkyF);
     g.into(fS, 1024, rows); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
     const read = (to) => { gl.readPixels(0, 0, R, R, gl.RGBA, gl.UNSIGNED_BYTE, px); for (let i = 0; i < px32.length; i++) { const v = px32[i]; if (v) to[order[(v & 0xffffff) - 1]] = 1; } };
@@ -35,13 +35,13 @@ void main(){vec3 n=normalize(aN.xyz);vec4 q=uVP*vec4(aP+n*uK,1.);vQ=q.xyz*.5+.5;
       const vp = new Float32Array([x[0] * k, u[0] * k, -d[0] * k, 0, x[1] * k, u[1] * k, -d[1] * k, 0, x[2] * k, u[2] * k, -d[2] * k, 0, -V.dot(x, mid) * k, -V.dot(u, mid) * k, V.dot(d, mid) * k, 1]);
       const count = flies || y > -0.12; g.into(fI, R, R); gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.depthFunc(gl.LEQUAL); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); g.use(pI, { uVP: vp }); gl.bindVertexArray(vT); gl.drawArrays(gl.TRIANGLES, 0, solid * 3); if (count) read(seen[0]);
       // Light from below comes off the ground: there is less of it.
-      g.into(fS, 1024, rows); gl.disable(gl.DEPTH_TEST); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); g.bind('tA', z); g.use(pS, { uVP: vp, uD: d, uSize: [1024, rows], uK: Math.max(0.002, (2.2 * R0) / R), uW: y > 0 ? 1 : 0.3, uBias: 2.5 / R }); gl.bindVertexArray(vV); gl.drawArrays(gl.POINTS, 0, glb.count); gl.disable(gl.BLEND);
+      g.into(fS, 1024, rows); gl.disable(gl.DEPTH_TEST); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); g.bind('tA', z); g.use(pS, { uVP: vp, uD: d, uSize: [1024, rows], uK: Math.max(0.002, (2.2 * R0) / R), uW: y > 0 ? 1 : 0.3, uBias: 2.5 / R }); gl.bindVertexArray(vV); gl.drawArrays(gl.POINTS, 0, all); gl.disable(gl.BLEND);
       if (count && solid < T) { g.bind('tA', null); g.into(fI, R, R); gl.enable(gl.DEPTH_TEST); g.use(pI, { uVP: vp }); gl.bindVertexArray(vT); gl.drawArrays(gl.TRIANGLES, solid * 3, (T - solid) * 3); }
       if (count) read(seen[1]);
     }
-    const out = new Float32Array(1024 * rows * 4), ao = new Uint8Array(glb.count); g.into(fS, 1024, rows); gl.readPixels(0, 0, 1024, rows, gl.RGBA, gl.FLOAT, out); for (let i = 0; i < glb.count; i++) ao[i] = Math.round(255 * Math.min(1, out[i * 4 + 1] > 1e-3 ? out[i * 4] / out[i * 4 + 1] : 1));
+    const out = new Float32Array(1024 * rows * 4), ao = new Uint8Array(all); g.into(fS, 1024, rows); gl.readPixels(0, 0, 1024, rows, gl.RGBA, gl.FLOAT, out); for (let i = 0; i < all; i++) ao[i] = Math.round(255 * Math.min(1, out[i * 4 + 1] > 1e-3 ? out[i * 4] / out[i * 4 + 1] : 1));
     for (const t of [ids, z, sum]) gl.deleteTexture(t); for (const f of [fI, fS]) gl.deleteFramebuffer(f); for (const b of [bP, bQ, bN]) gl.deleteBuffer(b); gl.deleteVertexArray(vT); gl.deleteVertexArray(vV); gl.bindVertexArray(null); gl.enable(gl.DEPTH_TEST); g.forget();
-    for (let t = 0; t < T; t++) if (seen[0][t] && clear[t]) seen[1][t] = 1; return { seen, ao };
+    for (let t = 0; t < T; t++) if (seen[0][t] && clear[t]) seen[1][t] = 1; return { seen, ao: ao.subarray(0, NP), aoT: ao.subarray(NP) };
   }
 
   // Corners at the same place are one point, for each part by itself.
@@ -57,7 +57,7 @@ void main(){vec3 n=normalize(aN.xyz);vec4 q=uVP*vec4(aP+n*uK,1.);vQ=q.xyz*.5+.5;
 
   // A mesh as triangles with their own corners: `tri` points, `nor` 3, `uv` 2 and
   // `src` 1 for each corner, `mat` and `part` for each triangle.
-  const pick = (m, keep) => { let n = 0; for (let t = 0; t < m.mat.length; t++) if (keep(t)) n++; const o = { P: m.P, n: m.n, tri: new Int32Array(n * 3), nor: new Float32Array(n * 9), uv: new Float32Array(n * 6), src: new Uint32Array(n * 3), mat: new Uint16Array(n), part: new Uint8Array(n) }; let j = 0; for (let t = 0; t < m.mat.length; t++) { if (!keep(t)) continue; o.tri.set(m.tri.subarray(t * 3, t * 3 + 3), j * 3); o.nor.set(m.nor.subarray(t * 9, t * 9 + 9), j * 9); o.uv.set(m.uv.subarray(t * 6, t * 6 + 6), j * 6); o.src.set(m.src.subarray(t * 3, t * 3 + 3), j * 3); o.mat[j] = m.mat[t]; o.part[j] = m.part[t]; j++; } return o; };
+  const pick = (m, keep) => { let n = 0; for (let t = 0; t < m.mat.length; t++) if (keep(t)) n++; const o = { P: m.P, n: m.n, go: m.go, tri: new Int32Array(n * 3), nor: new Float32Array(n * 9), uv: new Float32Array(n * 6), src: new Uint32Array(n * 3), mat: new Uint16Array(n), part: new Uint8Array(n) }; let j = 0; for (let t = 0; t < m.mat.length; t++) { if (!keep(t)) continue; o.tri.set(m.tri.subarray(t * 3, t * 3 + 3), j * 3); o.nor.set(m.nor.subarray(t * 9, t * 9 + 9), j * 9); o.uv.set(m.uv.subarray(t * 6, t * 6 + 6), j * 6); o.src.set(m.src.subarray(t * 3, t * 3 + 3), j * 3); o.mat[j] = m.mat[t]; o.part[j] = m.part[t]; j++; } return o; };
 
   // Pieces that hang together, with their size.
   function pieces(m) {
@@ -70,7 +70,7 @@ void main(){vec3 n=normalize(aN.xyz);vec4 q=uVP*vec4(aP+n*uK,1.);vQ=q.xyz*.5+.5;
 
   // Fewer triangles: points move onto a neighbour where that changes the shape least.
   function simplify(m, err, most, tiled, loose) {
-    const { P, n } = m; let T = m.mat.length, { tri, nor, uv, src, mat, part } = m; const Q = new Float64Array(n * 11), limit = err * err;
+    const { P, n } = m, go = m.go ? m.go.slice() : Int32Array.from({ length: n }, (_, i) => i); let T = m.mat.length, { tri, nor, uv, src, mat, part } = m; const Q = new Float64Array(n * 11), limit = err * err;
     const plane = (q, a, b, c, d, w) => { const o = q * 11; Q[o] += a * a * w; Q[o + 1] += b * b * w; Q[o + 2] += c * c * w; Q[o + 3] += a * b * w; Q[o + 4] += a * c * w; Q[o + 5] += b * c * w; Q[o + 6] += a * d * w; Q[o + 7] += b * d * w; Q[o + 8] += c * d * w; Q[o + 9] += d * d * w; Q[o + 10] += w; };
     const cost = (a, b) => { const o = a * 11, x = P[b * 3], y = P[b * 3 + 1], z = P[b * 3 + 2]; return Math.abs(Q[o] * x * x + Q[o + 1] * y * y + Q[o + 2] * z * z + 2 * (Q[o + 3] * x * y + Q[o + 4] * x * z + Q[o + 5] * y * z + Q[o + 6] * x + Q[o + 7] * y + Q[o + 8] * z) + Q[o + 9]) / (Q[o + 10] || 1); };
     let from, list; const ring = () => { from = new Uint32Array(n + 1); for (let i = 0; i < T * 3; i++) from[tri[i] + 1]++; for (let i = 0; i < n; i++) from[i + 1] += from[i]; const at = from.slice(0, n); list = new Uint32Array(T * 3); for (let i = 0; i < T * 3; i++) list[at[tri[i]]++] = i; };
@@ -94,7 +94,7 @@ void main(){vec3 n=normalize(aN.xyz);vec4 q=uVP*vec4(aP+n*uK,1.);vQ=q.xyz*.5+.5;
       const bits = new Uint32Array(ec.buffer, 0, E), heads = new Uint32Array(131073); for (let i = 0; i < E; i++) heads[(bits[i] >>> 15) + 1]++; for (let i = 0; i < 131072; i++) heads[i + 1] += heads[i]; const by = new Uint32Array(E); for (let i = 0; i < E; i++) by[heads[bits[i] >>> 15]++] = i;
       for (let i = 0; i < n; i++) to[i] = i; locked.fill(0); let gone = 0, moved = 0; const want = over ? T - most : T, most_ = ec[by[Math.min(E - 1, Math.max(Math.floor(E * 0.35), 24))]] * 1.5;
       for (let i = 0; i < E; i++) { const e = by[i], a = ea[e], b = eb[e], c = ec[e]; if (c > most_ && moved > E * 0.02) break; if (over && gone >= want && c > limit) break; if (locked[a] || locked[b]) continue; if (!fits(a, b) || flips(a, b)) continue; to[a] = b; locked[a] = locked[b] = 1; for (let q = 0; q < 11; q++) Q[b * 11 + q] += Q[a * 11 + q]; if (kind[a]) kind[b] |= kind[a]; gone += 2; moved++; if (c > worst) worst = c; }
-      if (!moved) break;
+      if (!moved) break; for (let i = 0; i < go.length; i++) go[i] = to[go[i]];
       // What each corner carries goes along: the direction of the nearest corner
       // there, and the place on the tiles as this triangle has it.
       let j = 0; const tri2 = tri, nor2 = nor.slice(), uv2 = uv, src2 = src.slice(), mat2 = mat.slice();
@@ -112,7 +112,7 @@ void main(){vec3 n=normalize(aN.xyz);vec4 q=uVP*vec4(aP+n*uK,1.);vQ=q.xyz*.5+.5;
       }
       T = j; tri = tri.subarray(0, T * 3); nor = nor.subarray(0, T * 9); uv = uv.subarray(0, T * 6); src = src.subarray(0, T * 3); mat = mat.subarray(0, T); part = part.subarray(0, T); if (!over && moved < E * 0.004 + 2) break;
     }
-    return { mesh: { P, n, tri, nor, uv, src, mat, part }, worst: Math.sqrt(worst) };
+    return { mesh: { P, n, go, tri, nor, uv, src, mat, part }, worst: Math.sqrt(worst) };
   }
 
   // Leaves stand by themselves: farther off there are fewer, and larger ones.
@@ -166,30 +166,37 @@ void main(){vec3 n=normalize(aN.xyz);vec4 q=uVP*vec4(aP+n*uK,1.);vQ=q.xyz*.5+.5;
     // All triangles but the lenses.
     let n = 0; for (const q of glb.groups) for (const p of q.prims) if (!table[p.mat].lens) n += p.count / 3; const tv = new Uint32Array(n * 3), tm = new Uint16Array(n), tp = new Uint8Array(n), clear = new Uint8Array(n); let j = 0;
     for (const q of glb.groups) for (const p of q.prims) { if (table[p.mat].lens) continue; for (let i = p.first; i < p.first + p.count; i += 3) { const a = glb.idx[i], b = glb.idx[i + 1], c = glb.idx[i + 2]; if (a === b || b === c || a === c) continue; tv[j * 3] = a; tv[j * 3 + 1] = b; tv[j * 3 + 2] = c; tm[j] = p.mat; tp[j] = partOf.get(q); clear[j] = table[p.mat].glass; j++; } } n = j;
-    const { seen, ao } = look(g, glb, tv, n, clear, flies), t1 = performance.now(); say.look = Math.round(t1 - t0);
+    const { seen, ao, aoT } = look(g, glb, tv, n, clear, flies), t1 = performance.now(); say.look = Math.round(t1 - t0);
     const w = weld(glb, tv.subarray(0, n * 3), tp), all = { P: w.P, n: w.n, tri: w.tri, nor: new Float32Array(n * 9), uv: new Float32Array(n * 6), src: tv.slice(0, n * 3), mat: tm.slice(0, n), part: tp.slice(0, n) };
     for (let i = 0; i < n * 3; i++) { const v = tv[i], z = table[tm[(i / 3) | 0]].set0 ? 0 : 2; for (let k = 0; k < 3; k++) all.nor[i * 3 + k] = glb.nor[v * 4 + k] / 32767; all.uv[i * 2] = glb.uv[v * 4 + z]; all.uv[i * 2 + 1] = glb.uv[v * 4 + z + 1]; }
     // What touches something seen counts as seen: thin triangles slip through between two points of a picture.
-    const near = [0, 1].map((s) => { const on = new Uint8Array(w.n); for (let t = 0; t < n; t++) if (seen[s][t]) { on[w.tri[t * 3]] = on[w.tri[t * 3 + 1]] = on[w.tri[t * 3 + 2]] = 1; } return (t) => seen[s][t] || (on[w.tri[t * 3]] && on[w.tri[t * 3 + 1]] && on[w.tri[t * 3 + 2]]); });
+    const near = [0, 1].map((s) => { const on = new Uint8Array(w.n); for (let t = 0; t < n; t++) if (seen[s][t]) { on[w.tri[t * 3]] = on[w.tri[t * 3 + 1]] = on[w.tri[t * 3 + 2]] = 1; } return (t) => seen[s][t] || (!clear[t] && on[w.tri[t * 3]] && on[w.tri[t * 3 + 1]] && on[w.tri[t * 3 + 2]]); });
     const tiled = table.map((m) => m.tile >= 0), isLeaf = table.map((m) => m.leaf), leafy = isLeaf.some(Boolean), glassy = table.map((m) => m.glass || m.func === F.window), levels = []; let m = null, off = 0;
     for (let l = 0; l < ERR.length; l++) {
       const err = ERR[l]; if (l === 0) m = pick(all, near[0]); else if (l === 1) m = pick(all, near[1]);
       let leaves = null; if (leafy) { let base = pick(l < 2 ? all : m, (t) => isLeaf[(l < 2 ? all : m).mat[t]]), T = base.mat.length; const cap = [60000, 14000, 3000, 520][l]; if (T > cap) base = thin(base, isLeaf, cap / T); leaves = base; m = pick(m, (t) => !isLeaf[m.mat[t]]); }
       const q = pieces(m), small = err * 1.6; m = pick(m, (t) => q.size[q.of[t]] > small || (glassy[m.mat[t]] && q.size[q.of[t]] > err * 0.5)); let got = { mesh: m, worst: 0 };
       if (m.mat.length) got = simplify(m, err, MOST[l] * (houses ? 2 : 1), tiled, l > 1 && !houses); m = got.mesh; off = Math.max(off, got.worst, err);
-      let whole = m; if (leaves) { const a = m.mat.length, b = leaves.mat.length, P = new Float32Array(m.P.length + leaves.P.length); P.set(m.P); P.set(leaves.P, m.P.length); const cat_ = (T, x, y, add = 0) => { const o = new T(x.length + y.length); o.set(x); o.set(add ? y.map((v) => v + add) : y, x.length); return o; }; whole = { P, n: m.n + leaves.n, tri: cat_(Int32Array, m.tri, leaves.tri, m.n), nor: cat_(Float32Array, m.nor, leaves.nor), uv: cat_(Float32Array, m.uv, leaves.uv), src: cat_(Uint32Array, m.src, leaves.src), mat: cat_(Uint16Array, m.mat, leaves.mat), part: cat_(Uint8Array, m.part, leaves.part) }; if (l > 0) m = whole; }
+      let whole = m; if (leaves) { const a = m.mat.length, b = leaves.mat.length, P = new Float32Array(m.P.length + leaves.P.length); P.set(m.P); P.set(leaves.P, m.P.length); const cat_ = (T, x, y, add = 0) => { const o = new T(x.length + y.length); o.set(x); o.set(add ? y.map((v) => v + add) : y, x.length); return o; }; whole = { P, n: m.n + leaves.n, go: m.go, tri: cat_(Int32Array, m.tri, leaves.tri, m.n), nor: cat_(Float32Array, m.nor, leaves.nor), uv: cat_(Float32Array, m.uv, leaves.uv), src: cat_(Uint32Array, m.src, leaves.src), mat: cat_(Uint16Array, m.mat, leaves.mat), part: cat_(Uint8Array, m.part, leaves.part) }; if (l > 0) m = whole; }
       levels.push({ mesh: whole, err: off }); say['l' + l] = whole.mat.length;
     }
     say.cut = Math.round(performance.now() - t1);
     // Colours, corner by corner: the material's own, times its picture.
     const colour = new Map(), colourOf = (v, mt) => { const k = v * 1024 + mt; let c = colour.get(k); if (c !== undefined) return c; const q = glb.mats[mt], u = glb.uv[v * 4], w_ = glb.uv[v * 4 + 1]; let b = q.base.slice(0, 3); if (q.tBase && q.tBase.set === 0 && !table[mt].set0) { const p = at(q.tBase, u, w_); b = b.map((x, i) => x * BV.toLinear(p[i])); } if (q.tStain) { const p = at(q.tStain, u, w_); b = b.map((x, i) => (x * BV.toLinear(p[i])) / 0.8); } c = srgb(b[0]) | (srgb(b[1]) << 8) | (srgb(b[2]) << 16); colour.set(k, c); return c; };
     const lo = glb.lo, span = Math.max(...V.sub(glb.hi, glb.lo)) * 1.02 + 0.02, box0 = lo.map((x) => x - 0.01); let u0 = [1e9, 1e9], u1 = [-1e9, -1e9]; for (const { mesh } of levels) for (let i = 0; i < mesh.uv.length; i += 2) if (tiled[mesh.mat[(i / 6) | 0]]) for (let c = 0; c < 2; c++) { u0[c] = Math.min(u0[c], mesh.uv[i + c]); u1[c] = Math.max(u1[c], mesh.uv[i + c]); } if (u0[0] > 1e8) { u0 = [0, 0]; u1 = [1, 1]; } u0 = u0.map(Math.floor); const uSpan = Math.max(u1[0] - u0[0], u1[1] - u0[1], 1);
-    const store = ({ mesh: q, err }) => {
+    // Farther off a point stands for all that went into it: the mean colour and
+    // the mean sky light of the surface round it, not what one spot of it has.
+    const share = new Float32Array(n * 3 * 5), mid_ = new Float32Array(w.n), midA = new Float32Array(w.n), midN = new Uint16Array(w.n); for (let t = 0; t < n; t++) {
+      if (!near[1](t)) continue; const mt = tm[t], q = glb.mats[mt], v = [tv[t * 3], tv[t * 3 + 1], tv[t * 3 + 2]], p = v.map((i) => [glb.pos[i * 3], glb.pos[i * 3 + 1], glb.pos[i * 3 + 2]]), area = V.len(V.cross(V.sub(p[1], p[0]), V.sub(p[2], p[0]))) / 2 + 1e-9, drawn = (q.tBase && q.tBase.set === 0 && !table[mt].set0) || q.tStain, m_ = drawn ? Math.max(1, Math.min(8, Math.ceil(Math.sqrt(area) / 0.05))) : 1, own = q.base.slice(0, 3), w_ = area / (m_ * m_); for (let k = 0; k < 3; k++) { const o = w.tri[t * 3 + k]; mid_[o] += aoT[t] * area; midA[o] += area; if (midN[o] < 60000) midN[o]++; }
+      for (let a = 0; a < m_; a++) for (let b = 0; b < 2 * (m_ - a) - 1; b++) { const j = b >> 1, up = b & 1, x = (a + (up ? 2 : 1) / 3) / m_, y = (j + (up ? 2 : 1) / 3) / m_, k = [1 - x - y, x, y], u = k[0] * glb.uv[v[0] * 4] + x * glb.uv[v[1] * 4] + y * glb.uv[v[2] * 4], s = k[0] * glb.uv[v[0] * 4 + 1] + x * glb.uv[v[1] * 4 + 1] + y * glb.uv[v[2] * 4 + 1]; let c = own; if (q.tBase && q.tBase.set === 0 && !table[mt].set0) { const g_ = at(q.tBase, u, s); c = c.map((z, i) => z * BV.toLinear(g_[i])); } if (q.tStain) { const g_ = at(q.tStain, u, s); c = c.map((z, i) => (z * BV.toLinear(g_[i])) / 0.8); } for (let i = 0; i < 3; i++) { const o = (t * 3 + i) * 5, z = w_ * k[i]; share[o] += c[0] * z; share[o + 1] += c[1] * z; share[o + 2] += c[2] * z; share[o + 3] += (ao[v[i]] * 0.3 + aoT[t] * 0.7) * z; share[o + 4] += z; } }
+    }
+    const store = ({ mesh: q, err }, level) => {
+      const mean_ = new Map(); if (level && q.go) for (let c = 0; c < n * 3; c++) { const o = c * 5; if (!share[o + 4]) continue; const k = q.go[w.tri[c]] * 1024 + tm[(c / 3) | 0]; let s = mean_.get(k); if (!s) mean_.set(k, (s = [0, 0, 0, 0, 0])); for (let i = 0; i < 5; i++) s[i] += share[o + i]; } for (const s of mean_.values()) { s[5] = srgb(s[0] / s[4]) | (srgb(s[1] / s[4]) << 8) | (srgb(s[2] / s[4]) << 16); s[6] = Math.round(s[3] / s[4]); }
       const T = q.mat.length, order = []; for (const want of [0, 1]) for (let t = 0; t < T; t++) if ((table[q.mat[t]].glass ? 1 : 0) === want) order.push(t); let solid = 0; for (let t = 0; t < T; t++) if (!table[q.mat[t]].glass) solid++;
       const size = 1 << Math.ceil(Math.log2(T * 3 * 1.5 + 16)), tab = new Int32Array(size).fill(-1), out = new DataView(new ArrayBuffer(T * 3 * STRIDE)), u32 = new Uint32Array(out.buffer), idx = new Uint32Array(T * 3); let m_ = 0; const row = new Uint32Array(5), r16 = new Uint16Array(row.buffer), r8 = new Uint8Array(row.buffer), i8 = new Int8Array(row.buffer), q16 = (x) => Math.max(0, Math.min(65535, Math.round(x * 65535)));
       for (let i = 0; i < T * 3; i++) {
         const t = order[(i / 3) | 0], c = t * 3 + (i % 3), p = q.tri[c] * 3, v = q.src[c], mt = q.mat[t]; r16[0] = q16((q.P[p] - box0[0]) / span); r16[1] = q16((q.P[p + 1] - box0[1]) / span); r16[2] = q16((q.P[p + 2] - box0[2]) / span); r16[3] = q.part[t];
-        i8[8] = Math.round(q.nor[c * 3] * 127); i8[9] = Math.round(q.nor[c * 3 + 1] * 127); i8[10] = Math.round(q.nor[c * 3 + 2] * 127); r8[11] = ao[v]; row[3] = colourOf(v, mt); r8[15] = mt; if (tiled[mt]) { r16[8] = q16((q.uv[c * 2] - u0[0]) / uSpan); r16[9] = q16((q.uv[c * 2 + 1] - u0[1]) / uSpan); } else row[4] = 0;
+        i8[8] = Math.round(q.nor[c * 3] * 127); i8[9] = Math.round(q.nor[c * 3 + 1] * 127); i8[10] = Math.round(q.nor[c * 3 + 2] * 127); const all_ = level ? mean_.get(q.tri[c] * 1024 + mt) : null; { let a_ = ao[v]; if (all_) a_ = all_[6]; else if (!level) { const o = q.tri[c]; if (o < w.n && midA[o] > 0) { const k = Math.min(0.85, Math.sqrt(midA[o] / midN[o]) / 0.3); a_ = a_ * (1 - k) + (mid_[o] / midA[o]) * k; } } r8[11] = Math.round(a_); } row[3] = all_ ? all_[5] : colourOf(v, mt); r8[15] = mt; if (tiled[mt]) { r16[8] = q16((q.uv[c * 2] - u0[0]) / uSpan); r16[9] = q16((q.uv[c * 2 + 1] - u0[1]) / uSpan); } else row[4] = 0;
         let h = (Math.imul(row[0], 73856093) ^ Math.imul(row[1], 19349663) ^ Math.imul(row[2], 83492791) ^ Math.imul(row[3], 2654435761) ^ Math.imul(row[4], 1597334677)); h = (h ^ (h >>> 15)) & (size - 1);
         for (;;) { const s = tab[h]; if (s < 0) { tab[h] = m_; u32.set(row, m_ * 5); idx[i] = m_++; break; } const o = s * 5; if (u32[o] === row[0] && u32[o + 1] === row[1] && u32[o + 2] === row[2] && u32[o + 3] === row[3] && u32[o + 4] === row[4]) { idx[i] = s; break; } h = (h + 1) & (size - 1); }
       }
