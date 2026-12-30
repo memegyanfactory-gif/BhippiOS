@@ -382,9 +382,8 @@ vec4 carry(int k,out vec3 t){t=vec3(0);if(uBelt.x<.5)return vec4(0,0,0,1);ivec2 
   const HUB = `uniform vec4 uHub,uHubA;uniform float uHubT;uniform highp sampler2D tRound;
 int hubRow(vec3 p,vec3 n,out float a){vec3 d=p-uHub.xyz,k=uHubA.xyz,r=d-k*dot(d,k),x=normalize(cross(abs(k.y)<.9?vec3(0,1,0):vec3(0,0,1),k));float R=length(r),u=dot(n,k),v=R>1e-5?dot(n,r)/R:0.,s=R/uHubA.w;
  a=fract(atan(dot(r,cross(k,x)),dot(r,x))/6.2831853);return (abs(u)>.7?(u>0.?0:1):v>.5?2:v<-.5?3:4)*4+(s<.5?0:s<.8?1:s<.93?2:3)+20*(int(uHub.w+.5)-1);}
-// The mean of what lies there, softly over some fifteen degrees. Below zero: nothing does.
-vec4 hubLight(float a,int r){a=a*24.-.5;float f=floor(a),t=a-f,h=1.-t;vec4 k=vec4(h*h*h,3.*t*t*t-6.*t*t+4.,3.*h*h*h-6.*h*h+4.,t*t*t),s=vec4(0);float o=0.;
- for(int j=0;j<4;j++){int c=(int(f)+j+23)%24;s+=k[j]*texelFetch(tRound,ivec2(c,r),0);o+=k[j]*texelFetch(tRound,ivec2(c+24,r),0).r;}return s.w>0.?vec4(s.rgb,o)/s.w:vec4(-1);}
+// What lies there: light, and how open it is. Below zero: nothing does.
+vec4 hubLight(float a,int r){a=a*24.-.5;float f=floor(a);int c=(int(f)+24)%24,d=(c+1)%24;vec4 s=mix(texelFetch(tRound,ivec2(c,r),0),texelFetch(tRound,ivec2(d,r),0),a-f);float o=mix(texelFetch(tRound,ivec2(c+24,r),0).r,texelFetch(tRound,ivec2(d+24,r),0).r,a-f);return s.w>.999?vec4(s.rgb,o):vec4(-1);}
 `;
 
   // ---- the car
@@ -419,6 +418,9 @@ void main(){
 void main(){int i=gl_VertexID;vec4 e=texelFetch(tBake,ivec2(i&1023,i>>10),0);float a;int r=hubRow(aP,normalize(aN.xyz),a);
  gl_Position=vec4((vec2(floor(a*23.999)+uHubT*24.,r)+.5)/uSize*2.-1.,0.,1.);gl_PointSize=1.;vA=uHubT>.5?vec4(e.a,0,0,0):vec4(e.rgb,1);}`;
   S.roundF = `flat in vec4 vA;out vec4 o;void main(){o=vA;}`;
+  // Then the mean, softly over some twenty degrees: single bolts do not show.
+  S.roundSoftF = `out vec4 o;uniform sampler2D tA;void main(){ivec2 p=ivec2(gl_FragCoord.xy);int half_=p.x/24*24;vec4 s=vec4(0);float w=0.;
+ for(int j=-5;j<=5;j++){int c=(p.x+j+48)%24;float k=exp(-.5*float(j*j)/1.78);s+=k*texelFetch(tA,ivec2(c+half_,p.y),0);w+=k*texelFetch(tA,ivec2(c,p.y),0).a;}o=w>0.?vec4(s.rgb/w,1):vec4(0);}`;
   S.depthV = NOISE + DENT + BELT + `
 layout(location=0)in vec3 aP;layout(location=1)in vec4 aN;uniform mat4 uVP,uAnim;uniform float uSoft;
 void main(){vec3 q=aP;if(uSoft>.5)for(int i=0;i<int(uDentN);i++){vec3 g,w;float h=dent(aP,i,g,w);q+=w*h;}

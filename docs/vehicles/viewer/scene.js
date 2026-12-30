@@ -573,10 +573,10 @@
     turned(q) { const o = q.round; if (!o || !this.tRound) return null; const t = o.m ? o.m.turns : this.spin / Math.max(0.1, q.at[1]) / (2 * Math.PI), f = t - Math.floor(t); return f < 1e-4 || f > 0.9999 ? null : f; }
     // What light lies where round the axles, from the light of the corners.
     lightRounds() {
-      if (!this.rounds.length) return; const g = this.g, gl = g.gl, h = 20 * this.rounds.length; if (!this.tRound) this.tRound = g.texture({ w: 48, h, format: g.adds ? 'RGBA32F' : 'RGBA16F', nearest: true });
-      const f = g.target([this.tRound]); g.bind('tRound', null); g.into(f, 48, h); gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); g.bind('tBake', this.bake); const p = g.use(g.program(S.roundV, S.roundF), { uSize: [48, h] }); gl.bindVertexArray(this.all);
+      if (!this.rounds.length) return; const g = this.g, gl = g.gl, h = 20 * this.rounds.length; if (!this.tRound) this.tRound = g.texture({ w: 48, h, format: 'RGBA16F', nearest: true });
+      const sum = g.texture({ w: 48, h, format: g.adds ? 'RGBA32F' : 'RGBA16F', nearest: true }), f = g.target([sum]), to = g.target([this.tRound]); g.bind('tRound', null); g.into(f, 48, h); gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); g.bind('tBake', this.bake); const p = g.use(g.program(S.roundV, S.roundF), { uSize: [48, h] }); gl.bindVertexArray(this.all);
       for (const q of this.rounds) for (let k = 0; k < 2; k++) { g.put(p, { uHub: q.round.hub, uHubA: q.round.axle, uHubT: k }); for (const e of q.prims) gl.drawElements(gl.POINTS, e.count, gl.UNSIGNED_INT, e.first * 4); }
-      gl.disable(gl.BLEND); gl.deleteFramebuffer(f);
+      gl.disable(gl.BLEND); g.into(to, 48, h); g.bind('tA', sum); g.use(g.program(S.fill, S.roundSoftF)); g.fill(); gl.deleteFramebuffer(f); gl.deleteFramebuffer(to); gl.deleteTexture(sum);
     }
     // One part to a new place: degrees or metres.
     // Turned about its own place until it points at where its end has gone.
