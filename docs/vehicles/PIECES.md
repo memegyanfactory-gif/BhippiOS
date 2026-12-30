@@ -1,9 +1,9 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 373 pieces now.
+stands in `FLEET.md`. 374 pieces now.
 
-## Race and sports cars (`sports`): 29
+## Race and sports cars (`sports`): 30
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -16,6 +16,7 @@ stands in `FLEET.md`. 373 pieces now.
 | hatch-rally | Pepper Rally | Rally hatchback | 243,068 | 4.2 m |
 | kart | Veloce KZ | Racing kart | 76,954 | 1.9 m |
 | dragster | Quarter Mile 1320 | Dragster | 150,401 | 9.8 m |
+| formula-junior | Aero F4 27 | Junior formula | 125,363 | 4.8 m |
 | hot-rod | Ember 32 | Hot rod | 154,195 | 3.8 m |
 | roadster | Petrel S | Two-seat roadster | 199,340 | 4.0 m |
 | kei-sports | Tansy Spark | Kei sports car | 171,707 | 3.4 m |
