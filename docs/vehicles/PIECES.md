@@ -137,11 +137,11 @@ stands in `FLEET.md`. 419 pieces now.
 | van-camper | Carta Driftwood | Camper van | 326,938 | 6.9 m |
 | van-ice-cream | Carta Gelato | Ice-cream van | 363,338 | 6.0 m |
 | van-cash | Carta Vault | Cash van | 319,684 | 6.1 m |
-| van-box | Carta Box | Box van | 297,478 | 7.1 m |
-| van-tipper | Carta Tipper | Builder's tipper | 258,209 | 6.1 m |
-| motorhome | Carta Wanderly | Motorhome | 352,778 | 7.4 m |
+| van-box | Carta Box | Box van | 295,208 | 7.1 m |
+| van-tipper | Carta Tipper | Builder's tipper | 255,939 | 6.1 m |
+| motorhome | Carta Wanderly | Motorhome | 350,718 | 7.4 m |
 | van-parcel | Parcelway 70 | Parcel van | 260,465 | 6.5 m |
-| food-truck | Hungry Road | Food truck | 345,042 | 7.0 m |
+| food-truck | Hungry Road | Food truck | 341,849 | 7.0 m |
 | minibus | Carta 17 | Minibus | 330,805 | 6.5 m |
 | bus-city | Cityline 12 | City bus | 384,720 | 12.1 m |
 | bus-bendy | Cityline Long | Articulated bus | 588,253 | 18.1 m |
