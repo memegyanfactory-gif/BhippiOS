@@ -264,6 +264,8 @@ mod tests {
                 shared_uvs: false,
                 licence: None,
                 source: None,
+                moves: Vec::new(),
+                views: Vec::new(),
             });
         }
         let text = serde_json::to_string_pretty(&pack).unwrap();

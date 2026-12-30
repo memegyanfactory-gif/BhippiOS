@@ -1041,6 +1041,7 @@ dependencies = [
  "bhippi-protocol",
  "bhippi-store",
  "bhippi-texture",
+ "bhippi-vehicle",
  "flate2",
  "image",
  "kira",
@@ -1324,6 +1325,18 @@ dependencies = [
  "thiserror 2.0.21",
  "ureq",
  "windows-registry 0.5.3",
+]
+
+[[package]]
+name = "bhippi-vehicle"
+version = "0.1.47"
+dependencies = [
+ "base64 0.22.1",
+ "bhippi-formats",
+ "flate2",
+ "image",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

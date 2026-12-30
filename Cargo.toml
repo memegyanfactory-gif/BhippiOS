@@ -26,6 +26,7 @@ members = [
     "crates/bhippi-geom",
     "crates/bhippi-texture",
     "crates/bhippi-character",
+    "crates/bhippi-vehicle",
     "crates/bhippi-draw",
     "crates/bhippi-fonts",
     "crates/bhippi-video",
@@ -73,6 +74,7 @@ bhippi-mobile = { path = "crates/bhippi-mobile" }
 bhippi-formats = { path = "crates/bhippi-formats" }
 bhippi-geom = { path = "crates/bhippi-geom" }
 bhippi-character = { path = "crates/bhippi-character" }
+bhippi-vehicle = { path = "crates/bhippi-vehicle" }
 bhippi-draw = { path = "crates/bhippi-draw" }
 bhippi-fonts = { path = "crates/bhippi-fonts" }
 bhippi-video = { path = "crates/bhippi-video" }
@@ -123,6 +125,9 @@ opt-level = 2
 opt-level = 2
 
 # Paints skin and grows hair: the same reason.
+[profile.dev.package.bhippi-vehicle]
+opt-level = 2
+
 [profile.dev.package.bhippi-character]
 opt-level = 2
 

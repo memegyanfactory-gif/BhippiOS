@@ -42,14 +42,14 @@ pub struct GlbAsset {
 
 /// The binary part, with its views.
 #[derive(Default)]
-struct Binary {
-    bytes: Vec<u8>,
-    views: Vec<serde_json::Value>,
+pub(crate) struct Binary {
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) views: Vec<serde_json::Value>,
 }
 
 impl Binary {
     /// Adds a block of data; returns its view's number.
-    fn add(&mut self, data: &[u8], target: Option<u32>) -> usize {
+    pub(crate) fn add(&mut self, data: &[u8], target: Option<u32>) -> usize {
         let mut view = json!({
             "buffer": 0, "byteOffset": self.bytes.len(), "byteLength": data.len(),
         });
@@ -63,7 +63,7 @@ impl Binary {
         self.views.len() - 1
     }
 
-    fn floats<const N: usize>(&mut self, data: &[[f32; N]]) -> usize {
+    pub(crate) fn floats<const N: usize>(&mut self, data: &[[f32; N]]) -> usize {
         let bytes: Vec<u8> = data.as_flattened().iter().flat_map(|v| v.to_le_bytes()).collect();
         self.add(&bytes, Some(34_962))
     }
@@ -126,7 +126,7 @@ pub fn write_bound(asset: &GlbAsset, skin: &Binding) -> Result<Vec<u8>, String> 
     }));
 
     let mut root = json!({
-        "asset": { "version": "2.0", "generator": "Bhippi OS" },
+        "asset": { "version": "2.0" },
         "scene": 0,
         "scenes": [{ "nodes": [0] }],
         "nodes": [{ "name": asset.name, "mesh": 0 }],
@@ -334,7 +334,7 @@ pub fn write_rigged(
         return Err("there are no parts".into());
     }
     let mut root = json!({
-        "asset": { "version": "2.0", "generator": "Bhippi OS" }, "scene": 0,
+        "asset": { "version": "2.0" }, "scene": 0,
         "samplers": [{ "magFilter": 9729, "minFilter": 9987 }],
     });
     let mut lists: [Vec<serde_json::Value>; 7] = Default::default();
@@ -574,7 +574,7 @@ fn shape_keys(
 }
 
 /// The two halves as one `.glb`.
-fn pack(root: &serde_json::Value, data: &[u8]) -> Result<Vec<u8>, String> {
+pub(crate) fn pack(root: &serde_json::Value, data: &[u8]) -> Result<Vec<u8>, String> {
     let mut text = root.to_string().into_bytes();
     text.resize(text.len().next_multiple_of(4), b' ');
     let total = 12 + 8 + text.len() + 8 + data.len();

@@ -306,7 +306,7 @@ fn tga(set: &TextureSet, m: &MapSpec) -> Vec<u8> {
     let mut out = vec![0u8; 18];
     // An image ID: without one the file starts with the same four bytes as a
     // Windows cursor, and readers that go by content open it as that.
-    const ID: &[u8] = b"Bhippi OS";
+    const ID: &[u8] = b"texture";
     out[0] = ID.len() as u8;
     out[2] = if n == 1 { 3 } else { 2 };
     out[12..14].copy_from_slice(&size);

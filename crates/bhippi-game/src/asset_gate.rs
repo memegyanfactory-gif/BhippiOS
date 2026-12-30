@@ -11,6 +11,7 @@ use bhippi_engine::files::kinds::{ContentItem, Pivot, PlanFile};
 use bhippi_engine::world::EngineError;
 use bhippi_formats::Model;
 use bhippi_geom::Polys;
+use bhippi_geom::polys::{V3, cross, dot, length, normalize, sub};
 use bhippi_texture::uv::{UvTri, overlapping_pairs};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -27,6 +28,15 @@ const SIZE_SLACK: f32 = 0.25;
 const TRIANGLES: u64 = 100_000;
 /// Shapes over this many triangles are not checked edge by edge.
 const MOST_CHECKED: usize = 3_000_000;
+/// A model of this many separate parts is a machine: its parts touch, lie on
+/// and run through each other in thousands of places.
+const MANY_PARTS: usize = 200;
+/// In such a model turned faces are only a note, up to this share of its
+/// surface.
+const TURNED_SHARE: f64 = 0.001;
+/// Two faces that run the same way along the edge they share and whose
+/// normals agree this well lie on each other; neither is turned over.
+const SAME_WAY: f64 = 0.9;
 
 /// What an asset is meant to be.
 #[derive(Debug, Clone, PartialEq)]
@@ -123,6 +133,10 @@ pub fn check_model(model: &Model, shown: &str, expect: &Expect) -> AssetCheck {
                 notes.push(format!("{} open borders, as the plan allows", s.holes.len()));
             }
             item("every face points out", s.flipped.clone());
+            notes.extend(s.crumbs.clone());
+            if s.stacked > 0 {
+                notes.push(format!("{} edges of faces that lie on each other", s.stacked));
+            }
             if s.crowded > 0 {
                 notes.push(format!(
                     "{} edges are shared by more than two faces: parts touch exactly there",
@@ -310,6 +324,11 @@ struct Soup<'a> {
 struct Shape {
     holes: Vec<String>,
     flipped: Vec<String>,
+    /// What is turned over in a model of many parts, when it is next to
+    /// nothing.
+    crumbs: Option<String>,
+    /// Edges of two faces that lie on each other.
+    stacked: usize,
     /// Edges with more than two faces.
     crowded: usize,
     parts: usize,
@@ -359,15 +378,26 @@ impl<'a> Soup<'a> {
         format!("({:.2}, {:.2}, {:.2})", p[0], p[1], p[2])
     }
 
+    /// Where a face looks, and its area.
+    fn look(&self, face: u32) -> (V3, f64) {
+        let p = &self.polys;
+        let f = &p.faces[face as usize];
+        let (a, b, c) = (p.p(f[0]), p.p(f[1]), p.p(f[2]));
+        let n = cross(sub(b, a), sub(c, a));
+        (normalize(n), length(n) / 2.0)
+    }
+
     fn check(&self) -> Shape {
         let p = &self.polys;
-        // For each edge: faces running one way, the other way, and one face.
-        let mut edges: HashMap<(u32, u32), (u32, u32, u32)> = HashMap::new();
+        // For each edge: faces running one way, the other way, and the first
+        // and the last of them.
+        let mut edges: HashMap<(u32, u32), (u32, u32, [u32; 2])> = HashMap::new();
         let mut part: Vec<u32> = (0..p.points.len() as u32).collect();
         for (fi, f) in p.faces.iter().enumerate() {
             for (i, &a) in f.iter().enumerate() {
                 let b = f[(i + 1) % f.len()];
-                let e = edges.entry((a.min(b), a.max(b))).or_insert((0, 0, fi as u32));
+                let e = edges.entry((a.min(b), a.max(b))).or_insert((0, 0, [fi as u32; 2]));
+                e.2[1] = fi as u32;
                 if a < b {
                     e.0 += 1
                 } else {
@@ -382,9 +412,9 @@ impl<'a> Soup<'a> {
         // Borders joined end to end are one hole.
         let mut border: Vec<u32> = (0..p.points.len() as u32).collect();
         let mut open_parts = std::collections::HashSet::new();
-        let (mut crowded, mut turned) = (0, Vec::new());
+        let (mut crowded, mut stacked, mut turned) = (0, 0, Vec::new());
         let mut borders = Vec::new();
-        for &((a, b), (one, other, face)) in &list {
+        for &((a, b), (one, other, [face, last])) in &list {
             match (one, other) {
                 (1, 1) => {}
                 (1, 0) | (0, 1) => {
@@ -395,7 +425,12 @@ impl<'a> Soup<'a> {
                 }
                 (2, 0) | (0, 2) => {
                     open_parts.insert(root(&mut part, a));
-                    turned.push((a, b, face));
+                    let ((n, size), (m, other)) = (self.look(face), self.look(last));
+                    if dot(n, m) > SAME_WAY {
+                        stacked += 1;
+                    } else {
+                        turned.push((a, b, if size <= other { face } else { last }));
+                    }
                 }
                 _ => crowded += 1,
             }
@@ -410,13 +445,6 @@ impl<'a> Soup<'a> {
                 None => holes.push((1, a, face)),
             }
         }
-        let mut flipped: Vec<String> = Vec::new();
-        if let Some((a, b, face)) = turned.first() {
-            flipped.push(format!(
-                "flipped_face: {} neighbours face opposite ways in mesh \"{}\", first at the edge {} to {}",
-                turned.len(), self.mesh_of(*face as usize), self.at(*a), self.at(*b)
-            ));
-        }
         // Closed parts with a negative volume are inside out, unless they
         // are the inner wall of a bigger part.
         let mut parts: HashMap<u32, (f64, [f64; 3], [f64; 3], usize)> = HashMap::new();
@@ -428,13 +456,38 @@ impl<'a> Soup<'a> {
                 fi,
             ));
             let q = [p.p(f[0]), p.p(f[1]), p.p(f[2])];
-            let c = bhippi_geom::polys::cross(q[1], q[2]);
-            e.0 += bhippi_geom::polys::dot(q[0], c) / 6.0;
+            e.0 += dot(q[0], cross(q[1], q[2])) / 6.0;
             for v in q {
                 for k in 0..3 {
                     e.1[k] = e.1[k].min(v[k]);
                     e.2[k] = e.2[k].max(v[k]);
                 }
+            }
+        }
+        let (mut flipped, mut crumbs) = (Vec::new(), None);
+        if let Some((a, b, face)) = turned.first() {
+            let mut faces: Vec<u32> = turned.iter().map(|t| t.2).collect();
+            faces.sort_unstable();
+            faces.dedup();
+            let area: f64 = faces.iter().map(|f| self.look(*f).1).sum();
+            let whole: f64 = (0..p.faces.len() as u32).map(|f| self.look(f).1).sum();
+            let at = format!(
+                "in mesh \"{}\", first at the edge {} to {}",
+                self.mesh_of(*face as usize),
+                self.at(*a),
+                self.at(*b)
+            );
+            if parts.len() >= MANY_PARTS && area <= whole * TURNED_SHARE {
+                crumbs = Some(format!(
+                    "{} small faces are turned over, {:.1} cm2 of {whole:.1} m2, {at}",
+                    faces.len(),
+                    area * 10_000.0
+                ));
+            } else {
+                flipped.push(format!(
+                    "flipped_face: {} neighbours face opposite ways {at}",
+                    turned.len()
+                ));
             }
         }
         let mut inside_out: Vec<(usize, String)> = parts
@@ -475,7 +528,7 @@ impl<'a> Soup<'a> {
         if count > 10 {
             holes.push(format!("hole: {} more", count - 10));
         }
-        Shape { holes, flipped, crowded, parts: parts.len() }
+        Shape { holes, flipped, crumbs, stacked, crowded, parts: parts.len() }
     }
 }
 
@@ -634,5 +687,47 @@ mod tests {
         assert!(codes(&split, &plain).is_empty());
         // Nothing to draw is a fault too.
         assert_eq!(codes(&Model::default(), &plain)[0], "nothing_drawn");
+    }
+
+    /// G3.48f: faces that lie on each other are not turned over, and a machine
+    /// of hundreds of parts is not refused for a crumb; what is seen is.
+    #[test]
+    fn a_machine_may_have_crumbs_but_no_turned_face() {
+        let open = Expect { open: true, pivot: Pivot::Any, ..Expect::default() };
+        let mut sheet = crate_model([1.0, 1.0, 1.0]);
+        sheet.meshes[0].indices.truncate(6);
+        let twice = sheet.meshes[0].indices.clone();
+        sheet.meshes[0].indices.extend(&twice);
+        let c = check_model(&sheet, "x.glb", &open);
+        assert!(!c.items.iter().any(|i| i.check == "every face points out" && !i.ok));
+        assert!(c.notes.iter().any(|n| n.contains("lie on each other")), "{:?}", c.notes);
+
+        // Crates of one metre in rows, each one's first face turned as asked.
+        let rows = |parts: usize, small: usize, big: usize| {
+            let mut model = crate_model([1.0, 1.0, 1.0]);
+            let one = std::mem::take(&mut model.meshes[0]);
+            let whole = &mut model.meshes[0];
+            for i in 0..parts {
+                let (at, size) =
+                    (whole.positions.len() as u32, if i < small { 0.05 } else { 1.0_f32 });
+                let place = [(i % 20) as f32 * 2.0, 0.0, (i / 20) as f32 * 2.0];
+                whole.positions.extend(
+                    one.positions.iter().map(|p| [0, 1, 2].map(|k| p[k] * size + place[k])),
+                );
+                let mut faces = one.indices.clone();
+                if i < small + big {
+                    faces[0..6].reverse();
+                }
+                whole.indices.extend(faces.iter().map(|k| at + k));
+            }
+            model.stats.triangles = parts * 12;
+            check_model(&model, "x.glb", &open)
+        };
+        let turned = |c: &AssetCheck| c.items[1].problems.first().cloned().unwrap_or_default();
+        let machine = rows(300, 3, 0);
+        assert_eq!(turned(&machine), "", "{:?}", machine.notes);
+        assert!(machine.notes.iter().any(|n| n.contains("small faces are turned over")));
+        assert!(turned(&rows(300, 0, 5)).starts_with("flipped_face"), "a face that is seen");
+        assert!(turned(&rows(20, 3, 0)).starts_with("flipped_face"), "a thing of a few parts");
     }
 }

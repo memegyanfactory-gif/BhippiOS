@@ -807,7 +807,7 @@ fn document(scene: &FbxScene, version: FbxVersion) -> Vec<Rec> {
         definitions.push(Rec::leaf("ObjectType", *kind).c(Rec::leaf("Count", *count)));
     }
 
-    let creator = "Bhippi FBX writer";
+    let creator = "FBX writer";
     let header = Rec::new("FBXHeaderExtension")
         .c(Rec::leaf("FBXHeaderVersion", 1003))
         .c(Rec::leaf("FBXVersion", version.number() as i32))

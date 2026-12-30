@@ -5,15 +5,17 @@
 //! never a panic or a huge allocation.
 
 use crate::ReadError;
+use crate::lamps::{Lamp, LampFunction, LampLight, LampShape, LampSide};
 use crate::model::{
-    Bone, Clip, Material, Mesh, Model, Morph, MorphChannel, MorphShape, Skin, Stats, Texture,
-    Track, WeightTrack,
+    Bone, Clip, Material, Mesh, Model, Morph, MorphChannel, MorphShape, Skin, Stats, Surface,
+    Texture, Track, WeightTrack,
 };
+use crate::motion::{Aim, Follow, Move, MoveKind, Viewpoint};
 
 const MAGIC: &[u8; 4] = b"BHMD";
-const VERSION: u32 = 4;
+const VERSION: u32 = 11;
 /// Changes whenever the encoding or what readers produce changes (cache keys use it).
-pub const FORMAT_TAG: &str = "bhmd-4-strands-2026-12-25";
+pub const FORMAT_TAG: &str = "bhmd-11-aims-2026-12-30";
 
 type M4 = [[f32; 4]; 4];
 
@@ -79,6 +81,11 @@ struct R<'a> {
 
 fn bad() -> ReadError {
     ReadError("The model data is damaged.".into())
+}
+
+/// By its number.
+fn one_of<T: Copy>(all: &[T], number: u8) -> Result<T, ReadError> {
+    all.get(usize::from(number)).copied().ok_or_else(bad)
 }
 
 impl<'a> R<'a> {
@@ -171,6 +178,7 @@ pub fn encode(m: &Model) -> Vec<u8> {
             w.u32(*i);
         }
         w.opt(mesh.material);
+        w.opt(mesh.node);
         match &mesh.skin {
             None => w.u8(0),
             Some(s) => {
@@ -216,6 +224,7 @@ pub fn encode(m: &Model) -> Vec<u8> {
         w.str(&mat.name);
         w.floats(&[mat.base_color]);
         w.opt(mat.base_color_texture);
+        w.f32(mat.base_color_uv);
         w.f32(mat.metallic);
         w.f32(mat.roughness);
         w.floats(&[mat.emissive]);
@@ -229,6 +238,22 @@ pub fn encode(m: &Model) -> Vec<u8> {
         w.floats(&[mat.soft]);
         w.floats(&[[mat.strands]]);
         w.f32(mat.cutoff);
+        w.f32(mat.clearcoat);
+        w.f32(mat.clearcoat_roughness);
+        w.f32(mat.flakes);
+        w.f32(mat.flake_size);
+        w.u8(mat.surface.number());
+        w.f32(mat.wear_uv);
+        w.f32(mat.metal_rough_uv);
+        w.u8(u8::from(mat.coat_in_red));
+        w.floats(mat.paint.as_slice());
+        w.u8(u8::from(mat.lamp.is_some()));
+        if let Some(l) = &mat.lamp {
+            w.u8(l.side as u8);
+            for f in LampFunction::ALL {
+                w.floats(l.gives(f).as_slice());
+            }
+        }
     }
     w.len(m.textures.len());
     for t in &m.textures {
@@ -274,6 +299,41 @@ pub fn encode(m: &Model) -> Vec<u8> {
     for c in &m.morph_channels {
         w.str(&c.name);
         w.f32(c.weight);
+    }
+    w.len(m.lights.len());
+    for l in &m.lights {
+        w.u8(l.shape as u8);
+        w.u8(l.function as u8);
+        w.floats(&l.points);
+        w.f32(l.radius);
+        w.floats(&[l.dir]);
+        w.opt(l.node);
+    }
+    w.len(m.moves.len());
+    for p in &m.moves {
+        w.u64(p.node as u64);
+        w.u8(p.kind as u8);
+        w.floats(&[p.axis]);
+        w.floats(&[p.range]);
+        w.str(&p.name);
+    }
+    w.len(m.aims.len());
+    for a in &m.aims {
+        w.u64(a.node as u64);
+        w.u64(a.to as u64);
+        w.floats(&[a.at]);
+    }
+    w.len(m.follows.len());
+    for f in &m.follows {
+        w.u64(f.node as u64);
+        w.u64(f.lead as u64);
+        w.floats(&f.table);
+    }
+    w.len(m.views.len());
+    for v in &m.views {
+        w.str(&v.name);
+        w.floats(&[v.at, v.to]);
+        w.u64(v.node as u64);
     }
     w.m4s(&[m.root]);
     w.u64(m.joint_count as u64);
@@ -321,6 +381,7 @@ pub fn decode(bytes: &[u8]) -> Result<Model, ReadError> {
             indices.push(r.u32()?);
         }
         let material = r.opt()?;
+        let node = r.opt()?;
         let skin = match r.u8()? {
             0 => None,
             _ => {
@@ -381,13 +442,24 @@ pub fn decode(bytes: &[u8]) -> Result<Model, ReadError> {
             }
             morphs.push(Morph { channel, shapes });
         }
-        m.meshes.push(Mesh { name, positions, normals, uvs, indices, material, skin, morphs });
+        m.meshes.push(Mesh {
+            name,
+            positions,
+            normals,
+            uvs,
+            indices,
+            material,
+            skin,
+            node,
+            morphs,
+        });
     }
     let materials = r.len(8)?;
     for _ in 0..materials {
         let name = r.str()?;
         let base_color = *r.floats::<4>()?.first().ok_or_else(bad)?;
         let base_color_texture = r.opt()?;
+        let base_color_uv = r.f32()?;
         let metallic = r.f32()?;
         let roughness = r.f32()?;
         let emissive = *r.floats::<3>()?.first().ok_or_else(bad)?;
@@ -395,6 +467,7 @@ pub fn decode(bytes: &[u8]) -> Result<Model, ReadError> {
             name,
             base_color,
             base_color_texture,
+            base_color_uv,
             metallic,
             roughness,
             emissive,
@@ -408,6 +481,27 @@ pub fn decode(bytes: &[u8]) -> Result<Model, ReadError> {
             soft: *r.floats::<3>()?.first().ok_or_else(bad)?,
             strands: r.floats::<1>()?.first().ok_or_else(bad)?[0],
             cutoff: r.f32()?,
+            clearcoat: r.f32()?,
+            clearcoat_roughness: r.f32()?,
+            flakes: r.f32()?,
+            flake_size: r.f32()?,
+            surface: one_of(&Surface::ALL, r.u8()?)?,
+            wear_uv: r.f32()?,
+            metal_rough_uv: r.f32()?,
+            coat_in_red: r.u8()? != 0,
+            paint: r.floats::<3>()?.first().copied(),
+            lamp: match r.u8()? {
+                0 => None,
+                _ => {
+                    let mut lamp = Lamp::new(one_of(&LampSide::ALL, r.u8()?)?);
+                    for f in LampFunction::ALL {
+                        if let Some(light) = r.floats::<3>()?.first() {
+                            lamp = lamp.with(f, *light);
+                        }
+                    }
+                    Some(lamp)
+                }
+            },
         });
     }
     let textures = r.len(16)?;
@@ -468,6 +562,42 @@ pub fn decode(bytes: &[u8]) -> Result<Model, ReadError> {
         let weight = r.f32()?;
         m.morph_channels.push(MorphChannel { name, weight });
     }
+    let nl = r.len(16)?;
+    for _ in 0..nl {
+        m.lights.push(LampLight {
+            shape: one_of(&LampShape::ALL, r.u8()?)?,
+            function: one_of(&LampFunction::ALL, r.u8()?)?,
+            points: r.floats::<3>()?,
+            radius: r.f32()?,
+            dir: *r.floats::<3>()?.first().ok_or_else(bad)?,
+            node: r.opt()?,
+        });
+    }
+    let np = r.len(16)?;
+    for _ in 0..np {
+        m.moves.push(Move {
+            node: r.usize()?,
+            kind: one_of(&MoveKind::ALL, r.u8()?)?,
+            axis: *r.floats::<3>()?.first().ok_or_else(bad)?,
+            range: *r.floats::<2>()?.first().ok_or_else(bad)?,
+            name: r.str()?,
+        });
+    }
+    let na = r.len(16)?;
+    for _ in 0..na {
+        let (node, to) = (r.usize()?, r.usize()?);
+        m.aims.push(Aim { node, to, at: *r.floats::<3>()?.first().ok_or_else(bad)? });
+    }
+    let nf = r.len(16)?;
+    for _ in 0..nf {
+        m.follows.push(Follow { node: r.usize()?, lead: r.usize()?, table: r.floats::<2>()? });
+    }
+    let nv = r.len(16)?;
+    for _ in 0..nv {
+        let (name, places, node) = (r.str()?, r.floats::<3>()?, r.usize()?);
+        let [at, to] = places[..] else { return Err(bad()) };
+        m.views.push(Viewpoint { name, at, to, node });
+    }
     m.root = *r.m4s()?.first().ok_or_else(bad)?;
     m.joint_count = r.usize()?;
     m.source_faces = r.usize()?;
@@ -517,6 +647,8 @@ mod tests {
                 ..Default::default()
             }
         };
+        let mut model = model;
+        model.meshes[0].node = Some(3);
         let bytes = encode(&model);
         assert_eq!(decode(&bytes).expect("decode"), model);
         // Damage anywhere is an error, never a panic.

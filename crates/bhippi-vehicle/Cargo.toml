@@ -1,0 +1,17 @@
+[package]
+name = "bhippi-vehicle"
+description = "The vehicle maker (engine plan G3.48): cars, race cars, off-roaders and trucks from a settings file each, modelled in quads: panels with real gaps on smooth master surfaces, lamps, grilles, wheels, glass and interior, with a unique unwrap and baked maps. All of it our own work. No UI, no GPU."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bhippi-formats.workspace = true
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+base64 = "0.22"
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }

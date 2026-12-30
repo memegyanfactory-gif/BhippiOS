@@ -243,9 +243,10 @@ fn wrong_names_are_told_once_and_by_the_validator() {
     s.world.set_parent(hand, Some(s.post), None).unwrap();
     let loose = s.world.spawn();
     s.world.insert(loose, plays("bend"));
+    s.world.insert(s.post, Parts { moved: [("chset".into(), Transform::default())].into() });
     let found = check(&s.world, &mut s.rigs, "scenes/main.scene.json");
     let codes: Vec<_> = found.iter().map(|e| e.code.as_str()).collect();
-    for code in ["unknown_clip", "unknown_shape", "unknown_bone", "no_model"] {
+    for code in ["unknown_clip", "unknown_shape", "unknown_bone", "unknown_part", "no_model"] {
         assert!(codes.contains(&code), "{code}: {codes:?}");
     }
     assert!(found[0].location.starts_with("scenes/main.scene.json: post/animation"));
@@ -553,4 +554,24 @@ fn fifty_characters_hold_the_frame_cap() {
     eprintln!("frame {:.2} ms (animation {:.2}), slowest 5% {:.2} ms", middle.0, middle.1, slow.0);
     assert_eq!(r.errors, Vec::<String>::new());
     assert!(slow.0 < 1000.0 / 60.0, "over the 60 Hz cap");
+}
+
+/// A part moved by hand goes on top of the clip, and what it holds with it.
+#[test]
+fn a_moved_part_takes_what_it_holds_along() {
+    let mut s = Stage::new("parts", plays("bend"));
+    let hand = s.world.spawn();
+    s.world.insert(hand, Socket { bone: "chest".into() });
+    s.world.set_parent(hand, Some(s.post), None).unwrap();
+    let mut at = |chest: Option<[f32; 3]>| {
+        if let Some(translation) = chest {
+            let t = Transform { translation, ..Default::default() };
+            s.world.insert(s.post, Parts { moved: [("chest".into(), t)].into() });
+        }
+        follow(&mut s.world, &mut s.rigs);
+        math::point(&s.world.world_matrix(hand), [0.0; 3])
+    };
+    let rest = at(None);
+    let moved = at(Some([0.0, 0.25, 0.5]));
+    assert!(close(moved, [rest[0], rest[1] + 0.25, rest[2] + 0.5], 1e-4), "{rest:?} {moved:?}");
 }

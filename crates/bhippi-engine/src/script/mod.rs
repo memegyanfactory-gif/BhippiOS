@@ -18,8 +18,11 @@
 //!   game time, in order.
 
 pub mod dts;
+mod lamps;
 mod modules;
+mod moves;
 pub mod transpile;
+mod wear;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -387,6 +390,9 @@ impl ScriptHost {
             )?;
             ctx.globals().set("__ui", native)?;
             ctx.eval::<(), _>(UI_API)?;
+            wear::install(&ctx, &frame)?;
+            lamps::install(&ctx, &frame)?;
+            moves::install(&ctx, &frame)?;
             ctx.eval::<(), _>(PRELUDE)?;
             Ok(())
         })

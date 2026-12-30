@@ -1,0 +1,39 @@
+{
+  "format": "bhippi-vehicle",
+  "version": 1,
+  "from": "police-unmarked",
+  "name": "City Cab",
+  "kind": "Taxi",
+  "order": 2032,
+  "about": "Half a million kilometres in one town: checkers down the side, a lit sign on the roof and a driver who knows a shorter way.",
+  "paint": {"color":"#e9ac0c", "flakes":0},
+  "paint2": {"color":"#111214"},
+  "wear": {"level":1.1, "chips":0.08, "seed":2033},
+  "colors": {"tone1":"#f1f0ea/0.5"},
+  "wheels": {"a":{"steel":true, "n":12, "nuts":5, "hub":0.08, "dish":0.04, "m":"rim", "m2":"rim", "cover":[0.9, 0.03], "cover_m":"satin", "tread":"road", "text":"PURSUIT  235/55 R18", "ribs":16}},
+  "parts-": [
+    {"r":0.005},
+    {"t":"plate"}
+  ],
+  "parts+": [
+    {"t":"plate", "at":[0, 0.83, -2.4848], "rot":[0, 180, 0], "text":"CAB 418"},
+    {"t":"plate", "at":[0, 0.44, 2.3624], "text":"CAB 418"},
+    {"t":"loft", "along":"y", "s":[[0, 1.4873, -0.12, 0.4784, 0.1564, 0.03], [0, 1.4993, -0.12, 0.52, 0.17, 0.036], [0, 1.6005, -0.12, 0.4888, 0.1054, 0.03], [0, 1.6343, -0.12, 0.4472, 0.051, 0.018]], "m":"lamp_window"},
+    {"t":"box", "at":[0.156, 1.4793, -0.12], "size":[0.07, 0.026, 0.136], "r":0.008, "m":"rubber", "both":true},
+    {"t":"text", "text":"TAXI", "at3":[0, 1.5479, -0.0495], "rot":[-17.6933, 0, 0], "h":0.0594, "w":0.17, "d":0.0014, "m":"letter"},
+    {"t":"text", "text":"TAXI", "at3":[0, 1.5479, -0.1905], "rot":[-17.6933, 180, 0], "h":0.0594, "w":0.17, "d":0.0014, "m":"letter"},
+    {"t":"tube", "p":[[0.6, 0.62, -0.5], [0.52, 1.23, -0.56], [0.44, 1.33, -0.57], [-0.44, 1.33, -0.57], [-0.52, 1.23, -0.56], [-0.6, 0.62, -0.5]], "r":0.012, "m":"gloss"},
+    {"t":"loft", "along":"y", "s":[[0, 0.62, -0.5, 1.18, 0.005, 0.001], [0, 1.23, -0.56, 1.02, 0.005, 0.001], [0, 1.32, -0.57, 0.84, 0.005, 0.001]], "m":"lens"},
+    {"t":"box", "at":[-0.08, 0.905, 0.565], "size":[0.15, 0.056, 0.06], "r":0.008, "m":"dark"},
+    {"t":"text", "text":"12.40", "at3":[-0.08, 0.905, 0.534], "rot":[0, 180, 0], "h":0.03, "w":0.14, "d":0.0008, "m":"readout"},
+    {"t":"box", "at":[0.02, 0.62, -0.512], "size":[0.22, 0.11, 0.014], "r":0.006, "m":"gloss"},
+    {"t":"text", "text":"FARE", "at3":[0.02, 0.635, -0.5196], "rot":[0, 180, 0], "h":0.024, "w":0.16, "d":0.0008, "m":"tone1"}
+  ],
+  "livery": [
+    {"color":"#f3f1ea", "area":[[1.03, 0.7], [-1.05, 0.7], [-1.05, 0.602], [1.03, 0.602]], "panels":["door_f", "door_r", "quarter", "fender"], "lin":true},
+    {"color":"#111214", "check":0.049, "area":[[1.03, 0.7], [-1.05, 0.7], [-1.05, 0.602], [1.03, 0.602]], "panels":["door_f", "door_r", "quarter", "fender"], "lin":true},
+    {"text":"CITY CAB", "at":[0.47, 0.455], "h":0.098, "color":"#111214", "panels":["door_f"]},
+    {"text":"4 1 8", "at":[-0.52, 0.455], "h":0.098, "color":"#111214", "panels":["door_r"]},
+    {"text":"DAY AND NIGHT", "at":[-1.6, 0.875], "h":0.05, "color":"#111214", "panels":["quarter"]}
+  ]
+}

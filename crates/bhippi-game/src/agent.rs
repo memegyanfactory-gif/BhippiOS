@@ -102,7 +102,7 @@ pub const IMAGE_MAKERS: [&str; 1] = ["codex"];
 /// Starts a reviewer: (parent chat id, brief) → the reviewer's chat id.
 pub type Reviewer = Arc<dyn Fn(&str, String) -> Result<String, String> + Send + Sync>;
 
-const NAMES: [&str; 46] = [
+const NAMES: [&str; 47] = [
     "character_make",
     "game_status",
     "engine_docs",
@@ -144,6 +144,7 @@ const NAMES: [&str; 46] = [
     "asset_render",
     "draw_run",
     "library_search",
+    "library_look",
     "library_add",
     "library_save",
     "library_fetch",

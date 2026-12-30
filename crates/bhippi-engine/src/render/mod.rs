@@ -20,8 +20,11 @@ mod editor;
 pub mod film;
 mod gather;
 mod geometry;
+mod glare;
+mod lamps;
 pub mod math;
 mod outline;
+mod paint;
 pub mod probes;
 mod screen;
 mod selection;
@@ -29,7 +32,9 @@ pub mod shapes;
 mod stages;
 mod studio;
 pub mod views;
+mod wear;
 use gather::{Draw, Group, Scene};
+use lamps::Source;
 pub use selection::{Selection, Shot};
 
 use std::collections::{HashMap, HashSet};
@@ -49,6 +54,7 @@ use views::Eye;
 use crate::control::{Shading, ViewKind, ViewState};
 use crate::files::kinds::UiKind;
 use crate::hud::Placed;
+use crate::moves;
 use crate::particles;
 use crate::text::{GlyphAtlas, TextEngine};
 use crate::twod::{Camera2d, Sprite, Tilemap};
@@ -167,6 +173,17 @@ struct ObjectU {
     skin: [u32; 4],
     /// How far each colour of light bleeds through.
     soft: [f32; 4],
+    /// Lacquer, flakes and wear (`paint`); all zero for plain surfaces.
+    coat: [f32; 4],
+    worn: [f32; 4],
+    core: [u32; 4],
+    /// The light of what flashes in it, and what `paint::ROUND` tells of.
+    lamp: [f32; 4],
+    /// How often its picture of metal and roughness is laid down, and
+    /// whether the red of that is what is left of the lacquer.
+    maps: [f32; 4],
+    /// Clean paint in its colour picture, and 1 when it is painted anew.
+    clean: [f32; 4],
 }
 
 #[repr(C)]
@@ -212,6 +229,10 @@ struct Morphed {
 
 struct Part {
     moving: Option<Box<Moving>>,
+    /// The bone it hangs on without a skin.
+    node: Option<usize>,
+    /// It is (part of) a wheel, by its name in the file.
+    wheel: bool,
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
     count: u32,
@@ -229,7 +250,10 @@ struct GpuMaterial {
     metallic: f32,
     roughness: f32,
     emissive: [f32; 3],
-    textured: bool,
+    /// How often its colour picture is laid down; 0 without one.
+    tiles: f32,
+    /// `ObjectU::maps`.
+    rough: [f32; 4],
     /// Strength of the normal map; 0 without one.
     bump: f32,
     /// How smooth its smoothest parts are.
@@ -243,6 +267,13 @@ struct GpuMaterial {
     /// A map says where it is metal and how rough.
     mapped: bool,
     maps: wgpu::BindGroup,
+    /// Lacquer, flakes and what wears it; none for a plain material.
+    finish: Option<paint::Finish>,
+    /// What it can do as a lamp.
+    lamp: Option<bhippi_formats::Lamp>,
+    /// The maps themselves, for a material that wears: an entity's wear map
+    /// goes with them.
+    views: Option<[wgpu::TextureView; 5]>,
 }
 
 /// The bind group of a baked grid: its four volumes, and those on their own.
@@ -290,17 +321,19 @@ fn grid_group(
 }
 
 /// The bind group of a material's maps: colour, metal and roughness,
-/// occlusion, normal, glow.
+/// occlusion, normal, glow; then the wear map and the detail picture.
 fn maps_group(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
     sampler: &wgpu::Sampler,
-    maps: [wgpu::TextureView; 5],
+    maps: &[wgpu::TextureView; 5],
+    [wear, detail]: [&wgpu::TextureView; 2],
 ) -> wgpu::BindGroup {
-    let map = |binding, i: usize| wgpu::BindGroupEntry {
+    let entry = |binding, view| wgpu::BindGroupEntry {
         binding,
-        resource: wgpu::BindingResource::TextureView(&maps[i]),
+        resource: wgpu::BindingResource::TextureView(view),
     };
+    let map = |binding, i: usize| entry(binding, &maps[i]);
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("material maps"),
         layout,
@@ -311,8 +344,37 @@ fn maps_group(
             map(3, 2),
             map(4, 3),
             map(5, 4),
+            entry(6, wear),
+            entry(7, detail),
         ],
     })
+}
+
+/// How much light the sun and the sky give level ground.
+fn ground_light(world: &World, sky: &Sky, env: &Environment) -> f32 {
+    let bright = |c: [f32; 3]| math::dot(c, [0.2126, 0.7152, 0.0722]);
+    let suns = world.query::<Light>().filter(|(_, l)| l.kind == LightKind::Directional);
+    let sun = suns.min_by_key(|(e, _)| world.stable_id(*e)).map_or(0.0, |(e, l)| {
+        let m = world.world_matrix(e);
+        let up = math::normalize([m[2][0], m[2][1], m[2][2]])[1];
+        bright(l.color) * l.intensity * up.max(0.0)
+    });
+    let overhead = |k: usize| 0.5 * (math::linear(sky.horizon[k]) + math::linear(sky.top[k]));
+    match env.mode {
+        EnvironmentMode::None => sun,
+        _ => sun + bright([0, 1, 2].map(overhead)) * sky.ambient,
+    }
+}
+
+/// How shadows are drawn: a little behind what casts them.
+fn shadow_depth() -> wgpu::DepthStencilState {
+    wgpu::DepthStencilState {
+        format: DEPTH,
+        depth_write_enabled: Some(true),
+        depth_compare: Some(wgpu::CompareFunction::Less),
+        stencil: Default::default(),
+        bias: wgpu::DepthBiasState { constant: 2, slope_scale: 1.5, clamp: 0.0 },
+    }
 }
 
 struct GpuModel {
@@ -320,6 +382,20 @@ struct GpuModel {
     rig: Option<crate::anim::Rig>,
     parts: Vec<Part>,
     materials: Vec<GpuMaterial>,
+    /// Around all its parts.
+    bounds: views::Bounds,
+    /// The lights its lamps can throw.
+    rays: Vec<lamps::Ray>,
+    /// The lamps one can look into.
+    flares: Vec<glare::Flare>,
+}
+
+impl GpuModel {
+    /// How each of its nodes has left its place (`anim::moved`).
+    fn moved(&self, world: &World, e: Entity) -> Vec<Option<M4>> {
+        let moved = |rig| crate::anim::moved(rig, &moves::shifts(world, e, rig));
+        self.rig.as_ref().map_or_else(Vec::new, moved)
+    }
 }
 
 struct Image {
@@ -410,6 +486,13 @@ pub struct GameRenderer {
     maps_layout: wgpu::BindGroupLayout,
     /// White everywhere: surfaces of one value.
     no_maps: wgpu::BindGroup,
+    /// In the place of wear maps and the detail picture where there are none.
+    nothing: wgpu::TextureView,
+    /// Made with the first material that wears, and with the first that is
+    /// drawn with lacquer, flakes or wear.
+    detail: Option<wgpu::TextureView>,
+    painted: paint::Painted,
+    wear: wear::WearMaps,
     linear: wgpu::Sampler,
     pixel: wgpu::Sampler,
     sky: wgpu::RenderPipeline,
@@ -433,6 +516,7 @@ pub struct GameRenderer {
     layouts: Layouts,
     studio: Option<Studio>,
     outliner: Option<outline::Outliner>,
+    glarer: Option<glare::Glares>,
     /// Made when the first shiny or glass mesh shows.
     screens: Option<screen::Screens>,
     /// HUD text: the font, its glyph atlas and the atlas on the GPU.
@@ -581,8 +665,8 @@ impl GameRenderer {
                 source: wgpu::ShaderSource::Wgsl(src.into()),
             })
         };
-        let game = shader("game", include_str!("game.wgsl"));
-        let depth_shader = shader("game depth", include_str!("depth.wgsl"));
+        let game = shader("game", &paint::game_source(false, ""));
+        let depth_shader = shader("game depth", &paint::depth_source());
         let quad = shader("game quads", include_str!("quad.wgsl"));
 
         let vf = wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT;
@@ -665,13 +749,15 @@ impl GameRenderer {
             };
             let sampler = wgpu::BindGroupLayoutEntry {
                 binding: 1,
-                visibility: wgpu::ShaderStages::FRAGMENT,
+                visibility: vf,
                 ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                 count: None,
             };
+            // Dents in the wear map move vertices.
+            let wear = wgpu::BindGroupLayoutEntry { visibility: vf, ..map(6) };
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("material maps"),
-                entries: &[map(0), sampler, map(2), map(3), map(4), map(5)],
+                entries: &[map(0), sampler, map(2), map(3), map(4), map(5), wear, map(7)],
             })
         };
         let tex_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -763,9 +849,11 @@ impl GameRenderer {
             anisotropy_clamp: 8,
             ..Default::default()
         });
+        let nothing = crate::viewer::upload_mipped(&device, &queue, 1, 1, &[0; 4], false);
         let no_maps = {
             let white = crate::viewer::upload_mipped(&device, &queue, 1, 1, &[255; 4], false);
-            maps_group(&device, &maps_layout, &linear, std::array::from_fn(|_| white.clone()))
+            let maps = std::array::from_fn(|_| white.clone());
+            maps_group(&device, &maps_layout, &linear, &maps, [&nothing; 2])
         };
         // Pixel art stays crisp: nearest filtering for sprites and tiles.
         let pixel = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -934,17 +1022,7 @@ impl GameRenderer {
                             compilation_options: Default::default(),
                         }),
                         primitive: wgpu::PrimitiveState::default(),
-                        depth_stencil: Some(wgpu::DepthStencilState {
-                            format: DEPTH,
-                            depth_write_enabled: Some(true),
-                            depth_compare: Some(wgpu::CompareFunction::Less),
-                            stencil: Default::default(),
-                            bias: wgpu::DepthBiasState {
-                                constant: 2,
-                                slope_scale: 1.5,
-                                clamp: 0.0,
-                            },
-                        }),
+                        depth_stencil: Some(shadow_depth()),
                         multisample: Default::default(),
                         multiview_mask: None,
                         cache: None,
@@ -1081,6 +1159,10 @@ impl GameRenderer {
             tex_layout,
             maps_layout,
             no_maps,
+            nothing,
+            detail: None,
+            painted: Default::default(),
+            wear: Default::default(),
             linear,
             pixel,
             sky,
@@ -1104,9 +1186,15 @@ impl GameRenderer {
             images: HashMap::new(),
             project: project.to_path_buf(),
             targets: Vec::new(),
-            layouts: Layouts { mesh: mesh_layout, sky: sky_layout, quad: quad_layout },
+            layouts: Layouts {
+                mesh: mesh_layout,
+                sky: sky_layout,
+                quad: quad_layout,
+                cut: cut_layout,
+            },
             studio: None,
             outliner: None,
+            glarer: None,
             screens: None,
             text: TextEngine::of_project(project),
             atlas: GlyphAtlas::new(ATLAS_SIZE),
@@ -1117,7 +1205,11 @@ impl GameRenderer {
         for p in Primitive::ALL {
             let s = shapes::build(p);
             let part = r.new_part(&s.positions, &s.normals, &s.uvs, &s.indices, None);
-            r.shapes.insert(p, GpuModel { rig: None, parts: vec![part], materials: vec![] });
+            let bounds = part.bounds;
+            let (parts, rays) = (vec![part], Vec::new());
+            let flares = Vec::new();
+            let model = GpuModel { rig: None, parts, materials: vec![], bounds, rays, flares };
+            r.shapes.insert(p, model);
         }
         Ok(r)
     }
@@ -1184,6 +1276,8 @@ impl GameRenderer {
         let count = indices.len() as u32;
         Part {
             moving: None,
+            node: None,
+            wheel: false,
             vertices,
             indices: indices_buf,
             count,
@@ -1298,15 +1392,35 @@ impl GameRenderer {
                         None => white.clone(),
                     }
                 };
-                let materials = m
-                    .materials
-                    .iter()
-                    .map(|mat| GpuMaterial {
+                let finishes = paint::Finish::all(&m);
+                if self.detail.is_none() && finishes.iter().flatten().next().is_some() {
+                    let side = paint::DETAIL as u32;
+                    self.detail = Some(crate::viewer::upload_mipped(
+                        &self.device,
+                        &self.queue,
+                        side,
+                        side,
+                        paint::detail(),
+                        false,
+                    ));
+                }
+                let mut material = |(mat, finish): (&bhippi_formats::Material, _)| {
+                    let views = [
+                        view(&self.device, &self.queue, mat.base_color_texture, true),
+                        view(&self.device, &self.queue, mat.metal_rough_texture, false),
+                        view(&self.device, &self.queue, mat.occlusion_texture, false),
+                        view(&self.device, &self.queue, mat.normal_texture, false),
+                        view(&self.device, &self.queue, mat.emissive_texture, true),
+                    ];
+                    let finish: Option<paint::Finish> = finish;
+                    let detail = self.detail.as_ref().filter(|_| finish.is_some());
+                    GpuMaterial {
                         color: mat.base_color,
                         metallic: mat.metallic,
                         roughness: mat.roughness,
                         emissive: mat.emissive,
-                        textured: mat.base_color_texture.is_some(),
+                        tiles: mat.base_color_texture.map_or(0.0, |_| mat.base_color_uv),
+                        rough: [mat.metal_rough_uv, f32::from(u8::from(mat.coat_in_red)), 0.0, 0.0],
                         bump: mat.normal_texture.map_or(0.0, |_| mat.normal_scale),
                         transmission: mat.transmission,
                         ior: mat.ior,
@@ -1324,19 +1438,25 @@ impl GameRenderer {
                             &self.device,
                             &self.maps_layout,
                             &self.linear,
-                            [
-                                view(&self.device, &self.queue, mat.base_color_texture, true),
-                                view(&self.device, &self.queue, mat.metal_rough_texture, false),
-                                view(&self.device, &self.queue, mat.occlusion_texture, false),
-                                view(&self.device, &self.queue, mat.normal_texture, false),
-                                view(&self.device, &self.queue, mat.emissive_texture, true),
-                            ],
+                            &views,
+                            [&self.nothing, detail.unwrap_or(&self.nothing)],
                         ),
-                    })
-                    .collect();
+                        finish,
+                        lamp: mat.lamp,
+                        views: finish.is_some_and(|f| f.wears()).then_some(views),
+                    }
+                };
+                let materials = m.materials.iter().zip(finishes).map(&mut material).collect();
                 let still = m.bones.is_empty() && m.morph_channels.is_empty();
                 let rig = (!still).then(|| crate::anim::Rig::of(&m));
-                let parts = std::mem::take(&mut m.meshes)
+                let drawn = m.meshes.iter().filter(|mesh| !mesh.indices.is_empty());
+                let bounds = drawn
+                    .flat_map(|mesh| &mesh.positions)
+                    .fold(None, |b, p| views::join(b, [*p, *p]))
+                    .unwrap_or_default();
+                // It looks at the lamps' meshes, which go to the parts.
+                let (rays, flares) = (lamps::rays(&m, bounds), glare::flares(&m));
+                let parts: Vec<Part> = std::mem::take(&mut m.meshes)
                     .into_iter()
                     .filter(|mesh| !mesh.indices.is_empty())
                     .map(|mesh| {
@@ -1347,11 +1467,14 @@ impl GameRenderer {
                             &mesh.indices,
                             mesh.material,
                         );
+                        part.node = mesh.node;
+                        let on = mesh.node.zip(rig.as_ref()).map(|(n, rig)| rig.chain(n));
+                        part.wheel = on.is_some_and(|mut c| c.any(|b| moves::is_wheel(&b.name)));
                         part.moving = self.moving(mesh);
                         part
                     })
                     .collect();
-                Some(GpuModel { rig, parts, materials })
+                Some(GpuModel { rig, parts, materials, bounds, rays, flares })
             }
             Err(e) => {
                 self.report(format!("model {file}: {e}"));
@@ -1635,6 +1758,15 @@ impl GameRenderer {
         let sky = world.query::<Sky>().next().map(|(_, s)| s.clone()).unwrap_or_default();
         let env = world.query::<Environment>().next().map(|(_, e)| e.clone()).unwrap_or_default();
         let atmosphere = env.show_sky && env.atmosphere && env.mode == EnvironmentMode::Live;
+        let dark =
+            if two_d.is_none() { lamps::darkness(ground_light(world, &sky, &env)) } else { 0.0 };
+        let thrown = if two_d.is_none() && lit {
+            // A flat view has nothing behind it.
+            let ahead = if flat { [0.0; 3] } else { look.eye.forward };
+            self.lamp_light(world, look.eye.pos, ahead, dark)
+        } else {
+            Vec::new()
+        };
         let baked = env.baked.clone().filter(|_| env.mode == EnvironmentMode::Baked);
         if let Some(file) = &baked {
             self.load_grid(file);
@@ -1648,29 +1780,40 @@ impl GameRenderer {
         let mut spot_count = 0usize;
         let mut count = 0usize;
         if two_d.is_none() && lit {
-            let mut found: Vec<(Entity, Light)> =
-                world.query::<Light>().map(|(e, l)| (e, l.clone())).collect();
-            found.sort_by_key(|(e, _)| world.stable_id(*e));
+            let mut own: Vec<(Entity, &Light)> = world.query::<Light>().collect();
+            own.sort_by_key(|(e, _)| world.stable_id(*e));
+            let mut found: Vec<Source> = own
+                .into_iter()
+                .map(|(e, l)| {
+                    let (m, id) = (world.world_matrix(e), world.stable_id(e).map(|i| i.0));
+                    Source {
+                        light: l.clone(),
+                        at: [m[3][0], m[3][1], m[3][2]],
+                        ahead: math::normalize([-m[2][0], -m[2][1], -m[2][2]]),
+                        kind: if l.kind == LightKind::Spot { lamps::SPOT } else { lamps::POINT },
+                        baked: l.kind != LightKind::Directional
+                            && !l.live
+                            && grid.is_some_and(|g| id.is_some_and(|i| g.lights.contains(&i))),
+                    }
+                })
+                .collect();
+            // What vehicles throw goes where the scene leaves room.
+            let own = |s: &&Source| s.light.kind != LightKind::Directional && !s.baked;
+            let room = MAX_LIGHTS.saturating_sub(found.iter().filter(own).count());
+            found.extend(thrown.into_iter().take(room).filter(|s| s.light.intensity > 0.0));
             let casts = |l: &Light| l.shadows && !flat && look.colour && l.range > 0.;
             // The spots still to come keep their place in the atlas.
             let mut spots_left =
-                found.iter().filter(|(_, l)| l.kind == LightKind::Spot && casts(l)).count();
-            for (e, l) in found {
+                found.iter().filter(|s| s.light.kind == LightKind::Spot && casts(&s.light)).count();
+            for Source { light: l, at: pos, ahead: fwd, kind, baked } in found {
                 let shadowed = casts(&l);
                 if l.kind == LightKind::Spot && shadowed {
                     spots_left -= 1;
                 }
                 // Lamps in the baked light are not drawn twice.
-                let id = world.stable_id(e).map(|i| i.0);
-                if l.kind != LightKind::Directional
-                    && !l.live
-                    && grid.is_some_and(|g| id.is_some_and(|i| g.lights.contains(&i)))
-                {
+                if baked {
                     continue;
                 }
-                let m = world.world_matrix(e);
-                let pos = [m[3][0], m[3][1], m[3][2]];
-                let fwd = math::normalize([-m[2][0], -m[2][1], -m[2][2]]);
                 let rgb = l.color.map(|c| c * l.intensity);
                 match l.kind {
                     LightKind::Directional if sun.is_none() => {
@@ -1684,14 +1827,9 @@ impl GameRenderer {
                     _ if count < MAX_LIGHTS => {
                         lights[count] = GpuLight {
                             pos_range: [pos[0], pos[1], pos[2], l.range],
-                            color: [
-                                rgb[0],
-                                rgb[1],
-                                rgb[2],
-                                if l.kind == LightKind::Spot { 1.0 } else { 0.0 },
-                            ],
+                            color: [rgb[0], rgb[1], rgb[2], kind],
                             dir_outer: [fwd[0], fwd[1], fwd[2], l.outer_angle.to_radians().cos()],
-                            inner: [l.inner_angle.to_radians().cos(), 0.0, 0.0, 0.0],
+                            inner: [l.inner_angle.to_radians().cos(), 0.0, 0.0, l.radius()],
                         };
                         // A bulb's shadow takes six views, so it is only drawn
                         // for one whose size is given, while there is room.
@@ -1847,7 +1985,7 @@ impl GameRenderer {
         let scene = match known {
             Some(scene) => scene,
             None => {
-                let scene = self.gather(world, two_d.is_some());
+                let scene = self.gather(world, two_d.is_some(), dark);
                 self.find_special(world, &scene, atmosphere);
                 scene
             }
@@ -1930,12 +2068,17 @@ impl GameRenderer {
                         && first.skinned == d.skinned
                         && glass[row.start as usize] == glass[i]
                         && first.morphed.is_none()
-                        && d.morphed.is_none();
+                        && d.morphed.is_none()
+                        // An entity's own wear map goes with its mesh only.
+                        && !(first.marked || d.marked);
                     let between = i - row.end as usize;
                     // Not over one that has its own shape or casts no shadow.
                     let same = || {
                         draws[row.end as usize..i].iter().all(|b| {
-                            b.morphed.is_none() && b.shadow == d.shadow && b.skinned == d.skinned
+                            b.morphed.is_none()
+                                && b.shadow == d.shadow
+                                && b.skinned == d.skinned
+                                && !b.dented
                         })
                     };
                     if like && between <= gap && same() {
@@ -2256,8 +2399,24 @@ impl GameRenderer {
             let l = math::linear4(c.clear_color);
             wgpu::Color { r: l[0] as f64, g: l[1] as f64, b: l[2] as f64, a: 1.0 }
         });
+        let glares = if look.colour && effects && lit && two_d.is_none() {
+            self.glares(world, look.eye.pos, look.eye.forward, dark)
+        } else {
+            Vec::new()
+        };
+        let shines = !glares.is_empty();
+        let glare_vb = shines.then(|| {
+            self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("glare"),
+                contents: bytemuck::cast_slice(&glares),
+                usage: wgpu::BufferUsages::VERTEX,
+            })
+        });
+        if shines && self.glarer.is_none() {
+            self.glarer = Some(glare::Glares::new(&self.device, &self.dynamic_layout_vertex));
+        }
         self.stages.mark("quads");
-        let target = self.target(w, h, look.editor, split);
+        let target = self.target(w, h, look.editor, split || shines);
         if split {
             self.ready_screen(target, &look.eye);
         }
@@ -2320,9 +2479,13 @@ impl GameRenderer {
                             continue;
                         };
                         let with = self.pipelines(d.skinned);
+                        let dented = self.painted.of(d.skinned).filter(|_| d.dented);
                         if d.cut {
                             pass.set_pipeline(&with.cut_depth);
-                            pass.set_bind_group(2, self.maps_of(g), &[]);
+                            pass.set_bind_group(2, self.maps_of(d, g), &[]);
+                        } else if let Some(p) = dented {
+                            pass.set_pipeline(&p.dented);
+                            pass.set_bind_group(2, self.maps_of(d, g), &[]);
                         } else {
                             pass.set_pipeline(&with.depth);
                         }
@@ -2336,20 +2499,26 @@ impl GameRenderer {
         let ids = t.pick.as_ref().filter(|_| picking);
         let studio = self.studio.as_ref();
         // The picture in one go, or what is solid first and then, over it,
-        // what looks into that.
+        // what looks into that. Glare reads the depths of all of it, so it
+        // comes after, and what is over the picture after that.
         #[derive(Clone, Copy, PartialEq)]
         enum Go {
             Whole,
             Under,
             Over,
+            Shine,
         }
-        let goes: &[Go] = match (look.colour, split) {
-            (false, _) => &[],
-            (true, false) => &[Go::Whole],
-            (true, true) => &[Go::Under, Go::Over],
+        let goes: &[Go] = match (look.colour, split, shines) {
+            (false, ..) => &[],
+            (true, false, false) => &[Go::Whole],
+            (true, false, true) => &[Go::Whole, Go::Shine],
+            (true, true, false) => &[Go::Under, Go::Over],
+            (true, true, true) => &[Go::Under, Go::Over, Go::Shine],
         };
+        let last = goes.last().copied();
         let colour = goes.iter().map(|go| (None, *go));
         for (pick, go) in colour.chain(ids.map(|p| (Some(p), Go::Whole))) {
+            let ends = pick.is_some() || Some(go) == last;
             let mut into_picture = None;
             if go == Go::Over
                 && let (Some(with), Some(screen)) = (&self.screens, &t.screen)
@@ -2363,10 +2532,11 @@ impl GameRenderer {
                 label: Some("game frame"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: pick.map_or(&t.msaa, |p| &p.view),
-                    resolve_target: pick.is_none().then_some(&resolve),
+                    resolve_target: (pick.is_none() && (ends || go == Go::Under))
+                        .then_some(&resolve),
                     depth_slice: None,
                     ops: wgpu::Operations {
-                        load: if go == Go::Over {
+                        load: if matches!(go, Go::Over | Go::Shine) {
                             wgpu::LoadOp::Load
                         } else {
                             wgpu::LoadOp::Clear(if pick.is_some() {
@@ -2375,7 +2545,7 @@ impl GameRenderer {
                                 clear.unwrap_or(wgpu::Color::BLACK)
                             })
                         },
-                        store: if pick.is_some() || go == Go::Under {
+                        store: if pick.is_some() || !ends {
                             wgpu::StoreOp::Store
                         } else {
                             wgpu::StoreOp::Discard
@@ -2384,13 +2554,14 @@ impl GameRenderer {
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: pick.map_or(&t.depth, |p| &p.depth),
-                    depth_ops: Some(wgpu::Operations {
+                    // Without any it is only read.
+                    depth_ops: (go != Go::Shine).then_some(wgpu::Operations {
                         load: if go == Go::Over {
                             wgpu::LoadOp::Load
                         } else {
                             wgpu::LoadOp::Clear(1.0)
                         },
-                        store: if pick.is_some() || outline.is_some() || go == Go::Under {
+                        store: if pick.is_some() || outline.is_some() || !ends {
                             wgpu::StoreOp::Store
                         } else {
                             wgpu::StoreOp::Discard
@@ -2401,11 +2572,19 @@ impl GameRenderer {
                 timestamp_writes: self.stages.pass(match (pick.is_some(), go) {
                     (true, _) => "ids",
                     (_, Go::Over) => "shiny and glass",
+                    (_, Go::Shine) => "glare",
                     _ => "picture",
                 }),
                 ..Default::default()
             });
-            if two_d.is_none() {
+            if let (Go::Shine, Some(with), Some(vb)) = (go, &self.glarer, &glare_vb) {
+                let depths = with.depths(&self.device, &t.depth);
+                pass.set_pipeline(&with.pipeline);
+                pass.set_bind_group(0, &self.quad_views.group, &[0]);
+                pass.set_bind_group(1, &depths, &[]);
+                pass.set_vertex_buffer(0, vb.slice(..));
+                pass.draw(0..6, 0..glares.len() as u32);
+            } else if two_d.is_none() {
                 let whole = |pass: &mut wgpu::RenderPass<'_>, pipeline: &wgpu::RenderPipeline| {
                     pass.set_pipeline(pipeline);
                     pass.set_bind_group(0, &self.frame_group, &[]);
@@ -2450,6 +2629,7 @@ impl GameRenderer {
                             Go::Whole => true,
                             Go::Under => !draws[i].blend,
                             Go::Over => draws[i].blend || shiny[i],
+                            Go::Shine => false,
                         }
                 };
                 for row in rows(&wanted, 0) {
@@ -2466,6 +2646,7 @@ impl GameRenderer {
                     };
                     let with = self.pipelines(d.skinned);
                     let shaded = studio.map(|s| if d.skinned { &s.skinned } else { &s.still });
+                    let coated = self.painted.of(d.skinned).filter(|_| d.painted);
                     let first = row.start as usize;
                     let looks_in = glass[first] || !(d.blend || d.cut);
                     let into = into_picture.as_ref().filter(|_| looks_in);
@@ -2480,16 +2661,26 @@ impl GameRenderer {
                         (_, Some(s), Shading::Xray) => &s.xray,
                         (_, Some(s), Shading::Textured) if d.blend => &s.textured_blend,
                         (_, Some(s), Shading::Textured) => &s.textured,
+                        _ if let Some(p) = coated => {
+                            if d.blend {
+                                &p.blend
+                            } else if d.cut {
+                                &p.cut
+                            } else {
+                                &p.mesh
+                            }
+                        }
                         _ if d.blend => &with.blend,
                         _ if d.cut => &with.cut,
                         _ => &with.mesh,
                     };
-                    let pipeline =
-                        into.map_or(pipeline, |(with, _)| with.pipeline(d.skinned, glass[first]));
+                    let pipeline = into.map_or(pipeline, |(with, _)| {
+                        with.pipeline(d.skinned, glass[first], d.painted)
+                    });
                     if piped.replace(pipeline) != Some(pipeline) {
                         pass.set_pipeline(pipeline);
                     }
-                    let maps = self.maps_of(g);
+                    let maps = self.maps_of(d, g);
                     if mapped.replace(maps) != Some(maps) {
                         pass.set_bind_group(2, maps, &[]);
                     }
@@ -2531,7 +2722,7 @@ impl GameRenderer {
                     }
                 }
             }
-            if let Some(vb) = quad_vb.as_ref().filter(|_| go != Go::Under) {
+            if let Some(vb) = quad_vb.as_ref().filter(|_| ends) {
                 pass.set_vertex_buffer(0, vb.slice(..));
                 let group = |tex: &Tex| -> &wgpu::BindGroup {
                     match tex {
@@ -2683,12 +2874,6 @@ impl GameRenderer {
         self.scene = Some(scene);
         self.stages.mark("copy out");
         Ok(shot)
-    }
-
-    fn maps_of(&self, g: &Group) -> &wgpu::BindGroup {
-        let model = g.model.as_ref().and_then(|f| self.models.get(f)?.as_ref());
-        let material = model.zip(g.material).and_then(|(m, i)| m.materials.get(i));
-        material.map_or(&self.no_maps, |m| &m.maps)
     }
 
     fn pipelines(&self, skinned: bool) -> &MeshPipelines {

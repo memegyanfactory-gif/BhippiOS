@@ -902,6 +902,18 @@ Its engine part (`crates/bhippi-engine`, `-player`, `-formats`, guide topic `veh
 - [ ] **U59.8** A Photo button in the 3D viewer, and the same for an AI's pictures of a model: rays in small pieces, given up when anything moves.
 - [ ] **U59.9** Rooms of a game are lit by their own lamps, windows and doors as in the vehicle page; compared with what the engine's light probes do now.
 
+## U61 The vehicle library is in the app, for people and every AI (owner, 2026-12-30, through the vehicle chat: "insert the models in library proeprly and adjust it so ai can se them and work with them proeprly")
+
+`feat/vehicles` merged at `aa66611f` (416 vehicles, 300 kits). It goes on there (running tracks, single vehicles, then buildings, trees, bushes); later states are merged the same way.
+
+- [ ] **U61.1** The library merged with the newer engine: paint, wear, lamps, moving parts; all tests pass, games without vehicles look as before.
+- [ ] **U61.2** `library_look`: an AI sees one from all sides and from its seats, its size, what moves, its lamps and what can be changed, before it takes it. `changes` shows and adds a different one (colours, wear, letters, parts away or added); the same name again changes it again. (Tests `a_vehicle_is_seen_and_changed_before_it_is_taken`, `changes_that_cannot_be_are_told`.)
+- [ ] **U61.3** "Made from settings when added" is a kind of item (`library_made.rs`, `Maker`), not something only vehicles are: buildings and plants join as a variant, with a list of knobs.
+- [ ] **U61.4** Making one: time measured in a release build; the app stays free meanwhile and says how long it has been going.
+- [ ] **U61.5** The Library panel has shelves with pictures, a way back, search within a shelf, "Show more", and a mark while one is made. Looked at in pictures.
+- [ ] **U61.6** Tried for real with Claude and Codex: "put a police car and a helicopter in my game, switch the blue lights on, let it drive". Needs the owner's yes, since it uses their accounts.
+- [ ] **U61.7** Size of the program before and after, and how fast it starts.
+
 ## U40 The git panel is slow and crooked (owner, 2026-12-27: "it took like 3 to 4 seconds to open … when I close the panel the full app runs smooth")
 
 Read from the code: every frame laid out every line of every changed file again and coloured it again, and opening ran one git process for each file. A spinner anywhere (a working chat, Background tasks) draws the whole window 30 times a second, so the panel's cost was paid 30 times a second.

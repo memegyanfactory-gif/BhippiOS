@@ -183,6 +183,7 @@ fn stem_of(path: &str) -> (&str, &str) {
         ".d.ts",
         ".model.txt",
         ".paint.txt",
+        ".vehicle.json",
     ] {
         if let Some(stem) = file.strip_suffix(suffix) {
             return (stem, suffix);
@@ -478,7 +479,7 @@ pub fn validate_project(root: &Path, registry: &Registry, migrations: &Migration
     // Unused assets.
     for path in files.iter().filter(|p| p.starts_with("assets/")) {
         // The lists or the Blender file a model is made from (G3.14, G3.26) go with the model.
-        let made = [".model.txt", ".paint.txt", ".base.txt", ".blend"]
+        let made = [".model.txt", ".paint.txt", ".base.txt", ".blend", ".vehicle.json"]
             .iter()
             .find_map(|s| path.strip_suffix(s));
         if made.is_some_and(|stem| all.contains(format!("{stem}.glb").as_str())) {

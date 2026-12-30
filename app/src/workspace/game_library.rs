@@ -6,6 +6,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use bhippi_game::library::{self, ItemKind, Library, Source};
 use bhippi_ui::icons::{Icon, icon};
@@ -13,7 +14,7 @@ use bhippi_ui::theme::{RADIUS_SM, SPACE_SM, SPACE_XS, TEXT_META, TEXT_UI, Theme,
 use bhippi_ui::{TextInput, TextInputEvent};
 use gpui::{Context, Entity, Image, ImageFormat, Render, Window, div, img, prelude::*, px};
 
-/// Most tiles drawn; the search reaches the rest.
+/// Tiles drawn at first, and as many more with each press.
 const TILES: usize = 60;
 const COLUMNS: u16 = 3;
 const PICTURE: f32 = 88.;
@@ -55,7 +56,8 @@ struct Shelf {
 }
 
 enum Note {
-    Adding,
+    /// Since when, and whether it has to be made first.
+    Adding(Instant, bool),
     Added(String),
     Failed(String),
 }
@@ -66,6 +68,9 @@ pub struct LibraryPanel {
     shelf: Option<Arc<Shelf>>,
     search: Entity<TextInput>,
     kind: Option<ItemKind>,
+    /// The shelf one looks at, by its path; empty for all of them.
+    place: String,
+    shown: usize,
     chosen: Option<String>,
     note: Option<Note>,
 }
@@ -83,8 +88,9 @@ impl LibraryPanel {
             input.set_max_lines(1, cx);
             input
         });
-        cx.subscribe(&search, |_, _, event, cx| {
+        cx.subscribe(&search, |this, _, event, cx| {
             if let TextInputEvent::Changed = event {
+                this.shown = TILES;
                 cx.notify();
             }
         })
@@ -97,8 +103,11 @@ impl LibraryPanel {
                     let pictures = library
                         .items()
                         .filter_map(|(p, i)| {
-                            let png = Image::from_bytes(ImageFormat::Png, p.thumbnail(i)?);
-                            Some((library::full_id(p, i), Arc::new(png)))
+                            let bytes = p.picture(i)?;
+                            let png = bytes.starts_with(b"\x89PNG");
+                            let format = if png { ImageFormat::Png } else { ImageFormat::Jpeg };
+                            let picture = Image::from_bytes(format, bytes);
+                            Some((library::full_id(p, i), Arc::new(picture)))
                         })
                         .collect();
                     Arc::new(Shelf { library, pictures })
@@ -110,7 +119,16 @@ impl LibraryPanel {
             });
         })
         .detach();
-        Self { folder, shelf: None, search, kind: None, chosen: None, note: None }
+        Self {
+            folder,
+            shelf: None,
+            search,
+            kind: None,
+            place: String::new(),
+            shown: TILES,
+            chosen: None,
+            note: None,
+        }
     }
 
     pub fn chosen(&self) -> Option<String> {
@@ -124,16 +142,49 @@ impl LibraryPanel {
         cx.notify();
     }
 
+    /// Opens a shelf.
+    pub fn go_to(&mut self, place: &str, cx: &mut Context<Self>) {
+        self.place = place.into();
+        self.shown = TILES;
+        cx.notify();
+    }
+
+    /// Says that an item is on its way. The seconds count on while one is
+    /// made; nothing runs otherwise.
+    fn adding(&mut self, id: &str, library: &Library, cx: &mut Context<Self>) {
+        let made = library.find(id).is_ok_and(|(p, i)| p.is_made(i));
+        self.chosen = Some(id.into());
+        self.note = Some(Note::Adding(Instant::now(), made));
+        cx.notify();
+        if !made {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                let goes_on = this.update(cx, |this, cx| {
+                    let on = matches!(this.note, Some(Note::Adding(..)));
+                    if on {
+                        cx.notify();
+                    }
+                    on
+                });
+                if !goes_on.unwrap_or(false) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
     /// Copies the chosen item into the project, off the UI thread: a model
     /// kept as its recipe is made first.
     fn add(&mut self, id: String, cx: &mut Context<Self>) {
         let (Some(root), Some(shelf)) = (self.folder.clone(), self.shelf.clone()) else { return };
-        if matches!(self.note, Some(Note::Adding)) {
+        if matches!(self.note, Some(Note::Adding(..))) {
             return;
         }
-        self.chosen = Some(id.clone());
-        self.note = Some(Note::Adding);
-        cx.notify();
+        self.adding(&id, &shelf.library, cx);
         cx.spawn(async move |this, cx| {
             let done =
                 cx.background_spawn(async move { add_free(&root, &shelf.library, &id) }).await;
@@ -152,9 +203,7 @@ impl LibraryPanel {
     /// when the panel closes meanwhile.
     pub(super) fn import(&mut self, id: String, cx: &mut Context<Self>) {
         let (Some(root), Some(shelf)) = (self.folder.clone(), self.shelf.clone()) else { return };
-        self.chosen = Some(id.clone());
-        self.note = Some(Note::Adding);
-        cx.notify();
+        self.adding(&id, &shelf.library, cx);
         let panel = cx.entity();
         cx.spawn(async move |_, cx| {
             let to = root.clone();
@@ -206,6 +255,7 @@ impl LibraryPanel {
                     .tooltip(bhippi_ui::kit::tooltip(label))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.kind = kind;
+                        this.shown = TILES;
                         cx.notify();
                     })),
             );
@@ -233,10 +283,132 @@ impl LibraryPanel {
             .into_any_element()
     }
 
+    /// Where one is, each part a way back; nothing at the start.
+    fn path(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        if self.place.is_empty() {
+            return None;
+        }
+        let hover = theme.bg_hover;
+        let mut row = div().flex_none().flex().items_center().gap(px(2.)).min_w_0().child(
+            super::game_pane::button("library-back", Icon::ArrowLeft, false, theme)
+                .size(px(26.))
+                .tooltip(bhippi_ui::kit::tooltip("Back"))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let up = this.place.rsplit_once('/').map_or("", |(up, _)| up).to_string();
+                    this.go_to(&up, cx);
+                })),
+        );
+        let ends = self.place.match_indices('/').map(|(i, _)| i).chain([self.place.len()]);
+        let steps: Vec<String> =
+            [String::new()].into_iter().chain(ends.map(|e| self.place[..e].to_string())).collect();
+        let last = steps.len() - 1;
+        for (n, path) in steps.into_iter().enumerate() {
+            let name = if path.is_empty() { "Library".into() } else { shelf_name(&path) };
+            if n > 0 {
+                row =
+                    row.child(icon(Icon::ChevronRight).size(px(12.)).text_color(theme.text_muted));
+            }
+            row = row.child(
+                div()
+                    .id(("library-step", n))
+                    .px(px(SPACE_XS))
+                    .py(px(2.))
+                    .rounded(px(RADIUS_SM))
+                    .truncate()
+                    .text_size(px(TEXT_META))
+                    .text_color(if n == last { theme.text } else { theme.text_muted })
+                    .when(n < last, |d| {
+                        d.cursor_pointer()
+                            .hover(move |s| s.bg(hover))
+                            .on_click(cx.listener(move |this, _, _, cx| this.go_to(&path, cx)))
+                    })
+                    .child(name),
+            );
+        }
+        Some(row)
+    }
+
+    /// A shelf as a tile: the picture of its first item, name and number.
+    fn shelf_tile(
+        &self,
+        shelf: &Shelf,
+        path: &str,
+        count: usize,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let first = shelf.library.items().filter(|(_, i)| within(&i.category, path));
+        let picture = (first.filter(|(_, i)| self.kind.is_none_or(|k| i.kind == k)))
+            .find_map(|(p, i)| shelf.pictures.get(&library::full_id(p, i)).cloned());
+        let picture = match picture {
+            Some(p) => img(p).size_full().rounded(px(4.)).into_any_element(),
+            None => {
+                icon(Icon::Folder).size(px(24.)).text_color(theme.text_muted).into_any_element()
+            }
+        };
+        let (hover, to) = (theme.bg_hover, path.to_string());
+        div()
+            .id(gpui::SharedString::from(format!("shelf-{path}")))
+            .min_w_0()
+            .p(px(3.))
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(3.))
+            .rounded(px(RADIUS_SM))
+            .border_1()
+            .border_color(theme.border)
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .child(
+                div()
+                    .size(px(PICTURE))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(4.))
+                    .bg(theme.bg)
+                    .child(picture),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .px(px(2.))
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .text_size(px(TEXT_META))
+                    .child(icon(Icon::Folder).size(px(12.)).text_color(theme.text_muted))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(theme.text)
+                            .child(shelf_name(path)),
+                    )
+                    .child(div().flex_none().text_color(theme.text_muted).child(count.to_string())),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| this.go_to(&to, cx)))
+    }
+
     fn tiles(&self, shelf: &Shelf, theme: &Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
         let query = self.search.read(cx).text().to_string();
-        let found = shelf.library.search(&query, self.kind, None);
-        if found.is_empty() {
+        let mut found = shelf.library.search(&query, self.kind, None);
+        found.retain(|(_, i)| i.on_shelf(&self.place));
+        // Without words: the shelves below first, then what stands right here.
+        let below = if query.trim().is_empty() {
+            let kind = self.kind;
+            shelf.library.shelves_below(&self.place, |i| kind.is_none_or(|k| i.kind == k))
+        } else {
+            Vec::new()
+        };
+        found.retain(|(_, i)| !below.iter().any(|(b, _)| within(&i.category, b)));
+        let shelves: Vec<_> = (below.iter())
+            .map(|(path, n)| self.shelf_tile(shelf, path, *n, theme, cx).into_any_element())
+            .collect();
+        if found.is_empty() && shelves.is_empty() {
             return if query.trim().is_empty() {
                 Self::message(
                     Icon::Archive,
@@ -247,10 +419,10 @@ impl LibraryPanel {
                 Self::message(Icon::Search, "Nothing fits. Try another word.", theme)
             };
         }
-        let more = found.len().saturating_sub(TILES);
+        let more = found.len().saturating_sub(self.shown);
         let hover = theme.bg_hover;
-        let grid = div().grid().grid_cols(COLUMNS).gap(px(SPACE_XS)).children(
-            found.iter().take(TILES).map(|(p, i)| {
+        let grid = div().grid().grid_cols(COLUMNS).gap(px(SPACE_XS)).children(shelves).children(
+            found.iter().take(self.shown).map(|(p, i)| {
                 let id = library::full_id(p, i);
                 let on = self.chosen.as_deref() == Some(id.as_str());
                 let picture = match shelf.pictures.get(&id) {
@@ -316,11 +488,24 @@ impl LibraryPanel {
             .when(more > 0, |d| {
                 d.child(
                     div()
-                        .pt(px(SPACE_XS))
+                        .id("library-more")
+                        .mt(px(SPACE_XS))
+                        .py(px(SPACE_XS))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(SPACE_XS))
+                        .rounded(px(RADIUS_SM))
                         .text_size(px(TEXT_META))
                         .text_color(theme.text_muted)
-                        .text_center()
-                        .child(format!("{more} more: search to find them")),
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover))
+                        .child(icon(Icon::ChevronDown).size(px(13.)).text_color(theme.text_muted))
+                        .child(format!("Show more ({more} left)"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.shown += TILES;
+                            cx.notify();
+                        })),
                 )
             })
             .into_any_element()
@@ -336,7 +521,7 @@ impl LibraryPanel {
             Source::Yours => "Yours",
             Source::Project => "This project",
         };
-        let adding = matches!(self.note, Some(Note::Adding));
+        let adding = matches!(self.note, Some(Note::Adding(..)));
         let can_add = self.folder.is_some() && !adding;
         let add = super::game_pane::button("library-add", Icon::Plus, can_add, theme)
             .when(!can_add, |b| b.opacity(0.5).cursor_default())
@@ -350,7 +535,13 @@ impl LibraryPanel {
             });
         let note = self.note.as_ref().map(|n| {
             let (glyph, color, text) = match n {
-                Note::Adding => (Icon::Loader, theme.text_muted, "Adding…".to_string()),
+                Note::Adding(since, true) => {
+                    let seconds = since.elapsed().as_secs();
+                    let text =
+                        format!("Making it: {seconds} s of about 20. You can go on working.");
+                    (Icon::Loader, theme.text_muted, text)
+                }
+                Note::Adding(..) => (Icon::Loader, theme.text_muted, "Adding…".to_string()),
                 Note::Added(f) => (Icon::CircleCheck, theme.accent_green, format!("Added {f}")),
                 Note::Failed(e) => (Icon::AlertTriangle, theme.danger, e.clone()),
             };
@@ -410,6 +601,27 @@ impl LibraryPanel {
                 .children(note),
         )
     }
+}
+
+/// Whether a shelf's path is this one or below it.
+fn within(category: &str, path: &str) -> bool {
+    category.strip_prefix(path).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+/// The last part of a shelf's path as people read it.
+fn shelf_name(path: &str) -> String {
+    let last = path.rsplit('/').next().unwrap_or(path);
+    match last {
+        "offroad" => return "Off-road".into(),
+        "army" => return "Tanks and army".into(),
+        "space" => return "Space".into(),
+        "flying" => return "Flying cars".into(),
+        "machines" => return "Work machines".into(),
+        _ => {}
+    }
+    let words = last.replace(['-', '_'], " ");
+    let mut letters = words.chars();
+    letters.next().map(|c| c.to_uppercase().chain(letters).collect()).unwrap_or_default()
 }
 
 fn glyph_of(kind: ItemKind) -> Icon {
@@ -497,6 +709,7 @@ impl Render for LibraryPanel {
                         .child(self.kinds(&theme, cx)),
                 )
                 .children(refused)
+                .children(self.path(&theme, cx))
                 .child(self.tiles(&shelf, &theme, cx)),
         )
         .children(self.details(&shelf, &theme, cx))
@@ -506,6 +719,28 @@ impl Render for LibraryPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every item is reached through the shelves, and counted once.
+    #[test]
+    fn the_shelves_lead_to_everything() {
+        let library = Library::open(None, None);
+        fn count(library: &Library, place: &str) -> usize {
+            let below = library.shelves_below(place, |_| true);
+            let here = (library.items())
+                .filter(|(_, i)| within(&i.category, place) || place.is_empty())
+                .filter(|(_, i)| !below.iter().any(|(b, _)| within(&i.category, b)))
+                .count();
+            for (path, n) in &below {
+                assert_eq!(count(library, path), *n, "{path}");
+            }
+            here + below.iter().map(|b| b.1).sum::<usize>()
+        }
+        assert_eq!(count(&library, ""), library.items().count());
+        assert!(library.shelves_below("vehicles", |_| true).len() >= 14);
+        assert_eq!(shelf_name("vehicles/offroad"), "Off-road");
+        assert_eq!(shelf_name("furniture/coffee-tables"), "Coffee tables");
+        assert!(within("a/bc", "a") && !within("a/bc", "a/b"));
+    }
 
     /// Pressing Add twice keeps both.
     #[test]

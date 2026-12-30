@@ -356,3 +356,224 @@ fn a_start_has_time_to_build_a_world() {
     .unwrap();
     assert_eq!(step(&mut host).unwrap(), ["built"]);
 }
+
+/// `engine.lamps` (docs/vehicles/CONTRACT.md, "Lamps") reads and sets the
+/// lamps of a thing through any of its parts, and says what is lit.
+#[test]
+fn engine_lamps_signals_and_brakes_and_the_relay_can_be_heard() {
+    use crate::lamps::{self, Lamps};
+    let (mut w, id) = world_with_box();
+    let car = w.entity(StableId(id)).unwrap();
+    let wheel = w.spawn();
+    w.insert(wheel, Name("wheel".into()));
+    w.set_parent(wheel, Some(car), None).unwrap();
+    let mut reg = Registry::new();
+    lamps::register(&mut reg);
+    let mut host = ScriptHost::new(1).unwrap();
+    let js = r#"
+export function onUpdate(state) {
+  const car = engine.find("box"), wheel = engine.find("wheel"), on = engine.lamps;
+  const step = (state.step = (state.step ?? 0) + 1), log = (v) => engine.log(JSON.stringify(v));
+  if (step === 1) log([on.get(car) ?? null, on.turn(car, "left"), on.set(car, { fog: true })]);
+  if (step === 2) {
+    log([on.lights(wheel, "low"), on.turn(car, "left"), on.brake(car, 0.5), on.set(wheel, { fog: true, sweep: 0 })]);
+    const n = on.get(wheel);
+    log([n.lights, n.turn, n.brake, n.reverse, n.fog, n.sweep, n.rate, n.auto, n.real_lights]);
+    log([n.lit, n.braking, n.reversing]);
+    log([on.set(car, { ...n, rate: 120 }), on.reverse(car, true), on.get(car).reversing]);
+  }
+  const lit = on.get(car)?.lit;
+  if (step > 2 && lit !== state.lit) engine.log(`${step} ${lit ? "tick" : "tock"}`);
+  state.lit = lit;
+  if (step === 70) on.turn(car, "of");
+  if (step === 71) on.brake(car, 3);
+  if (step === 72) on.set(car, { brakes: 1 });
+  if (step === 73) on.reverse(car);
+}
+"#;
+    host.load("scripts/car.ts", js).unwrap();
+    let mut step = |w: &mut World| {
+        let said = host.update(w, &reg, &HashMap::new(), 1.0 / 60.0);
+        lamps::step(w, 1.0 / 60.0);
+        said
+    };
+    assert_eq!(step(&mut w).unwrap(), ["[null,false,false]"], "nothing without lamps");
+    w.insert(car, Lamps::default());
+    assert_eq!(
+        step(&mut w).unwrap(),
+        [
+            "[true,true,true,true]",
+            r#"["low","left",0.5,false,true,0,90,true,true]"#,
+            "[false,0.5,false]",
+            "[true,true,true]",
+        ]
+    );
+    // Two flashes a second, lit for 55% of each: 16.5 steps of 30, heard a
+    // step later.
+    let heard: Vec<String> = (3..70).flat_map(|_| step(&mut w).unwrap()).collect();
+    assert_eq!(heard, ["3 tick", "19 tock", "32 tick", "49 tock", "62 tick"]);
+    for wrong in [
+        "engine.lamps.turn: `turn`: unknown variant `of`, expected one of `off`, `left`, `right`",
+        "engine.lamps.brake: brake must be 0 to 1",
+        "engine.lamps.set: lamps have no `brakes`. Did you mean `brake`?",
+        "engine.lamps.reverse: `reverse`: invalid type: null, expected a boolean",
+    ] {
+        let said = step(&mut w).unwrap_err().message;
+        assert!(said.contains(wrong), "{said}");
+    }
+    assert_eq!(w.get::<Lamps>(car).unwrap().brake, 0.5, "what is wrong changes nothing");
+}
+
+/// `engine.wear` reads and sets the levels of a thing through any of its
+/// parts, and leaves marks at places in the world.
+#[test]
+fn engine_wear_makes_a_thing_muddy_dented_and_new_again() {
+    use crate::wear::{self, Marks, Wear};
+    let (mut w, id) = world_with_box();
+    let car = w.entity(StableId(id)).unwrap();
+    w.get_mut::<Transform>(car).unwrap().translation = [10.0, 0.0, 0.0];
+    let wheel = w.spawn();
+    w.insert(wheel, Name("wheel".into()));
+    w.insert(wheel, Transform::default());
+    w.set_parent(wheel, Some(car), None).unwrap();
+    let mut reg = Registry::new();
+    wear::register(&mut reg);
+    let mut host = ScriptHost::new(1).unwrap();
+    let js = r#"
+export function onUpdate(state) {
+  const car = engine.find("box"), wheel = engine.find("wheel"), on = engine.wear;
+  state.step = (state.step ?? 0) + 1;
+  if (state.step === 1) engine.log(JSON.stringify([on.levels(car), on.dent(car, [11, 0, 0])]));
+  if (state.step === 2) {
+    engine.log(JSON.stringify(on.set(wheel, { mud: 0.5, water: 7 })));
+    const { mud, dust, scratches, water } = on.levels(car);
+    engine.log(JSON.stringify([mud, dust, scratches, water]));
+    engine.log(JSON.stringify([
+      on.dent(car, [11, 0.5, 0]), on.scratch(car, [11, 0, -1], [11, 0, 1], 0.1, 0.5),
+      on.splash(car, [11, 0, 0], 0.5, 1, "dust"), on.wash(car, [11, 0, 0]),
+    ]));
+  }
+  if (state.step === 3) engine.log(JSON.stringify([on.repair(car), on.levels(wheel).mud]));
+  if (state.step === 4) on.dent(car, [1, 2]);
+  if (state.step === 5) on.set(car, { mudd: 1 });
+}
+"#;
+    host.load("scripts/car.ts", js).unwrap();
+    let mut step = |w: &mut World| host.update(w, &reg, &HashMap::new(), 1.0 / 60.0);
+    assert_eq!(step(&mut w).unwrap(), ["[null,false]"], "nothing without wear");
+    w.insert(car, Wear::default());
+    assert_eq!(step(&mut w).unwrap(), ["true", "[0.5,0,0,1]", "[true,true,true,true]"]);
+    let marks: Vec<_> = w.get::<Marks>(car).unwrap().since(0).map(|(_, m)| *m).collect();
+    assert_eq!(marks.len(), 4);
+    assert_eq!((marks[0].from, marks[0].radius), ([1.0, 0.5, 0.0], 0.3), "in its own coordinates");
+    assert_eq!((marks[1].to, marks[1].strength), ([1.0, 0.0, 1.0], 0.5));
+    assert_eq!(step(&mut w).unwrap(), ["[true,0]"]);
+    assert!(!w.has::<Marks>(car));
+    let wrong = step(&mut w).unwrap_err().message;
+    assert!(wrong.contains("engine.wear.dent: a place is [x, y, z]"), "{wrong}");
+    let wrong = step(&mut w).unwrap_err().message;
+    assert!(wrong.contains("engine.wear.set") && wrong.contains("mudd"), "{wrong}");
+}
+
+/// `engine.moves` (docs/vehicles/CONTRACT.md, "Parts that move") knows what
+/// can move, takes it there in its time and lets go of it again.
+#[test]
+fn engine_moves_takes_parts_to_their_places() {
+    use bhippi_formats::glb_scene::write_scene;
+    use bhippi_formats::glb_scene::{Scene, SceneMaterial, SceneMesh, SceneMotion, SceneNode};
+
+    use crate::moves::{self, Moves};
+    let dir = std::env::temp_dir().join(format!("bhippi-script-moves-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mesh = SceneMesh {
+        positions: vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+        normals: vec![[0.0, 0.0, 1.0]; 3],
+        indices: vec![0, 1, 2],
+        ..Default::default()
+    };
+    let part = |name: &str, kind, axis, range, called: &str| SceneNode {
+        name: name.into(),
+        parent: Some(0),
+        meshes: vec![mesh.clone()],
+        motion: Some(SceneMotion { kind, axis, range, name: called.into() }),
+        ..Default::default()
+    };
+    let (up, ahead) = ([0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
+    let file = Scene {
+        name: "tank".into(),
+        materials: vec![SceneMaterial::default()],
+        nodes: vec![
+            SceneNode { name: "body".into(), meshes: vec![mesh.clone()], ..Default::default() },
+            part("turret", "turn", up, [-180.0, 180.0], "Turret"),
+            part("prop", "spin", ahead, [0.0, 8.0], "Propeller"),
+            part("steer", "turn", up, [-35.0, 35.0], "Rudder"),
+        ],
+        ..Default::default()
+    };
+    std::fs::write(dir.join("tank.glb"), write_scene(&file).unwrap()).unwrap();
+    let (mut w, id) = world_with_box();
+    let tank = w.entity(StableId(id)).unwrap();
+    let model = Some("tank.glb".into());
+    w.insert(tank, crate::render::MeshRenderer { model, ..Default::default() });
+    w.insert(tank, Moves::default());
+    let other = w.spawn();
+    w.insert(other, Name("other".into()));
+    let mut reg = Registry::new();
+    moves::register(&mut reg);
+    let mut rigs = crate::anim::Rigs::new(&dir);
+    let mut host = ScriptHost::new(1).unwrap();
+    let js = r#"
+const log = (...v) => engine.log(JSON.stringify(v));
+export function onStart() {
+  const { ends, now, auto } = engine.moves.get(engine.find("box"));
+  log(ends, now, auto);
+}
+export function onUpdate(state) {
+  const tank = engine.find("box"), other = engine.find("other"), on = engine.moves;
+  const step = (state.step = (state.step ?? 0) + 1);
+  const now = () => Object.values(on.get(tank).now).map((v) => Math.round(v * 100) / 100);
+  if (step === 1) {
+    log(on.get(other) ?? null, on.set(other, "Turret", 3), on.steer(other, 3));
+    log(on.set(tank, "Turret", 90, 0.5), on.engine(tank, 1), on.steer(tank, 50), on.get(tank).steer);
+  }
+  if (step === 16 || step === 31) log(now());
+  if (step === 31) on.set(tank, "turret", null);
+  if (step === 32) log(now()[2], on.get(tank).to);
+  if (step === 33) on.set(tank, "Turet", 3);
+  if (step === 34) on.set(tank, "Turret", "far");
+  if (step === 35) on.steer(tank, 120);
+  if (step === 36) on.set(tank, "Turret", 3, -1);
+}
+"#;
+    host.load("scripts/tank.ts", js).unwrap();
+    moves::step(&mut w, &mut rigs, 0.0);
+    let mut step = |w: &mut World| {
+        let said = host.update(w, &reg, &HashMap::new(), 1.0 / 60.0);
+        moves::step(w, &mut rigs, 1.0 / 60.0);
+        said
+    };
+    assert_eq!(
+        step(&mut w).unwrap(),
+        [
+            r#"[{"Propeller":[0,1],"Rudder":[-35,35],"Turret":[-180,180]},{"Propeller":0,"Rudder":0,"Turret":0},true]"#,
+            "[null,false,false]",
+            "[true,true,true,50]",
+        ]
+    );
+    // Half way in half the time; the propeller speeds up; the rudder is at
+    // its end.
+    let said: Vec<String> = (1..32).flat_map(|_| step(&mut w).unwrap()).collect();
+    assert_eq!(said, ["[[0.22,35,45]]", "[[0.39,35,90]]", "[0,{}]"]);
+    for wrong in [
+        "engine.moves.set: The model has no moving part named \"Turet\". Did you mean \"Turret\"?",
+        "engine.moves.set: far is not a number",
+        "engine.moves.steer: steer must be -90 to 90",
+        "engine.moves.set: over must be 0 to 600",
+    ] {
+        let said = step(&mut w).unwrap_err().message;
+        assert!(said.contains(wrong), "{said}");
+    }
+    let after = w.get::<Moves>(tank).unwrap();
+    assert!(after.to.is_empty() && after.steer == 50.0, "what is wrong changes nothing: {after:?}");
+    std::fs::remove_dir_all(dir).ok();
+}

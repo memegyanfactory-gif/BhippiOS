@@ -40,6 +40,8 @@ pub(super) struct Layouts {
     pub mesh: wgpu::PipelineLayout,
     pub sky: wgpu::PipelineLayout,
     pub quad: wgpu::PipelineLayout,
+    /// Shadows of meshes whose maps count.
+    pub cut: wgpu::PipelineLayout,
 }
 
 impl Studio {
@@ -51,7 +53,7 @@ impl Studio {
             })
         };
         let studio =
-            shader("studio", [include_str!("game.wgsl"), include_str!("studio.wgsl")].concat());
+            shader("studio", super::paint::game_source(false, include_str!("studio.wgsl")));
         let quad = shader("studio marks", include_str!("quad.wgsl").into());
         let vertex = |array_stride, attributes| {
             let step_mode = wgpu::VertexStepMode::Vertex;

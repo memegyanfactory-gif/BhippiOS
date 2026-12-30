@@ -19,6 +19,8 @@ mod graph_tools;
 pub mod guidance;
 pub mod library;
 mod library_built_in;
+mod library_made;
+mod library_vehicles;
 pub mod listen;
 pub mod perf;
 pub mod picture;

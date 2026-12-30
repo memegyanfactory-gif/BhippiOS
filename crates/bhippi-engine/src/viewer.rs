@@ -304,6 +304,7 @@ struct MaterialUniform {
     params: [f32; 4],
     emissive: [f32; 4],
     soft: [f32; 4],
+    maps: [f32; 4],
 }
 
 impl Viewer {
@@ -831,11 +832,12 @@ impl Viewer {
                     params: [
                         m.metallic,
                         m.roughness,
-                        if tex.is_some() { 1.0 } else { 0.0 },
+                        tex.map_or(0.0, |_| m.base_color_uv),
                         bump.map_or(0.0, |_| m.normal_scale),
                     ],
                     emissive: [m.emissive[0], m.emissive[1], m.emissive[2], m.strands],
                     soft: [m.soft[0], m.soft[1], m.soft[2], m.cutoff],
+                    maps: [m.metal_rough_uv, 0.0, 0.0, 0.0],
                 };
                 let buf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("material"),
@@ -912,17 +914,20 @@ impl Viewer {
         self.model = Some(Model {
             meshes: model.meshes.clone(),
             materials: model.materials.clone(),
-            textures: Vec::new(),
             bones: model.bones.clone(),
             clips: model.clips.clone(),
             morph_channels: model.morph_channels.clone(),
+            lights: model.lights.clone(),
+            moves: model.moves.clone(),
+            aims: model.aims.clone(),
+            follows: model.follows.clone(),
+            views: model.views.clone(),
             root: model.root,
             joint_count: model.joint_count,
             source_faces: model.source_faces,
             source_quads: model.source_quads,
-            pending_textures: Vec::new(),
-            warnings: Vec::new(),
             stats: model.stats.clone(),
+            ..Model::default()
         });
         // Blend shapes with a weight at rest are applied on the first draw.
         let rest_shapes = model.morph_channels.iter().any(|c| c.weight != 0.0);

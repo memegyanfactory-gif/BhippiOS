@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Vehicles</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%233be47a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.300 16.500H3.200a.9.9 0 0 1-.9-.9v-2.300c0-.9.6-1.500 1.500-1.700l3-.6 2.700-3.100c.5-.6 1-.8 1.800-.8h3.400c.8 0 1.500.3 2 .9l2.300 2.900 1.500.3c.8.2 1.300.8 1.300 1.600v2.800a.9.9 0 0 1-.9.9h-.7M9 16.500h6.200'/%3E%3Ccircle cx='6.700' cy='16.600' r='2.100'/%3E%3Ccircle cx='17.500' cy='16.600' r='2.100'/%3E%3C/svg%3E">
+<script>
+// What does not arrive is asked for again, a little later each time.
+const again = (e) => { const n = Number(e.dataset.n || 0) + 1; if (n < 9) setTimeout(() => { const c = e.cloneNode(); c.dataset.n = n; c.href = e.href.split('?')[0] + '?' + n; e.replaceWith(c); }, 120 * n); };
+</script>
+<link rel="stylesheet" href="viewer/style.css" onerror="again(this)">
+</head>
+<body>
+<canvas id="stage" tabindex="0" aria-label="The vehicle. Drag to turn it."></canvas>
+<div id="ui"></div>
+<script>
+// The parts of the page, one after the other.
+(() => {
+  const parts = ['data/index.js', 'viewer/gl.js', 'viewer/belts.js', 'viewer/glb.js', 'viewer/tree.js', 'viewer/glsl.js', 'viewer/sky.js', 'viewer/scene.js', 'viewer/lamps.js', 'viewer/room.js', 'viewer/photo.js', 'viewer/app.js', 'viewer/wear.js', 'viewer/hands.js', 'viewer/notes.js', 'viewer/ui.js', 'viewer/list.js', 'viewer/main.js'];
+  const broken = () => {
+    const e = document.createElement('div'); e.className = 'wait on bad'; e.style.left = '50%';
+    e.innerHTML = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4 21 19.500H3zM12 10v4.500M12 17v.1"/></svg><b>The page did not arrive completely</b><small>Is its little server still running? Then load the page again.</small><button class="again" title="Load the page again"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M19.500 12a7.500 7.500 0 1 1-2.200-5.300M19.500 4v4h-4"/></svg>Load again</button>';
+    e.querySelector('button').onclick = () => location.reload(); document.body.append(e); document.title = 'error: the page did not arrive completely';
+  };
+  const get = (i, n) => {
+    if (i === parts.length) return;
+    const s = document.createElement('script'); s.src = parts[i] + (n ? '?' + n : ''); s.async = false;
+    // The list may be written anew at this very moment; without one the page says so itself.
+    const more = () => { s.remove(); if (n < (i ? 8 : 4)) setTimeout(get, 120 * (n + 1), i, n + 1); else if (i) broken(); else get(1, 0); };
+    s.onload = () => (i || (window.VEHICLES || []).length ? get(i + 1, 0) : more()); s.onerror = more; document.body.append(s);
+  };
+  get(0, 0);
+})();
+</script>
+</body>
+</html>

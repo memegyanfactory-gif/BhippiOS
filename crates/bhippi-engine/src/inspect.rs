@@ -121,6 +121,7 @@ fn title(key: &str) -> String {
 fn is_color(component: &str, key: &str) -> bool {
     component == "sky"
         || ["color", "tint", "emissive", "background"].iter().any(|w| key.contains(w))
+        || (component, key) == ("mesh", "paint")
 }
 
 /// Follows `$ref`, drops "or null" and picks the variant `value` has.
@@ -561,6 +562,7 @@ mod tests {
         let tint = field(&d, "mesh", "/tint");
         assert!(tint.optional && tint.value.is_null());
         assert_eq!(tint.kind, FieldKind::Color { alpha: true });
+        assert_eq!(field(&d, "mesh", "/paint").kind, FieldKind::Color { alpha: false });
         let FieldKind::Choice { options } = &field(&d, "mesh", "/primitive").kind else { panic!() };
         assert_eq!(options.len(), crate::render::Primitive::ALL.len());
         assert!(options.iter().any(|o| o == "plane"), "a documented choice is there too");
@@ -592,6 +594,8 @@ mod tests {
                     ("emitter", "/shape/kind")
                         | ("sprite-animation", "/clips")
                         | ("animation", "/shapes")
+                        | ("parts", "/moved")
+                        | ("moves", "/to")
                         | ("tilemap", "/tiles" | "/solid")
                         | ("sprite", "/grid")
                 );

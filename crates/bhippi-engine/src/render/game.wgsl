@@ -8,7 +8,7 @@ const PI: f32 = 3.14159265;
 
 struct GpuLight {
     pos_range: vec4<f32>,  // xyz position, w range
-    color: vec4<f32>,      // rgb × intensity, w kind (0 point, 1 spot)
+    color: vec4<f32>,      // rgb × intensity, w kind: 0 a point, 1 a spot, else a lamp's (2 dipped beam, 3 full beam, 4 a glow; render/lamps.rs)
     dir_outer: vec4<f32>,  // xyz direction the spot points, w cos(outer)
     inner: vec4<f32>,      // cos(inner), first tile + 1 or zero (a bulb has six), cone width at unit depth, emitter radius
 }
@@ -39,10 +39,16 @@ struct Object {
     model: mat4x4<f32>,
     normal: mat4x4<f32>,
     color: vec4<f32>,       // linear RGBA
-    material: vec4<f32>,    // x metallic, y roughness, z has texture, w strength of the normal map (0 none)
+    material: vec4<f32>,    // x metallic, y roughness, z how often the colour picture is laid down (0: there is none), w strength of the normal map (0 none)
     emissive: vec4<f32>, // rgb glow, w over 0 the optional ground grid, below 0 how far the shine runs along V, as on hair
     skin: vec4<u32>,        // x where its bones start in the palette, y its number in the ID picture, zw for glass (screen.wgsl)
     soft: vec4<f32>,        // rgb how far light bleeds through, as in skin; w where a cut-out ends
+    coat: vec4<f32>,        // the lacquer over it and its roughness, the metal flakes in it and the size of one in metres
+    worn: vec4<f32>,        // its UVs times x are its place in the wear map; y what it is and z what it has (dents.wgsl); w how much lacquer mirrors head on
+    core: vec4<u32>,        // six half floats: the middle of its model and how far its core reaches; four bytes: mud, dust, scratches, water
+    lamp: vec4<f32>,        // the light of what flashes in it, and which part of that is lit (`shining` in paint.wgsl)
+    maps: vec4<f32>,        // x how often the picture of metal and roughness is laid down, y 1 when its red says how much of the lacquer is left
+    clean: vec4<f32>,       // what the colour picture shows of clean paint, w 1 when that is painted anew
 }
 
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -60,6 +66,10 @@ const OBJECT: u32 = 0x1fffffffu;
 @group(2) @binding(3) var occlusion_tex: texture_2d<f32>;
 @group(2) @binding(4) var normal_tex: texture_2d<f32>;
 @group(2) @binding(5) var emissive_tex: texture_2d<f32>;
+// Red mud, green dust, blue scratches, alpha dents (render/wear.rs).
+@group(2) @binding(6) var wear_tex: texture_2d<f32>;
+// Red mud clumps, green grain, blue scratches, alpha drops (render/paint.rs).
+@group(2) @binding(7) var detail_tex: texture_2d<f32>;
 
 @group(3) @binding(0) var grid_mean: texture_3d<f32>;
 @group(3) @binding(1) var grid_x: texture_3d<f32>;
@@ -156,7 +166,7 @@ fn shafts(ray: vec3<f32>, far_t: f32) -> vec3<f32> {
     var result = vec3<f32>(0.0);
     for (var i = 0u; i < min(frame.light_count.x, MAX_LIGHTS); i++) {
         let li = frame.lights[i];
-        if li.color.w < 0.5 { continue; }
+        if li.color.w < 0.5 || li.color.w > 3.5 { continue; }
         let axis = normalize(li.dir_outer.xyz);
         let offset = li.pos_range.xyz - frame.camera_pos.xyz;
         let range = li.pos_range.w;
@@ -209,7 +219,9 @@ fn shafts(ray: vec3<f32>, far_t: f32) -> vec3<f32> {
         }
         // Air sends little light back to who looks along the beam.
         let back = 1.0 - 0.7 * max(k, 0.0);
-        result += li.color.rgb * (0.1 * back * sum * (to_a - from_a) / (8.0 * miss));
+        // Headlamps are far brighter than the lights of a scene, for the road.
+        let lamp = select(1.0, 0.00015, li.color.w > 1.5);
+        result += li.color.rgb * (0.1 * back * lamp * sum * (to_a - from_a) / (8.0 * miss));
     }
     return result;
 }
@@ -246,6 +258,10 @@ struct MeshOut {
     @location(0) world: vec3<f32>,
     @location(1) normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
+    // Its place in the model in metres and its normal there, before bones
+    // move it: what lies on a surface goes with it.
+    @location(4) own: vec3<f32>,
+    @location(5) own_n: vec3<f32>,
 }
 
 @vertex
@@ -268,18 +284,30 @@ fn vs_skinned(
     var posed = v;
     posed.pos = (skin * vec4<f32>(v.pos, 1.0)).xyz;
     posed.normal = normalize((skin * vec4<f32>(v.normal, 0.0)).xyz);
-    return placed(posed, entry);
+    return moved(posed, v, entry);
 }
 
 fn placed(v: MeshIn, entry: u32) -> MeshOut {
+    return moved(v, v, entry);
+}
+
+// `rest` is the vertex before its bones moved it.
+fn moved(v: MeshIn, rest: MeshIn, entry: u32) -> MeshOut {
     let id = entry & OBJECT;
-    let world = objects[id].model * vec4<f32>(v.pos, 1.0);
+    var world = objects[id].model * vec4<f32>(v.pos, 1.0);
+    if (u32(objects[id].worn.z) & HAS_DENTS) != 0u {
+        world += vec4<f32>(pushed_in(v.pos, v.uv, id), 0.0);
+    }
     var o: MeshOut;
     o.id = entry;
     o.pos = frame.view_proj * world;
     o.world = world.xyz;
     o.normal = (objects[id].normal * vec4<f32>(v.normal, 0.0)).xyz;
     o.uv = v.uv;
+    let m = objects[id].model;
+    let size = vec3<f32>(length(m[0].xyz), length(m[1].xyz), length(m[2].xyz));
+    o.own = rest.pos * size;
+    o.own_n = rest.normal / max(size, vec3<f32>(1e-6));
     return o;
 }
 
@@ -608,9 +636,11 @@ struct Place {
     glow: vec3<f32>,
     soft: vec3<f32>,
     reached: vec3<f32>,     // the occlusion as soft surfaces have it
+    left: f32,              // how much of the lacquer is left
     on: Facing,
     strands: f32,           // how far its shine runs along `along`
     along: vec3<f32>,
+    paint: Paint,           // lacquer and flakes, in paint.wgsl; nothing without
 }
 
 fn point_at(in: MeshOut, front: bool) -> Place {
@@ -623,8 +653,11 @@ fn point_at(in: MeshOut, front: bool) -> Place {
     s.on = Facing(s.n, grain(in.pos.xy) * 2.0 * PI);
     s.v = normalize(frame.camera_pos.xyz - in.world);
     s.base = object.color;
-    if object.material.z > 0.5 {
-        s.base *= textureSample(base_tex, base_sampler, in.uv);
+    let mr = textureSample(metal_rough_tex, base_sampler, in.uv * object.maps.x);
+    s.left = select(1.0, mr.r, object.maps.y > 0.5);
+    if object.material.z > 0.0 {
+        let seen = textureSample(base_tex, base_sampler, in.uv * object.material.z);
+        s.base = coloured(s.base, seen, object.clean, select(-1.0, 1.0 - mr.r, object.maps.y > 0.5));
     }
     s.albedo = s.base.rgb;
     if object.emissive.w > 0.5 {
@@ -633,18 +666,17 @@ fn point_at(in: MeshOut, front: bool) -> Place {
         let fade = 1.0 - smoothstep(12.0, 42.0, distance(frame.camera_pos.xyz, in.world));
         s.albedo *= 1.0 - fade * max(0.20 * minor, 0.36 * major);
     }
-    let mr = textureSample(metal_rough_tex, base_sampler, in.uv);
     s.occlusion = textureSample(occlusion_tex, base_sampler, in.uv).r;
     s.soft = object.soft.rgb;
     s.reached = pow(vec3<f32>(s.occlusion), 1.0 / (1.0 + s.soft * 1.4));
-    s.glow = object.emissive.rgb * textureSample(emissive_tex, base_sampler, in.uv).rgb;
+    s.glow = shining(object.emissive.rgb, object.lamp, in.uv) * textureSample(emissive_tex, base_sampler, in.uv).rgb;
     s.metallic = object.material.x * mr.b;
     s.rough = clamp(object.material.y * mr.g, 0.04, 1.0);
     s.along = down_uv(s.n, in.world, in.uv);
     if object.material.w > 0.0 {
         s.n = bumped(s.n, in.world, in.uv, textureSample(normal_tex, base_sampler, in.uv).xyz, object.material.w);
     }
-    return s;
+    return finished(in, s);
 }
 
 // The light from all around: soft, with a broad shine outdoors.
@@ -681,13 +713,34 @@ fn hair_shine(s: Place, l: vec3<f32>, radiance: vec3<f32>) -> vec3<f32> {
     return (vec3<f32>(first) + s.albedo * second) * radiance * facing * s.strands * s.occlusion;
 }
 
+// The tangent of `DROP` in render/lamps.rs: straight ahead lies so far above
+// the middle of a beam's cone.
+const DROP: f32 = 0.1405;
+
+// How a headlamp spreads its light: most of it far down the road, so that it
+// is lit evenly. The dipped beam ends in a flat edge just below straight
+// ahead, with a little light above it for signs.
+fn beam(li: GpuLight, ray: vec3<f32>) -> f32 {
+    let axis = normalize(li.dir_outer.xyz);
+    let beside = cross(axis, vec3<f32>(0.0, 1.0, 0.0));
+    let side = beside / max(length(beside), 1e-4);
+    let along = max(dot(ray, axis), 0.05);
+    let across = dot(ray, side) / along;
+    let rise = dot(ray, cross(side, axis)) / along - DROP;
+    let low = 1.0 / ((1.0 + 2200.0 * rise * rise) * (1.0 + 5.0 * across * across));
+    if li.color.w > 2.5 {
+        return 0.4 * low + 0.6 / (1.0 + 900.0 * rise * rise + 60.0 * across * across);
+    }
+    return mix(low, 0.012, smoothstep(-0.012, -0.003, rise));
+}
+
 // The sun and the lamps.
 fn direct(s: Place, world: vec3<f32>) -> vec3<f32> {
     var c = vec3<f32>(0.0);
     if frame.sun_dir.w > 0.5 {
         let l = normalize(frame.sun_dir.xyz);
         let lit = sun_shadow(world, s.n, s.on);
-        c += shade(s.n, s.v, l, frame.sun_color.rgb, s.albedo, s.metallic, s.rough) * lit;
+        c += answer(s, l, frame.sun_color.rgb, frame.sun_texels.w) * lit;
         if s.soft.r > 0.0 { c += bleed(s.n, l, frame.sun_color.rgb, s.albedo, s.soft, lit); }
         if s.strands > 0.0 { c += hair_shine(s, l, frame.sun_color.rgb * lit); }
     }
@@ -699,26 +752,39 @@ fn direct(s: Place, world: vec3<f32>) -> vec3<f32> {
         // Inverse square, windowed to reach zero at the range.
         let w = clamp(1.0 - pow(dist / li.pos_range.w, 4.0), 0.0, 1.0);
         var att = w * w / max(dist * dist, 0.01);
+        var towards = l;
+        var faces = dot(s.n, l) > 0.0;
         if li.color.w > 0.5 {
             let cd = dot(-l, normalize(li.dir_outer.xyz));
             att *= smoothstep(li.dir_outer.w, li.inner.x, cd);
         }
+        if li.color.w > 1.5 && li.color.w < 3.5 {
+            // A beam only grazes the road, and all that stands in it is far
+            // brighter. The picture has no exposure that gets used to that:
+            // the light falls as if from a little higher up.
+            att *= beam(li, -l) * smoothstep(-0.03, 0.0, dot(s.on.plane, l));
+            towards = normalize(l + vec3<f32>(0.0, 0.25, 0.0));
+            faces = true;
+        }
         var lit = 1.0;
-        if li.inner.y > 0.0 && att > 0.0 && dot(s.n, l) > 0.0 {
+        if li.inner.y > 0.0 && att > 0.0 && faces {
             lit = lamp_shadow(world, s.n, li, s.on);
         }
-        c += shade(s.n, s.v, l, li.color.rgb * att * lit, s.albedo, s.metallic, s.rough);
+        c += answer(s, towards, li.color.rgb * att * lit, li.inner.w / max(dist, 1e-4));
         if s.soft.r > 0.0 && att > 0.0 { c += bleed(s.n, l, li.color.rgb * att, s.albedo, s.soft, lit); }
         if s.strands > 0.0 && att > 0.0 { c += hair_shine(s, l, li.color.rgb * att * lit); }
     }
     return c;
 }
 
+// ACES-like filmic curve (the frame is sRGB). `uncurve` in render/screen.rs undoes it.
+fn curve(x: vec3<f32>) -> vec3<f32> {
+    return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
 // Light as the picture shows it.
 fn developed(c: vec3<f32>, world: vec3<f32>, v: vec3<f32>) -> vec3<f32> {
-    // ACES-like filmic curve (the frame is sRGB). `uncurve` in render/screen.rs undoes it.
-    let x = c;
-    let mapped = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3<f32>(0.0), vec3<f32>(1.0));
+    let mapped = curve(c);
     if frame.sky_ground.w > 0.5 {
         // The sky bypasses the filmic curve. Blend in the same linear
         // display space, and leave nearby props and the grid crisp.
@@ -735,8 +801,9 @@ fn developed(c: vec3<f32>, world: vec3<f32>, v: vec3<f32>) -> vec3<f32> {
 @fragment
 fn fs_mesh(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let s = point_at(in, front);
-    let c = indirect(s, in.world) + direct(s, in.world) + s.glow;
-    return vec4<f32>(developed(c, in.world, s.v), s.base.a);
+    let c = lacquered(s, in.world, body(s, in.world), lacquer_sky(s, in.world)) + direct(s, in.world) + s.glow;
+    let whole = over_pane(s, in.world, vec4<f32>(c, s.base.a));
+    return vec4<f32>(developed(whole.rgb, in.world, s.v), whole.a);
 }
 
 // How much of a pixel a cut-out picture covers. Smaller copies of a picture
@@ -763,8 +830,9 @@ struct CutOut {
 @fragment
 fn fs_cut(in: MeshOut, @builtin(front_facing) front: bool) -> CutOut {
     let s = point_at(in, front);
-    let mask = samples(covered(s.base.a, in.uv, objects[in.id & OBJECT].soft.w));
-    let c = indirect(s, in.world) + direct(s, in.world) + s.glow;
+    let object = objects[in.id & OBJECT];
+    let mask = samples(covered(s.base.a, in.uv * object.material.z, object.soft.w));
+    let c = lacquered(s, in.world, body(s, in.world), lacquer_sky(s, in.world)) + direct(s, in.world) + s.glow;
     if mask == 0u { discard; }
     return CutOut(vec4<f32>(developed(c, in.world, s.v), 1.0), mask);
 }
@@ -773,8 +841,8 @@ fn fs_cut(in: MeshOut, @builtin(front_facing) front: bool) -> CutOut {
 fn fs_pick(in: MeshOut) -> @location(0) u32 {
     let object = objects[in.id & OBJECT];
     var alpha = object.color.a;
-    if object.material.z > 0.5 {
-        alpha *= textureSample(base_tex, base_sampler, in.uv).a;
+    if object.material.z > 0.0 {
+        alpha *= textureSample(base_tex, base_sampler, in.uv * object.material.z).a;
     }
     if alpha < max(object.soft.w, 0.004) { discard; }
     return object.skin.y;

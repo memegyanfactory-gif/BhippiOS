@@ -1300,9 +1300,17 @@ impl GamePane {
                 self.side = Some(Side::Plan);
                 self.reload_plan();
             }
-            "library" | "library-item" => {
+            "library" | "library-item" | "library-shelf" | "library-cars" => {
                 self.side = Some(Side::Library);
                 self.open_library(cx);
+                let place = match what {
+                    "library-shelf" => "vehicles",
+                    "library-cars" => "vehicles/cars",
+                    _ => "",
+                };
+                if let Some(p) = &self.library {
+                    p.update(cx, |p, cx| p.go_to(place, cx));
+                }
                 if let Some(p) = self.library.as_ref().filter(|_| what == "library-item") {
                     p.update(cx, |p, cx| p.choose("starter/chair", cx));
                 }

@@ -1,5 +1,8 @@
 //! The internal model every reader produces.
 
+use crate::lamps::{Lamp, LampLight};
+use crate::motion::{Aim, Follow, Move, Viewpoint};
+
 /// A decoded image, RGBA 8-bit, sRGB for colour maps.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Texture {
@@ -33,11 +36,19 @@ pub struct Material {
     /// Linear RGBA.
     pub base_color: [f32; 4],
     pub base_color_texture: Option<usize>,
+    /// The UVs times this give the place in the colour picture; the other
+    /// maps lie on the plain ones (glTF's KHR_texture_transform on it alone).
+    pub base_color_uv: f32,
     pub metallic: f32,
     pub roughness: f32,
     pub emissive: [f32; 3],
     /// Green times roughness, blue times metallic (linear, as in glTF).
     pub metal_rough_texture: Option<usize>,
+    /// The UVs times this give the place in it.
+    pub metal_rough_uv: f32,
+    /// Its red says how much of the lacquer is left (it is glTF's
+    /// clearcoatTexture as well; any other one is not read).
+    pub coat_in_red: bool,
     /// Red: how much of the sky's light gets there (linear).
     pub occlusion_texture: Option<usize>,
     /// Tangent-space normals, green up (linear).
@@ -58,6 +69,69 @@ pub struct Material {
     /// Where the picture's alpha is below this there is nothing (glTF's
     /// MASK); 0 when it is not cut out.
     pub cutoff: f32,
+    /// Lacquer over everything else, 0–1 (glTF's KHR_materials_clearcoat).
+    pub clearcoat: f32,
+    pub clearcoat_roughness: f32,
+    /// How much metal flake lies in the paint, 0–1, and how wide a flake is
+    /// in metres (`extras.dynamic`, docs/vehicles/CONTRACT.md).
+    pub flakes: f32,
+    pub flake_size: f32,
+    /// What it is, for the live wear (`extras.dynamic`).
+    pub surface: Surface,
+    /// The UVs times this give the place in the one wear map of the whole
+    /// thing (`extras.dynamic`). A surface with a kind reads its occlusion
+    /// map there too.
+    pub wear_uv: f32,
+    /// Linear: what the colour picture shows of clean paint
+    /// (`extras.dynamic`). The rest of it is dirt, streaks and signs, which
+    /// stay when it is painted anew.
+    pub paint: Option<[f32; 3]>,
+    /// What it can do as a lamp (`extras.dynamic`). `emissive` is how it looks
+    /// where nothing says which of it is on.
+    pub lamp: Option<Lamp>,
+}
+
+/// What mud, dust, scratches and dents do to a surface goes by what it is
+/// (docs/vehicles/CONTRACT.md).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum Surface {
+    /// Nothing sticks to it.
+    #[default]
+    None,
+    Paint,
+    Metal,
+    Plastic,
+    Glass,
+    Rubber,
+}
+
+impl Surface {
+    pub const ALL: [Surface; 6] = [
+        Surface::None,
+        Surface::Paint,
+        Surface::Metal,
+        Surface::Plastic,
+        Surface::Glass,
+        Surface::Rubber,
+    ];
+    pub fn name(self) -> &'static str {
+        match self {
+            Surface::None => "none",
+            Surface::Paint => "paint",
+            Surface::Metal => "metal",
+            Surface::Plastic => "plastic",
+            Surface::Glass => "glass",
+            Surface::Rubber => "rubber",
+        }
+    }
+    /// By its name; anything else is no surface.
+    pub fn named(name: &str) -> Self {
+        Self::ALL.into_iter().find(|s| s.name() == name).unwrap_or_default()
+    }
+    /// Its number, as shaders and files have it.
+    pub fn number(self) -> u8 {
+        self as u8
+    }
 }
 
 impl Material {
@@ -79,10 +153,13 @@ impl Default for Material {
             name: String::new(),
             base_color: [0.8, 0.8, 0.8, 1.0],
             base_color_texture: None,
+            base_color_uv: 1.0,
             metallic: 0.0,
             roughness: 0.6,
             emissive: [0.0; 3],
             metal_rough_texture: None,
+            metal_rough_uv: 1.0,
+            coat_in_red: false,
             occlusion_texture: None,
             normal_texture: None,
             normal_scale: 1.0,
@@ -92,9 +169,20 @@ impl Default for Material {
             soft: [0.0; 3],
             strands: 0.0,
             cutoff: 0.0,
+            clearcoat: 0.0,
+            clearcoat_roughness: 0.0,
+            flakes: 0.0,
+            flake_size: FLAKE_SIZE,
+            surface: Surface::None,
+            wear_uv: 1.0,
+            paint: None,
+            lamp: None,
         }
     }
 }
+
+/// How wide a flake of metal in car paint is when nothing says so, metres.
+pub const FLAKE_SIZE: f32 = 0.000_35;
 
 /// One mesh in world space (node transforms already applied).
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -108,6 +196,9 @@ pub struct Mesh {
     pub material: Option<usize>,
     /// Set when the mesh moves with bones or animated nodes.
     pub skin: Option<Skin>,
+    /// The bone (a node of the file) it hangs on without a skin of its own:
+    /// `positions` are where that node puts them at rest.
+    pub node: Option<usize>,
     /// Blend shapes (morph targets), applied before skinning.
     pub morphs: Vec<Morph>,
 }
@@ -247,6 +338,15 @@ pub struct Model {
     pub clips: Vec<Clip>,
     /// Blend-shape weights the meshes' morphs follow.
     pub morph_channels: Vec<MorphChannel>,
+    /// Where light leaves its lamps (`extras.dynamic` of a node).
+    pub lights: Vec<LampLight>,
+    /// Which of its parts can move, and the places to look from
+    /// (`extras.dynamic` as well).
+    pub moves: Vec<Move>,
+    /// Which parts point at others, and which go by others.
+    pub aims: Vec<Aim>,
+    pub follows: Vec<Follow>,
+    pub views: Vec<Viewpoint>,
     /// Applied after posing: the reader's axis and unit conversion (bones
     /// and bind vertices stay in the file's own space).
     pub root: M4,
@@ -273,6 +373,11 @@ impl Default for Model {
             bones: Vec::new(),
             clips: Vec::new(),
             morph_channels: Vec::new(),
+            lights: Vec::new(),
+            moves: Vec::new(),
+            aims: Vec::new(),
+            follows: Vec::new(),
+            views: Vec::new(),
             root: IDENTITY,
             joint_count: 0,
             source_faces: 0,

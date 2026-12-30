@@ -13,6 +13,8 @@ pub mod gpu_turn;
 pub mod hud;
 pub mod input;
 pub mod inspect;
+pub mod lamps;
+pub mod moves;
 pub mod particles;
 pub mod physics;
 pub mod physics2d;
@@ -22,6 +24,7 @@ pub mod sim;
 pub mod text;
 pub mod twod;
 pub mod viewer;
+pub mod wear;
 pub mod world;
 
 pub use bhippi_formats::hdri;
@@ -39,5 +42,8 @@ pub fn registry() -> world::Registry {
     render::register(&mut r);
     anim::register(&mut r);
     hud::register(&mut r);
+    wear::register(&mut r);
+    lamps::register(&mut r);
+    moves::register(&mut r);
     r
 }

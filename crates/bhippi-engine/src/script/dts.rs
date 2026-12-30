@@ -163,6 +163,77 @@ declare const engine: {
      *  script's state instead. */
     clicked(id: string): boolean;
   };
+  /** Live wear of an entity with the `wear` component and of all its parts.
+   *  Places are in the world, in metres; radius and strength may be left out
+   *  (strength 0 to 1). Calls are false when it has no `wear`. */
+  wear: {
+    /** How worn it is, 0 to 1 each. */
+    levels(id: EntityId): WearLevels | undefined;
+    /** Changes the levels that are given and leaves the others. */
+    set(id: EntityId, levels: Partial<WearLevels>): boolean;
+    /** Throws mud (or dust) against a place on it. */
+    splash(id: EntityId, at: [number, number, number], radius?: number, strength?: number, kind?: "mud" | "dust"): boolean;
+    /** Scratches it from one place to another; radius is half the width. */
+    scratch(id: EntityId, from: [number, number, number], to: [number, number, number], radius?: number, strength?: number): boolean;
+    /** A dent, up to 6 cm deep with strength 1. */
+    dent(id: EntityId, at: [number, number, number], radius?: number, strength?: number): boolean;
+    /** Takes mud and dust off around a place, or off all of it. */
+    wash(id: EntityId, at?: [number, number, number], radius?: number, strength?: number): boolean;
+    /** Makes it as new. */
+    repair(id: EntityId): boolean;
+  };
+  /** The lamps of an entity with the `lamps` component and of all its parts:
+   *  headlamps, brake lamps, indicators, emergency lights. Calls are false
+   *  when it has no `lamps`; a value that does not fit throws. */
+  lamps: {
+    get(id: EntityId): (LampSettings & LampsNow) | undefined;
+    /** Changes what is given and leaves the rest. */
+    set(id: EntityId, change: Partial<LampSettings>): boolean;
+    /** day: the strips in front. low: dipped beam and tail lamps. high: the
+     *  full beam too. */
+    lights(id: EntityId, lights: LampSettings["lights"]): boolean;
+    /** Signals to a side, or to both with "hazard", until it is "off". */
+    turn(id: EntityId, turn: LampSettings["turn"]): boolean;
+    /** Emergency lights, strobes and beacons. */
+    flash(id: EntityId, flash: boolean): boolean;
+    /** The brake lamps, 0 to 1. */
+    brake(id: EntityId, brake: number): boolean;
+    reverse(id: EntityId, reverse: boolean): boolean;
+    /** The glow in nozzles and thrusters, 0 to 1. */
+    engine(id: EntityId, engine: number): boolean;
+  };
+  /** What moves on an entity with the `moves` component: turrets, landing
+   *  gear, doors, wheels, rotors. Calls are false when it has no `moves`; a
+   *  part its model does not have throws, with the names it has. */
+  moves: {
+    /** Its settings, where each part is `now` and the `ends` it moves
+     *  between, by name; 0 is as the file has it. */
+    get(id: EntityId): (Required<Components["moves"]>
+      & { now: Record<string, number>; ends: Record<string, [number, number]> }) | undefined;
+    /** Takes a part to a place within `over` seconds (else the component's):
+     *  degrees, metres, or 0 to 1 for the speed of what spins. null lets go
+     *  of it: it goes back to how the file has it, a wheel rolls by itself. */
+    set(id: EntityId, part: string, to: number | null, over?: number): boolean;
+    /** Turns what steers by so many degrees; left is +. */
+    steer(id: EntityId, degrees: number): boolean;
+    /** How fast rotors and propellers turn, 0 to 1. */
+    engine(id: EntityId, engine: number): boolean;
+  };
+};
+
+type WearLevels = { mud: number; dust: number; scratches: number; water: number };
+
+/** The `lamps` component with all its fields. */
+type LampSettings = Required<Components["lamps"]>;
+
+/** What the lamps do at this moment. */
+type LampsNow = {
+  /** A flash of the signal is lit. It changes with every tick of the relay:
+   *  the time to play its sound. */
+  lit: boolean;
+  /** What the brake and reversing lamps show, with what `auto` adds. */
+  braking: number;
+  reversing: boolean;
 };
 
 /** What a script module may export. `state` lives as long as the game and
@@ -192,6 +263,12 @@ mod tests {
         assert!(d.contains("declare const engine"));
         assert!(d.contains("input(action: string): number;"));
         assert!(d.contains("setText(id: string, text: string | number): void;"), "{d}");
+        assert!(d.contains("set(id: EntityId, levels: Partial<WearLevels>): boolean;"), "{d}");
+        assert!(d.contains("turn(id: EntityId, turn: LampSettings[\"turn\"]): boolean;"), "{d}");
+        assert!(
+            d.contains("set(id: EntityId, part: string, to: number | null, over?: number)"),
+            "{d}"
+        );
         assert_eq!(type_name("rigid-body"), "RigidBody");
     }
 }

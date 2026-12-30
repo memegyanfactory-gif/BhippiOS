@@ -18,3 +18,6 @@ assets/hdri/src/
 
 # Made by tools/library/page.py
 /docs/library-review.html
+
+# Vehicles packed for the viewer (docs/vehicles/index.html): made from the settings files, big.
+/docs/vehicles/data/

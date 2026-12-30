@@ -125,6 +125,9 @@ impl Runtime {
             .and_then(|t| serde_json::from_str(&t).ok())
             .map(Hud::new);
         scripts.set_ui(hud.as_ref().map(Hud::widgets).unwrap_or_default());
+        // Scripts ask in `onStart` already what can move.
+        let mut rigs = Rigs::new(project);
+        bhippi_engine::moves::step(&mut world, &mut rigs, 0.0);
         Ok(Self {
             sim: Sim::new(world, seed, 60),
             scripts,
@@ -138,7 +141,7 @@ impl Runtime {
             clicks: Vec::new(),
             text: TextEngine::of_project(project),
             ui_text_seen: HashMap::new(),
-            rigs: Rigs::new(project),
+            rigs,
             project: project.to_path_buf(),
         })
     }
@@ -177,12 +180,17 @@ impl Runtime {
             self.devices.end_frame();
             match &mut self.physics {
                 Physics::Two(p) => p.step(&mut self.sim.world, dt),
-                Physics::Three(p) => p.step(&mut self.sim.world, dt),
+                Physics::Three(p) => {
+                    p.step(&mut self.sim.world, dt);
+                    bhippi_engine::wear::step(&mut self.sim.world, p, dt);
+                    bhippi_engine::lamps::step(&mut self.sim.world, dt);
+                }
             }
             if matches!(self.physics, Physics::Two(_)) {
                 bhippi_engine::twod::animate(&mut self.sim.world, dt);
                 bhippi_engine::twod::follow(&mut self.sim.world, dt);
             }
+            bhippi_engine::moves::step(&mut self.sim.world, &mut self.rigs, dt);
             anim::animate(&mut self.sim.world, &mut self.rigs, dt);
             logs.append(&mut self.rigs.errors);
             self.particles.step(&self.sim.world, dt);

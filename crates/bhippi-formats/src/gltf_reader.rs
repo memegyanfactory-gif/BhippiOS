@@ -15,10 +15,12 @@ use std::path::Path;
 use serde_json::Value;
 
 use crate::ReadError;
+use crate::lamps::{Lamp, LampFunction, LampLight, LampShape, LampSide};
 use crate::model::{
-    self, Bone, Clip, Material, Mesh, Model, Morph, MorphChannel, MorphShape, Skin, TextureSource,
-    Track, WeightTrack,
+    self, Bone, Clip, FLAKE_SIZE, Material, Mesh, Model, Morph, MorphChannel, MorphShape, Skin,
+    Surface, TextureSource, Track, WeightTrack,
 };
+use crate::motion::{Aim, Follow, Move, MoveKind, Viewpoint};
 use crate::pose;
 
 type M4 = [[f32; 4]; 4];
@@ -62,6 +64,16 @@ fn floats<const N: usize>(v: &Value, key: &str, default: [f32; N]) -> [f32; N] {
         }
         _ => default,
     }
+}
+
+/// A list of numbers; none when it is something else or too short.
+fn numbers<const N: usize>(v: &Value) -> Option<[f32; N]> {
+    let list = v.as_array().filter(|a| a.len() >= N)?;
+    let mut out = [0.0; N];
+    for (o, x) in out.iter_mut().zip(list) {
+        *o = x.as_f64()? as f32;
+    }
+    Some(out)
 }
 
 fn index_list(v: &Value, key: &str) -> Vec<usize> {
@@ -331,6 +343,12 @@ impl UvTransform {
         let (x, y) = (uv[0] * self.scale[0], uv[1] * self.scale[1]);
         [c * x + s * y + self.offset[0], -s * x + c * y + self.offset[1]]
     }
+
+    /// How often it lays the picture down, when that is all it does.
+    fn only_scales(&self) -> Option<f32> {
+        let [u, v] = self.scale;
+        (self.offset == [0.0; 2] && self.rotation == 0.0 && u == v && u > 0.0).then_some(u)
+    }
 }
 
 /// The base colour of a material and where its texture comes from.
@@ -390,12 +408,113 @@ fn strands(m: &Value) -> f32 {
     if along > 0.7 { (number("anisotropyStrength") * along).clamp(0.0, 1.0) } else { 0.0 }
 }
 
+/// The lacquer over a material: how much, and how rough.
+fn clear_coat(m: &Value) -> (f32, f32) {
+    let name = "KHR_materials_clearcoat";
+    m.get("extensions").and_then(|e| e.get(name)).map_or((0.0, 0.0), |c| {
+        (
+            num(c, "clearcoatFactor", 0.0).clamp(0.0, 1.0),
+            num(c, "clearcoatRoughnessFactor", 0.0).clamp(0.0, 1.0),
+        )
+    })
+}
+
+/// How bright it glows: over 1 with the extension for lamps.
+fn glow_strength(m: &Value) -> f32 {
+    let name = "KHR_materials_emissive_strength";
+    m.get("extensions")
+        .and_then(|e| e.get(name))
+        .map_or(1.0, |g| num(g, "emissiveStrength", 1.0).max(0.0))
+}
+
 fn soft(m: &Value) -> [f32; 3] {
     let name = "KHR_materials_diffuse_transmission";
     m.get("extensions").and_then(|e| e.get(name)).map_or([0.0; 3], |d| {
         let much = num(d, "diffuseTransmissionFactor", 0.0);
         floats(d, "diffuseTransmissionColorFactor", [1.0; 3]).map(|c| (c * much).clamp(0.0, 1.0))
     })
+}
+
+/// What a lamp can do; functions of another day are passed over.
+fn lamp(of: &Value) -> Option<Lamp> {
+    let side = of["side"].as_str().and_then(LampSide::named).unwrap_or_default();
+    let has = LampFunction::ALL.into_iter().filter(|f| of.get(f.name()).is_some());
+    let all = has.fold(Lamp::new(side), |l, f| l.with(f, floats(of, f.name(), [0.0; 3])));
+    (!all.is_empty()).then_some(all)
+}
+
+/// What a file says about lamps, moving parts, wear: under `dynamic`, in
+/// older files under the maker's name.
+fn dynamic(of: &Value) -> &Value {
+    let all = &of["extras"];
+    if all["dynamic"].is_object() { &all["dynamic"] } else { &all["bhippi"] }
+}
+
+/// Where light leaves the lamps of a node that stands at `world`.
+fn lights(node: &Value, bone: usize, world: &M4) -> Vec<LampLight> {
+    let read = |l: &Value| {
+        let points: Vec<[f32; 3]> = arr(l, "p")
+            .iter()
+            .filter_map(numbers)
+            .map(|p| model::transform_point(world, p))
+            .collect();
+        let origin = model::transform_point(world, [0.0; 3]);
+        let ahead = model::transform_point(world, floats(l, "dir", [0.0, 0.0, 1.0]));
+        let dir: [f32; 3] = std::array::from_fn(|k| ahead[k] - origin[k]);
+        let long = dir.iter().map(|v| v * v).sum::<f32>().sqrt();
+        (!points.is_empty() && long > 1e-6).then_some(LampLight {
+            shape: LampShape::named(l["kind"].as_str()?)?,
+            function: LampFunction::named(l["group"].as_str()?)?,
+            points,
+            radius: num(l, "r", 0.0).max(0.0),
+            dir: dir.map(|v| v / long),
+            node: Some(bone),
+        })
+    };
+    arr(dynamic(node), "lights").iter().filter_map(read).collect()
+}
+
+/// How a node moves by itself. The file has the axis in the parent's ways.
+fn movement(node: &Value, bone: usize, local: &M4) -> Option<Move> {
+    let own = &dynamic(node)["move"];
+    let kind = MoveKind::named(own["kind"].as_str()?)?;
+    let way: [f32; 3] = floats(own, "axis", [0.0; 3]);
+    let axis = [0, 1, 2].map(|k| (0..3).map(|i| local[k][i] * way[i]).sum::<f32>());
+    let long = axis.iter().map(|v| v * v).sum::<f32>().sqrt();
+    let name = own["name"].as_str().filter(|n| !n.is_empty()).or_else(|| node["name"].as_str());
+    (long > 1e-6).then(|| Move {
+        node: bone,
+        kind,
+        axis: axis.map(|v| v / long),
+        range: floats(own, "range", [0.0; 2]),
+        name: name.unwrap_or_default().to_string(),
+    })
+}
+
+/// What a node points at, and what it goes by: other nodes, by their names.
+fn tied(node: &Value, bone: usize, bones: &[Bone]) -> (Option<Aim>, Option<Follow>) {
+    let other = |of: &Value| {
+        let name = of["node"].as_str()?;
+        bones.iter().position(|b| b.name == name).filter(|b| *b != bone)
+    };
+    let own = dynamic(node);
+    let (aim, follow) = (&own["aim"], &own["move"]["follow"]);
+    let aim = other(aim).zip(numbers(&aim["at"])).map(|(to, at)| Aim { node: bone, to, at });
+    let table: Vec<[f32; 2]> = arr(follow, "table").iter().filter_map(numbers).collect();
+    let rises = !table.is_empty() && table.windows(2).all(|p| p[0][0] < p[1][0]);
+    let follow = other(follow).filter(|_| rises).map(|lead| Follow { node: bone, lead, table });
+    (aim, follow)
+}
+
+/// The places to look from of a node that stands at `world`.
+fn views(node: &Value, bone: usize, world: &M4) -> Vec<Viewpoint> {
+    let read = |v: &Value| {
+        let place = |key: &str| Some(model::transform_point(world, numbers(v.get(key)?)?));
+        let (at, to) = (place("at")?, place("to")?);
+        let name = v["n"].as_str().unwrap_or_default().to_string();
+        (at != to).then_some(Viewpoint { name, at, to, node: bone })
+    };
+    arr(dynamic(node), "views").iter().filter_map(read).collect()
 }
 
 /// The image a texture shows: its own source, else one from an image
@@ -417,7 +536,7 @@ pub fn read(path: &Path) -> Result<Model, ReadError> {
     let mut image_slot: HashMap<usize, Option<usize>> = HashMap::new();
     let mut colors = Vec::new();
     for m in arr(&doc.json, "materials") {
-        let color = material_color(m);
+        let mut color = material_color(m);
         let mut load = |out: &mut Model, img: usize| {
             // Decoded later (`Model::decode_textures`), several at a time.
             *image_slot.entry(img).or_insert_with(|| match doc.image_bytes(img) {
@@ -452,14 +571,44 @@ pub fn read(path: &Path) -> Result<Model, ReadError> {
         let glow = map(m.get("emissiveTexture"), "emissive");
         let pbr = m.get("pbrMetallicRoughness");
         let (transmission, ior) = glass(m);
+        let (clearcoat, clearcoat_roughness) = clear_coat(m);
+        let strength = glow_strength(m);
+        // What docs/vehicles/CONTRACT.md adds.
+        let own = dynamic(m);
+        let wear_uv = num(own, "wear_uv", 1.0);
+        // What else lies on this surface keeps its place when only the
+        // colour is laid down more often; otherwise all go along.
+        let others = [
+            pbr.and_then(|p| p.get("metallicRoughnessTexture")),
+            m.get("occlusionTexture"),
+            m.get("normalTexture"),
+            m.get("emissiveTexture"),
+        ];
+        let moved = |t: &Value| t["extensions"].get("KHR_texture_transform").is_some();
+        let plain = own.is_object() || others.into_iter().flatten().any(|t| !moved(t));
+        let alone = color.transform.and_then(|t| t.only_scales()).filter(|_| plain);
+        if alone.is_some() {
+            color.transform = None;
+        }
+        // How often one is laid down on the UVs as they come out of here.
+        let once = |t: Option<UvTransform>| t.map_or(Some(1.0), |t| t.only_scales());
+        let often = |info| once(color_source([1.0; 4], info).transform);
+        let rough = pbr.and_then(|p| p.get("metallicRoughnessTexture"));
+        let coat = m["extensions"]["KHR_materials_clearcoat"].get("clearcoatTexture");
+        let shows = |info: Option<&Value>| texture_image(&doc, uint(info?, "index")?);
         out.materials.push(Material {
             name: m.get("name").and_then(Value::as_str).unwrap_or("").to_string(),
             base_color: color.factor,
             base_color_texture: slot,
+            base_color_uv: alone.unwrap_or(1.0),
             metallic: pbr.map_or(0.0, |p| num(p, "metallicFactor", 1.0)),
             roughness: pbr.map_or(0.6, |p| num(p, "roughnessFactor", 1.0)),
-            emissive: floats(m, "emissiveFactor", [0.0; 3]),
+            emissive: floats(m, "emissiveFactor", [0.0; 3]).map(|v| v * strength),
             metal_rough_texture: metal_rough,
+            metal_rough_uv: often(rough).zip(once(color.transform)).map_or(1.0, |(r, c)| r / c),
+            coat_in_red: metal_rough.is_some()
+                && shows(coat).is_some()
+                && (shows(coat), often(coat)) == (shows(rough), often(rough)),
             occlusion_texture: occlusion,
             normal_texture: normal,
             normal_scale: m.get("normalTexture").map_or(1.0, |n| num(n, "scale", 1.0)),
@@ -472,6 +621,14 @@ pub fn read(path: &Path) -> Result<Model, ReadError> {
                 Some("MASK") => num(m, "alphaCutoff", 0.5).clamp(0.0, 1.0),
                 _ => 0.0,
             },
+            clearcoat,
+            clearcoat_roughness,
+            flakes: num(own, "flakes", 0.0).clamp(0.0, 1.0),
+            flake_size: num(own, "flake_size_mm", FLAKE_SIZE * 1000.0).clamp(0.05, 5.0) / 1000.0,
+            surface: Surface::named(own["surface"].as_str().unwrap_or("")),
+            wear_uv: if wear_uv > 0.0 { wear_uv } else { 1.0 },
+            paint: numbers(&own["paint"]),
+            lamp: lamp(&own["lamp"]),
         });
         colors.push(color);
     }
@@ -518,9 +675,18 @@ pub fn read(path: &Path) -> Result<Model, ReadError> {
         });
         bone_of.insert(ni, bone);
         placed.push((ni, bone, world));
+        out.lights.extend(lights(n, bone, &world));
+        out.moves.extend(movement(n, bone, &local));
+        out.views.extend(views(n, bone, &world));
         for c in index_list(n, "children").into_iter().rev() {
             stack.push((c, Some(bone), world));
         }
+    }
+    // What points at other parts or goes by them, once all have their bones.
+    for &(ni, bone, _) in &placed {
+        let (aim, follow) = tied(&nodes[ni], bone, &out.bones);
+        out.aims.extend(aim);
+        out.follows.extend(follow);
     }
     // Blend-shape channels: one per morph target of each node's mesh (its
     // weights are the node's, else the mesh's).
@@ -710,6 +876,7 @@ fn add_mesh(
                 skinned: true,
             })
         });
+        let node = bone.filter(|_| skin.is_none());
         // Otherwise a mesh that animation may move with its node.
         let skin = skin.or_else(|| {
             bone.filter(|_| ctx.animated).map(|b| Skin {
@@ -764,6 +931,7 @@ fn add_mesh(
             indices,
             material,
             skin,
+            node,
         });
     }
 }
@@ -1095,6 +1263,32 @@ mod tests {
             "KHR_materials_transmission": {}, "KHR_materials_ior": {}
         }});
         assert_eq!(glass(&bare), (0.0, 1.5));
+    }
+
+    #[test]
+    fn older_files_keep_their_lamps_and_moving_parts() {
+        let new = serde_json::json!({ "extras": { "dynamic": { "wear_uv": 1.0 } } });
+        let old = serde_json::json!({ "extras": { "bhippi": { "wear_uv": 1.0 } } });
+        assert_eq!(dynamic(&new)["wear_uv"], 1.0);
+        assert_eq!(dynamic(&old)["wear_uv"], 1.0);
+        assert!(dynamic(&serde_json::json!({})).is_null());
+    }
+
+    /// The axis of a part is given in its parent's ways and kept in its own.
+    #[test]
+    fn a_turned_part_moves_about_its_own_axis() {
+        let node = |of: Value| serde_json::json!({ "name": "door", "extras": { "dynamic": { "move": of } } });
+        // A quarter turn about Y: its own X runs back along the parent's Z.
+        let half = std::f32::consts::FRAC_1_SQRT_2;
+        let local = pose::trs([1.0, 2.0, 3.0], [0.0, half, 0.0, half], [2.0; 3]);
+        let of = serde_json::json!({ "kind": "turn", "axis": [0, 0, -1], "range": [0, 70] });
+        let m = movement(&node(of), 4, &local).unwrap();
+        assert_eq!((m.node, m.kind, m.name.as_str()), (4, MoveKind::Turn, "door"));
+        assert_eq!(m.range, [0.0, 70.0]);
+        assert!((m.axis[0] - 1.0).abs() < 1e-6 && m.axis[1].abs() + m.axis[2].abs() < 1e-6);
+        for odd in [r#"{ "kind": "jump", "axis": [0, 1, 0] }"#, r#"{ "kind": "turn" }"#, "null"] {
+            assert_eq!(movement(&node(serde_json::from_str(odd).unwrap()), 0, &local), None);
+        }
     }
 
     #[test]

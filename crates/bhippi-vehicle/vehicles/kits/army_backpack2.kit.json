@@ -1,0 +1,7 @@
+{
+  "with": {"m": "fabric"},
+  "parts": [
+    {"t": "kit", "kit": "army_pack", "at": [0, 0, 0], "scale": 1.12, "with": {"m": "$m"}},
+    {"t": "kit", "kit": "army_roll", "at": [0, 0.6, -0.01], "scale": 0.42, "with": {"m": "tone6"}}
+  ]
+}

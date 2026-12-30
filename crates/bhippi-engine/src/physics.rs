@@ -8,7 +8,8 @@
 //!   (change ticks), adds, rebuilds or removes Rapier bodies to match,
 //!   moves characters by their [`MoveIntent`], steps the solver and writes
 //!   each moving body's pose back to its `Transform`.
-//! - [`Physics3d::raycast`] answers with the entity hit.
+//! - [`Physics3d::raycast`] answers with the entity hit, and
+//!   [`Physics3d::touches`] with what presses on one.
 //!
 //! Bodies use their entity's own `Transform` as their world pose, so a body
 //! should be a root entity (or under parents without transforms).
@@ -190,6 +191,20 @@ pub struct RayHit {
     pub entity: Entity,
     pub distance: f32,
     pub normal: [f32; 3],
+}
+
+/// A place where another thing pressed on one in the last step.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Touch {
+    pub other: Entity,
+    /// The middle of where they touch, in the world.
+    pub at: [f32; 3],
+    /// The way it was pushed.
+    pub normal: [f32; 3],
+    /// How much faster that made it, in metres a second.
+    pub push: f32,
+    /// How the other one slid past it there, in metres a second.
+    pub slide: [f32; 3],
 }
 
 /// Lets scene files hold the physics components.
@@ -459,6 +474,18 @@ impl Physics3d {
     /// The first entity a ray from `origin` along `direction` hits within
     /// `max` metres (sensors ignored).
     pub fn raycast(&self, origin: [f32; 3], direction: [f32; 3], max: f32) -> Option<RayHit> {
+        self.raycast_past(origin, direction, max, &|_| false)
+    }
+
+    /// `raycast` that goes through the entities `past` names.
+    pub fn raycast_past(
+        &self,
+        origin: [f32; 3],
+        direction: [f32; 3],
+        max: f32,
+        past: &dyn Fn(Entity) -> bool,
+    ) -> Option<RayHit> {
+        let stops = |c: ColliderHandle, _: &_| self.by_collider.get(&c).is_none_or(|e| !past(*e));
         let ray = Ray::new(
             Vector::new(origin[0], origin[1], origin[2]),
             Vector::new(direction[0], direction[1], direction[2]).normalize(),
@@ -467,7 +494,7 @@ impl Physics3d {
             &ray,
             max,
             true,
-            QueryFilter::default().exclude_sensors(),
+            QueryFilter::default().exclude_sensors().predicate(&stops),
         )?;
         let entity = *self.by_collider.get(&handle)?;
         Some(RayHit {
@@ -475,6 +502,60 @@ impl Physics3d {
             distance: hit.time_of_impact,
             normal: [hit.normal.x, hit.normal.y, hit.normal.z],
         })
+    }
+
+    /// The corners of an entity's collider as it stands unturned, in metres.
+    pub fn box_of(&self, e: Entity) -> Option<[[f32; 3]; 2]> {
+        let collider = self.world.colliders.get(*self.colliders.get(&e)?)?;
+        let b = collider.shape().compute_local_aabb();
+        Some([b.mins, b.maxs].map(|v| [v.x, v.y, v.z]))
+    }
+
+    /// What pressed on an entity's body in the last step.
+    pub fn touches(&self, e: Entity) -> Vec<Touch> {
+        let body = self.bodies.get(&e).and_then(|b| self.world.bodies.get(*b));
+        let (Some(&own), Some(body)) = (self.colliders.get(&e), body) else { return Vec::new() };
+        let mut out = Vec::new();
+        for pair in self.world.narrow_phase.contact_pairs_with(own) {
+            let first = pair.collider1 == own;
+            let other = if first { pair.collider2 } else { pair.collider1 };
+            let (Some(&entity), Some(one), Some(rest)) = (
+                self.by_collider.get(&other),
+                self.world.colliders.get(pair.collider1),
+                self.world.colliders.get(other),
+            ) else {
+                continue;
+            };
+            for m in pair.manifolds() {
+                let (mut at, mut all) = (Vector::ZERO, 0.0);
+                for p in &m.points {
+                    let place = m.subshape_pos1().map_or(p.local_p1, |s| *s * p.local_p1);
+                    let much = p.data.impulse.max(0.0);
+                    at += (*one.position() * place) * much;
+                    all += much;
+                }
+                if all <= 0.0 {
+                    continue;
+                }
+                let at = at / all;
+                // From the first of the two to the second.
+                let normal = if first { -m.data.normal } else { m.data.normal };
+                let speed = rest
+                    .parent()
+                    .and_then(|b| self.world.bodies.get(b))
+                    .map_or(Vector::ZERO, |b| b.velocity_at_point(at));
+                let past = speed - body.velocity_at_point(at);
+                let slide = past - normal * past.dot(normal);
+                out.push(Touch {
+                    other: entity,
+                    at: [at.x, at.y, at.z],
+                    normal: [normal.x, normal.y, normal.z],
+                    push: all / body.mass().max(1e-6),
+                    slide: [slide.x, slide.y, slide.z],
+                });
+            }
+        }
+        out
     }
 }
 

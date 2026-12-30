@@ -17,7 +17,7 @@ const LIGHT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const LEVELS: u32 = 7;
 
 /// Undoes the filmic curve of `developed` in game.wgsl.
-const UNCURVE: &str = "
+pub(super) const UNCURVE: &str = "
 fn uncurve(shown: vec3<f32>) -> vec3<f32> {
     let y = clamp(shown, vec3<f32>(0.0), vec3<f32>(1.0));
     let a = 2.51 - 2.43 * y;
@@ -63,8 +63,12 @@ struct Pair {
 }
 
 pub(super) struct Screens {
-    still: Pair,
-    skinned: Pair,
+    /// For still meshes and for those that bones bend.
+    pairs: [Pair; 2],
+    /// The same for painted and worn ones, each once there is one.
+    painted: [Option<Pair>; 2],
+    /// The groups its pipelines are made for.
+    mesh_layout: wgpu::PipelineLayout,
     copy: wgpu::RenderPipeline,
     smaller: wgpu::RenderPipeline,
     copy_layout: wgpu::BindGroupLayout,
@@ -106,6 +110,71 @@ fn sampler_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
     }
 }
 
+impl Pair {
+    fn new(
+        device: &wgpu::Device,
+        layout: &wgpu::PipelineLayout,
+        surfaces: &wgpu::ShaderModule,
+        skinned: bool,
+    ) -> Self {
+        let vertex = |array_stride, attributes| {
+            let step_mode = wgpu::VertexStepMode::Vertex;
+            Some(wgpu::VertexBufferLayout { array_stride, step_mode, attributes })
+        };
+        let mesh_attributes =
+            wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2];
+        let skin_attributes = wgpu::vertex_attr_array![3 => Uint16x4, 4 => Float32x4];
+        let both = [
+            vertex(size_of::<Vertex>() as u64, &mesh_attributes),
+            vertex(size_of::<SkinVertex>() as u64, &skin_attributes),
+        ];
+        let surface = |glass: bool| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(if glass { "glass" } else { "shiny surfaces" }),
+                layout: Some(layout),
+                vertex: wgpu::VertexState {
+                    module: surfaces,
+                    entry_point: Some(if skinned { "vs_skinned" } else { "vs_mesh" }),
+                    buffers: if skinned { &both } else { &both[..1] },
+                    compilation_options: Default::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: surfaces,
+                    entry_point: Some(if glass { "fs_glass" } else { "fs_mirror" }),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: COLOR,
+                        blend: glass.then_some(wgpu::BlendState::ALPHA_BLENDING),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: Default::default(),
+                }),
+                primitive: wgpu::PrimitiveState {
+                    // Sheets of glass have two sides.
+                    cull_mode: (!glass).then_some(wgpu::Face::Back),
+                    ..Default::default()
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: DEPTH,
+                    // The nearest side of a glass thing shows, whichever of
+                    // its triangles come first. The others are there already.
+                    depth_write_enabled: Some(glass),
+                    depth_compare: Some(if glass {
+                        wgpu::CompareFunction::Less
+                    } else {
+                        wgpu::CompareFunction::LessEqual
+                    }),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: wgpu::MultisampleState { count: SAMPLES, ..Default::default() },
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        Pair { mirror: surface(false), glass: surface(true) }
+    }
+}
+
 impl Screens {
     fn new(
         device: &wgpu::Device,
@@ -120,10 +189,6 @@ impl Screens {
                 source: wgpu::ShaderSource::Wgsl(src.into()),
             })
         };
-        let surfaces = shader(
-            "shiny surfaces",
-            [include_str!("game.wgsl"), UNCURVE, include_str!("screen.wgsl")].concat(),
-        );
         let capture = shader("picture copy", [UNCURVE, include_str!("capture.wgsl")].concat());
 
         let bindings = |label, entries: &[wgpu::BindGroupLayoutEntry]| {
@@ -201,65 +266,13 @@ impl Screens {
             bind_group_layouts: &[Some(frame), Some(objects), Some(maps), Some(&group_layout)],
             immediate_size: 0,
         });
-        let vertex = |array_stride, attributes| {
-            let step_mode = wgpu::VertexStepMode::Vertex;
-            Some(wgpu::VertexBufferLayout { array_stride, step_mode, attributes })
-        };
-        let mesh_attributes =
-            wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2];
-        let skin_attributes = wgpu::vertex_attr_array![3 => Uint16x4, 4 => Float32x4];
-        let own = vertex(size_of::<Vertex>() as u64, &mesh_attributes);
-        let bones = vertex(size_of::<SkinVertex>() as u64, &skin_attributes);
-        let surface = |vs: &str, buffers: &[Option<wgpu::VertexBufferLayout>], glass: bool| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(if glass { "glass" } else { "shiny surfaces" }),
-                layout: Some(&mesh_layout),
-                vertex: wgpu::VertexState {
-                    module: &surfaces,
-                    entry_point: Some(vs),
-                    buffers,
-                    compilation_options: Default::default(),
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &surfaces,
-                    entry_point: Some(if glass { "fs_glass" } else { "fs_mirror" }),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: COLOR,
-                        blend: glass.then_some(wgpu::BlendState::ALPHA_BLENDING),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                    compilation_options: Default::default(),
-                }),
-                primitive: wgpu::PrimitiveState {
-                    // Sheets of glass have two sides.
-                    cull_mode: (!glass).then_some(wgpu::Face::Back),
-                    ..Default::default()
-                },
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: DEPTH,
-                    // The nearest side of a glass thing shows, whichever of
-                    // its triangles come first. The others are there already.
-                    depth_write_enabled: Some(glass),
-                    depth_compare: Some(if glass {
-                        wgpu::CompareFunction::Less
-                    } else {
-                        wgpu::CompareFunction::LessEqual
-                    }),
-                    stencil: Default::default(),
-                    bias: Default::default(),
-                }),
-                multisample: wgpu::MultisampleState { count: SAMPLES, ..Default::default() },
-                multiview_mask: None,
-                cache: None,
-            })
-        };
-        let pair = |vs: &str, buffers: &[Option<wgpu::VertexBufferLayout>]| Pair {
-            mirror: surface(vs, buffers, false),
-            glass: surface(vs, buffers, true),
-        };
         Self {
-            still: pair("vs_mesh", std::slice::from_ref(&own)),
-            skinned: pair("vs_skinned", &[own.clone(), bones]),
+            pairs: {
+                let plain = Self::surfaces(device, false);
+                [false, true].map(|skinned| Pair::new(device, &mesh_layout, &plain, skinned))
+            },
+            painted: Default::default(),
+            mesh_layout,
             copy: whole("picture copy", &copy_layout, "fs_copy"),
             smaller: whole("smaller picture", &smaller_layout, "fs_smaller"),
             copy_layout,
@@ -282,8 +295,19 @@ impl Screens {
         }
     }
 
-    pub fn pipeline(&self, skinned: bool, glass: bool) -> &wgpu::RenderPipeline {
-        let pair = if skinned { &self.skinned } else { &self.still };
+    /// The shader that looks into the picture. `painted`: with paint.wgsl.
+    fn surfaces(device: &wgpu::Device, painted: bool) -> wgpu::ShaderModule {
+        device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("shiny surfaces"),
+            source: wgpu::ShaderSource::Wgsl(
+                super::paint::game_source(painted, include_str!("screen.wgsl")).into(),
+            ),
+        })
+    }
+
+    pub fn pipeline(&self, skinned: bool, glass: bool, painted: bool) -> &wgpu::RenderPipeline {
+        let i = usize::from(skinned);
+        let pair = self.painted[i].as_ref().filter(|_| painted).unwrap_or(&self.pairs[i]);
         if glass { &pair.glass } else { &pair.mirror }
     }
 
@@ -414,20 +438,22 @@ impl GameRenderer {
         let limit = shine_limit(atmosphere);
         for d in &scene.draws {
             let g = &scene.groups[d.group];
-            let (roughness, metallic, transmission) = if g.primitive.is_some() {
+            let (roughness, metallic, transmission, finish) = if g.primitive.is_some() {
                 let Some(mesh) = world.get::<MeshRenderer>(d.entity) else { continue };
                 let s = &mesh.surface;
-                (s.roughness, s.metallic, s.transmission)
+                (s.roughness, s.metallic, s.transmission, None)
             } else {
                 let model = g.model.as_ref().and_then(|f| self.models.get(f)?.as_ref());
                 let material = model.zip(g.material).and_then(|(m, i)| m.materials.get(i));
                 let Some(m) = material else { continue };
-                (m.gloss, if m.mapped { 0.0 } else { m.metallic }, m.transmission)
+                (m.gloss, if m.mapped { 0.0 } else { m.metallic }, m.transmission, m.finish)
             };
             // Metal lets no light through.
             if transmission > 0.0 && metallic < 1.0 {
                 self.special.glass.insert(d.object);
-            } else if !d.blend && roughness < limit {
+            } else if !d.blend
+                && (roughness < limit || finish.is_some_and(|f| f.mirrors_below(limit)))
+            {
                 self.special.shiny.insert(d.object);
             }
         }
@@ -438,6 +464,13 @@ impl GameRenderer {
         let screens = self.screens.get_or_insert_with(|| {
             Screens::new(&self.device, &self.frame_layout, &self.object_layout, &self.maps_layout)
         });
+        for skinned in [false, true] {
+            let pair = &mut screens.painted[usize::from(skinned)];
+            if self.painted.of(skinned).is_some() && pair.is_none() {
+                let surfaces = Screens::surfaces(&self.device, true);
+                *pair = Some(Pair::new(&self.device, &screens.mesh_layout, &surfaces, skinned));
+            }
+        }
         if self.targets[target].screen.is_none() {
             let screen = screens.screen(&self.device, &self.targets[target]);
             self.targets[target].screen = Some(screen);
