@@ -26,6 +26,6 @@ void surface(vec2 u,inout Surf s){
  // Long cracks, open or filled with tar, and nets of small ones.
  if(cracks_>.01||tar>.01){bool full=tar>.01;float w=rift(u+(full?.61:0.),ivec2(2,3),full?.020:.013,.25+.5*max(cracks_,tar),71);if(full){w=smoothstep(.30,.55,w);col=over(col,c_main*.20,w);h=mix(h,.62+.05*b.x,w*.85);ro=mix(ro,.42+.06*c.x,w);w=0.;}
   if(cracks_>.01)w=max(w,.8*rift(u+.37,ivec2(13),.060,.65*cracks_-.12+.4*cracks_*a.x,73));col=over(col,c_main*.16,w);h-=.34*w;ro=mix(ro,.95,w);col=over(col,col*1.25,.35*(1.-w)*smoothstep(.0,.3,w));}
- if(wet>.01){float lie=.44+.24*a.x+.12*a.w;float w=smoothstep(.035,-.015,.42*(h-.52)+1.25*(lie-.44)+.17-.55*max(wet-.35,0.));float film=wet*(.7+.3*smoothstep(-.4,.4,a.w));col*=mix(1.,.46,film);ro=mix(ro,mix(.30,.20,h0),film);h=mix(h,.56,w);ro=mix(ro,.035,w);col*=mix(1.,.55,w);}
+ if(wet>.01){float lie=.44+.24*a.x+.12*a.w;float w=smoothstep(.075,-.035,.36*(h-.52)+1.25*(lie-.44)+.17-.55*max(wet-.35,0.));float film=wet*(.7+.3*smoothstep(-.4,.4,a.w));col*=mix(1.,.46,film);ro=mix(ro,mix(.30,.20,h0),film);h=mix(h,.56,w);ro=mix(ro,.035,w);col*=mix(1.,.55,w);}
  s.col=col;s.h=h;s.rough=ro;s.spec=1.;
 }

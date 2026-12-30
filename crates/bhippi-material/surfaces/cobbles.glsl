@@ -19,7 +19,7 @@
 void surface(vec2 u,inout Surf s){
  vec4 S=f4(u,ivec2(3),4,.55,31);vec4 A=f4(u,ivec2(13),2,.45,3);vec4 B=f4(u,ivec2(44),4,.70,23);vec4 C=f4(u,ivec2(240),2,.85,41);vec2 to;vec4 r;float d;float w=uSize/12.;float g=mix(.0005,.009,gap);
  if(rows<.5){Cel c=cell(u+.008*A.xy,ivec2(12),.70,9);r=r4(c.id,11);to=-c.to;vec2 o=rot(r.x*6.28)*to;o.x*=1.12+.30*(r.y-.3);float in1=c.edge;float in2=.66+.10*r.z-length(o);d=(min(in1,in2)-.05*exp(-9.*abs(in1-in2)))*w-g+.005;}
- else{vec2 q=u*12.+.040*A.yz;int row=((int(floor(q.y))%12)+12)%12;vec3 l=lengths(q.x+7.*r1(ivec2(0,row),13),12,.62,row,17);vec2 f=vec2(l.x,fract(q.y));r=r4(ivec2(int(l.z),row),19);to=f-.5;d=rimOf(to*2.,vec2(l.y,1.)*w,g*.5,.018)-.0030*r.x;}
+ else{vec2 q=u*12.+.040*A.yz;int row=((int(floor(q.y))%12)+12)%12;vec3 l=lengths(q.x+7.*r1(ivec2(0,row),13),12,.62,row,17);vec2 f=vec2(l.x,fract(q.y));r=r4(ivec2(int(l.z),row),19);to=f-.5;vec2 o=abs(to*2.);float e2=(1.-pow(pow(o.x,3.4)+pow(o.y,3.4),.294))*.5*w*min(l.y,1.1)-g*.5;d=mix(rimOf(to*2.,vec2(l.y,1.)*w,g*.5,.018),e2,.25+.75*round_)-.0030*r.x;}
  vec4 k=r4(ivec2(int(r.x*997.),int(r.y*997.)),21);float x=sat(d/mix(.018,.046,round_));float dome=1.-pow(1.-x,2.3);
  // The stone stands in the sand: it comes out where it is higher.
  float hs=.25+.52*dome+.08*(r.z-.5)+dot(to,k.xy-.5)*.20+.030*B.x+.012*C.x+min(d,0.)*9.;float mo=moss*1.25*smoothstep(-.55,.45,S.x+.35*A.w);float hj=.34+.030*S.w+.030*B.y+.022*C.y+.07*mo*(.7+.5*B.z)+.05*smoothstep(.2,.7,spots(u,ivec2(100),.30,.2,25))*(1.-sat(mo));

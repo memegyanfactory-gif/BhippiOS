@@ -1,0 +1,33 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Polished lime plaster",
+ "kind": "masonry",
+ "family": "plaster",
+ "order": 526,
+ "about": "Lime plaster, pressed and polished with a stone, as in a bath house.",
+ "show": {
+  "shape": "ball",
+  "size": 1.2
+ },
+ "layers": [
+  {
+   "surface": "plaster",
+   "rough": [
+    -0.42,
+    0.95
+   ],
+   "vary": 0.35,
+   "set": {
+    "rough_cast": 0,
+    "trowel": 0.6,
+    "cracks_": 0.12,
+    "stains": 0.55
+   },
+   "colors": {
+    "main": "#9f9489",
+    "dark": "#71655a"
+   }
+  }
+ ]
+}

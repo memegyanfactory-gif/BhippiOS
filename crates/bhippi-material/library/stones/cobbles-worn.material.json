@@ -1,0 +1,48 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Worn cobbles",
+ "kind": "stones",
+ "family": "laid stone",
+ "order": 488,
+ "about": "Setts of an old street, polished by wheels and feet.",
+ "show": {
+  "shape": "sphere",
+  "size": 1.2,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "cobbles",
+   "rough": [
+    -0.12,
+    0.95
+   ],
+   "vary": 0.3,
+   "set": {
+    "worn": 1,
+    "round_": 0.85,
+    "gap": 0.12,
+    "moss": 0.0,
+    "tones": 0.45
+   },
+   "colors": {
+    "main": "#5f5d5a",
+    "second": "#6d6459",
+    "third": "#4b4c50",
+    "joint": "#4b4238"
+   }
+  },
+  {
+   "surface": "grime",
+   "size": 1.4,
+   "mask": {
+    "amount": 0.25,
+    "hollows": 0.7,
+    "noise": 0.8,
+    "noise_size": 1.2,
+    "contrast": 0.6
+   }
+  }
+ ]
+}

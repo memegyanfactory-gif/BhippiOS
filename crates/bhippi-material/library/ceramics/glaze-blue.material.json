@@ -14,13 +14,13 @@
   {
    "surface": "pottery",
    "set": {
-    "pool": 1,
-    "rings": 0.8,
-    "speckle": 0.3
+    "pool": 0.8,
+    "rings": 0.6,
+    "speckle": 0.35
    },
    "colors": {
-    "main": "#25344a",
-    "second": "#6b5644",
+    "main": "#253041",
+    "second": "#4d5563",
     "dark": "#1b1a1d"
    }
   }

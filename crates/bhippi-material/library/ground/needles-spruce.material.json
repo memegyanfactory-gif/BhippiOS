@@ -1,0 +1,45 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Spruce needles",
+ "kind": "ground",
+ "family": "leaves",
+ "order": 633,
+ "about": "Short needles under spruces, a little moss coming through.",
+ "show": {
+  "shape": "sphere",
+  "size": 0.6,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "needles",
+   "vary": 0.3,
+   "set": {
+    "long_": 0.0,
+    "twigs": 0.7,
+    "much": 0.95,
+    "fresh": 0.02
+   },
+   "colors": {
+    "main": "#6a5441",
+    "second": "#866f58",
+    "dark": "#43362c"
+   }
+  },
+  {
+   "surface": "moss",
+   "size": 0.35,
+   "mask": {
+    "amount": 0.18,
+    "noise": 0.95,
+    "noise_size": 0.5,
+    "contrast": 0.2
+   },
+   "blend": {
+    "fill": 0.4,
+    "lift": 2
+   }
+  }
+ ]
+}

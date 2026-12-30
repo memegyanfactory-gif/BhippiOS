@@ -14,10 +14,14 @@
  "layers": [
   {
    "surface": "crystals",
+   "set": {
+    "milk": 0.7,
+    "tones": 0.35
+   },
    "colors": {
-    "main": "#b9bfc1",
+    "main": "#a7adaf",
     "root": "#d2d0ca",
-    "deep": "#6a7174"
+    "deep": "#3f4547"
    },
    "look": {
     "scatter": 0.6,

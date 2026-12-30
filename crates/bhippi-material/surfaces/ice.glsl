@@ -9,10 +9,10 @@
 //! set milky 0.35 0..1 Clear or milky
 //! set skates 0.25 0..1 Scratches of skates
 //! set snow 0.3 0..1 Snow blown over it
-//! color main #2f4047 Deep, clear ice
+//! color main #333e42 Deep, clear ice
 //! color milk #8fa0a6 Milky ice
 //! color white #d5dbdd Cracks and snow
-//! look scatter=0.45 scatter_color=#9dbac6 coat=1 coat_rough=0.05 ior=1.31
+//! look scatter=0.45 scatter_color=#a8bcc4 coat=1 coat_rough=0.05 ior=1.31
 void surface(vec2 u,inout Surf s){
  vec4 a=f4(u,ivec2(2),6,.55,3);vec4 b=f4(u,ivec2(18),5,.64,23);vec4 c=f4(u,ivec2(210),2,.9,41);float cloud=smoothstep(-.35,.9,a.x+.30*b.x);vec3 col=mix(c_main,c_milk,milky*cloud);col*=1.+.10*a.y+.05*b.y;
  // A crack is a thin line on top and a pale curtain that goes down beside it.

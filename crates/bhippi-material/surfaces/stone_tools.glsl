@@ -28,7 +28,7 @@ vec4 broken(vec2 u,ivec2 n,float j,float sharp,float tilt,float square,int s){ve
  return vec4(h/w,2.*(1.-m/w),own);}
 // Cracks that run and fork: the borders of big cells, bent, thin here and
 // wide there, and not all of them. `wide` in cells.
-float rift(vec2 u,ivec2 n,float wide,float part,int s){vec4 a=f4(u,n*2,5,.62,s);Cel c=cell(u+.34*a.xy/vec2(n*2),n,.95,s+7);float k=wide*(.55+.5*a.z);return (1.-smoothstep(k*.3,max(k,1e-4),c.edge))*smoothstep(.12,.0,.5-part-.5*a.w+.05);}
+float rift(vec2 u,ivec2 n,float wide,float part,int s){vec4 a=f4(u,n*2,4,.62,s);Cel c=cell(u+.34*a.xy/vec2(n*2),n,.95,s+7);float k=wide*(.55+.5*a.z);return (1.-smoothstep(k*.3,max(k,1e-4),c.edge))*smoothstep(.12,.0,.5-part-.5*a.w+.05);}
 // Paints with what lies on it: `k` how much.
 vec3 over(vec3 a,vec3 b,float k){return mix(a,b,sat(k));}
 // Stones in a row, each of another length (`mixed` 0 to 0.8). Gives the place

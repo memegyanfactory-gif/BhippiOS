@@ -1,0 +1,45 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Ochre house wall",
+ "kind": "masonry",
+ "family": "plaster",
+ "order": 525,
+ "about": "A southern house wall in ochre, faded, dirt run down from the roof.",
+ "show": {
+  "shape": "sphere",
+  "size": 1.6,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "plaster",
+   "vary": 0.35,
+   "set": {
+    "rough_cast": 0.25,
+    "trowel": 0.45,
+    "cracks_": 0.3,
+    "stains": 0.7,
+    "peel": 0.12
+   },
+   "colors": {
+    "main": "#9f8a6e",
+    "under": "#aca08c",
+    "dark": "#65553f"
+   }
+  },
+  {
+   "surface": "stains",
+   "set": {
+    "runs": 0.8,
+    "bloom": 0.4
+   },
+   "mask": {
+    "amount": 0.55,
+    "noise": 0.5,
+    "noise_size": 1.6,
+    "contrast": 0.6
+   }
+  }
+ ]
+}
