@@ -55,15 +55,7 @@
       "tip": "tone4", "cone": "satin"
     },
     {"i": "hull", "n": "c", "on": "body", "rings": [6.96, 5.86], "lines": [6], "cap": [false, false], "q": 0.062, "e": "gjgg"},
-    {
-      "i": "hull", "n": "n", "on": "body", "rings": [5.86, 3.92], "lines": [2.6], "cap": [false, false], "q": 0.052, "e": "gjff",
-      "set": {
-        "0a": {"q": 0.085},
-        "0b": {
-          "holes": [{"c": "cw", "roll": [0.003, 0.008], "deep": 0.05, "m": "rubber"}, {"c": "sw", "roll": [0.003, 0.008], "deep": 0.05, "m": "rubber"}]
-        }
-      }
-    },
+    {"i": "hull", "n": "n", "on": "body", "rings": [5.86, 4.88, 3.92], "lines": [2.6], "cap": [false, false], "q": 0.052, "e": "gjff", "set": {"0a": {"q": 0.085}, "1a": {"q": 0.085}, "0b": {"holes": [{"c": "cw", "roll": [0.003, 0.008], "deep": 0.05, "m": "rubber"}]}, "1b": {"holes": [{"c": "sw", "roll": [0.003, 0.008], "deep": 0.05, "m": "rubber"}]}}},
     {
       "i": "hull", "n": "f", "on": "body", "rings": [3.92, 1.16, -1.48, -4.05, -5.4, -6.9], "lines": [2.6, 9.9], "cap": [false, true], "q": 0.075,
       "e": "gjgg",

@@ -19,6 +19,9 @@ pub struct Fold {
     pub of: &'static str,
     /// Points that stand out of the shape instead of faces that are folded.
     pub proud: bool,
+    /// The largest of the wrong faces: its corners, each with the way it
+    /// says it looks.
+    pub worst: [[[f64; 3]; 2]; 3],
 }
 
 /// Places so far apart are told one by one.
@@ -26,22 +29,36 @@ const CELL: f64 = 0.06;
 
 /// What lies in one such place, by its material and kind: the sum of the
 /// places, the area and how many they are.
-type Cells = BTreeMap<([i32; 3], &'static str, bool), (V, f64, usize)>;
+type Cells = BTreeMap<([i32; 3], &'static str, bool), Cell>;
+
+#[derive(Clone, Copy, Default)]
+struct Cell {
+    sum: V,
+    mm2: f64,
+    many: usize,
+    most: f64,
+    worst: [[V; 2]; 3],
+}
 
 #[derive(Default)]
 struct Heap(Cells);
 
 impl Heap {
-    fn put(&mut self, at: V, mm2: f64, of: &'static str, proud: bool) {
+    fn put(&mut self, at: V, mm2: f64, of: &'static str, proud: bool, face: [[V; 2]; 3]) {
         let cell = [at.x, at.y, at.z].map(|c| (c / CELL).round() as i32);
-        let e = self.0.entry((cell, of, proud)).or_insert((V::default(), 0.0, 0));
-        *e = (e.0 + at, e.1 + mm2, e.2 + 1);
+        let e = self.0.entry((cell, of, proud)).or_default();
+        if mm2 > e.most {
+            (e.most, e.worst) = (mm2, face);
+        }
+        (e.sum, e.mm2, e.many) = (e.sum + at, e.mm2 + mm2, e.many + 1);
     }
     fn told(self) -> Vec<Fold> {
         let mut all: Vec<Fold> = (self.0.into_iter())
-            .map(|((_, of, proud), (sum, mm2, many))| {
-                let at = sum * (1.0 / many as f64);
-                Fold { at: [at.x, at.y, at.z], mm2, many, of, proud }
+            .map(|((_, of, proud), c)| {
+                let flat = |p: V| [p.x, p.y, p.z];
+                let at = flat(c.sum * (1.0 / c.many as f64));
+                let worst = c.worst.map(|q| q.map(flat));
+                Fold { at, mm2: c.mm2, many: c.many, of, proud, worst }
             })
             .collect();
         all.sort_by(|a, b| b.mm2.total_cmp(&a.mm2));
@@ -73,8 +90,17 @@ pub(crate) fn of_panel(g: &Geo, on: &Master, lift: f64) -> Vec<Fold> {
         let out = (*p - q).dot(m);
         // Far away the nearest place says nothing: a well behind an opening.
         if (*p - q).len() < 0.03 && out > lift.max(0.0) + 0.0022 {
-            heap.put(*p, out * 1000.0, "", true);
+            heap.put(*p, out * 1000.0, "", true, [[*p, m]; 3]);
         }
+    }
+    heap.told()
+}
+
+/// The places where a surface that things are laid on runs back past itself.
+pub(crate) fn of_surface(turned: &[V]) -> Vec<Fold> {
+    let mut heap = Heap::default();
+    for p in turned {
+        heap.put(*p, 1e4, "", false, [[*p, V::default()]; 3]);
     }
     heap.told()
 }
@@ -92,7 +118,8 @@ fn folded(g: &Geo, heap: &mut Heap) {
             if area > 3e-7 && long > 0.0015 && agree > 0.6 {
                 let mean = (na + nb + nc).unit();
                 if face.dot(mean) < 0.55 * 2.0 * area {
-                    heap.put((a + b + c) * (1.0 / 3.0), area * 1e6, m.name(), false);
+                    let face = [[a, na], [b, nb], [c, nc]];
+                    heap.put((a + b + c) * (1.0 / 3.0), area * 1e6, m.name(), false, face);
                 }
             }
         }

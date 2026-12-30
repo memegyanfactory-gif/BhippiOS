@@ -690,6 +690,8 @@ fn swept(path: &[V], up: V, f: impl Fn(f64) -> Vec<[f64; 2]>, m: Mat) -> Geo {
         let t = (path[(i + 1).min(n - 1)] - path[i.saturating_sub(1)]).unit();
         let side = up.cross(t);
         let side = if side.len() < 1e-3 { last } else { side.unit() };
+        // Where the path passes `up` it does not turn round.
+        let side = if i > 0 && side.dot(last) < 0.0 { -side } else { side };
         last = side;
         let u = t.cross(side);
         let ring = f(line.at[i] / line.length().max(1e-9));

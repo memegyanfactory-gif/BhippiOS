@@ -1878,15 +1878,17 @@ impl Net<'_> {
                     (0..4).any(|s| on & (1 << s) != 0 && self.ends[s] != End::Middle)
                 })
         };
-        for q in &quads {
+        let mut quads = quads;
+        for q in &mut quads {
             let mat = if rim_cell(q) { self.rim.map_or(self.mat, |r| r.1) } else { self.mat };
-            let mut q = q.map(|i| name[i as usize]);
-            // A sliver that came to lie over its neighbour still looks out.
-            let up = q.iter().fold(V::default(), |a, i| a + g.n[*i as usize]);
-            if g.face_normal(q).dot(up) < 0.0 {
+            let named = q.map(|i| name[i as usize]);
+            // A sliver that came to lie over its neighbour still looks out,
+            // and so does the other side of it.
+            let up = named.iter().fold(V::default(), |a, i| a + g.n[*i as usize]);
+            if g.face_normal(named).dot(up) < 0.0 {
                 q.reverse();
             }
-            g.quad(q, mat);
+            g.quad(q.map(|i| name[i as usize]), mat);
         }
         // The rolled edges and what lies behind them; a rim goes round them.
         let edge = self.rim.map_or(self.mat, |r| r.1);
@@ -1902,10 +1904,12 @@ impl Net<'_> {
             let long = out.len().max(1e-6);
             let flat = out * (1.0 / long);
             let half = std::f64::consts::FRAC_1_SQRT_2;
+            // Never lower than the edge goes: it would turn back up.
+            let drop = r.min(deep * 0.9);
             let steps = [
-                (half * r, (1.0 - half) * r, 0.785 * r),
-                (r, r, 1.571 * r),
-                (r, deep, r * 0.571 + deep),
+                (half * r, (1.0 - half) * drop, 0.785 * r),
+                (r, drop, 1.571 * r),
+                (r, deep, 1.571 * r + deep - drop),
             ];
             let mut ids = vec![name[i as usize]];
             for (k, (o, d, along)) in steps.iter().enumerate() {
@@ -2038,11 +2042,13 @@ impl Net<'_> {
                         } else {
                             across.unit()
                         };
-                        [0.0, 0.04, 0.5, 1.0].map(|t: f64| {
-                            // The well is a little wider than its mouth.
-                            let wide = smooth(0.0, 0.05, t) * 0.012;
-                            let q = at + dir * (deep * t) + looks * wide;
-                            let id = walls.vert(q, [q.y + q.z, deep * t], 0);
+                        // The well is a little wider than its mouth: it goes
+                        // out as much as it goes down, so that no part of the
+                        // wall lies flat under the skin.
+                        let wide = 0.012f64.min(deep * 0.3);
+                        [0.0, wide, mix(wide, deep, 0.5), deep].map(|down: f64| {
+                            let q = at + dir * down + looks * down.min(wide);
+                            let id = walls.vert(q, [q.y + q.z, down], 0);
                             walls.n.push(looks);
                             id
                         })

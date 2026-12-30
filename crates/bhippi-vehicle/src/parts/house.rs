@@ -21,36 +21,42 @@ fn outline(corners: &[[f64; 3]], shift: &dyn Fn([f64; 2]) -> f64) -> Vec<V> {
         // is to the left of the way.
         ([dx / l, dz / l], [-dz / l, dx / l])
     };
+    // Where two moved walls meet, and by how much the way turns there.
+    let moved: Vec<([f64; 2], f64)> = (0..n)
+        .map(|i| {
+            let (c, (d0, n0), (d1, n1)) = (corners[i], edge(i + n - 1), edge(i));
+            let (s0, s1) = (shift(n0), shift(n1));
+            let cross = d0[0] * d1[1] - d0[1] * d1[0];
+            let a = [c[0] + n0[0] * s0, c[1] + n0[1] * s0];
+            if cross.abs() < 1e-6 {
+                return (a, 0.0);
+            }
+            let b = [c[0] + n1[0] * s1, c[1] + n1[1] * s1];
+            let t = ((b[0] - a[0]) * d1[1] - (b[1] - a[1]) * d1[0]) / cross;
+            let turn = cross.atan2(d0[0] * d1[0] + d0[1] * d1[1]);
+            ([a[0] + d0[0] * t, a[1] + d0[1] * t], turn)
+        })
+        .collect();
+    let long = |i: usize| -> f64 {
+        let (a, b) = (moved[i % n].0, moved[(i + 1) % n].0);
+        (b[0] - a[0]).hypot(b[1] - a[1])
+    };
     let mut out = Vec::new();
     for (i, c) in corners.iter().enumerate() {
-        let ((d0, n0), (d1, n1)) = (edge(i + n - 1), edge(i));
-        let (s0, s1) = (shift(n0), shift(n1));
-        // Where the two moved walls meet.
-        let cross = d0[0] * d1[1] - d0[1] * d1[0];
-        let a = [c[0] + n0[0] * s0, c[1] + n0[1] * s0];
-        if cross.abs() < 1e-6 {
-            out.push(v(a[0], 0.0, a[1]));
-            continue;
-        }
-        let b = [c[0] + n1[0] * s1, c[1] + n1[1] * s1];
-        let t = ((b[0] - a[0]) * d1[1] - (b[1] - a[1]) * d1[0]) / cross;
-        let p = [a[0] + d0[0] * t, a[1] + d0[1] * t];
-        if c[2] <= 0.0 {
+        let (p, turn) = moved[i];
+        if c[2] <= 0.0 || turn == 0.0 {
             out.push(v(p[0], 0.0, p[1]));
             continue;
         }
-        // The round: it touches both walls.
-        let turn = cross.atan2(d0[0] * d1[0] + d0[1] * d1[1]);
-        let back = c[2] * (turn.abs() / 2.0).tan();
-        let a = [p[0] - d0[0] * back, p[1] - d0[1] * back];
+        // The round touches both walls; on a short one two of them have room.
+        let half = (turn.abs() / 2.0).tan().max(1e-3);
+        let r = c[2].min(long(i + n - 1).min(long(i)) * 0.45 / half);
+        let d0 = edge(i + n - 1).0;
+        let a = [p[0] - d0[0] * r * half, p[1] - d0[1] * r * half];
         let side = turn.signum();
-        let mid = [a[0] - d0[1] * c[2] * side, a[1] + d0[0] * c[2] * side];
+        let mid = [a[0] - d0[1] * r * side, a[1] + d0[0] * r * side];
         // As many points whatever the storey, so that walls join up.
-        let plain = {
-            let (e0, e1) = (edge(i + n - 1).0, edge(i).0);
-            (e0[0] * e1[1] - e0[1] * e1[0]).atan2(e0[0] * e1[0] + e0[1] * e1[1])
-        };
-        let steps = ((plain.abs() / 0.27).ceil() as usize).max(2);
+        let steps = ((turn.abs() / 0.27).ceil() as usize).max(2);
         for k in 0..=steps {
             let f = turn * k as f64 / steps as f64;
             let (s, co) = f.sin_cos();
@@ -272,8 +278,11 @@ fn storey(
                 .filter(|i| faces(&r.on, &walls[*i]) && walls[*i].long > r.w + 0.1)
                 .min_by(|a, b| far(&walls[*a]).total_cmp(&far(&walls[*b])))
                 .ok_or_else(|| format!("no wall takes a window {} wide at {p:?}", r.w))?;
-            let room = r.w / 2.0 + 0.05;
-            own[near].push(along(&walls[near]).clamp(room, walls[near].long - room));
+            // Within the wall at its upper edge too, where it may be narrower.
+            let (w, room) = (&walls[near], r.w / 2.0 + 0.05);
+            let up = ((r.y + r.h / 2.0 + r.frame) / s.h).clamp(0.0, 1.0);
+            let ends = [w.skew[0].max(0.0) * up + room, w.long + w.skew[1].min(0.0) * up - room];
+            own[near].push(along(w).clamp(ends[0], ends[1].max(ends[0])));
         }
         for ((w, holes), own) in
             walls.iter().zip(&mut open).zip(own).filter(|((w, _), _)| faces(&r.on, w))
@@ -361,7 +370,7 @@ fn storey(
         g.add(skin.shaded(25.0));
     }
     if s.base && level == 0 {
-        g.add(mesh::cap_of(&even(&base), m).facing(-Y).shaded(25.0));
+        g.add(flat(&base, m).facing(-Y).shaded(25.0));
     }
     if cut.contains(&true) {
         let lining = mat(if s.lining.is_empty() { &s.m } else { &s.lining })?;
@@ -470,92 +479,153 @@ fn pieces(long: f64) -> usize {
 /// A flat place with quads fine enough to be shaded by what stands on it:
 /// rows across it from front to rear.
 fn flat(ring: &[V], m: Mat) -> Geo {
-    let ring = &blunt(ring);
+    let (ring, mut g) = tipped(ring, m);
+    let (n, y) = (ring.len(), ring[0].y);
+    let area: f64 = (0..n)
+        .map(|i| {
+            let (a, b) = (ring[i], ring[(i + 1) % n]);
+            (a.x * b.z - b.x * a.z) / 2.0
+        })
+        .sum::<f64>()
+        .abs();
+    // The rows that go through a corner: the front edge itself, however it
+    // leans, then straight across, then the rear edge.
+    let end = |sign: f64| -> [V; 2] {
+        let far = |i: &usize| (ring[*i].z + ring[(*i + 1) % n].z) * sign;
+        let flat = |i: &usize| {
+            let d = ring[(*i + 1) % n] - ring[*i];
+            d.z.abs() <= d.x.abs() * LEAN + 1e-9
+        };
+        let i = (0..n).filter(flat).max_by(|a, b| far(a).total_cmp(&far(b))).unwrap_or(0);
+        let (a, b) = (ring[i], ring[(i + 1) % n]);
+        if a.x < b.x { [a, b] } else { [b, a] }
+    };
+    let (front, rear) = (end(1.0), end(-1.0));
+    let (from, to) = (front[0].z.min(front[1].z), rear[0].z.max(rear[1].z));
+    let mut zs: Vec<f64> =
+        ring.iter().map(|p| p.z).filter(|z| *z < from - 0.011 && *z > to + 0.011).collect();
+    zs.sort_by(|a, b| b.total_cmp(a));
+    zs.dedup_by(|a, b| (*a - *b).abs() < 0.01);
+    let mut keys = vec![front];
+    keys.extend(zs.iter().filter_map(|z| {
+        let on = crossings(&ring, *z);
+        Some([v(on.first()?[0], y, *z), v(on.last()?[1], y, *z)])
+    }));
+    keys.push(rear);
+    let quad = |a: &[V; 2], b: &[V; 2]| {
+        let c = [a[0], a[1], b[1], b[0]];
+        (0..4).map(|i| (c[i].x * c[(i + 1) % 4].z - c[(i + 1) % 4].x * c[i].z) / 2.0).sum::<f64>()
+    };
+    let bands: Vec<f64> = keys.windows(2).map(|w| quad(&w[0], &w[1])).collect();
+    let even = bands.iter().all(|b| b.abs() < 1e-9 || b.signum() == bands[0].signum());
+    let whole = even && (bands.iter().sum::<f64>().abs() - area).abs() < area * 0.004;
+    if !whole {
+        g.add(strips(&ring, m));
+        return g;
+    }
+    let mut at: Vec<[V; 2]> = Vec::new();
+    for w in keys.windows(2) {
+        let long = [0, 1].map(|k| (w[1][k].z - w[0][k].z).abs());
+        let k = pieces(long[0].max(long[1]));
+        at.extend((0..k).map(|i| [0, 1].map(|s| w[0][s].lerp(w[1][s], i as f64 / k as f64))));
+    }
+    at.push(rear);
+    let most = at.iter().map(|r| r[1].x - r[0].x).fold(0.0f64, f64::max);
+    let n = pieces(most).max(2);
+    g.add(mesh::grid(n, at.len() - 1, m, |i, j| at[j][0].lerp(at[j][1], i as f64 / n as f64)));
+    g
+}
+
+/// So much an edge may run to the rear, for each metre across, and still be
+/// the first row of a flat place.
+const LEAN: f64 = 0.35;
+
+/// Where the place lies at one z, from left to right: one stretch, or several
+/// where it turns back on itself.
+fn crossings(ring: &[V], z: f64) -> Vec<[f64; 2]> {
+    // A corner counts to the side before it and to the one behind it alike.
+    let cut = |z: f64| -> Vec<f64> {
+        let mut l: Vec<f64> = (0..ring.len())
+            .filter_map(|i| {
+                let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
+                ((a.z > z) != (b.z > z)).then(|| mix(a.x, b.x, (z - a.z) / (b.z - a.z)))
+            })
+            .collect();
+        l.sort_by(f64::total_cmp);
+        l
+    };
+    let mut all: Vec<[f64; 2]> = [z + 1e-6, z - 1e-6]
+        .iter()
+        .flat_map(|z| cut(*z).as_chunks::<2>().0.to_vec())
+        .collect();
+    all.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    let mut out: Vec<[f64; 2]> = Vec::new();
+    for s in all {
+        match out.last_mut() {
+            Some(l) if s[0] <= l[1] + 1e-3 => l[1] = l[1].max(s[1]),
+            _ => out.push(s),
+        }
+    }
+    out
+}
+
+/// A place that turns back on itself: between two corners' rows it is one
+/// stretch or several, and each is filled by itself.
+fn strips(ring: &[V], m: Mat) -> Geo {
     let y = ring[0].y;
     let mut zs: Vec<f64> = ring.iter().map(|p| p.z).collect();
     zs.sort_by(f64::total_cmp);
-    zs.dedup_by(|a, b| (*a - *b).abs() < 0.01);
-    // How far it reaches to both sides at z.
-    let across = |z: f64| {
-        let (mut lo, mut hi) = (f64::MAX, f64::MIN);
-        for i in 0..ring.len() {
-            let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
-            if z < a.z.min(b.z) - 0.011 || z > a.z.max(b.z) + 0.011 {
-                continue;
-            }
-            let t = |z: f64| ((z - a.z) / (b.z - a.z)).clamp(0.0, 1.0);
-            let ends = if (a.z - b.z).abs() < 0.011 { [0.0, 1.0] } else { [t(z), t(z)] };
-            for t in ends {
-                let x = mix(a.x, b.x, t);
-                (lo, hi) = (lo.min(x), hi.max(x));
-            }
-        }
-        (lo, hi)
-    };
-    let ends = zs.first().zip(zs.last()).map(|(a, b)| (across(*a), across(*b)));
-    // A point at the front would squeeze a row together; and a plan that
-    // turns back on itself has no rows.
-    let area: f64 = (0..ring.len())
-        .map(|i| {
-            let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
-            (a.x * b.z - b.x * a.z) / 2.0
-        })
-        .sum();
-    let rows: f64 = zs
-        .windows(2)
-        .map(|w| {
-            let (a, b) = (across(w[0]), across(w[1]));
-            (a.1 - a.0 + b.1 - b.0) / 2.0 * (w[1] - w[0])
-        })
-        .sum();
-    let good = ends.is_some_and(|(a, b)| a.1 - a.0 > 0.05 && b.1 - b.0 > 0.05);
-    if !good || (rows - area.abs()).abs() > area.abs() * 0.02 {
-        return mesh::cap_of(&even(ring), m);
-    }
-    let mut at: Vec<f64> = Vec::new();
+    zs.dedup_by(|a, b| (*a - *b).abs() < 1e-4);
+    let mut g = Geo::default();
     for w in zs.windows(2) {
-        let k = pieces(w[1] - w[0]);
-        at.extend((0..k).map(|i| mix(w[0], w[1], i as f64 / k as f64)));
+        let e = (w[1] - w[0]) * 1e-3;
+        let cut = |z: f64| -> Vec<f64> {
+            let mut l: Vec<f64> = (0..ring.len())
+                .filter_map(|i| {
+                    let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
+                    ((a.z > z) != (b.z > z)).then(|| mix(a.x, b.x, (z - a.z) / (b.z - a.z)))
+                })
+                .collect();
+            l.sort_by(f64::total_cmp);
+            l
+        };
+        let (a, b) = (cut(w[0] + e), cut(w[1] - e));
+        for (p, q) in a.as_chunks::<2>().0.iter().zip(b.as_chunks::<2>().0) {
+            let n = pieces((p[1] - p[0]).max(q[1] - q[0]));
+            let k = pieces(w[1] - w[0]);
+            g.add(mesh::grid(n, k, m, |i, j| {
+                let (s, t) = (i as f64 / n as f64, j as f64 / k as f64);
+                v(mix(mix(p[0], p[1], s), mix(q[0], q[1], s), t), y, mix(w[0], w[1], t))
+            }));
+        }
     }
-    at.push(zs[zs.len() - 1]);
-    let most = at.iter().map(|z| across(*z)).fold(0.0f64, |w, (a, b)| w.max(b - a));
-    let n = pieces(most).max(2);
-    mesh::grid(n, at.len() - 1, m, |i, j| {
-        let (lo, hi) = across(at[j]);
-        v(mix(lo, hi, i as f64 / n as f64), y, at[j])
-    })
+    g
 }
 
-/// A front that comes to a very wide point gets a tip of a hand's width, so
-/// that the first row across has a length.
-fn blunt(ring: &[V]) -> Vec<V> {
-    let mut r = ring.to_vec();
+/// A front or a rear that comes to a point gets a tip of a hand's width, so
+/// that the first row across has a length: the ring without the tips, and the
+/// tips.
+fn tipped(ring: &[V], m: Mat) -> (Vec<V>, Geo) {
+    let (mut r, mut g) = (ring.to_vec(), Geo::default());
     for sign in [1.0, -1.0] {
         let n = r.len();
         let i = (0..n).max_by(|a, b| (r[*a].z * sign).total_cmp(&(r[*b].z * sign))).unwrap_or(0);
         let (a, p, b) = (r[(i + n - 1) % n], r[i], r[(i + 1) % n]);
-        let wide = (a - p).unit().dot((b - p).unit()) < -0.85;
-        if !wide || (p.z - a.z).abs() < 0.011 || (p.z - b.z).abs() < 0.011 {
+        let flat = |q: V| (q.z - p.z).abs() <= (q.x - p.x).abs() * LEAN + 1e-9;
+        // An edge across is there already, unless both of a wide point are.
+        if flat(a) != flat(b) || (flat(a) && ((p.z - a.z).abs() < 0.011 || (p.z - b.z).abs() < 0.011)) {
             continue;
         }
-        let cut = |q: V| p.lerp(q, (0.07 / (q - p).len().max(1e-9)).min(0.5));
-        r.splice(i..=i, [cut(a), cut(b)]);
+        let cut = |q: V| p.lerp(q, (0.07 / (q - p).len().max(1e-9)).min(0.4));
+        let (ca, cb) = (cut(a), cut(b));
+        let start = g.p.len() as u32;
+        for q in [p, ca, (ca + cb) * 0.5, cb] {
+            g.vert(q, [q.x, q.z], 0);
+        }
+        g.quad([start, start + 1, start + 2, start + 3], m);
+        r.splice(i..=i, [ca, cb]);
     }
-    r
-}
-
-/// A closed ring with an even number of points, as a cap needs it.
-fn even(ring: &[V]) -> Vec<V> {
-    let mut r = ring.to_vec();
-    if r.len() % 2 == 1 {
-        // One more in the middle of the longest side.
-        let n = r.len();
-        let long = |i: usize| (r[(i + 1) % n] - r[i]).len();
-        let i = (0..n).max_by(|a, b| long(*a).total_cmp(&long(*b))).unwrap_or(0);
-        let mid = (r[i] + r[(i + 1) % n]) * 0.5;
-        r.insert(i + 1, mid);
-    }
-    r
+    (r, g)
 }
 
 /// A wall with openings: outer and inner side, the reveals, frames and glass.

@@ -36,6 +36,13 @@ fn unit(a: P2) -> P2 {
     [a[0] / l, a[1] / l]
 }
 
+/// Where a stroke runs out of its letter: the points past its foot or top, and
+/// for both ends the line it is cut off at, by a point of it and the way in.
+struct Cut {
+    points: Vec<bool>,
+    ends: [Option<(P2, P2)>; 2],
+}
+
 impl Path {
     /// How far a place is from its edge, `h` being half its width.
     fn away(&self, q: P2, h: f64) -> f64 {
@@ -543,11 +550,20 @@ impl Words {
     /// The letters raised from a surface: `put` places a point of the text
     /// (in heights, from its middle) at a share of their thickness. `soft`
     /// is the bevel's width in strokes.
-    pub fn raised(&self, m: Mat, soft: f64, fine: f64, put: &dyn Fn(P2, f64) -> V, face: V) -> Geo {
+    pub fn raised(&self, m: Mat, soft: f64, put: &dyn Fn(P2, f64) -> V, face: V) -> Geo {
         let mut g = Geo::default();
         for (l, x) in &self.letters {
             let place = |q: P2, up: f64| put([q[0] + x - self.long / 2.0, q[1] - 0.5], up);
-            g.add(l.raised(m, soft, fine, &place, face));
+            // Where strokes meet the first one lies on top, by a hair.
+            for (k, p) in l.paths.iter().enumerate() {
+                g.add(p.raised(l, m, soft, k as f64 * 0.004, &place));
+            }
+        }
+        // Seen from its own side.
+        if let Some(q) = g.q.first()
+            && g.face_normal(*q).dot(face) < 0.0
+        {
+            g = g.flipped();
         }
         g
     }
@@ -560,7 +576,7 @@ impl Words {
         let mut g = Geo::default();
         for (l, x) in &self.letters {
             for p in &l.paths {
-                p.ribbon(l, m, &mut g, &|q| put([q[0] + x - self.long / 2.0, q[1] - 0.5]));
+                g.add(p.ribbon(l, m, &|q| put([q[0] + x - self.long / 2.0, q[1] - 0.5])));
             }
         }
         g.facing(face)
@@ -568,53 +584,195 @@ impl Words {
 }
 
 impl Path {
-    /// Its stroke as one row of quads, cut off flat at the letter's edges.
-    fn ribbon(&self, l: &Letter, m: Mat, g: &mut Geo, put: &dyn Fn(P2) -> V) {
-        // Only the points where it has turned enough since the last.
+    /// Its line with only the points where it has turned enough since the last.
+    fn turned(&self, same: f64) -> Vec<P2> {
         let n = self.p.len();
         let way = |i: usize| unit(sub(self.p[i + 1], self.p[i]));
-        let mut keep = vec![0];
+        let mut keep = vec![self.p[0]];
         let mut last = way(0);
         for i in 1..n - 1 {
-            if dot(way(i), last) < 0.965 {
-                keep.push(i);
-                last = way(i);
+            if dot(way(i), last) >= same {
+                continue;
             }
+            // Two round corners that all but touch share their point.
+            let d = sub(self.p[i], keep[keep.len() - 1]);
+            if self.sharp[i] || dot(d, d) > 1.5e-4 || keep.len() == 1 {
+                keep.push(self.p[i]);
+            }
+            last = way(i);
         }
-        keep.push(n - 1);
-        let p: Vec<P2> = keep.iter().map(|i| self.p[*i]).collect();
+        keep.push(self.p[n - 1]);
+        keep
+    }
+
+    /// Places on the left and on the right of the line `p`, `w` out from its
+    /// middle, for every one of its points; they stay `e` within its ends and
+    /// within the letter's foot and top. A corner that runs out past those is
+    /// cut off flat: there are two for each of the `cut` points.
+    fn flanks(&self, p: &[P2], cut: &Cut, w: f64, e: f64) -> Vec<[P2; 2]> {
         let n = p.len();
-        let mut sides: [Vec<P2>; 2] = Default::default();
+        let p = if self.closed { p.to_vec() } else { self.within(p, e) };
+        let mut out: Vec<[P2; 2]> = Vec::with_capacity(n + 3);
         for i in 0..n {
-            let after = (i + 1 < n).then(|| unit(sub(p[i + 1], p[i])));
-            let before = (i > 0).then(|| unit(sub(p[i], p[i - 1])));
-            let (a, b) = if self.closed {
-                (
-                    before.unwrap_or_else(|| unit(sub(p[n - 1], p[n - 2]))),
-                    after.unwrap_or_else(|| unit(sub(p[1], p[0]))),
-                )
-            } else {
-                (before.or(after).unwrap_or([1.0, 0.0]), after.or(before).unwrap_or([1.0, 0.0]))
+            let way = |a: usize, b: usize| unit(sub(p[b], p[a]));
+            let (a, b) = match (i, self.closed) {
+                (0, true) => (way(n - 2, n - 1), way(0, 1)),
+                (i, true) if i + 1 == n => (way(n - 2, n - 1), way(0, 1)),
+                (0, false) => (way(0, 1), way(0, 1)),
+                (i, false) if i + 1 == n => (way(n - 2, n - 1), way(n - 2, n - 1)),
+                (i, _) => (way(i - 1, i), way(i, i + 1)),
             };
             let mid = unit([a[0] + b[0], a[1] + b[1]]);
-            let far = l.h / dot(mid, a).max(0.42);
-            for (k, s) in [1.0, -1.0].into_iter().enumerate() {
-                // A sharp corner ends at the line and at the top, too.
-                let y = p[i][1] + mid[0] * far * s;
-                let y = if i > 0 && i + 1 < n { y.clamp(0.0, 1.0) } else { y };
-                sides[k].push([p[i][0] - mid[1] * far * s, y]);
+            let far = w / dot(mid, a).max(0.2);
+            let at = |s: f64| [p[i][0] - mid[1] * far * s, p[i][1] + mid[0] * far * s];
+            if !cut.points[i] {
+                out.push([at(1.0), at(-1.0)]);
+                continue;
+            }
+            let pair = [1.0, -1.0].map(|s| {
+                let m = at(s);
+                let line = m[1].clamp(e, 1.0 - e);
+                [a, b].map(|d| {
+                    if line == m[1] || d[1].abs() < 1e-6 {
+                        return [m[0], line];
+                    }
+                    let o = [p[i][0] - d[1] * w * s, p[i][1] + d[0] * w * s];
+                    [o[0] + d[0] * (line - o[1]) / d[1], line]
+                })
+            });
+            out.extend([0, 1].map(|k| [pair[0][k], pair[1][k]]));
+        }
+        // Slanting strokes run past the foot and the top, or out at the side:
+        // there they end at a line, and `e` within it.
+        let last = out.len() - 1;
+        for (end, i, k) in [(0, 0, 1), (1, last, last - 1)] {
+            let Some((on, into)) = cut.ends[end] else { continue };
+            for s in 0..2 {
+                let (a, b) = (out[i][s], out[k][s]);
+                let far = |q: P2| dot(sub(q, on), into) - e;
+                let t = (far(a) / (far(a) - far(b))).clamp(-1.0, 0.95);
+                out[i][s] = [mix(a[0], b[0], t), mix(a[1], b[1], t)];
             }
         }
-        // Slanting strokes run past the line and the top: cut there.
-        for s in &mut sides {
-            for (e, i) in [(0, 1), (n - 1, n - 2)] {
-                let (a, b) = (s[e], s[i]);
+        out
+    }
+
+    /// The same points pushed together at both ends, so that they begin and end
+    /// `e` along the line.
+    fn within(&self, p: &[P2], e: f64) -> Vec<P2> {
+        let long = |a: P2, b: P2| dot(sub(b, a), sub(b, a)).sqrt();
+        let mut at = vec![0.0];
+        for w in p.windows(2) {
+            at.push(at[at.len() - 1] + long(w[0], w[1]));
+        }
+        let all = at[at.len() - 1];
+        let e = e.min(all * 0.24);
+        // Points up to twice as far in make room for the end.
+        let to = |s: f64| if s < 2.0 * e { e + s / 2.0 } else { s };
+        let last = p.len() - 1;
+        (at.iter().enumerate())
+            .map(|(i, s)| {
+                let s = if *s < all / 2.0 { to(*s) } else { all - to(all - *s) };
+                if s == at[i] {
+                    return p[i];
+                }
+                let k = (1..last).find(|k| at[*k] >= s).unwrap_or(last);
+                let t = (s - at[k - 1]) / (at[k] - at[k - 1]).max(1e-12);
+                [mix(p[k - 1][0], p[k][0], t), mix(p[k - 1][1], p[k][1], t)]
+            })
+            .collect()
+    }
+
+    /// Where a stroke `w` wide on both sides runs out of the letter.
+    fn cut(&self, l: &Letter, p: &[P2], w: f64) -> Cut {
+        let n = p.len();
+        let mut cut = Cut { points: vec![false; n], ends: [None; 2] };
+        let all = self.flanks(p, &cut, w, 0.0);
+        let past = |q: &P2| q[1] < -1e-6 || q[1] > 1.0 + 1e-6;
+        cut.points = (0..n).map(|i| i > 0 && i + 1 < n && all[i].iter().any(past)).collect();
+        if self.closed {
+            return cut;
+        }
+        let all = self.flanks(p, &cut, w, 0.0);
+        let last = all.len() - 1;
+        cut.ends = [(0, 1), (last, last - 1)].map(|(i, k)| {
+            // Each side back along its line to the foot or the top, and then
+            // to the letter's side; a hair out there does not count.
+            let ends = [0, 1].map(|s| {
+                let (mut a, b) = (all[i][s], all[k][s]);
                 let edge = a[1].clamp(0.0, 1.0);
-                if a[1] != edge && (b[1] - a[1]).abs() > 1e-9 {
-                    s[e] = [mix(a[0], b[0], (edge - a[1]) / (b[1] - a[1])), edge];
+                if (a[1] - edge).abs() > 1e-9 && (b[1] - a[1]).abs() > 1e-9 {
+                    a = [mix(a[0], b[0], (edge - a[1]) / (b[1] - a[1])), edge];
+                }
+                let edge = a[0].clamp(0.0, l.wide);
+                if (a[0] - edge).abs() > 0.15 * l.h && (b[0] - a[0]).abs() > 1e-9 {
+                    a = [edge, mix(a[1], b[1], (edge - a[0]) / (b[0] - a[0]))];
+                }
+                a
+            });
+            let moved = (0..2).any(|s| dot(sub(ends[s], all[i][s]), sub(ends[s], all[i][s])) > 1e-12);
+            let across = unit(sub(ends[1], ends[0]));
+            let into = [-across[1], across[0]];
+            let inside = sub(all[k][0], ends[0]);
+            let into = if dot(into, inside) < 0.0 { [-into[0], -into[1]] } else { into };
+            moved.then_some((ends[0], into))
+        });
+        cut
+    }
+
+    /// Lines beside it, each `w` out and `e` within, as rows of the same
+    /// places along it. On the inner side of a narrow bend they meet and do not
+    /// cross.
+    fn lines(&self, l: &Letter, p: &[P2], rows: &[[f64; 2]]) -> Vec<Vec<[P2; 2]>> {
+        let widest = rows.iter().fold(0.0f64, |a, r| a.max(r[0]));
+        let cut = self.cut(l, p, widest);
+        let mut all: Vec<Vec<[P2; 2]>> =
+            rows.iter().map(|[w, e]| self.flanks(p, &cut, *w, *e)).collect();
+        let n = all[0].len();
+        let mut rings: Vec<Vec<V>> = (0..n)
+            .map(|i| all.iter().flat_map(|r| r[i]).map(|q| v(q[0], q[1], 0.0)).collect())
+            .collect();
+        let of: Vec<usize> =
+            (0..p.len()).flat_map(|i| std::iter::repeat_n(i, 1 + usize::from(cut.points[i]))).collect();
+        let last = p.len() - 1;
+        let ways: Vec<V> = (of.iter())
+            .map(|i| {
+                let way = |a: usize| unit(sub(p[a + 1], p[a]));
+                let (a, b) = if self.closed && (*i == 0 || *i == last) {
+                    (way(last - 1), way(0))
+                } else {
+                    (way(i.saturating_sub(1)), way((*i).min(last - 1)))
+                };
+                v(a[0] + b[0], a[1] + b[1], 0.0).unit()
+            })
+            .collect();
+        // Two at one place stand a hair apart.
+        for i in 1..n {
+            if of[i] == of[i - 1] {
+                for k in 0..rings[i].len() {
+                    if (rings[i][k] - rings[i - 1][k]).len() < 1e-6 {
+                        rings[i - 1][k] = rings[i - 1][k] - ways[i] * 0.0002;
+                        rings[i][k] += ways[i] * 0.0002;
+                    }
                 }
             }
         }
+        crate::mesh::unfolded(&mut rings, &ways, self.closed);
+        for (i, r) in rings.iter().enumerate() {
+            for (k, q) in r.iter().enumerate() {
+                all[k / 2][i][k % 2] = [q.x, q.y];
+            }
+        }
+        all
+    }
+
+    /// Its stroke as one row of quads, cut off flat at the letter's edges.
+    fn ribbon(&self, l: &Letter, m: Mat, put: &dyn Fn(P2) -> V) -> Geo {
+        let mut g = Geo::default();
+        let p = self.turned(0.965);
+        let sides = self.lines(l, &p, &[[l.h, 0.0]]).remove(0);
+        let sides = [0, 1].map(|s| sides.iter().map(|r| r[s]).collect::<Vec<P2>>());
+        let n = sides[0].len();
         // Long strokes bend along with what they are printed on.
         let mut rows: Vec<[P2; 2]> = vec![[sides[0][0], sides[1][0]]];
         for i in 1..n {
@@ -646,135 +804,141 @@ impl Path {
                 g.quad([w[0][k], w[0][k + 1], w[1][k + 1], w[1][k]], m);
             }
         }
+        g
     }
 }
 
-impl Letter {
-    fn slope(&self, q: P2) -> P2 {
-        let e = 1e-4;
-        unit([
-            self.away([q[0] + e, q[1]]) - self.away([q[0] - e, q[1]]),
-            self.away([q[0], q[1] + e]) - self.away([q[0], q[1] - e]),
-        ])
-    }
-
-    /// Its flat face in quads that follow the edge, and its flanks.
-    fn raised(&self, m: Mat, soft: f64, fine: f64, put: &dyn Fn(P2, f64) -> V, face: V) -> Geo {
-        let bevel = self.h * 2.0 * soft;
-        let step = self.h * 2.0 * fine;
-        let (nx, ny) = ((self.wide / step).ceil() as usize + 3, (1.0 / step).ceil() as usize + 3);
-        let at = |i: usize, j: usize| -> P2 {
-            [
-                self.wide / 2.0 + (i as f64 - nx as f64 / 2.0) * step,
-                0.5 + (j as f64 - ny as f64 / 2.0) * step,
-            ]
-        };
-        let inside: Vec<bool> = (0..=nx)
-            .flat_map(|i| (0..=ny).map(move |j| (i, j)))
-            .map(|(i, j)| self.away(at(i, j)) < -bevel)
-            .collect();
-        let is = |i: usize, j: usize| inside[i * (ny + 1) + j];
-        // One point for every cell that has something inside, at the edge if
-        // the edge runs through it.
-        let mut flat: Vec<P2> = Vec::new();
-        let mut cell = vec![u32::MAX; nx * ny];
-        for i in 0..nx {
-            for j in 0..ny {
-                let c = [is(i, j), is(i + 1, j), is(i + 1, j + 1), is(i, j + 1)];
-                if !c.iter().any(|x| *x) {
-                    continue;
-                }
-                let mut p = at(i, j);
-                p = [p[0] + step / 2.0, p[1] + step / 2.0];
-                if !c.iter().all(|x| *x) {
-                    let from = p;
-                    for _ in 0..6 {
-                        let d = self.away(p) + bevel;
-                        let n = self.slope(p);
-                        p = [p[0] - n[0] * d * 0.9, p[1] - n[1] * d * 0.9];
-                    }
-                    // Never far out of its cell.
-                    for k in 0..2 {
-                        p[k] = p[k].clamp(from[k] - step * 0.95, from[k] + step * 0.95);
-                    }
-                }
-                cell[i * ny + j] = flat.len() as u32;
-                flat.push(p);
-            }
-        }
-        // A quad round every point of the grid that lies inside.
-        let mut quads: Vec<[u32; 4]> = Vec::new();
-        for i in 1..nx {
-            for j in 1..ny {
-                if is(i, j) {
-                    let q = [
-                        cell[(i - 1) * ny + j - 1],
-                        cell[i * ny + j - 1],
-                        cell[i * ny + j],
-                        cell[(i - 1) * ny + j],
-                    ];
-                    if q.iter().all(|k| *k != u32::MAX) {
-                        quads.push(q);
-                    }
-                }
-            }
-        }
-        // Its open edges, one after the other.
-        let mut next: std::collections::BTreeMap<(u32, u32), bool> =
-            std::collections::BTreeMap::new();
-        for q in &quads {
-            for k in 0..4 {
-                let e = (q[k], q[(k + 1) % 4]);
-                if next.remove(&(e.1, e.0)).is_none() {
-                    next.insert(e, true);
-                }
-            }
-        }
+impl Path {
+    /// Its stroke raised: flat on top, a bevel and a flank all round it, in
+    /// rows that follow it. `sink`: by what share of the thickness it lies
+    /// lower than the letter's first one.
+    fn raised(
+        &self,
+        l: &Letter,
+        m: Mat,
+        soft: f64,
+        sink: f64,
+        put: &dyn Fn(P2, f64) -> V,
+    ) -> Geo {
         // Down the bevel and the flank: how far out, how high.
-        let rows = [(0.45, 0.955), (0.80, 0.84), (1.0, 0.66), (1.0, -0.12)];
+        const ROWS: [(f64, f64); 5] =
+            [(0.0, 1.0), (0.45, 0.955), (0.80, 0.84), (1.0, 0.66), (1.0, -0.12)];
+        let high = (put([0.0, 1.0], 0.0) - put([0.0, 0.0], 0.0)).len();
+        // Large ones are seen from close by.
+        let p = self.turned(if high > 0.35 { 0.9925 } else { 0.967 });
+        let bevel = l.h * 2.0 * soft;
+        let rows = ROWS.map(|(out, _)| [l.h - bevel * (1.0 - out), bevel * (1.0 - out)]);
+        let lines = self.lines(l, &p, &rows);
+        let n = lines[0].len();
+        // They bend along with what they stand on.
+        let mut along: Vec<(usize, f64)> = vec![(0, 0.0)];
+        let on = |r: usize, s: usize, (i, t): (usize, f64)| -> P2 {
+            let (a, b) = (lines[r][i][s], lines[r][(i + 1).min(n - 1)][s]);
+            [mix(a[0], b[0], t), mix(a[1], b[1], t)]
+        };
+        for i in 0..n - 1 {
+            let off = |s: usize| {
+                let [a, b, c] = [0.0, 1.0, 0.5].map(|t| put(on(4, s, (i, t)), 1.0));
+                (a.lerp(b, 0.5) - c).len()
+            };
+            let steps = (off(0).max(off(1)) / 0.0002).sqrt().ceil().clamp(1.0, 24.0) as usize;
+            along.extend((1..=steps).map(|k| (i, k as f64 / steps as f64)));
+        }
+        let across = {
+            let bow = |at: &(usize, f64)| {
+                let (a, b) = (on(0, 0, *at), on(0, 1, *at));
+                let mid = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+                (put(a, 1.0).lerp(put(b, 1.0), 0.5) - put(mid, 1.0)).len()
+            };
+            let most = along.iter().map(bow).fold(0.0, f64::max);
+            (most / 0.0002).sqrt().ceil().clamp(1.0, 8.0) as usize
+        };
         let mut g = Geo::default();
-        for p in &flat {
-            g.vert(put(*p, 1.0), *p, 0);
-        }
-        for q in &quads {
-            g.quad(*q, m);
-        }
-        let mut rim: std::collections::BTreeMap<u32, [u32; 4]> = std::collections::BTreeMap::new();
-        for e in next.keys() {
-            for k in [e.0, e.1] {
-                if rim.contains_key(&k) {
-                    continue;
-                }
-                let mut p = flat[k as usize];
-                let mut ids = [0u32; 4];
-                let mut done = 0.0;
-                for (r, (out, up)) in rows.iter().enumerate() {
-                    // Follows the way out in small steps, so that corners open.
-                    let far = bevel * out;
-                    while done < far - 1e-9 {
-                        let s = (far - done).min(bevel * 0.25);
-                        let n = self.slope(p);
-                        p = [p[0] + n[0] * s, p[1] + n[1] * s];
-                        done += s;
-                    }
-                    ids[r] = g.vert(put(p, *up), p, 0);
-                }
-                rim.insert(k, ids);
+        let mut place = |r: usize, at: (usize, f64), k: usize| -> u32 {
+            let of = |r: usize| -> P2 {
+                let (a, b, t) = (on(r, 0, at), on(r, 1, at), k as f64 / across as f64);
+                [mix(a[0], b[0], t), mix(a[1], b[1], t)]
+            };
+            let q = of(r);
+            // The flank goes straight down: in the picture it runs on outwards.
+            let flat = if r == 4 { [0, 1].map(|c| 2.0 * q[c] - of(2)[c]) } else { q };
+            g.vert(put(q, ROWS[r].1 - sink), flat, 0)
+        };
+        // Every place along it: over the top from left to right, then down
+        // both sides; at an open end the lines run right across.
+        let last = along.len() - 1;
+        let ids: Vec<Vec<Vec<u32>>> = (along.iter().enumerate())
+            .map(|(i, at)| {
+                let end = !self.closed && (i == 0 || i == last);
+                (0..ROWS.len())
+                    .map(|r| {
+                        let all = r == 0 || end;
+                        (0..=across)
+                            .map(|k| {
+                                let here = all || k == 0 || k == across;
+                                if here { place(r, *at, k) } else { u32::MAX }
+                            })
+                            .collect()
+                    })
+                    .collect()
+            })
+            .collect();
+        for w in ids.windows(2) {
+            let (a, b) = (&w[0], &w[1]);
+            for k in 0..across {
+                g.quad([a[0][k], a[0][k + 1], b[0][k + 1], b[0][k]], m);
+            }
+            for r in 0..ROWS.len() - 1 {
+                g.quad([a[r][0], b[r][0], b[r + 1][0], a[r + 1][0]], m);
+                g.quad([a[r + 1][across], b[r + 1][across], b[r][across], a[r][across]], m);
             }
         }
-        for (a, b) in next.keys() {
-            let (ra, rb) = (rim[a], rim[b]);
-            g.quad([*b, *a, ra[0], rb[0]], m);
-            for r in 0..3 {
-                g.quad([rb[r], ra[r], ra[r + 1], rb[r + 1]], m);
+        if !self.closed {
+            let (a, b) = (&ids[0], &ids[last]);
+            for r in 0..ROWS.len() - 1 {
+                for k in 0..across {
+                    g.quad([a[r][k], a[r + 1][k], a[r + 1][k + 1], a[r][k + 1]], m);
+                    g.quad([b[r][k + 1], b[r + 1][k + 1], b[r + 1][k], b[r][k]], m);
+                }
             }
-        }
-        // Seen from its own side.
-        if let Some(q) = g.q.first()
-            && g.face_normal(*q).dot(face) < 0.0
-        {
-            g = g.flipped();
         }
         g
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A raised letter has no face that lies folded over another.
+    #[test]
+    fn raised_letters_lie_open() {
+        let mut bad = Vec::new();
+        for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789&-./".chars() {
+            for (bold, k) in [(0.145, 0.62), (0.11, 1.0), (0.17, 0.8), (0.22, 1.0), (0.2, 0.55)] {
+                let w = set(&c.to_string(), bold, k, 0.13);
+                let g = w
+                    .raised(Mat::Paint, 0.24, &|q, up| v(q[0], q[1], up * 0.02), Z)
+                    .metred()
+                    .shaded(34.0);
+                let folded = crate::folds::area(&g);
+                // Bold and narrow, some close up: a hair of the letter may fold.
+                if folded > 400.0 {
+                    bad.push(format!("{c} at {bold} {k}: {folded:.0} mm2"));
+                }
+                if let Ok(dir) = std::env::var("BHIPPI_LETTERS") {
+                    let mut t = String::new();
+                    for p in &g.p {
+                        t += &format!("v {} {} {}\n", p.x, p.y, p.z);
+                    }
+                    for q in &g.q {
+                        t += &format!("f {} {} {} {}\n", q[0], q[1], q[2], q[3]);
+                    }
+                    let name = if c.is_alphanumeric() { c } else { '_' };
+                    std::fs::write(format!("{dir}/{name}{bold}_{k}.txt"), t).unwrap();
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{} folded:\n{}", bad.len(), bad.join("\n"));
     }
 }

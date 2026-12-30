@@ -973,9 +973,9 @@ pub(crate) fn letters(
 ) -> Geo {
     // A ring or a dot is a bolt; it keeps its simple shape.
     let plain = text == "O";
-    let (soft, fine) = if plain { (0.18, 0.5) } else { (0.24, 0.27) };
+    let soft = if plain { 0.18 } else { 0.24 };
     typeface::set(text, w, k, if k < 0.9 { 0.13 } else { 0.21 })
-        .raised(m, soft, fine, &put, face)
+        .raised(m, soft, &put, face)
         .metred()
         .shaded(34.0)
 }
@@ -1038,11 +1038,11 @@ pub(crate) fn plate(at: V, rot: [f64; 3], text: &str, size: [f64; 2]) -> Geo {
     let lines: Vec<&str> = text.split('|').collect();
     let many = lines.len() as f64;
     for (k, line) in lines.iter().enumerate() {
-        let flat = letters(line, 0.145, 0.62, Mat::PlateText, |q, up| v(q[0], q[1], up), Z);
-        let wide = flat.p.iter().map(|p| p.x.abs()).fold(0.1, f64::max);
+        let wide = (typeface::set(line, 0.145, 0.62, 0.13).long / 2.0).max(0.1);
         let h = (size[1] * if many > 1.0 { 0.78 / many } else { 0.60 }).min(size[0] * 0.46 / wide);
         let y = size[1] * (0.5 - (k as f64 + 0.5) / many) * 0.90;
-        g.add(flat.moved(|p| v(p.x * h, p.y * h + y, 0.0066 + p.z * 0.0012)).metred());
+        let put = |q: [f64; 2], up: f64| v(q[0] * h, q[1] * h + y, 0.0066 + up * 0.0012);
+        g.add(letters(line, 0.145, 0.62, Mat::PlateText, put, Z));
     }
     for x in [-0.42, 0.42] {
         let bolt = lathe(&[(0.0, 0.006), (0.002, 0.005), (0.0025, 0.0005)], 8, Mat::Steel)

@@ -639,40 +639,74 @@ pub(crate) fn leg(g: &Gear, truck: Option<bool>) -> Result<Geo, String> {
     Ok(out)
 }
 
-/// A streamlined cover over a wheel: a thin shell with a slot below that the
-/// tyre comes out of, with room all round it.
+/// A streamlined cover over a wheel: a thin shell like a drop, level below,
+/// with a slot there that the tyre comes out of.
 fn spat(g: &Gear, m: Mat) -> Geo {
     let at = V::of(g.to);
     let [r, w, _] = g.tyre;
-    let (long, high) = (r * 3.3, r * 1.10);
-    let (n, k) = (30, 24);
+    let (long, high, deep) = (r * 3.3, r * 1.12, r * 0.52);
     let gap = room(g) * 0.75;
-    let reach = r + gap * 1.4;
-    let e = |t: f64| t.signum() * t.abs().powf(0.78);
-    let rings: Vec<Vec<V>> = (0..=n)
+    let wide = w * 0.5 + (r * 0.20).max(gap * 1.6 + 0.010);
+    let slot = w * 0.5 + gap * 0.8;
+    // How far the tyre reaches where the cover ends below.
+    let reach = ((r + gap).powi(2) - (deep * 0.94).powi(2)).max(0.0).sqrt() + gap * 0.3;
+    let at_nose = 0.40 * long;
+    // Where the rings stand: closer at the nose, and on the slot's ends, which
+    // are rounded by the last three.
+    let corner = slot * 0.6;
+    let ends: Vec<(f64, f64)> = [1.0, -1.0]
+        .iter()
+        .flat_map(|d| {
+            [0.0, 0.07, 0.30, 1.0].map(|f| {
+                (d * (reach - corner * f), slot * (1.0 - (1.0 - f) * (1.0 - f)).max(0.0).sqrt())
+            })
+        })
+        .collect();
+    let n = 26;
+    let mut stands: Vec<(f64, f64)> = (0..=n)
         .map(|j| {
             let s = f64::from(j) / f64::from(n);
             let s = mix(1.0 - (s * std::f64::consts::FRAC_PI_2).cos(), s, 0.55);
+            let z = at_nose - long * s;
+            (z, if z.abs() < reach { slot } else { 0.0 })
+        })
+        .filter(|(z, _)| ends.iter().all(|e| (e.0 - z).abs() > r * 0.05))
+        .collect();
+    stands.extend(ends);
+    stands.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let rings: Vec<Vec<V>> = (stands.iter())
+        .map(|&(z, open)| {
+            let s = ((at_nose - z) / long).clamp(0.0, 1.0);
             let fat = (2.05 * half("sym", s)).clamp(0.015, 1.05);
-            let z = at.z + long * (0.40 - s);
-            let y = at.y + r * 0.16 - s * r * 0.10;
-            let side = (w * 0.5 + (r * 0.17).max(gap + 0.006)) * fat;
-            // Half the slot's width here, rounded at its ends.
-            let far = ((z - at.z).abs() / reach).min(1.0);
-            let slot = ((w * 0.5 + gap) * (1.0 - far.powi(5)).powf(0.30)).min(side * 0.985);
-            let from = (slot / side).powf(1.0 / 0.78).clamp(0.0, 1.0).asin();
+            // Fuller below and to the sides: level where the tyre comes out.
+            let full = |e: f64| (1.0 - (1.0 - fat).max(0.0).powf(e)).max(0.03);
+            let y = at.y + r * 0.10 * s;
             let arc = |thick: f64| -> Vec<V> {
-                let (a, b) =
-                    ((side - thick).max(side * 0.5), (high * fat - thick).max(high * fat * 0.5));
-                (0..=k)
-                    .map(|i| {
-                        // From the slot's one edge over the top to the other.
-                        let t = mix(from, TAU - from, f64::from(i) / f64::from(k));
-                        let (c, q) = (t.sin(), -t.cos());
-                        let low = if q < 0.0 { 0.62 } else { 1.0 };
-                        v(at.x + e(c) * a, y + e(q) * b * low, z)
-                    })
-                    .collect()
+                let less = |a: f64| (a - thick).max(a * 0.5);
+                let (a, up) = (less(wide * full(1.9)), less(high * fat));
+                let down = less(deep * full(1.6));
+                let on = |x: f64, e: f64| x.signum() * x.abs().powf(e);
+                let round = |t: f64| {
+                    let (c, q) = (t.sin(), -t.cos());
+                    let (e, b) = if q < 0.0 { (0.46, down) } else { (0.92, up) };
+                    v(at.x + on(c, e) * a, y + on(q, e) * b, at.z + z)
+                };
+                // The underside is level from the slot's edge, or the middle,
+                // to where it turns up; from there on every ring is alike.
+                let turn = 0.80f64.powf(1.0 / 0.46).asin();
+                let foot = |side: f64| -> Vec<V> {
+                    let end = round(if side > 0.0 { turn } else { TAU - turn });
+                    let from = v(at.x + side * open.min(a * 0.74), end.y, end.z);
+                    let sag = down * (1.0 - open / (a * 0.74)).max(0.0) * 0.04;
+                    (0..3).map(|i| from.lerp(end, f64::from(i) / 3.0) - Y * sag).collect()
+                };
+                let over = (0..=200)
+                    .map(|i| round(mix(turn, TAU - turn, f64::from(i) / 200.0)))
+                    .collect();
+                let mut p = foot(1.0);
+                p.extend(Line::new(over).even(24));
+                p.extend(foot(-1.0).into_iter().rev());
+                p
             };
             let mut ring = arc(0.0);
             ring.extend(arc(0.005).into_iter().rev());

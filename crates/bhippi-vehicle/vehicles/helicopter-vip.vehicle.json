@@ -176,7 +176,7 @@
     },
     {"i": "hull", "n": "k", "on": "bulge", "rings": [-0.625, -0.86, -1.98, -2.315], "lines": [2, 8], "cap": [false, false], "q": 0.05, "e": "gjff"},
     {
-      "i": "lid", "n": "gear_main_door", "name": "Landing gear doors", "hull": "k", "v": "b", "at": [1.1, -1.63], "size": [0.24, 1.26], "r": 0.05,
+      "i": "lid", "n": "gear_main_door", "name": "Landing gear doors", "hull": "k", "v": "b", "at": [1.08, -1.53], "size": [0.24, 1.06], "r": 0.05,
       "hinge": "i", "open": 84, "range": [0, 84], "thick": 0.022, "bay": [0.4, "tone1"]
     },
     {

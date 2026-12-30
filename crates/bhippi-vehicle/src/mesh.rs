@@ -691,50 +691,100 @@ pub(crate) fn plate_of(ring: &[V], m: Mat) -> Geo {
 }
 
 /// A ring closed with a grid of quads; its points run anticlockwise as seen
-/// from the side it faces. Needs an even number of points.
+/// from the side it faces. Needs an even number of points. The grid's four
+/// corners come to lie where the ring bends most, so that no quad is squeezed.
 pub(crate) fn cap_of(ring: &[V], m: Mat) -> Geo {
     let n = ring.len();
-    let mut g = Geo::default();
     let c = ring.iter().fold(V::default(), |a, b| a + *b) * (1.0 / n as f64);
     let normal =
         (0..n).fold(V::default(), |a, i| a + (ring[i] - c).cross(ring[(i + 1) % n] - c)).unit();
     let u = (ring[0] - c).unit();
     let w = normal.cross(u);
     let flat = |p: V| [(p - c).dot(u), (p - c).dot(w)];
-    if n == 4 {
-        let ids: Vec<u32> = ring.iter().map(|p| g.vert(*p, flat(*p), 0)).collect();
-        g.quad([ids[0], ids[1], ids[2], ids[3]], m);
-        return g;
-    }
-    // Opposite sides joined by ladders: no point where many edges meet.
     let half = n / 2;
-    let side = (half / 2).max(1);
-    let along = half - side;
-    let at = |i: usize, j: usize| -> V {
-        // The four corners sit at 0, along, half, half + along.
-        let (s, t) = (i as f64 / along as f64, j as f64 / side as f64);
-        let b = ring[i];
-        let top = ring[(half + along - i) % n];
-        let r = ring[along + j];
-        let l = ring[(n - j) % n];
-        let (c0, c1, c2, c3) = (ring[0], ring[along], ring[half], ring[half + along]);
-        b * (1.0 - t) + top * t + l * (1.0 - s) + r * s
-            - (c0 * ((1.0 - s) * (1.0 - t))
-                + c1 * (s * (1.0 - t))
-                + c2 * (s * t)
-                + c3 * ((1.0 - s) * t))
+    if n < 4 || !n.is_multiple_of(2) {
+        return plate_of(ring, m);
+    }
+    // Opposite sides joined by ladders: no point where many edges meet. The
+    // corners sit at `from`, and `along`, half and half + `along` after it.
+    let net = |from: usize, along: usize| -> Vec<V> {
+        let side = half - along;
+        let r = |i: usize| ring[(from + i) % n];
+        let [c0, c1, c2, c3] = [r(0), r(along), r(half), r(half + along)];
+        let mut p = Vec::with_capacity((side + 1) * (along + 1));
+        for j in 0..=side {
+            for i in 0..=along {
+                let (s, t) = (i as f64 / along as f64, j as f64 / side as f64);
+                p.push(
+                    r(i) * (1.0 - t)
+                        + r(half + along - i) * t
+                        + r(n - j) * (1.0 - s)
+                        + r(along + j) * s
+                        - (c0 * ((1.0 - s) * (1.0 - t))
+                            + c1 * (s * (1.0 - t))
+                            + c2 * (s * t)
+                            + c3 * ((1.0 - s) * t)),
+                );
+            }
+        }
+        p
     };
-    for j in 0..=side {
-        for i in 0..=along {
-            let p = at(i, j);
-            g.vert(p, flat(p), 0);
+    let quads = |along: usize| {
+        let id = move |i: usize, j: usize| j * (along + 1) + i;
+        (0..half - along).flat_map(move |j| {
+            (0..along).map(move |i| [id(i, j), id(i + 1, j), id(i + 1, j + 1), id(i, j + 1)])
+        })
+    };
+    // How square the worst corner of the worst quad is: 1 is a right angle,
+    // below 0 it is folded.
+    let worst = |p: &[V], along: usize| {
+        quads(along)
+            .flat_map(|q| (0..4).map(move |k| [q[k], q[(k + 1) % 4], q[(k + 3) % 4]]))
+            .map(|[a, b, d]| {
+                let (e, f) = (p[b] - p[a], p[d] - p[a]);
+                e.cross(f).dot(normal) / (e.len() * f.len()).max(1e-15)
+            })
+            .fold(f64::MAX, f64::min)
+    };
+    // A corner is where the ring turns; a long one is tried at its sharpest.
+    let bend = |i: usize| {
+        let (a, b) = (ring[i] - ring[(i + n - 1) % n], ring[(i + 1) % n] - ring[i]);
+        1.0 - a.unit().dot(b.unit())
+    };
+    let mut from: Vec<usize> = (0..n).collect();
+    let mut sides: Vec<usize> = (1..half).collect();
+    if n > 24 {
+        from.sort_by(|a, b| bend(*b).total_cmp(&bend(*a)));
+        from.truncate(10);
+        from.push(0);
+        sides = [2, 3, 4, 6, 8].iter().map(|k| (half / k).max(1)).collect();
+        sides.extend(sides.clone().iter().map(|k| half - k));
+        sides.sort_unstable();
+        sides.dedup();
+    }
+    let usual = half - (half / 2).max(1);
+    let mut best = (f64::MIN, 0, usual);
+    for f in from {
+        for along in &sides {
+            // As many quads as can be: the middle split makes them squarest.
+            let much = (along * (half - along)) as f64 / (half * half) as f64;
+            let good = worst(&net(f, *along), *along).min(0.5) + much * 0.4;
+            if good > best.0 + 1e-6 {
+                best = (good, f, *along);
+            }
         }
     }
-    let id = |i: usize, j: usize| (j * (along + 1) + i) as u32;
-    for j in 0..side {
-        for i in 0..along {
-            g.quad([id(i, j), id(i + 1, j), id(i + 1, j + 1), id(i, j + 1)], m);
-        }
+    let (_, f, along) = best;
+    let p = net(f, along);
+    if worst(&p, along) < 0.0 {
+        return plate_of(ring, m);
+    }
+    let mut g = Geo::default();
+    for q in &p {
+        g.vert(*q, flat(*q), 0);
+    }
+    for q in quads(along) {
+        g.quad(q.map(|i| i as u32), m);
     }
     g
 }
@@ -800,49 +850,218 @@ pub(crate) fn tube(path: &[V], r: f64, n: usize, m: Mat) -> Geo {
     sweep(path, None, &ring, m)
 }
 
+/// Which way a path goes before and after each of its points; at the ends of
+/// a closed one (the first point stands at its end once more) round the seam.
+fn legs(path: &[V], closed: bool) -> Vec<[V; 2]> {
+    let n = path.len();
+    let far = |a: V, b: V| (a - b).len() > 1e-7;
+    // Two points in one place have no direction between them: the next counts.
+    let after = |i: usize| (i + 1..n).find(|j| far(path[*j], path[i]));
+    let before = |i: usize| (0..i).rev().find(|j| far(path[*j], path[i]));
+    (0..n)
+        .map(|i| {
+            let on = after(i).or(if closed { after(0) } else { None });
+            let off = before(i).or(if closed { before(n - 1) } else { None });
+            let on = on.map(|j| (path[j] - path[i]).unit());
+            let off = off.map(|j| (path[i] - path[j]).unit());
+            [off.or(on).unwrap_or(X), on.or(off).unwrap_or(X)]
+        })
+        .collect()
+}
+
+/// What stands across a way, taken round a bend from way `a` to way `b`
+/// without turning about either.
+fn carried(u: V, a: V, b: V) -> V {
+    let c = a.dot(b);
+    if c < -0.9999 {
+        return u;
+    }
+    let ab = a + b;
+    u - ab * (ab.dot(u) / (1.0 + c)) + b * (2.0 * a.dot(u))
+}
+
 /// A closed section carried along a path. `up`: which way the section's
 /// second number points at each point; without it the section turns as
-/// little as it can. The ends are closed.
+/// little as it can. The ends are closed; where the path comes back to its
+/// first point they are joined there as at any other corner.
 pub(crate) fn sweep(path: &[V], up: Option<&[V]>, section: &[[f64; 2]], m: Mat) -> Geo {
     let n = path.len();
-    let mut rings = Vec::with_capacity(n);
-    let first = (path[1] - path[0]).unit();
-    let mut last = if first.y.abs() < 0.9 { Y } else { Z };
-    for i in 0..n {
-        let (before, after) = (path[i.saturating_sub(1)], path[(i + 1).min(n - 1)]);
-        let t = (after - before).unit();
-        let u = up.map_or(last, |u| u[i]);
-        let side = u.cross(t).unit();
-        let u = t.cross(side).unit();
-        last = u;
-        // A bend's section is wider across, so that the tube keeps its width.
-        let wide = if i > 0 && i + 1 < n {
-            let c = (path[i] - before).unit().dot((after - path[i]).unit());
-            1.0 / ((1.0 + c) / 2.0).max(0.25).sqrt()
-        } else {
-            1.0
-        };
-        let bend = if i > 0 && i + 1 < n {
-            ((path[i] - before).unit() - (after - path[i]).unit()).unit()
-        } else {
-            V::default()
-        };
-        rings.push(
-            section
-                .iter()
+    let mut closed = n > 3 && (path[0] - path[n - 1]).len() < 1e-6;
+    let mut leg = legs(path, closed);
+    if closed && leg[0][0].dot(leg[0][1]) < -0.5 {
+        closed = false;
+        leg = legs(path, false);
+    }
+    // A corner's section lies in the plane that halves it.
+    let ways: Vec<V> = leg.iter().map(|[a, b]| (*a + *b).unit()).collect();
+    let ups: Vec<V> = match up {
+        Some(u) => steady(&ways, u),
+        None => {
+            let first = leg[0][1];
+            let u = if first.y.abs() < 0.9 { Y } else { Z };
+            let mut u = first.cross(u.cross(first).unit()).unit();
+            let start = u;
+            let mut all = vec![if closed { carried(u, first, ways[0]) } else { u }];
+            for i in 1..n {
+                all.push(carried(u, leg[i][0], ways[i]));
+                u = carried(u, leg[i][0], leg[i][1]);
+            }
+            if closed {
+                // What it has turned by on the way round is spread over it.
+                let turned = u.cross(start).dot(first).atan2(u.dot(start));
+                let mut at = vec![0.0; n];
+                for i in 1..n {
+                    at[i] = at[i - 1] + (path[i] - path[i - 1]).len();
+                }
+                for i in 0..n {
+                    all[i] = turn(all[i], ways[i], turned * at[i] / at[n - 1]);
+                }
+            }
+            all
+        }
+    };
+    let mut rings: Vec<Vec<V>> = (0..n)
+        .map(|i| {
+            let ([a, b], t) = (leg[i], ways[i]);
+            let side = ups[i].cross(t).unit();
+            let u = t.cross(side).unit();
+            // A bend's section is wider across, so that the tube keeps its width.
+            let wide = 1.0 / ((1.0 + a.dot(b)) / 2.0).max(0.25).sqrt();
+            let bend = if wide > 1.0 + 1e-9 { (a - b).unit() } else { V::default() };
+            (section.iter())
                 .map(|s| {
                     let o = side * s[0] + u * s[1];
                     path[i] + o + bend * (o.dot(bend) * (wide - 1.0))
                 })
-                .collect::<Vec<V>>(),
-        );
+                .collect()
+        })
+        .collect();
+    if closed {
+        rings[n - 1] = rings[0].clone();
     }
-    loft(&rings, [true, true], m)
+    unfolded(&mut rings, &ways, closed);
+    loft(&rings, [!closed; 2], m)
+}
+
+/// The way up at each point of a path, without a jump: a rib that climbs one
+/// wall, crosses the ceiling and comes down the other passes places where the
+/// path itself runs up, and there the section would turn over from one point
+/// to the next. It goes on as it came instead; which way round it is, most of
+/// the path decides.
+fn steady(ways: &[V], up: &[V]) -> Vec<V> {
+    let n = ways.len();
+    let way = |i: usize| ways[i];
+    let across: Vec<V> = (0..n).map(|i| up[i].cross(way(i))).collect();
+    let turned = across.windows(2).any(|w| w[0].dot(w[1]) < 0.0);
+    if !turned && across.iter().all(|a| a.len() > 1e-3) {
+        return up.to_vec();
+    }
+    let start = (0..n).max_by(|a, b| across[*a].len().total_cmp(&across[*b].len())).unwrap_or(0);
+    let mut out = up.to_vec();
+    out[start] = way(start).cross(across[start].unit()).unit();
+    for i in (start + 1..n).chain((0..start).rev()) {
+        let before = if i > start { out[i - 1] } else { out[i + 1] };
+        let t = way(i);
+        let carried = (before - t * before.dot(t)).unit();
+        // What was asked for, on the side it came on; where the path runs
+        // along it, only what came.
+        let side = across[i];
+        let own = t.cross(side.unit()).unit();
+        let own = if own.dot(carried) < 0.0 { -own } else { own };
+        let k = ((side.len() - 0.1) / 0.3).clamp(0.0, 1.0);
+        out[i] = (carried * (1.0 - k) + own * k).unit();
+    }
+    let kept: f64 = (0..n).map(|i| out[i].dot(way(i).cross(across[i]))).sum();
+    if kept < 0.0 {
+        out.iter_mut().for_each(|u| *u = -*u);
+    }
+    out
+}
+
+/// Where a path bends tighter than its section is thick, the rings cross each
+/// other on the inside of the bend and the skin would lie in folds. There the
+/// points of such rings meet in one place, a hair apart: a clean crease.
+/// `ways`: how the path goes at each ring; `round`: the last ring is the first.
+pub(crate) fn unfolded(rings: &mut [Vec<V>], ways: &[V], round: bool) {
+    /// So far apart they stay, in the order they came in.
+    const APART: f64 = 0.0002;
+    let n = rings.len();
+    if n < 3 {
+        return;
+    }
+    let turns = if round { n - 1 } else { n };
+    let runs = if round { turns * 2 } else { n };
+    for k in 0..rings[0].len() {
+        // Rings that crossed, taken together: where, how many, which way.
+        struct Heap {
+            at: V,
+            weight: f64,
+            way: V,
+            from: usize,
+            many: usize,
+        }
+        let mut heaps: Vec<Heap> = Vec::with_capacity(runs);
+        for i in 0..runs {
+            // The ends stay where they are: a lid lies on them.
+            let end = !round && (i == 0 || i + 1 == n);
+            let mut h = Heap {
+                at: rings[i % turns][k],
+                weight: if end { 1e6 } else { 1.0 },
+                way: ways[i % turns],
+                from: i,
+                many: 1,
+            };
+            while let Some(l) = heaps.last() {
+                let way = (l.way + h.way).unit();
+                if (h.at - l.at).dot(way) >= 0.0 || (l.weight > 1e5 && h.weight > 1e5) {
+                    break;
+                }
+                let all = l.weight + h.weight;
+                h = Heap {
+                    at: l.at * (l.weight / all) + h.at * (h.weight / all),
+                    weight: all,
+                    way: l.way + h.way,
+                    from: l.from,
+                    many: l.many + h.many,
+                };
+                heaps.pop();
+            }
+            heaps.push(h);
+        }
+        for h in heaps.iter().filter(|h| h.many > 1) {
+            let way = h.way.unit() * APART;
+            for j in 0..h.many {
+                let i = h.from + j;
+                // Round a closed path the middle one of two turns counts.
+                if round && !(turns / 2..turns / 2 + turns).contains(&i) {
+                    continue;
+                }
+                let end = |i: usize| !round && (i == 0 || i + 1 == n);
+                if end(i) {
+                    continue;
+                }
+                let off = if h.weight > 1e5 {
+                    // Beside an end they stand in a row from it.
+                    if end(h.from) { j as f64 } else { j as f64 - (h.many - 1) as f64 }
+                } else {
+                    j as f64 - (h.many - 1) as f64 / 2.0
+                };
+                rings[i % turns][k] = h.at + way * off;
+            }
+        }
+        if round {
+            rings[n - 1][k] = rings[0][k];
+        }
+    }
 }
 
 /// The same round a closed path, whose first point is not repeated.
 pub(crate) fn hoop(path: &[V], up: &[V], section: &[[f64; 2]], m: Mat) -> Geo {
     let n = path.len();
+    let way = |i: usize| {
+        let (before, after) = (path[(i + n - 1) % n], path[(i + 1) % n]);
+        ((path[i] - before).unit() + (after - path[i]).unit()).unit()
+    };
     let ring = |i: usize| -> Vec<V> {
         let (at, before, after) = (path[i], path[(i + n - 1) % n], path[(i + 1) % n]);
         let (a, b) = ((at - before).unit(), (after - at).unit());
@@ -858,7 +1077,9 @@ pub(crate) fn hoop(path: &[V], up: &[V], section: &[[f64; 2]], m: Mat) -> Geo {
             })
             .collect()
     };
-    let rings: Vec<Vec<V>> = (0..=n).map(|i| ring(i % n)).collect();
+    let mut rings: Vec<Vec<V>> = (0..=n).map(|i| ring(i % n)).collect();
+    let ways: Vec<V> = (0..n).map(way).collect();
+    unfolded(&mut rings, &ways, true);
     loft(&rings, [false, false], m)
 }
 

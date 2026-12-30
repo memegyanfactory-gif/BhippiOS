@@ -882,7 +882,9 @@ pub(crate) fn capped(
     let mid = section.iter().fold([0.0; 2], |a, s| [a[0] + s[0], a[1] + s[1]]);
     let mid = mid.map(|c| c / section.len() as f64);
     let mid = if flat { [mid[0], -0.002] } else { mid };
-    let rings: Vec<Vec<V>> = at
+    let ways: Vec<V> =
+        at.iter().map(|s| track.line.tangent(s.clamp(1e-4, long - 1e-4)).unit()).collect();
+    let mut rings: Vec<Vec<V>> = at
         .iter()
         .map(|s| {
             let (p, u) = track.at(*s);
@@ -898,6 +900,7 @@ pub(crate) fn capped(
                 .collect()
         })
         .collect();
+    unfolded(&mut rings, &ways, false);
     loft(&rings, [true, true], m)
 }
 

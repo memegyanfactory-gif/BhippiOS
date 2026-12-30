@@ -13,6 +13,7 @@
 //!   --gauge          only a list of its shut lines: gap, steps, folds
 //!   --count          only how many quads each panel and part has
 //!   --check          only where faces are folded or stand out, worst first
+//!   --corners        with --check: the corners of the largest face there
 //!   --lamps          only its lamps: what each does, and where
 //!   --viewer DIR     data for docs/vehicles/index.html
 //! ```
@@ -34,7 +35,7 @@ fn main() -> Res<()> {
     let mut views = "q,s,b,f,r,t".to_string();
     let mut style = Style::Full;
     let mut size = (760usize, 430usize);
-    let (mut gauge, mut lamps, mut check) = (false, false, false);
+    let (mut gauge, mut lamps, mut check, mut corners) = (false, false, false, false);
     // Scripts of old set a variable; they get the picture as well.
     let (mut count, asked) = (false, std::env::var_os("COUNT").is_some());
     let mut pose: Vec<(String, f64)> = Vec::new();
@@ -49,6 +50,7 @@ fn main() -> Res<()> {
             "--gauge" => gauge = true,
             "--count" => count = true,
             "--check" => check = true,
+            "--corners" => corners = true,
             "--lamps" => lamps = true,
             "--pose" => {
                 for one in next()?.split([',', ';']) {
@@ -93,7 +95,7 @@ fn main() -> Res<()> {
         }
         if check {
             match bhippi_vehicle::load(f).and_then(|spec| bhippi_vehicle::counts(&spec)) {
-                Ok(all) => print_folds(&id, &all),
+                Ok(all) => print_folds(&id, &all, corners),
                 Err(e) => {
                     println!("{id}: {e}");
                     failed += 1;
@@ -173,9 +175,10 @@ fn print_counts(spec: &Spec) -> Result<(), String> {
 }
 
 /// Folded faces and points that stand out, the worst places first.
-fn print_folds(id: &str, all: &[bhippi_vehicle::Count]) {
+fn print_folds(id: &str, all: &[bhippi_vehicle::Count], corners: bool) {
     let sum = |proud: bool, panels: bool| -> f64 {
-        (all.iter().filter(|c| c.what.starts_with("panel ") == panels))
+        (all.iter().filter(|c| !c.what.starts_with("surface ")))
+            .filter(|c| c.what.starts_with("panel ") == panels)
             .flat_map(|c| &c.folds)
             .filter(|f| f.proud == proud)
             .map(|f| f.mm2)
@@ -187,7 +190,14 @@ fn print_folds(id: &str, all: &[bhippi_vehicle::Count]) {
         sum(true, true),
         sum(false, false)
     );
-    let mut list: Vec<_> = all.iter().flat_map(|c| c.folds.iter().map(move |f| (c, f))).collect();
+    for c in all.iter().filter(|c| c.what.starts_with("surface ")) {
+        let places: usize = c.folds.iter().map(|f| f.many).sum();
+        let [x, y, z] = c.folds[0].at;
+        println!("  {} runs back past itself in {places} places, as at {x:.3} {y:.3} {z:.3}", c.what);
+    }
+    let mut list: Vec<_> = (all.iter().filter(|c| !c.what.starts_with("surface ")))
+        .flat_map(|c| c.folds.iter().map(move |f| (c, f)))
+        .collect();
     list.sort_by(|a, b| b.1.mm2.total_cmp(&a.1.mm2));
     for (c, f) in list.iter().filter(|l| l.1.mm2 > 4.0) {
         println!(
@@ -202,6 +212,11 @@ fn print_folds(id: &str, all: &[bhippi_vehicle::Count]) {
             f.at[2],
             c.kind
         );
+        for [p, n] in f.worst.iter().filter(|_| corners) {
+            let [x, y, z] = *p;
+            let [a, b, c] = *n;
+            println!("      {x:9.4} {y:9.4} {z:9.4}   looks {a:5.2} {b:5.2} {c:5.2}");
+        }
     }
 }
 

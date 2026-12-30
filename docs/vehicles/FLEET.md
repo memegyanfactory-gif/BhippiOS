@@ -7,18 +7,22 @@ everything of this work on a third of the processor (`D:/BhippiBuild/tools/light
 
 NEXT: everything that is on the page, with its numbers, stands in `PIECES.md` (written by
 `python docs/vehicles/viewer/pieces.py`; run it after packing).
-1. The world (`tools/library/world.py` writes `data/world.js`; run it again whenever more light copies are ready; it says how
-   many vehicles have their place). The light copies come from `viewer/far.py`. Open: painted bands and names smear on the
-   nearest copy, large bare paving in the town, its frame time is not measured.
-2. All 50 sculpted cars are remade and on the page. Left on them: wing struts through the blade of the two hypercars, the fin
-   tip of the 1950s car, a notch at the tailgate glass of the estates. Then the same faults on aircraft, spacecraft and ships:
-   the maker is mended (walls behind openings), they are not remade yet.
-3. More buildings and furniture; the material library.
-4. With the chat "Splash screen redesign": merge `main` (63cb971b) into `feat/vehicles`; it clashes in six files (engine
-   `render/mod.rs`, `script/mod.rs`, `viewer.rs`; game `library_vehicles.rs`; player `lib.rs`, `runtime.rs`). Run all checks,
-   then name them the commit they can take: they wait for it. Their ten props (`tools/library/props/basics.py`) are settings of
-   our building maker and belong on the page and in the world, so the well begun here is left out. Chair, stool, table and
-   bookcase become single pieces for their library. Knobs get `about` and `kind`; tell them when that is settled.
+**Only the material library is open** (owner, 2026-12-30 16:35 and 16:37: "just start with material librarys and make sure they
+are prociedjural metrials samilar like quixel mixer … so they can be applied on any thing and it wraps good"; "everyhting else
+is fine checked like planes and everything is good to go dont worry about it"). Plan: G3.55, G3.55a, G3.55b; how it works:
+`docs/materials/GUIDE.md`.
+
+Set aside, done only when the owner asks again: aircraft, spacecraft and ships made again with the mended maker (they are
+fine as they are); ten vehicles without a place in the world; painted bands that smear on the nearest light copies; bare
+paving in the town; beds, stairs and furniture in the 27 buildings (32 single pieces stand in the section Furniture). No
+more buildings: the 27 stay.
+
+After the materials, with the chat "Splash screen redesign": merge `main` (63cb971b) into `feat/vehicles`; it clashes in six
+files (engine `render/mod.rs`, `script/mod.rs`, `viewer.rs`; game `library_vehicles.rs`; player `lib.rs`, `runtime.rs`). Run
+all checks, then name them the commit they can take: they wait for it, and for four pieces of furniture
+(`furniture-chair-slats`, `furniture-stool`, `furniture-table-dining`, `furniture-bookcase`). Their ten props
+(`tools/library/props/basics.py`) are settings of our building maker and belong on the page and in the world. Knobs get
+`about` and `kind`.
 
 The owner's order of 29 December 2026: finish the first 15 cars completely, then tanks, planes, fighter jets, rockets,
 spaceships, UFOs, flying cars, pickups, garbage trucks, minivans, scooters, bikes, jet skis, boats, cruise ships and 3 to

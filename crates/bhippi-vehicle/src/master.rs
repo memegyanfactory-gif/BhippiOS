@@ -3,11 +3,11 @@
 //! lines, scoops) are worked into it; panels then lie on it exactly, so that
 //! reflections run on from one to the next.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::math::*;
 use crate::mesh::Cage;
-use crate::spec::{Body, Loft, MasterSpec, Press, Side};
+use crate::spec::{Body, Loft, LoftSection, MasterSpec, Press, Side};
 use crate::tree::Tree;
 
 /// Lines across half of the top: the middle, two between, the roof rail or
@@ -28,6 +28,9 @@ pub(crate) struct Master {
     /// Both its ends are shut, as a tank's: panels on it are wider in the
     /// middle than their borders say.
     pub closed: bool,
+    /// Where it runs backwards past itself: the middle of each quad of its
+    /// cage that does. Nothing can lie well there.
+    pub turned: Vec<V>,
 }
 
 /// Where an arch is: its middle (z, y) and radius, seen from the side.
@@ -51,11 +54,14 @@ fn sight(side: Side, a: f64, b: f64) -> (V, V, V) {
 
 impl Master {
     pub fn new(spec: &MasterSpec, press: &[&Press], arches: &[ArchAt]) -> Result<Master, String> {
-        let mut cage = match spec {
+        let (mut cage, turned) = match spec {
             MasterSpec::Body(b) => body_cage(b)?,
             MasterSpec::Loft(l) => loft_cage(&l.drawn())?,
-            MasterSpec::Ship(s) => crate::parts::sea::Hull::new(s)?.cage(),
+            MasterSpec::Ship(s) => (crate::parts::sea::Hull::new(s)?.cage(), Vec::new()),
         };
+        let turned = (turned.iter())
+            .map(|k| cage.q[*k].iter().fold(V::default(), |a, i| a + cage.p[*i as usize]) * 0.25)
+            .collect();
         let steps = match spec {
             // As fine as it is drawn.
             MasterSpec::Ship(_) => 0,
@@ -70,6 +76,7 @@ impl Master {
         m.press = press.iter().map(|f| Ready::new(f)).collect();
         m.arches = arches.to_vec();
         m.closed = matches!(spec, MasterSpec::Loft(l) if l.close);
+        m.turned = turned;
         m.crests = drawn.into_iter().flat_map(|l| m.keen(&Line::new(l))).collect();
         Ok(m)
     }
@@ -123,6 +130,7 @@ impl Master {
             arches: Vec::new(),
             crests: Vec::new(),
             closed: false,
+            turned: Vec::new(),
         };
         m.normals();
         m
@@ -441,22 +449,40 @@ impl Halves {
             self.cage.crease(a, b, s);
         }
     }
-    /// Moves the cage so that the smooth surface goes through its points.
-    fn fitted(mut self, share: f64) -> Cage {
-        if share > 0.0 {
-            let want = self.cage.p.clone();
-            for _ in 0..4 {
-                let fine = self.cage.refined().refined();
-                for (i, w) in want.iter().enumerate() {
-                    self.cage.p[i] += (*w - fine.p[i]) * share;
-                }
+    /// Moves the cage so that the smooth surface goes through its points. Also
+    /// tells over which of its quads the surface stands nearly across or runs
+    /// backwards then: where a short one lies beside a very long one, it can
+    /// swing past itself.
+    fn fitted(mut self, share: f64) -> (Cage, Vec<usize>) {
+        if share <= 0.0 {
+            return (self.cage, Vec::new());
+        }
+        let want = self.cage.p.clone();
+        for _ in 0..4 {
+            let fine = self.cage.refined().refined();
+            for (i, w) in want.iter().enumerate() {
+                self.cage.p[i] += (*w - fine.p[i]) * share;
             }
         }
-        self.cage
+        let looks = |p: &[V], q: &[u32; 4]| -> V {
+            let [a, b, c, d] = q.map(|i| p[i as usize]);
+            (c - a).cross(d - b)
+        };
+        let fine = self.cage.refined().refined();
+        let turned = (0..self.cage.q.len())
+            .filter(|k| {
+                let way = looks(&want, &self.cage.q[*k]).unit();
+                (k * 16..k * 16 + 16).any(|c| {
+                    let n = looks(&fine.p, &fine.q[c]);
+                    n.len() > 1e-9 && n.unit().dot(way) < 0.1
+                })
+            })
+            .collect();
+        (self.cage, turned)
     }
 }
 
-fn body_cage(b: &Body) -> Result<Cage, String> {
+fn body_cage(b: &Body) -> Result<(Cage, Vec<usize>), String> {
     if b.plan.len() < 4 || b.rows.len() < 2 || b.top.len() < 2 {
         return Err("a body needs at least four plan points, two sections and two top lines".into());
     }
@@ -600,7 +626,66 @@ fn body_cage(b: &Body) -> Result<Cage, String> {
     Ok(h.fitted(b.fit))
 }
 
-fn loft_cage(l: &Loft) -> Result<Cage, String> {
+/// The cage of a loft. Where a short span between two sections stands beside a
+/// very long one, sections are put into the long one until the surface no
+/// longer swings past itself.
+fn loft_cage(l: &Loft) -> Result<(Cage, Vec<usize>), String> {
+    let mut l = l.clone();
+    for _ in 0..12 {
+        let (cage, turned) = loft_through(&l)?;
+        let across = l.sections[0].p.len() - 1;
+        let long: Vec<f64> = l.sections.windows(2).map(|w| (w[1].z - w[0].z).abs()).collect();
+        // Which span gets a section, and how far along it.
+        let mut new: BTreeMap<usize, f64> = BTreeMap::new();
+        // Two quads of each step across, one on either side.
+        for i in turned.iter().map(|k| k / (2 * across)).collect::<BTreeSet<usize>>() {
+            for (a, b) in [(i.wrapping_sub(1), i), (i, i + 1)] {
+                let (Some(p), Some(q)) = (long.get(a), long.get(b)) else { continue };
+                if p.min(*q) > 1e-6 && p.max(*q) > 2.2 * p.min(*q) {
+                    // Twice as long as the short one, next to it.
+                    let f = (2.0 * p.min(*q) / p.max(*q)).min(0.5);
+                    if p > q { new.insert(a, 1.0 - f) } else { new.insert(b, f) };
+                }
+            }
+        }
+        if new.is_empty() {
+            return Ok((cage, turned));
+        }
+        for (i, f) in new.into_iter().rev() {
+            let one = between(&l.sections, i, f);
+            l.sections.insert(i + 1, one);
+        }
+    }
+    loft_through(&l)
+}
+
+/// A section between two others, `f` of the way: its points run through all
+/// the sections without swinging out.
+fn between(all: &[LoftSection], i: usize, f: f64) -> LoftSection {
+    let z0 = all[i].z;
+    let z = mix(z0, all[i + 1].z, f);
+    let turn = if all[i + 1].z < z0 { -1.0 } else { 1.0 };
+    let at = |j: usize, k: usize| -> f64 {
+        // The run of sections round it that all go the same way.
+        let mut run: Vec<(f64, f64)> = Vec::new();
+        for s in &all[i.saturating_sub(1)..(i + 3).min(all.len())] {
+            let here = s.z * turn;
+            if run.last().is_none_or(|l| here > l.0 + 1e-6) {
+                run.push((here, s.p[j].get(k).copied().unwrap_or(0.0)));
+            }
+        }
+        through(&run, z * turn)
+    };
+    let p = (0..all[i].p.len())
+        .map(|j| {
+            let n = all[i].p[j].len().max(all[i + 1].p[j].len());
+            (0..n).map(|k| at(j, k)).collect()
+        })
+        .collect();
+    LoftSection { z, p, sharp: 0.0 }
+}
+
+fn loft_through(l: &Loft) -> Result<(Cage, Vec<usize>), String> {
     let count = l.sections.first().map_or(0, |s| s.p.len());
     if l.sections.len() < 2 || count < 2 || l.sections.iter().any(|s| s.p.len() != count) {
         return Err("a loft needs two sections or more, all with the same number of points".into());

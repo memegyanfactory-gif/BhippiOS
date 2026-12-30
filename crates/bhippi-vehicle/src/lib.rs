@@ -2478,7 +2478,19 @@ pub fn make(spec: &Spec) -> Result<Vehicle, String> {
 /// nothing is unwrapped or painted.
 pub fn counts(spec: &Spec) -> Result<Vec<Count>, String> {
     let (shop, _) = pieces(&air::expanded(&warp::stretched(spec))?, true)?;
-    Ok(shop.counts.take().unwrap_or_default())
+    // The surfaces everything lies on come first.
+    let mut all: Vec<Count> = (shop.masters.iter())
+        .filter(|m| !m.1.turned.is_empty())
+        .map(|(name, m)| Count {
+            what: format!("surface {name}"),
+            kind: "runs back past itself".into(),
+            quads: 0,
+            folds: folds::of_surface(&m.turned),
+        })
+        .collect();
+    all.sort_by(|a, b| a.what.cmp(&b.what));
+    all.extend(shop.counts.take().unwrap_or_default());
+    Ok(all)
 }
 
 /// The hollows behind the door handles are openings in the doors: the settings
