@@ -138,7 +138,9 @@ pub(crate) fn walls(work: &mut Work<'_>, at: usize) -> Result<(), String> {
             let own = place.best(&bays_said, 2);
             let bays = plan::bays(side.len, work.bay[at], own);
             let said = place.best(&work.b.rows, 2).cloned();
-            let said = said.unwrap_or_else(|| json!("blank*"));
+            // Walls nobody speaks of get the windows of their style.
+            let bare = gable || !work.b.cells.contains_key("window");
+            let said = said.unwrap_or_else(|| json!(if bare { "blank*" } else { "window*" }));
             let cells = row(&said, bays.len())?;
             let mut cut: Vec<(f64, f64, Hole)> = Vec::new();
             for (what, first, span) in cells {
@@ -168,7 +170,7 @@ pub(crate) fn walls(work: &mut Work<'_>, at: usize) -> Result<(), String> {
                     ("bays", bays.len() as f64),
                     ("last", f64::from(u8::from(first + span == bays.len()))),
                     ("top", f64::from(u8::from(f + 1 == floors))),
-                    ("base", y0),
+                    ("base", y0 - body.foot),
                     ("r", side.round.map_or(0.0, |r| r.0)),
                     ("seed", chance(work.b.seed, [&body.n, &side.name], f, first)),
                 ] {
@@ -228,7 +230,7 @@ pub(crate) fn walls(work: &mut Work<'_>, at: usize) -> Result<(), String> {
                         ("floors", floors as f64),
                         ("bay", i as f64),
                         ("bays", bays.len() as f64),
-                        ("base", y0),
+                        ("base", y0 - body.foot),
                         ("seed", seed),
                     ] {
                         given.insert(k.into(), num(v));
@@ -665,7 +667,7 @@ pub(crate) fn corners(work: &mut Work<'_>) -> Result<(), String> {
                     ("floor", f as f64),
                     ("floors", body.floors() as f64),
                     ("top", f64::from(u8::from(f + 1 == body.floors()))),
-                    ("base", y0),
+                    ("base", y0 - body.foot),
                     ("angle", turn.to_degrees()),
                     ("seed", chance(work.b.seed, [&body.n, "corner"], f, k)),
                 ] {

@@ -241,10 +241,116 @@ impl Line {
         }
         out
     }
+    /// As even as it gets while no place of it moves by more than `most`:
+    /// the small waves of measured points go, whatever is shorter than
+    /// `wave`; real bends stay. Its ends stay where they are; where `middle`
+    /// says so, one of them lies in the vehicle's middle and is crossed
+    /// without a kink.
+    pub fn faired(&self, most: f64, wave: f64, middle: [bool; 2]) -> Line {
+        let long = self.length();
+        if self.p.len() < 4 || long < wave * 0.2 {
+            return self.clone();
+        }
+        let n = ((long / 0.007).round() as usize).clamp(32, 480);
+        let q = self.even(n);
+        // Past the middle it goes on as its own mirror image.
+        let more = n.min(48);
+        let mut p: Vec<V> = Vec::with_capacity(n + 1 + 2 * more);
+        let before = if middle[0] { more } else { 0 };
+        if middle[0] {
+            p.extend((1..=more).rev().map(|i| q[i].mirrored()));
+        }
+        p.extend(&q);
+        if middle[1] {
+            p.extend((1..=more).map(|i| q[n - i].mirrored()));
+        }
+        let h = long / n as f64;
+        let price = (wave / std::f64::consts::TAU / h).powi(6);
+        let m = p.len();
+        let mut hold = vec![1.0f64; m];
+        hold[0] = 1e9;
+        hold[m - 1] = 1e9;
+        let mut out = p.clone();
+        for _ in 0..60 {
+            out = eased(&p, &hold, price);
+            let mut far = 0.0f64;
+            for i in 1..m - 1 {
+                let d = (out[i] - p[i]).len();
+                far = far.max(d);
+                if d > most {
+                    hold[i] = (hold[i] * (d / most).powi(2).min(30.0)).min(1e9);
+                }
+            }
+            if far <= most * 1.05 {
+                break;
+            }
+        }
+        let mut out = out[before..=before + n].to_vec();
+        for (end, is) in [(0, middle[0]), (n, middle[1])] {
+            if is {
+                out[end].x = 0.0;
+            } else {
+                out[end] = q[end];
+            }
+        }
+        Line::new(out)
+    }
     /// `n` + 1 points evenly along.
     pub fn even(&self, n: usize) -> Vec<V> {
         (0..=n).map(|i| self.get(i as f64 / n as f64)).collect()
     }
+}
+
+/// The points `q`, each held by its weight in `hold`, with a price on every
+/// change of bending (Whittaker's smoothing with third differences).
+fn eased(q: &[V], hold: &[f64], price: f64) -> Vec<V> {
+    let n = q.len();
+    const D: [f64; 4] = [-1.0, 3.0, -3.0, 1.0];
+    // The matrix: its diagonal and the three beside it.
+    let mut a = vec![[0.0f64; 4]; n];
+    for i in 0..n {
+        a[i][0] = hold[i];
+    }
+    for i in 0..n.saturating_sub(3) {
+        for j in 0..4 {
+            for k in j..4 {
+                a[i + j][k - j] += price * D[j] * D[k];
+            }
+        }
+    }
+    // Cholesky within the band, then both ways through it.
+    let mut l = vec![[0.0f64; 4]; n];
+    for i in 0..n {
+        // l[i][k] is the entry of row i, k to the left of the diagonal.
+        for k in (0..4).rev() {
+            let Some(j) = i.checked_sub(k) else { continue };
+            let mut s = a[j][k];
+            for m in 1..4 {
+                if m + k < 4 && j >= m {
+                    s -= l[i][k + m] * l[j][m];
+                }
+            }
+            l[i][k] = if k == 0 { s.max(1e-300).sqrt() } else { s / l[j][0] };
+        }
+    }
+    let mut x: Vec<V> = q.iter().zip(hold).map(|(p, h)| *p * *h).collect();
+    for i in 0..n {
+        for k in 1..4.min(i + 1) {
+            let b = x[i - k];
+            x[i] = x[i] - b * l[i][k];
+        }
+        x[i] = x[i] * (1.0 / l[i][0]);
+    }
+    for i in (0..n).rev() {
+        for k in 1..4 {
+            if i + k < n {
+                let b = x[i + k];
+                x[i] = x[i] - b * l[i + k][k];
+            }
+        }
+        x[i] = x[i] * (1.0 / l[i][0]);
+    }
+    x
 }
 
 /// A smooth curve through points (centripetal Catmull-Rom), `per` steps for

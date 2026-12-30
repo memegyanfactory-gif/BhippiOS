@@ -23,6 +23,8 @@ pub(crate) struct Master {
     /// that a crease is as fine as the panels' own points.
     press: Vec<Ready>,
     arches: Vec<ArchAt>,
+    /// Where it has an edge that light breaks on.
+    pub crests: Vec<Line>,
     /// Both its ends are shut, as a tank's: panels on it are wider in the
     /// middle than their borders say.
     pub closed: bool,
@@ -52,11 +54,47 @@ impl Master {
         for _ in 0..steps {
             cage = cage.refined();
         }
+        let drawn = cage.crests();
         let mut m = Master::of(cage);
         m.press = press.iter().map(|f| Ready::new(f)).collect();
         m.arches = arches.to_vec();
         m.closed = matches!(spec, MasterSpec::Loft(l) if l.close);
+        m.crests = drawn.into_iter().flat_map(|l| m.keen(&Line::new(l))).collect();
         Ok(m)
+    }
+
+    /// The stretches of a line where the surface turns so sharply across it
+    /// that quads beside it would not show it.
+    fn keen(&self, line: &Line) -> Vec<Line> {
+        const REACH: f64 = 0.012;
+        let long = line.length();
+        // One side is enough: the other is its mirror image.
+        if long < 0.04 || line.p.iter().all(|p| p.x < 0.0) {
+            return Vec::new();
+        }
+        let n = ((long / 0.015).round() as usize).clamp(3, 600);
+        let at: Vec<(V, bool)> = (0..=n)
+            .map(|i| {
+                let s = long * i as f64 / n as f64;
+                let (p, m) = self.snap(line.along(s));
+                let across = m.cross(line.tangent(s)).unit();
+                let (a, b) = (self.snap(p - across * REACH).1, self.snap(p + across * REACH).1);
+                (p, a.dot(b).clamp(-1.0, 1.0).acos() > 0.30)
+            })
+            .collect();
+        let mut all = Vec::new();
+        let mut run: Vec<V> = Vec::new();
+        for (p, sharp) in at.iter().chain([&(V::default(), false)]) {
+            if *sharp {
+                run.push(*p);
+            } else {
+                if run.len() > 3 {
+                    all.push(Line::new(std::mem::take(&mut run)));
+                }
+                run.clear();
+            }
+        }
+        all
     }
 
     fn of(cage: Cage) -> Master {
@@ -72,6 +110,7 @@ impl Master {
             tri,
             press: Vec::new(),
             arches: Vec::new(),
+            crests: Vec::new(),
             closed: false,
         };
         m.normals();
@@ -138,6 +177,43 @@ impl Master {
             found = next;
         }
         found
+    }
+
+    /// A line that was drawn near an edge of the shape, laid right along the
+    /// edge: where the surface has turned half the way from one side of it
+    /// to the other. Where there is no edge it stays.
+    pub fn crest(&self, line: &Line) -> Line {
+        const REACH: f64 = 0.024;
+        let long = line.length();
+        let n = ((long / 0.012).round() as usize).clamp(8, 320);
+        let mut out = Vec::with_capacity(n + 1);
+        for i in 0..=n {
+            let s = long * i as f64 / n as f64;
+            let (p, m) = self.snap(line.along(s));
+            let across = m.cross(line.tangent(s)).unit();
+            let facing = |u: f64| self.snap(p + across * u).1;
+            let (a, b) = (facing(-REACH), facing(REACH));
+            // Less than a real edge: the line knows better.
+            let turn = a.dot(b).clamp(-1.0, 1.0).acos();
+            let much = smooth(0.35, 0.7, turn);
+            if much <= 0.0 {
+                out.push(p);
+                continue;
+            }
+            let way = (b - a).unit();
+            let half = (a + b).dot(way) * 0.5;
+            let (mut lo, mut hi) = (-REACH, REACH);
+            for _ in 0..12 {
+                let u = (lo + hi) * 0.5;
+                if facing(u).dot(way) < half { lo = u } else { hi = u }
+            }
+            out.push(self.snap(p + across * ((lo + hi) * 0.5 * much)).0);
+        }
+        let mut l = Line::new(out).faired(0.007, 0.5, [false; 2]);
+        for p in &mut l.p {
+            *p = self.snap(*p).0;
+        }
+        Line::new(l.p)
     }
 
     /// What is seen from a side at two of its coordinates.

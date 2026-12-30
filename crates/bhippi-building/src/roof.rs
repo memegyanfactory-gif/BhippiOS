@@ -1374,7 +1374,10 @@ fn over(body: &Body, c: &Crowns, p: P2) -> f64 {
 fn things(work: &mut Work<'_>, body: &Body, c: &Crowns) -> Result<(), String> {
     let peak = c.slopes.iter().map(|s| s.at(0.0, s.to)[1]).fold(body.top(), f64::max);
     let here = work.b.blocks.iter().position(|b| b.n == body.n);
-    let own = here.is_none_or(|k| k == 0 || work.b.blocks[k].roof.is_some());
+    // Things written in the block's own roof are its own.
+    let own = here.is_none_or(|k| {
+        k == 0 || work.b.blocks[k].roof.as_ref().is_some_and(|r| r.get("things").is_some())
+    });
     let stands = |t: &Thing| {
         if t.on.is_empty() { own } else { t.on.iter().any(|n| n == "*" || *n == body.n) }
     };

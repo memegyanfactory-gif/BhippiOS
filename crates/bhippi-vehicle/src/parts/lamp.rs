@@ -357,6 +357,16 @@ pub(crate) fn lamp(shop: &Shop, l: &LampShape<'_>) -> Result<Geo, String> {
     }
     let mut g = made.soft.shaded(42.0);
     g.add(made.cut.shaded(2.0));
+    // At a corner of the body the housing would come out through the panel
+    // beside the lamp.
+    for p in &mut g.p {
+        let (at, face) = on.snap(*p);
+        let out = *p - at;
+        let over = out.dot(face);
+        if over > -0.0015 && over < 0.12 && (out - face * over).len() < 0.01 {
+            *p = at - face * 0.0015;
+        }
+    }
     if middle.is_some() {
         g = g.both();
         let other: Vec<Light> = lights.iter().map(Light::mirrored).collect();

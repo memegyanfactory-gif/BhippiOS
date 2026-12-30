@@ -14,9 +14,12 @@ mod belt;
 mod face;
 pub mod family;
 mod flight;
+mod folds;
 mod font;
 pub mod formula;
 pub mod gauge;
+mod hidden;
+mod inset;
 mod lamps;
 pub mod look;
 mod maps;
@@ -45,12 +48,13 @@ use bhippi_formats::glb_scene::{
     SceneNode, SceneTexture, SceneView, write_scene,
 };
 
+pub use folds::Fold;
 pub use lamps::{Lamp, Lamps, lamps};
 use math::*;
 use mats::{Mat, hex};
 use mesh::Geo;
 use panel::{End, Hole, Net, crossing};
-use parts::{cabin, cycle, deck, house, lamp, sea, slab, spot, trim, wheel};
+use parts::{cabin, cycle, deck, house, lamp, onto, sea, slab, spot, trim, wheel};
 use shop::Shop;
 pub use spec::Spec;
 use spec::{Panel, Part};
@@ -146,6 +150,8 @@ pub struct Count {
     /// How its settings begin, for a part.
     pub kind: String,
     pub quads: usize,
+    /// Where faces look another way than the shape they lie on.
+    pub folds: Vec<Fold>,
 }
 
 impl Vehicle {
@@ -582,7 +588,41 @@ fn panel(
                 "the guide {g} does not reach from the left side to the right one"
             ));
         }
-        guides.push(d.part(a, b));
+        let drawn = d.part(a, b);
+        // One a pressing runs along is where it has to be.
+        if spec.press.iter().any(|f| f.c.as_deref() == Some(g.as_str())) {
+            guides.push(drawn);
+            continue;
+        }
+        // Along the edge it stands for, and a little further, to be cut anew.
+        let mut l = on.crest(&drawn).p;
+        let n = l.len();
+        let (head, tail) = ((l[0] - l[2]).unit(), (l[n - 1] - l[n - 3]).unit());
+        l.insert(0, on.snap(l[0] + head * 0.03).0);
+        l.push(on.snap(l[n] + tail * 0.03).0);
+        let l = Line::new(l);
+        let (a, _, off_a) = crossing(&l, &sides[3]);
+        let (b, _, off_b) = crossing(&l, &sides[1]);
+        let mut l = if off_a.max(off_b) < 0.004 { l.part(a, b) } else { drawn.clone() };
+        // Rows need room beside it: not closer to a border, nor to the guide
+        // before it, than it was drawn, unless two quads fit between.
+        let q = p.q.unwrap_or(if spec.quad > 0.0 { spec.quad } else { 0.026 });
+        for (o, away) in [(&sides[0], 1.7), (&sides[2], 1.7)]
+            .into_iter()
+            .chain(guides.last().map(|g: &Line| (g, 1.2)))
+        {
+            l = kept_away(on, &l, &drawn, o, q * away);
+        }
+        let near = |o: &Line| {
+            (4..=44).map(|i| l.get(f64::from(i) / 48.0)).map(|p| o.nearest(p).1).fold(1.0, f64::min)
+        };
+        // An edge that runs into the panel's own border cannot be one of its
+        // rows: all those between the two would be pressed into nothing.
+        let squeezed = near(&sides[0]).min(near(&sides[2])) < q * 0.75
+            || guides.last().is_some_and(|g| near(g) < q * 0.6);
+        if !squeezed {
+            guides.push(l);
+        }
     }
     let middle = ends.contains(&End::Middle);
     let net = Net {
@@ -604,7 +644,17 @@ fn panel(
         joined,
         back: p.back.as_deref().map(trim::mat).transpose()?,
     };
-    let mut g = net.build_with(rims)?;
+    // Two openings close together need smaller quads between them.
+    let mut made = Err(String::new());
+    for finer in [1.0, 0.8, 0.64, 0.5] {
+        let mut edges = Vec::new();
+        made = panel::Net { size: net.size * finer, ..net.clone() }.build_with(&mut edges);
+        if !made.as_ref().is_err_and(|e| e.contains("too close together")) {
+            rims.append(&mut edges);
+            break;
+        }
+    }
+    let mut g = made?;
     if spec.livery.iter().any(|l| !l.m.is_empty()) {
         let livery = bake::Livery::new(&spec.livery)?;
         for k in 0..g.q.len() {
@@ -616,6 +666,43 @@ fn panel(
         }
     }
     Ok(Skin { g, whole: middle, used, only: one_side(p)? })
+}
+
+/// A guide with room for the rows between it and another line of its panel:
+/// it stands `room` away from it, or as far as it was drawn if that is less.
+/// Its ends stay, for they lie on the panel's sides.
+fn kept_away(on: &master::Master, l: &Line, drawn: &Line, from: &Line, room: f64) -> Line {
+    let long = l.length();
+    let n = ((long / 0.02).round() as usize).clamp(6, 200);
+    let (mut out, mut moved) = (Vec::with_capacity(n + 1), false);
+    for i in 0..=n {
+        let p = l.get(i as f64 / n as f64);
+        let plan = drawn.along(drawn.nearest(p).0);
+        let near = |q: V| from.along(from.nearest(q).0);
+        let (a, b) = (near(p), near(plan));
+        let (d, way) = ((p - a).len(), plan - b);
+        // Beyond the line it is as good as on it.
+        let same = (p - a).dot(way) > 0.0;
+        let want = room.min(way.len().max(room * 0.45));
+        if i == 0 || i == n || way.len() < 1e-6 || (same && d >= want) {
+            out.push(p);
+            continue;
+        }
+        // Less and less towards the ends.
+        let t = i as f64 / n as f64;
+        let much = smooth(0.0, 0.12, t.min(1.0 - t));
+        out.push(on.snap(p.lerp(a + way.unit() * want, much)).0);
+        moved = true;
+    }
+    if !moved {
+        return l.clone();
+    }
+    let mut l = Line::new(out).faired(0.006, 0.3, [false; 2]);
+    let last = l.p.len() - 1;
+    for p in &mut l.p[1..last] {
+        *p = on.snap(*p).0;
+    }
+    Line::new(l.p)
 }
 
 /// Whether an opening is in a panel that one can look behind.
@@ -655,17 +742,37 @@ fn shape_of(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
             }
             pair(mesh::tube(&trim::path(p, *lin), *r, *n, m(k)?).shaded(55.0), *both)
         }
-        Part::Bar { p, w, h, r, up, m: k, lin, both } => {
+        Part::Bar { p, w, h, r, up, m: k, lin, both, cap, taper, even, off, short } => {
             if p.len() < 2 {
                 return Err("a bar needs two points or more".into());
             }
-            let path = trim::path(p, *lin);
+            let mut path = trim::path(p, *lin);
+            if *even > 0.0 {
+                let l = Line::new(path).faired(*even, 0.5, [false; 2]);
+                let long = l.length();
+                path = l.stops(0.00025, 0.05, 0.004).iter().map(|t| l.along(t * long)).collect();
+            }
+            if *off != 0.0 || *short > 0.0 {
+                let l = Line::new(path);
+                let long = l.length();
+                let up = V::of(*up);
+                path = (l.part(*short, long - *short).p.iter())
+                    .map(|p| *p + l.tangent(l.nearest(*p).0).cross(up).unit() * *off)
+                    .collect();
+            }
             let ups = vec![V::of(*up); path.len()];
-            pair(
-                mesh::sweep(&path, Some(&ups), &mesh::bar_section(*w, *h, *r), m(k)?).shaded(48.0),
-                *both,
-            )
+            let section = mesh::bar_section(*w, *h, *r);
+            let g = if *cap > 0.0 || *taper > 0.0 {
+                onto::capped(&path, &ups, &section, cap.max(*taper), *taper > 0.0, m(k)?)
+            } else {
+                mesh::sweep(&path, Some(&ups), &section, m(k)?)
+            };
+            pair(g.shaded(48.0), *both)
         }
+        Part::Surround(s) => onto::surround(shop, s)?,
+        Part::Slats(s) => onto::slats(shop, s)?,
+        Part::Net(s) => onto::net(shop, s)?,
+        Part::Fin(s) => onto::fin(shop, s)?,
         Part::Box { at, size, r, rot, m: k, top, both } => {
             pair(trim::boxed(V::of(*at), *size, *r, *rot, *top, m(k)?), *both)
         }
@@ -923,8 +1030,26 @@ fn shape_of(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
             }
             pair(trim::exhaust(at, *r, *l, *wide, *rot, m(k)?, skin), *both)
         }
-        Part::Plate { at, rot, text, size, both } => {
-            pair(trim::plate(V::of(*at), *rot, text, *size), *both)
+        Part::Plate { at, rot, text, size, both, plinth, seat } => {
+            let (mut at, mut plinth) = (*at, *plinth);
+            if *seat {
+                (at, plinth) = trim::on_the_body(shop.master(None)?, at, *rot, *size);
+            }
+            let (at, plinth) = (&at, &plinth);
+            let mut g = trim::plate(V::of(*at), *rot, text, *size);
+            if *plinth > 0.0 {
+                let block = [size[0] * 0.94, size[1] * 0.84, plinth + 0.003];
+                let back = turned(v(0.0, 0.0, -0.002 - plinth / 2.0), *rot);
+                g.add(trim::boxed(
+                    V::of(*at) + back,
+                    block,
+                    0.004,
+                    *rot,
+                    [1.0, 1.0],
+                    mats::Mat::Plastic,
+                ));
+            }
+            pair(g, *both)
         }
         Part::Text { text, v: side, at, at3, rot, h, w, wide, d, flat, m: k, on, both } => {
             // Letters of metal have a body to them; printed ones do not.
@@ -1665,7 +1790,7 @@ fn links(shop: &Shop, own: &Spec, stand: &Footing) -> Result<(Geo, belt::Belt), 
         if g.p.is_empty() {
             return wrong("there is nothing in it");
         }
-        shop.count(|| [format!("link {i}"), String::new()], g.q.len());
+        shop.count(|| [format!("link {i}"), String::new()], &g);
         lies.push([at.y, at.z, (-z.y).atan2(z.z)]);
         firsts.push(geo.islands());
         geo.add(g);
@@ -1890,14 +2015,57 @@ fn edges(shop: &Shop, spec: &Spec, sides: &[Sides], c: &spec::Cabin) -> Result<G
             let t = top(z)?;
             Some(if c.roof > 0.0 { (belt + 0.042).min(t + 0.004) } else { t - 0.006 })
         };
-        g.add(cabin::shelf(c, foot, skin, &sill));
+        let mut shelf = cabin::shelf(c, foot, skin, &sill);
+        kept_in(&mut shelf, skin, 0.004, c.roof <= 0.0);
+        g.add(shelf);
     }
     Ok(g)
+}
+
+/// Takes back inside what would come out through the bodywork: a cabin is as
+/// wide all along while the body draws in towards its tail. In an open car
+/// only its sides count, for seats stand up out of it.
+fn kept_in(g: &mut Geo, skin: &master::Master, deep: f64, open: bool) {
+    // How far a place would have to go back, and which way.
+    let off = |p: V| -> Option<V> {
+        let (at, face) = skin.snap(p);
+        let out = p - at;
+        // Beyond the edge of a surface that ends, or far outside of it, it has
+        // nothing to do with it.
+        let over = out.dot(face);
+        let beside = (out - face * over).len();
+        let side = !open || face.x.abs() > 0.45;
+        let near = over > -deep && over < 0.16 && beside < 0.01 + over.max(0.0) * 0.5;
+        (side && near).then(|| at - face * deep)
+    };
+    // Between two places inside a large flat piece may still come out: where
+    // one does, the pieces are made small first.
+    const SMALL: f64 = 0.05;
+    let out = (g.q.iter()).any(|q| {
+        let c = q.map(|i| g.p[i as usize]);
+        let long = (0..4).any(|k| (c[(k + 1) % 4] - c[k]).len() > SMALL * 1.2);
+        let mid = (c[0] + c[1] + c[2] + c[3]) * 0.25;
+        long && [mid, c[0], c[2], c[0].lerp(c[1], 0.5), c[2].lerp(c[3], 0.5)]
+            .into_iter()
+            .any(|p| off(p).is_some())
+    });
+    if out && g.n.len() == g.p.len() {
+        g.fine(SMALL, |_| true);
+    }
+    let mut done: BTreeMap<[i64; 3], V> = BTreeMap::new();
+    for p in &mut g.p {
+        let key = [p.x, p.y, p.z].map(|a| (a * 1e5).round() as i64);
+        let was = *p;
+        *p = *done.entry(key).or_insert_with(|| off(was).unwrap_or(was));
+    }
 }
 
 /// The cabin, its roof and pillars lined along the bodywork.
 fn inside(shop: &Shop, spec: &Spec, sides: &[Sides], c: &spec::Cabin) -> Result<Geo, String> {
     let mut g = cabin::cabin(c, &roof_over(shop, c))?;
+    if let Ok(skin) = shop.master(c.on.as_deref()) {
+        kept_in(&mut g, skin, 0.0045, c.roof <= 0.0);
+    }
     g.add(edges(shop, spec, sides, c)?);
     if c.roof <= 0.0 {
         return Ok(g);
@@ -1939,6 +2107,10 @@ fn named(p: &Part, g: &mut Geo) {
         Part::Lamp { .. }
             | Part::Spot(_)
             | Part::Mirror { .. }
+            | Part::Surround(_)
+            | Part::Slats(_)
+            | Part::Net(_)
+            | Part::Fin(_)
             | Part::Group { .. }
             | Part::Many { .. }
             | Part::Along { .. }
@@ -2005,6 +2177,10 @@ fn assemble(shop: &Shop, spec: &Spec, sides: &[Sides]) -> Result<Work, String> {
     for (p, s) in spec.panels.iter().zip(sides) {
         let mut skin = panel(shop, spec, p, s.clone(), &mut Vec::new())
             .map_err(|e| format!("panel {}: {e}", p.n))?;
+        if shop.counts.borrow().is_some() {
+            let on = shop.master(p.on.as_deref())?;
+            shop.count_panel(&p.n, &skin.g, folds::of_panel(&skin.g, on, p.lift));
+        }
         let used = std::mem::take(&mut skin.used);
         let only = skin.only;
         let home = spec.nodes.iter().position(|n| n.take.contains(&p.n));
@@ -2020,7 +2196,6 @@ fn assemble(shop: &Shop, spec: &Spec, sides: &[Sides]) -> Result<Work, String> {
             away.insert(p.n.clone(), skin);
         } else {
             let g = skin.both();
-            shop.count(|| [format!("panel {}", p.n), String::new()], g.q.len());
             body.add(g);
         }
         for b in &s.bows {
@@ -2152,7 +2327,7 @@ fn assemble(shop: &Shop, spec: &Spec, sides: &[Sides]) -> Result<Work, String> {
         };
         lamps::lit(p, &g, &mut plain);
         let kind = || format!("{p:?}").chars().take(70).collect();
-        shop.count(|| [format!("part {i}"), kind()], g.q.len());
+        shop.count(|| [format!("part {i}"), kind()], &g);
         let flat = match p {
             Part::Text { .. } | Part::Strip { .. } | Part::Decal { .. } => true,
             Part::Grille { style, .. } => style == "frame",
@@ -2171,10 +2346,91 @@ pub fn make(spec: &Spec) -> Result<Vehicle, String> {
     make_at(spec, 4096)
 }
 
-/// How many quads each panel and part has; nothing is unwrapped or painted.
+/// How many quads each panel and part has, and where faces of it are folded;
+/// nothing is unwrapped or painted.
 pub fn counts(spec: &Spec) -> Result<Vec<Count>, String> {
     let (shop, _) = pieces(&air::expanded(&warp::stretched(spec))?, true)?;
     Ok(shop.counts.take().unwrap_or_default())
+}
+
+/// The hollows behind the door handles are openings in the doors: the settings
+/// with those openings in their panels. A handle whose door has no room for
+/// one keeps a flat patch.
+fn cups(shop: &mut Shop, spec: &Spec, sides: &[Sides]) -> Option<Spec> {
+    let mut own: Option<Spec> = None;
+    for (i, part) in spec.parts.iter().enumerate() {
+        let Part::Handle { at, style, l, .. } = part else { continue };
+        if matches!(style.as_str(), "flush" | "bar") {
+            continue;
+        }
+        let now = own.as_ref().unwrap_or(spec);
+        let found = now.panels.iter().zip(sides).position(|(p, s)| {
+            let metal = matches!(p.m.as_str(), "" | "paint" | "paint2" | "satin" | "gloss");
+            metal && has_room(shop, p, s, *at, *l)
+        });
+        let Some(k) = found else { continue };
+        let mut panel_with = now.panels[k].clone();
+        let on = panel_with.on.clone().unwrap_or_else(|| "body".into());
+        let Ok(master) = shop.master(Some(&on)) else { continue };
+        let name = format!("@cup{i}");
+        let line = trim::cup(master, *at, *l);
+        shop.lines.insert(name.clone(), shop::Drawn { line, closed: true, on });
+        panel_with.holes.push(spec::HoleSpec {
+            c: name,
+            roll: [0.0035, 0.006],
+            ..spec::HoleSpec::default()
+        });
+        if panel(shop, now, &panel_with, sides[k].clone(), &mut Vec::new()).is_ok() {
+            shop.cups.insert([at[0].to_bits(), at[1].to_bits()]);
+            own.get_or_insert_with(|| spec.clone()).panels[k] = panel_with;
+        }
+    }
+    own
+}
+
+/// Whether a door has room for the hollow behind a handle, seen from the side.
+fn has_room(shop: &Shop, p: &Panel, s: &Sides, at: [f64; 2], l: f64) -> bool {
+    if p.s.iter().any(|s| s == "@c") {
+        return false;
+    }
+    let mut round: Vec<[f64; 2]> = Vec::new();
+    for l in &s.lines {
+        let mut l: Vec<[f64; 2]> = l.p.iter().map(|p| [p.z, p.y]).collect();
+        let far = |q: &[f64; 2]| {
+            round.last().map_or(0.0, |e: &[f64; 2]| (q[0] - e[0]).hypot(q[1] - e[1]))
+        };
+        if far(&l[0]) > far(&l[l.len() - 1]) {
+            l.reverse();
+        }
+        round.extend(l);
+    }
+    let within = |l: &[[f64; 2]], q: [f64; 2]| -> bool {
+        let ends = l.iter().zip(l.iter().cycle().skip(1));
+        ends.filter(|(a, b)| (a[1] > q[1]) != (b[1] > q[1]))
+            .filter(|(a, b)| q[0] < mix(a[0], b[0], (q[1] - a[1]) / (b[1] - a[1])))
+            .count()
+            % 2
+            == 1
+    };
+    // Its outline with a finger's breadth round it.
+    let (w, h) = (l * 0.31 + 0.022, 0.027 + 0.022);
+    let around: Vec<[f64; 2]> = (0..24)
+        .map(|i| {
+            let (s, c) = (f64::from(i) / 24.0 * std::f64::consts::TAU).sin_cos();
+            let e = |c: f64| c.signum() * c.abs().powf(0.7);
+            [at[0] + e(c) * w, at[1] + e(s) * h]
+        })
+        .collect();
+    let Ok(master) = shop.master(p.on.as_deref()) else { return false };
+    let holes: Vec<Vec<[f64; 2]>> = (p.holes.iter())
+        .filter_map(|h| shop.line(&h.c).ok())
+        .map(|d| d.line.p.iter().map(|p| [p.z, p.y]).collect())
+        .collect();
+    around.iter().chain([&at]).all(|q| {
+        let (on, face) = master.seen(spec::Side::S, q[0], q[1]);
+        let there = (on.z - q[0]).abs() < 0.01 && (on.y - q[1]).abs() < 0.01;
+        there && face.x > 0.6 && within(&round, *q) && !holes.iter().any(|h| within(h, *q))
+    })
 }
 
 /// Everything a vehicle is put together from, each with its shape and its
@@ -2183,6 +2439,8 @@ fn pieces(spec: &Spec, count: bool) -> Result<(Shop, Vec<Piece>), String> {
     let mut shop = Shop::new(spec)?;
     shop.counts = std::cell::RefCell::new(count.then(Vec::new));
     let sides = seams::fit(&mut shop, spec)?;
+    let cut = cups(&mut shop, spec, &sides);
+    let spec = cut.as_ref().unwrap_or(spec);
     let shop = shop;
     let Work { geo, solid, mut taken, mut backs, rooms } = assemble(&shop, spec, &sides)?;
     let mut pieces = vec![Piece { name: "body".into(), geo, solid, ..Piece::default() }];
@@ -2193,7 +2451,7 @@ fn pieces(spec: &Spec, count: bool) -> Result<(Shop, Vec<Piece>), String> {
     let mut indoors = rooms;
     for (i, p) in spec.inside.iter().enumerate() {
         let g = part(&shop, spec, p).map_err(|e| format!("inside {i}: {e}"))?;
-        shop.count(|| [format!("inside {i}"), String::new()], g.q.len());
+        shop.count(|| [format!("inside {i}"), String::new()], &g);
         indoors.add(g);
     }
     for l in &spec.lined {
@@ -2480,6 +2738,10 @@ fn smokes(spec: &Spec, pieces: &[Piece]) -> Vec<(V, V, f64)> {
 
 /// Unwraps, bakes, and puts the file's lists together.
 fn finish(spec: &Spec, mut pieces: Vec<Piece>, limit: u32) -> Result<Vehicle, String> {
+    // Rooms of a building: a thousand boxes that stand on and against others.
+    if spec.panels.is_empty() && spec.axles.is_empty() && spec.masters.is_empty() {
+        pieces.iter_mut().filter(|p| p.inside).for_each(|p| hidden::drop(&mut p.geo));
+    }
     // Nothing without a size, and nothing twice; but the ends of two links
     // that touch come apart where the belt bends.
     for p in &mut pieces {
@@ -2528,6 +2790,7 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>, limit: u32) -> Result<Vehicle, St
     for p in pieces.iter_mut().filter(|p| !p.inside) {
         p.geo.fine(patch, |m| m.outside());
     }
+    pieces.iter_mut().for_each(|p| p.geo.cut_well());
     // Which islands lie outside.
     let outside: Vec<Vec<bool>> = pieces
         .iter()

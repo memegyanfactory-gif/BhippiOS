@@ -115,7 +115,7 @@
     {"t":"grille", "c":"recess", "style":"none", "size":0.03, "w":0.004, "d":0.004, "back":0.004, "m":"paint", "dir":[0, 0, -1], "room":0.016},
     {"t":"text", "text":"CLOVER", "v":"r", "at":[0, 0.885], "h":0.028, "w":0.17, "d":0.0026, "m":"chrome"},
     {"t":"plate", "at":[0, 0.772, -1.9937], "rot":[0, 180, 0], "text":"CLO 5"},
-    {"t":"plate", "at":[0, 0.56, 2.0191], "text":"CLO 5"},
+    {"t": "plate", "at": [0, 0.56, 2.0191], "text": "CLO 5", "seat": true},
     {"t":"exhaust", "at":[-0.48, 0.262, -1.93], "r":0.028, "l":0.12, "m":"steel", "both":false}
   ],
   "format": "bhippi-vehicle",

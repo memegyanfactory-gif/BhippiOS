@@ -121,7 +121,7 @@
     {"t":"grille", "c":"tips", "style":"none", "size":0.03, "w":0.004, "d":0.004, "back":0.03, "m":"gloss", "dir":[0, 0, -1], "frame":0.01, "frame_m":"chrome"},
     {"t":"text", "text":"SOLENNE", "v":"r", "at":[0, 0.778], "h":0.026, "w":0.17, "d":0.0026, "m":"chrome"},
     {"t":"plate", "at":[0, 0.67, -2.4], "rot":[0, 180, 0], "text":"SOL 5"},
-    {"t":"plate", "at":[0, 0.36, 2.4236], "text":"SOL 5"}
+    {"t": "plate", "at": [0, 0.36, 2.4236], "text": "SOL 5", "seat": true}
   ],
   "format": "bhippi-vehicle",
   "version": 1

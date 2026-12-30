@@ -118,7 +118,7 @@
     {"n":"pillar_b", "s":["belt","bp_r","dlotop","bp_f"], "m":"gloss", "q":0.022},
     {"n":"glass_q", "s":["belt","~","dlotop","bp_r"], "m":"glass", "rim":[0.012,"frit"]}
   ],
-  "join": [["quarter","frame"],["quarter","corner"]],
+  "join": [["quarter","frame"],["quarter","corner"], ["corner", "frame"]],
   "cabin": {"style":"race", "floor":0.23, "hip":0.38, "rows":[[-0.20,2]], "seat_x":0.34, "dash":[0.50,0.885,0.67], "ends":[0.85,-1.74], "belt":[0.745,0.946], "roof":1.365, "roof_ends":[0.12,-1.62], "roof_x":0.50, "m":"fabric", "m2":"leather2", "cage":true},
   "parts": [
     {"t":"floor", "y":0.205, "ends":[1.80,-1.82], "x":0.76, "fins":0},

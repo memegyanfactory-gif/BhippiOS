@@ -117,7 +117,7 @@
     {"t":"box", "at":[0.16, 1.3806, 0.3291], "size":[0.2, 0.026, 0.04], "r":0.005, "m":"lamp_flash_blue"},
     {"t":"box", "at":[-0.16, 1.3806, 0.3291], "size":[0.2, 0.026, 0.04], "r":0.005, "m":"lamp_flash_red@0.5"},
     {"t":"plate", "at":[0, 0.83, -2.4848], "rot":[0, 180, 0], "text":"WDN 55"},
-    {"t":"plate", "at":[0, 0.44, 2.3624], "text":"WDN 55"}
+    {"t": "plate", "at": [0, 0.44, 2.3624], "text": "WDN 55", "seat": true}
   ],
   "format": "bhippi-vehicle",
   "version": 1

@@ -139,8 +139,8 @@ fn entries(work: &Work<'_>, i: usize, floor: usize, size: [f64; 3]) -> Result<Ve
         if !(block == "*" || block == body.n || block.is_empty() && i == 0) {
             continue;
         }
-        if let Some(Value::Object(o)) = e.get_mut("if").map(Value::take) {
-            return Err(format!("`if` takes a formula, not {o:?}"));
+        if e.get("if").is_some_and(Value::is_object) {
+            return Err(format!("`if` takes a formula, not {}", e["if"]));
         }
         let is = e.as_object_mut().and_then(|o| o.remove("if")).filter(|v| !v.is_null());
         let known: Room = serde_json::from_value(numbers(&e, &given, false)?)
@@ -1072,8 +1072,13 @@ fn furnished(
             [c.size[0] / 2.0 - 0.42, c.size[1] / 2.0 - 0.42, -c.size[0] / 2.0, -c.size[1] / 2.0]
         }
     };
+    // Of the rooms nobody named, the first one of each kind can be looked into.
     if c.r.kit.is_none() && c.r.view.is_none() && c.r.n.is_empty() {
-        return Ok(());
+        let name = capital(&c.r.kind);
+        let way = matches!(c.r.kind.as_str(), "stairwell" | "corridor" | "empty" | "");
+        if way || work.out.views.len() >= 10 || work.out.views.iter().any(|v| v["n"] == name) {
+            return Ok(());
+        }
     }
     let spot = Spot { at: [c.mid[0], c.y, c.mid[1]], yaw: c.turn };
     let n = if c.r.n.is_empty() { capital(&c.r.kind) } else { c.r.n.clone() };

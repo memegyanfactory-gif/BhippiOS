@@ -1,9 +1,10 @@
 //! Panels: four-sided nets of quads laid on a master surface, with openings
 //! ringed by loops, gaps at the shut lines and edges rolled inwards.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use crate::gauge::Rim;
+use crate::inset;
 use crate::master::Master;
 use crate::math::*;
 use crate::mats::Mat;
@@ -21,6 +22,7 @@ pub(crate) enum End {
 }
 
 /// An opening in a panel.
+#[derive(Clone)]
 pub(crate) struct Hole {
     /// Its outline on the surface. Closed, or from one border to the same
     /// border again.
@@ -31,6 +33,7 @@ pub(crate) struct Hole {
     pub liner: Option<(V, f64, Mat)>,
 }
 
+#[derive(Clone)]
 pub(crate) struct Net<'a> {
     pub on: &'a Master,
     /// Bottom, right, top, left: each from corner to corner, going round.
@@ -461,6 +464,11 @@ impl Net<'_> {
     }
     /// The same; tells where its outermost edges lie.
     pub fn build_with(self, rims: &mut Vec<Rim>) -> Result<Geo, String> {
+        inset::laid(&self).laid(rims, &self)
+    }
+    /// Lays the net up to where the edges begin to be round; `drawn` is the
+    /// panel up to its shut lines.
+    fn laid(self, rims: &mut Vec<Rim>, drawn: &Net) -> Result<Geo, String> {
         let long = |k: usize| self.sides[k].length();
         let lu = (long(0) + long(2)) / 2.0;
         // As many steps as the longer of two sides needs.
@@ -709,6 +717,22 @@ impl Net<'_> {
                 if !border {
                     w.grid[id] = self.on.snap(w.grid[id]).0;
                 }
+            }
+        }
+        ease(&mut w, self.on, self.rim.map(|r| r.0));
+        if self.rim.is_none() {
+            settle(&mut w, self.on, &guide_rows, &self.guides, &[], 26);
+            if denser(&mut w, self.on, &mut guide_rows) {
+                settle(&mut w, self.on, &guide_rows, &self.guides, &[], 26);
+            }
+            let held = onto(&mut w, self.on, &guide_rows);
+            if held.iter().any(|h| *h > 1) {
+                settle(&mut w, self.on, &guide_rows, &self.guides, &held, 8);
+            }
+        }
+        let (nu, nv) = (w.nu, w.nv);
+        for j in 0..=nv {
+            for i in 0..=nu {
                 w.at.push([i as f64, j as f64]);
                 let mut on = 0;
                 on |= u8::from(j == 0);
@@ -719,7 +743,6 @@ impl Net<'_> {
                 w.hole.push(0);
             }
         }
-        ease(&mut w, self.on, self.rim.map(|r| r.0));
         w.measure();
         let mut dead = vec![false; nu * nv];
         let (mut loose, mut stiff) = (Vec::new(), Vec::new());
@@ -752,7 +775,7 @@ impl Net<'_> {
             }
         }
         self.relax(&mut w, &loose, &stiff);
-        self.finish(w, rims)
+        self.finish(w, rims, drawn)
     }
 
     /// Cuts an opening: the cells it covers go, and loops of quads lead from
@@ -1343,7 +1366,7 @@ impl Net<'_> {
         w.at = at;
     }
 
-    fn finish(self, w: Work, rims: &mut Vec<Rim>) -> Result<Geo, String> {
+    fn finish(self, w: Work, rims: &mut Vec<Rim>, drawn: &Net) -> Result<Geo, String> {
         let n = w.at.len();
         let mut used = vec![false; n];
         for q in &w.q {
@@ -1384,6 +1407,30 @@ impl Net<'_> {
         let turned_over = facing < 0.0;
         let quads: Vec<[u32; 4]> =
             w.q.iter().map(|q| if turned_over { [q[3], q[2], q[1], q[0]] } else { *q }).collect();
+        // Where the body has a crease along a border, the nearest place of the
+        // surface may lie on the crease's other side: there the panel goes by
+        // its own quads, or its edge would step in and out of line.
+        let edge = |i: usize| w.on[i] != 0 || w.hole[i] > 0;
+        let mut own: HashMap<usize, V> = HashMap::new();
+        for q in &quads {
+            let [a, b, c, d] = q.map(|i| p[i as usize]);
+            let face = (c - a).cross(d - b);
+            // One that looks another way than its corners says nothing.
+            let faces = q.iter().fold(V::default(), |a, i| a + normal[*i as usize]).unit();
+            if face.unit().dot(faces) < 0.6 {
+                continue;
+            }
+            let face = face * (1.0 / face.len().max(1e-12).sqrt());
+            for i in q.iter().map(|i| *i as usize).filter(|i| edge(*i)) {
+                *own.entry(i).or_default() += face;
+            }
+        }
+        for (i, m) in own {
+            let m = m.unit();
+            let turn = m.dot(normal[i]).clamp(-1.0, 1.0).acos();
+            let much = smooth(0.10, 0.24, turn) * (1.0 - smooth(0.9, 1.2, turn));
+            normal[i] = normal[i].lerp(m, much).unit();
+        }
         // Border edges: those only one quad has.
         let mut seen: HashMap<(u32, u32), i32> = HashMap::new();
         for q in &quads {
@@ -1415,7 +1462,7 @@ impl Net<'_> {
                 let runs_on = |s: usize| {
                     let list = &self.joined[s];
                     !list.is_empty() && {
-                        let l = &self.sides[s];
+                        let l = &drawn.sides[s];
                         let t = l.nearest((p[a as usize] + p[b as usize]) * 0.5).0 / l.length();
                         list.iter().any(|r| (r[0]..=r[1]).contains(&t))
                     }
@@ -1486,7 +1533,7 @@ impl Net<'_> {
                 v2
             };
             let long = v3.len();
-            let v3 = if long > 2.5 { v3 * (2.5 / long) } else { v3 };
+            let v3 = if long > 4.0 { v3 * (4.0 / long) } else { v3 };
             (v3, v2)
         };
         let rolled = |b: &Border| f64::from(b.end == End::Gap);
@@ -1494,17 +1541,57 @@ impl Net<'_> {
             let h = touching[&i].iter().map(|b| borders[*b].hole).max().unwrap_or(0);
             if h > 0 { self.holes[h as usize - 1].roll } else { self.roll }
         };
-        let gap_of = |i: u32| -> f64 {
-            let hole = touching[&i].iter().any(|b| borders[*b].hole > 0);
-            if hole { 0.0 } else { self.gap / 2.0 }
-        };
         let mut shift: HashMap<u32, (V, [f64; 2])> = HashMap::new();
         for i in touching.keys() {
             shift.insert(*i, solve(*i, &rolled));
         }
-        for (i, (out, _)) in &shift {
-            let r = roll_of(*i)[0];
-            p[*i as usize] = p[*i as usize] - *out * (gap_of(*i) + r);
+        // Where another edge comes near, or the panel runs on into the next
+        // one, the net could not stay back as far: the edge is less round there.
+        let set = inset::set_back(&self);
+        let lines: Vec<Line> = drawn.holes.iter().map(|h| Line::new(h.line.clone())).collect();
+        let part: HashMap<u32, f64> = (touching.keys())
+            .map(|i| {
+                let q = p[*i as usize];
+                let hole = touching[i].iter().map(|b| borders[*b].hole).max().unwrap_or(0);
+                let share = if hole > 0 {
+                    let h = hole as usize - 1;
+                    lines[h].nearest(q).1 / self.holes[h].roll[0].max(1e-6)
+                } else {
+                    let on = w.on[*i as usize];
+                    (0..4)
+                        .filter(|s| on & (1 << s) != 0 && self.ends[*s] == End::Gap)
+                        .map(|s| drawn.sides[s].nearest(q).1 / set.max(1e-6))
+                        .fold(1.0, f64::min)
+                };
+                (*i, share.clamp(0.02, 1.0))
+            })
+            .collect();
+        let part = |i: u32| part[&i];
+        // How far the edge can go in before it comes out on the other side of
+        // a thin place: as deep as at its neighbours, if they are less.
+        let mut depth: HashMap<u32, f64> = (touching.keys())
+            .map(|i| {
+                let ([r, deep], m) = (roll_of(*i), normal[*i as usize]);
+                let from = p[*i as usize] + shift[i].0 * (r * part(*i));
+                let fits = |d: &f64| {
+                    let end = from - m * (deep * d);
+                    let (q, k) = self.on.snap(end);
+                    (end - q).dot(k) < -0.6 * (deep * d).min(0.012)
+                };
+                let d = [1.0, 0.75, 0.55, 0.4, 0.28, 0.18].into_iter().find(fits).unwrap_or(0.12);
+                (*i, deep * d)
+            })
+            .collect();
+        for _ in 0..2 {
+            let was = depth.clone();
+            for b in &borders {
+                let (da, db) = (was[&b.a], was[&b.b]);
+                for (i, o) in [(b.a, db), (b.b, da)] {
+                    if let Some(d) = depth.get_mut(&i) {
+                        *d = d.min(o * 1.25);
+                    }
+                }
+            }
         }
         let mut g = Geo::default();
         let mut name = vec![u32::MAX; n];
@@ -1546,7 +1633,7 @@ impl Net<'_> {
                 return r.clone();
             }
             let (out, out2) = shift[&i];
-            let [r, deep] = roll_of(i);
+            let (r, deep) = (roll_of(i)[0] * part(i), depth[&i]);
             let (at, m) = (g.p[name[i as usize] as usize], g.n[name[i as usize] as usize]);
             let uv = metres[i as usize];
             let long = out.len().max(1e-6);
@@ -1715,6 +1802,280 @@ impl Net<'_> {
         }
         Ok(g)
     }
+}
+
+/// Evens the net out on the surface. A point only laid on the nearest place
+/// never comes to lie on an edge of the shape: all of them slip down one side
+/// of it or the other, and one row of quads cuts the edge off. So each point
+/// is pulled to between its neighbours, in the shares its lines were meant to
+/// stand apart, and laid on again. Rows on a guide only move along it, and
+/// points that `held` puts on a crest (its number and two) along that.
+fn settle(
+    w: &mut Work,
+    on: &Master,
+    rows: &[usize],
+    guides: &[Line],
+    held: &[u32],
+    rounds: usize,
+) {
+    let (nu, nv) = (w.nu, w.nv);
+    if nu < 3 || nv < 2 {
+        return;
+    }
+    for round in 0..rounds {
+        // Both ways in turn, so that nothing is pushed to one side.
+        for a in 1..nv {
+            let j = if round % 2 == 0 { a } else { nv - a };
+            let guide = rows.iter().position(|r| *r == j);
+            for b in 1..nu {
+                let i = if round % 4 < 2 { b } else { nu - b };
+                let id = w.id(i, j);
+                let (hl, hr) = (w.su[i] - w.su[i - 1], w.su[i + 1] - w.su[i]);
+                let (hl, hr) = (hl.max(1e-5), hr.max(1e-5));
+                let along = (w.grid[id - 1] * hr + w.grid[id + 1] * hl) * (1.0 / (hl + hr));
+                if let Some(g) = guide {
+                    let p = w.grid[id].lerp(along, 0.8);
+                    w.grid[id] = guides[g].along(guides[g].nearest(p).0);
+                    continue;
+                }
+                let (hb, ht) = (w.sv[j] - w.sv[j - 1], w.sv[j + 1] - w.sv[j]);
+                let (hb, ht) = (hb.max(1e-5), ht.max(1e-5));
+                let up = (w.grid[id - nu - 1] * ht + w.grid[id + nu + 1] * hb) * (1.0 / (hb + ht));
+                let (ku, kv) = (1.0 / (hl * hr), 1.0 / (hb * ht));
+                let want = (along * ku + up * kv) * (1.0 / (ku + kv));
+                if let Some(h @ 2..) = held.get(id).copied() {
+                    let l = &on.crests[h as usize - 2];
+                    let p = w.grid[id].lerp(want, 0.5);
+                    w.grid[id] = l.along(l.nearest(p).0);
+                    continue;
+                }
+                w.grid[id] = on.snap(w.grid[id].lerp(want, 0.85)).0;
+            }
+        }
+    }
+}
+
+/// Lays points of the net right on the edges of the shape that run across its
+/// lines: an edge that passes between two points shows as a row of teeth in
+/// the light. Gives for each point 0 (free), 1 (a border's or a guide's) or
+/// the number of its edge and two.
+fn onto(w: &mut Work, on: &Master, rows: &[usize]) -> Vec<u32> {
+    let (nu, nv) = (w.nu, w.nv);
+    if nu < 3 || nv < 3 || on.crests.is_empty() {
+        return Vec::new();
+    }
+    let mut held: Vec<u32> = (0..w.grid.len())
+        .map(|id| {
+            let (i, j) = (id % (nu + 1), id / (nu + 1));
+            u32::from(i == 0 || i == nu || j == 0 || j == nv || rows.contains(&j))
+        })
+        .collect();
+    let (mut lo, mut hi) = (w.grid[0], w.grid[0]);
+    for p in &w.grid {
+        lo = v(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z));
+        hi = v(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z));
+    }
+    const ROOM: f64 = 0.02;
+    let inside = |p: &V| {
+        (lo.x - ROOM..=hi.x + ROOM).contains(&p.x)
+            && (lo.y - ROOM..=hi.y + ROOM).contains(&p.y)
+            && (lo.z - ROOM..=hi.z + ROOM).contains(&p.z)
+    };
+    let mut moved: BTreeSet<usize> = BTreeSet::new();
+    for (k, line) in on.crests.iter().enumerate() {
+        let own = k as u32 + 2;
+        let Some(some) = line.p.iter().position(inside) else { continue };
+        let long = line.length();
+        // Across the lines it cuts most steeply first.
+        let (mut near, mut least) = (0, f64::MAX);
+        for (id, p) in w.grid.iter().enumerate() {
+            let d = (*p - line.p[some]).len();
+            if d < least {
+                (near, least) = (id, d);
+            }
+        }
+        let (i, j) = ((near % (nu + 1)).min(nu - 1), (near / (nu + 1)).min(nv - 1));
+        let id = j * (nu + 1) + i;
+        let way = line.tangent(line.nearest(w.grid[id]).0);
+        let right = (w.grid[id + 1] - w.grid[id]).unit().dot(way).abs();
+        let up = (w.grid[id + nu + 1] - w.grid[id]).unit().dot(way).abs();
+        for pass in 0..2 {
+            let columns = (pass == 0) == (right > up);
+            let (outer, inner) = if columns { (nu, nv) } else { (nv, nu) };
+            let id = |o: usize, i: usize| {
+                if columns { i * (nu + 1) + o } else { o * (nu + 1) + i }
+            };
+            for o in 1..outer {
+                let mut i = 0;
+                while i < inner {
+                    let (a, b) = (id(o, i), id(o, i + 1));
+                    i += 1;
+                    let (pa, pb) = (w.grid[a], w.grid[b]);
+                    let step = (pb - pa).len();
+                    if !inside(&pa) || step < 1e-6 {
+                        continue;
+                    }
+                    let (sa, da) = line.nearest(pa);
+                    if da > step * 1.5 + 0.001 {
+                        continue;
+                    }
+                    let (sb, db) = line.nearest(pb);
+                    if da + db > step * 1.6 + 1e-4 {
+                        continue;
+                    }
+                    let end = |s: f64| s < 1e-6 || s > long - 1e-6;
+                    if end(sa) && end(sb) {
+                        continue;
+                    }
+                    let mid = (sa + sb) * 0.5;
+                    let side = on.snap(line.along(mid)).1.cross(line.tangent(mid));
+                    let xa = (pa - line.along(sa)).dot(side);
+                    let xb = (pb - line.along(sb)).dot(side);
+                    if xa * xb > 0.0 || xa == xb {
+                        continue;
+                    }
+                    let f = xa.abs() / (xa.abs() + xb.abs());
+                    if (held[a] == own && f < 0.25) || (held[b] == own && f > 0.75) {
+                        continue;
+                    }
+                    // The nearer one, or the other when that has its own place.
+                    let ((one, gap), other) =
+                        if f < 0.5 { ((a, f), b) } else { ((b, 1.0 - f), a) };
+                    let pick = if held[one] == 0 {
+                        one
+                    } else if held[other] == 0 && gap * step > 0.004 {
+                        other
+                    } else {
+                        continue;
+                    };
+                    let to = line.along(line.nearest(pa.lerp(pb, f)).0);
+                    let by = to - w.grid[pick];
+                    w.grid[pick] = to;
+                    held[pick] = own;
+                    // The ones beside it make room.
+                    let at = if pick == a { i as i64 - 1 } else { i as i64 };
+                    for (d, much) in [(1, 0.6), (2, 0.3)] {
+                        for n in [at - d, at + d] {
+                            if n < 1 || n >= inner as i64 {
+                                continue;
+                            }
+                            let n = id(o, n as usize);
+                            if held[n] == 0 {
+                                w.grid[n] += by * much;
+                                moved.insert(n);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for id in moved {
+        if held[id] == 0 {
+            w.grid[id] = on.snap(w.grid[id]).0;
+        }
+    }
+    held
+}
+
+/// More grid lines where the surface bends sharply across them, along a crest
+/// or in the turn of a wing: between two points far apart the light would run
+/// in steps there. Tells whether there are any.
+fn denser(w: &mut Work, on: &Master, rows: &mut [usize]) -> bool {
+    // Between two neighbours the surface turns by this much at most (7
+    // degrees) wherever that goes on for a hand's width; no step gets shorter
+    // than this.
+    const TURN: f64 = 0.12;
+    const FOR: f64 = 0.09;
+    const LEAST: f64 = 0.005;
+    let (nu, nv) = (w.nu, w.nv);
+    if nu < 3 || nv < 2 {
+        return false;
+    }
+    let normal: Vec<V> = w.grid.iter().map(|p| on.snap(*p).1).collect();
+    let parts = |n: usize, across: usize, id: &dyn Fn(usize, usize) -> usize| -> Vec<usize> {
+        (0..n)
+            .map(|k| {
+                let mut all: Vec<[f64; 3]> = (0..=across)
+                    .map(|i| {
+                        let (a, b) = (id(k, i), id(k + 1, i));
+                        let (c, d) = (id(k, i.saturating_sub(1)), id(k, (i + 1).min(across)));
+                        [
+                            normal[a].dot(normal[b]).clamp(-1.0, 1.0).acos(),
+                            (w.grid[d] - w.grid[c]).len() * 0.5,
+                            (w.grid[b] - w.grid[a]).len(),
+                        ]
+                    })
+                    .collect();
+                all.sort_by(|a, b| b[0].total_cmp(&a[0]));
+                let mut long = 0.0;
+                let sharp = all.iter().find(|a| {
+                    long += a[1];
+                    long > FOR
+                });
+                let Some([turn, _, step]) = sharp else { return 1 };
+                let most = (step / LEAST).floor().clamp(1.0, 4.0);
+                (turn / TURN).ceil().clamp(1.0, most) as usize
+            })
+            .collect()
+    };
+    let up = parts(nv, nu, &|k, i| k * (nu + 1) + i);
+    let along = parts(nu, nv, &|k, i| i * (nu + 1) + k);
+    if up.iter().chain(&along).all(|n| *n == 1) {
+        return false;
+    }
+    // Each new line: the old one before it and how far it is to the next.
+    let lines = |parts: &[usize]| -> Vec<(usize, f64)> {
+        let mut all: Vec<(usize, f64)> = (parts.iter().enumerate())
+            .flat_map(|(k, n)| (0..*n).map(move |i| (k, i as f64 / *n as f64)))
+            .collect();
+        all.push((parts.len(), 0.0));
+        all
+    };
+    let (new_rows, new_columns) = (lines(&up), lines(&along));
+    let between = |s: &[f64], at: &[(usize, f64)]| -> Vec<f64> {
+        at.iter().map(|(k, f)| mix(s[*k], s[(k + 1).min(s.len() - 1)], *f)).collect()
+    };
+    let index = |k: usize, parts: &[usize]| parts[..k].iter().sum::<usize>();
+    let rung: [Vec<f64>; 4] = std::array::from_fn(|s| {
+        between(&w.rung[s], if s % 2 == 0 { &new_columns } else { &new_rows })
+    });
+    let (n, m) = (new_columns.len() - 1, new_rows.len() - 1);
+    let mut grid = Vec::with_capacity((n + 1) * (m + 1));
+    for (b, (j, fj)) in new_rows.iter().enumerate() {
+        for (a, (i, fi)) in new_columns.iter().enumerate() {
+            let g = |i: usize, j: usize| w.grid[j.min(nv) * (nu + 1) + i.min(nu)];
+            if *fi == 0.0 && *fj == 0.0 {
+                grid.push(g(*i, *j));
+                continue;
+            }
+            let side = match (a, b) {
+                (_, 0) => Some((0, a)),
+                (_, y) if y == m => Some((2, a)),
+                (0, _) => Some((3, b)),
+                (x, _) if x == n => Some((1, b)),
+                _ => None,
+            };
+            grid.push(if let Some((s, k)) = side {
+                w.rail[s].along(rung[s][k])
+            } else {
+                let p = (g(*i, *j).lerp(g(i + 1, *j), *fi))
+                    .lerp(g(*i, j + 1).lerp(g(i + 1, j + 1), *fi), *fj);
+                on.snap(p).0
+            });
+        }
+    }
+    for (s, knees) in w.knee.iter_mut().enumerate() {
+        for k in knees {
+            *k = index(*k, if s % 2 == 0 { &along } else { &up });
+        }
+    }
+    for r in rows {
+        *r = index(*r, &up);
+    }
+    (w.su, w.sv) = (between(&w.su, &new_columns), between(&w.sv, &new_rows));
+    (w.grid, w.rung, w.nu, w.nv) = (grid, rung, n, m);
+    true
 }
 
 /// Where a panel's corner is nearly straight, the net's lines would crowd

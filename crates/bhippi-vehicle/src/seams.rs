@@ -447,5 +447,8 @@ pub(crate) fn fit(shop: &mut Shop, spec: &Spec) -> Result<Vec<Sides>, String> {
     shop.loops(spec)?;
     round(shop, &spec.panels, &mut all)?;
     weld(shop, spec, &mut all)?;
+    shop.sides = (spec.panels.iter().zip(&all))
+        .map(|(p, s)| (p.n.clone(), (s.lines.clone(), p.on.clone())))
+        .collect();
     Ok(all)
 }

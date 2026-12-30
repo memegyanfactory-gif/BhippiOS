@@ -27,5 +27,5 @@
   "roof": {
     "things": [{"kit": {"kit": "roof_ac", "with": {"nf": 2}}, "at": [-8, 0]}, {"kit": {"kit": "roof_ac", "with": {"nf": 2}}, "at": [4, 1]}, {"kit": "stair_head", "at": [11, -2]}, {"kit": {"kit": "antenna", "with": {"h": 3}}, "at": [14, 3]}]
   },
-  "rooms": {"kind": "office", "plan": [{"block": "main", "plan": "corridor"}, {"kind": "lobby", "at": [0, 0], "size": ["=W", "=D"], "block": "entry"}]}
+  "rooms": {"kind": "office", "plan": [{"block": "main", "plan": "corridor", "with": {"full": 1}}, {"kind": "lobby", "at": [0, 0], "size": ["=W", "=D"], "block": "entry"}]}
 }

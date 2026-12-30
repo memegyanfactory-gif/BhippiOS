@@ -577,6 +577,26 @@ pub(crate) fn mirror(at: V, size: V, foot: V, slim: bool, m: Mat) -> Geo {
     g
 }
 
+/// The outline of the hollow behind a door handle, seen from the side: its
+/// place at an angle, as large as `size` says.
+fn cup_at(at: [f64; 2], l: f64, size: f64, angle: f64) -> [f64; 2] {
+    let e = |c: f64| c.signum() * c.abs().powf(0.62);
+    let (w, h) = (l * 0.62 * size, 0.054 - (1.0 - size) * 0.050);
+    [at[0] - e(angle.cos()) * w / 2.0, at[1] + e(angle.sin()) * h / 2.0]
+}
+
+/// The same as a line on the bodywork, to cut the door open along.
+pub(crate) fn cup(master: &Master, at: [f64; 2], l: f64) -> Line {
+    let n = 48;
+    let place = |i: usize| {
+        let [z, y] = cup_at(at, l, 1.0, (i % n) as f64 / n as f64 * TAU);
+        master.seen(Side::S, z, y).0
+    };
+    Line::new((0..=n).map(place).collect())
+}
+
+/// A door handle at (z, y). `cut` says that the door has an opening for the
+/// hollow behind it.
 pub(crate) fn handle(
     shop: &Shop,
     at: [f64; 2],
@@ -586,30 +606,49 @@ pub(crate) fn handle(
     on: Option<&str>,
 ) -> Result<Geo, String> {
     let master = shop.master(on)?;
-    let n = 14;
     let on_side = |t: f64, dy: f64| master.seen(Side::S, at[0] + l * (0.5 - t), at[1] + dy);
     let mut g = Geo::default();
-    // The hollow behind it.
-    let hollow = |w: f64, h: f64, m: Mat, lift: f64| -> Geo {
-        let ring: Vec<V> = (0..24)
-            .map(|i| {
-                let a = i as f64 / 24.0 * std::f64::consts::TAU;
-                let e = |c: f64| c.signum() * c.abs().powf(0.6);
-                let (p, k) = master.seen(
-                    Side::S,
-                    at[0] - e(a.cos()) * w / 2.0,
-                    at[1] + e(a.sin()) * h / 2.0,
-                );
-                p + k * lift
-            })
-            .collect();
-        let c = cap_of(&ring, m);
-        if c.face_normal(c.q[0]).x > 0.0 { c } else { c.flipped() }
+    // Rings from the outline to the middle, each as deep under the skin.
+    let hollow = |rings: &[(f64, f64)], place: &dyn Fn(f64, f64) -> [f64; 2], m: Mat| -> Geo {
+        let n = 36;
+        let ring = |size: f64, deep: f64| -> Vec<V> {
+            (0..n)
+                .map(|i| {
+                    let [z, y] = place(size, i as f64 / n as f64 * TAU);
+                    let (p, k) = master.seen(Side::S, z, y);
+                    p - k * deep
+                })
+                .collect()
+        };
+        let rows: Vec<Vec<V>> = rings.iter().map(|(size, deep)| ring(*size, *deep)).collect();
+        let mut g = loft(&rows, [false, false], m);
+        let end = &rows[rows.len() - 1];
+        g.add(cap_of(end, m));
+        let out = on_side(0.5, 0.0).1;
+        let mut done = Geo::default();
+        // The walls and the floor each look out of the door.
+        let c = on_side(0.5, 0.0).0 + out * 0.08;
+        for k in 0..g.q.len() {
+            let q = g.q[k];
+            let mid = q.iter().fold(V::default(), |a, i| a + g.p[*i as usize]) * 0.25;
+            if g.face_normal(q).dot(c - mid) < 0.0 {
+                g.q[k].reverse();
+            }
+        }
+        done.add(g);
+        done
+    };
+    let patch = |w: f64, h: f64| {
+        move |size: f64, a: f64| -> [f64; 2] {
+            let e = |c: f64| c.signum() * c.abs().powf(0.6);
+            [at[0] - e(a.cos()) * w * size / 2.0, at[1] + e(a.sin()) * h * size / 2.0]
+        }
     };
     match style {
         "flush" => {
-            g.add(hollow(l + 0.008, 0.034, Mat::Dark, 0.0004));
-            g.add(hollow(l, 0.026, m, 0.0012));
+            let flat = |lift: f64| [(1.0, -lift), (0.7, -lift), (0.35, -lift)];
+            g.add(hollow(&flat(0.0004), &patch(l + 0.008, 0.034), Mat::Dark));
+            g.add(hollow(&flat(0.0012), &patch(l, 0.026), m));
             return Ok(g.shaded(60.0));
         }
         "bar" => {
@@ -618,15 +657,35 @@ pub(crate) fn handle(
                 g.add(tube(&[p, p + k * 0.045], 0.010, 8, m));
             }
         }
-        _ => g.add(hollow(l * 0.62, 0.052, Mat::Dark, 0.0005)),
+        _ if shop.cups.contains(&[at[0].to_bits(), at[1].to_bits()]) => {
+            let deep = [
+                (1.05, 0.0040),
+                (1.0, 0.0085),
+                (0.95, 0.0145),
+                (0.86, 0.0195),
+                (0.70, 0.0228),
+                (0.45, 0.0245),
+                (0.2, 0.0250),
+            ];
+            g.add(hollow(&deep, &|size, a| cup_at(at, l, size, a), m));
+        }
+        _ => {
+            let flat = [(1.0, -0.0006), (0.75, -0.0006), (0.5, -0.0006), (0.25, -0.0006)];
+            g.add(hollow(&flat, &patch(l * 0.62, 0.052), Mat::Dark));
+        }
     }
     let mut line = Vec::new();
     let mut ups = Vec::new();
+    let n = 24;
     for i in 0..=n {
         let t = i as f64 / n as f64;
         let (p, k) = on_side(t, 0.0);
-        let out =
-            if style == "bar" { 0.045 } else { 0.004 + 0.034 * (1.0 - (2.0 * t - 1.0).powi(4)) };
+        // Both feet stand in the door, the middle has room for a hand.
+        let out = if style == "bar" {
+            0.045
+        } else {
+            -0.005 + 0.038 * (1.0 - (2.0 * t - 1.0).abs().powi(5))
+        };
         line.push(p + k * out);
         ups.push(k);
     }
@@ -927,6 +986,35 @@ pub(crate) fn plate(at: V, rot: [f64; 3], text: &str, size: [f64; 2]) -> Geo {
         g.add(bolt.shaded(40.0));
     }
     g.turned(rot).at(at)
+}
+
+/// Where a number plate touches the body with nothing of the body in front of
+/// it, and how deep the block behind it has to be.
+pub(crate) fn on_the_body(
+    body: &crate::master::Master,
+    at: [f64; 3],
+    rot: [f64; 3],
+    size: [f64; 2],
+) -> ([f64; 3], f64) {
+    let [ex, ey, ez] = [X, Y, Z].map(|e| turned(e, rot));
+    let from = if ez.z >= 0.0 { Side::F } else { Side::R };
+    let at = V::of(at);
+    let (mut near, mut far) = (f64::MIN, f64::MAX);
+    for i in 0..=10 {
+        for j in 0..=4 {
+            let (x, y) = (f64::from(i) / 10.0 - 0.5, f64::from(j) / 4.0 - 0.5);
+            let p = at + ex * (x * (size[0] + 0.02)) + ey * (y * (size[1] + 0.02));
+            let d = (body.seen(from, p.x, p.y).0 - p).dot(ez);
+            if d.abs() < 0.25 {
+                (near, far) = (near.max(d), far.min(d));
+            }
+        }
+    }
+    if near < far {
+        return ([at.x, at.y, at.z], 0.0);
+    }
+    let q = at + ez * (near + 0.0055);
+    ([q.x, q.y, q.z], (near - far + 0.004).min(0.09))
 }
 
 /// The underside: it fills the body's lower edge, dips to `y` within, and

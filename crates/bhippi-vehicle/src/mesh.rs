@@ -1,6 +1,6 @@
 //! Quad meshes: building blocks, smooth shading, and Catmull-Clark.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::math::*;
 use crate::mats::Mat;
@@ -419,6 +419,35 @@ impl Geo {
             g.quad(q, self.m[k]);
         }
         g
+    }
+    /// Every quad is drawn as two triangles, cut from its first corner to its
+    /// third. Turned here so that the cut runs where the surface changes
+    /// least: cut across a bend, a long quad shows it as a row of teeth.
+    pub fn cut_well(&mut self) {
+        if self.n.len() != self.p.len() {
+            return;
+        }
+        for q in &mut self.q {
+            if q[2] == q[3] {
+                continue;
+            }
+            let [a, b, c, d] = q.map(|i| self.n[i as usize]);
+            let [pa, pb, pc, pd] = q.map(|i| self.p[i as usize]);
+            let (one, two) = (1.0 - a.dot(c), 1.0 - b.dot(d));
+            let (long, other) = ((pc - pa).len(), (pd - pb).len());
+            // Flat ones by the shorter way.
+            let better = if (one - two).abs() < 1e-5 + 0.12 * one.max(two) {
+                other < long * 0.999
+            } else {
+                two < one
+            };
+            // It has to stay in shape: both halves face the same way.
+            let half = |x: V, y: V, z: V| (y - x).cross(z - x);
+            let ok = half(pb, pc, pd).dot(half(pb, pd, pa)) > 0.0;
+            if better && ok {
+                *q = [q[1], q[2], q[3], q[0]];
+            }
+        }
     }
     pub fn painted(mut self, m: Mat) -> Geo {
         self.m.iter_mut().for_each(|x| *x = m);
@@ -862,6 +891,8 @@ pub(crate) struct Cage {
     pub q: Vec<[u32; 4]>,
     /// How sharp an edge is: it stays sharp for that many steps.
     pub sharp: HashMap<(u32, u32), f64>,
+    /// The edges that were drawn sharp, followed through all the steps.
+    pub edges: BTreeSet<(u32, u32)>,
 }
 
 pub(crate) fn edge(a: u32, b: u32) -> (u32, u32) {
@@ -873,7 +904,39 @@ impl Cage {
         if s > 0.0 {
             let e = self.sharp.entry(edge(a, b)).or_insert(0.0);
             *e = e.max(s);
+            self.edges.insert(edge(a, b));
         }
+    }
+
+    /// The edges that were drawn sharp, joined to lines: each goes on until
+    /// it ends or meets another.
+    pub fn crests(&self) -> Vec<Vec<V>> {
+        let mut next: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+        for (a, b) in &self.edges {
+            next.entry(*a).or_default().push(*b);
+            next.entry(*b).or_default().push(*a);
+        }
+        let mut left = self.edges.clone();
+        let mut all = Vec::new();
+        let ends = next.iter().filter(|n| n.1.len() != 2).map(|n| *n.0);
+        // Closed ones have no end: they start anywhere.
+        for start in ends.chain(next.keys().copied()) {
+            for first in &next[&start] {
+                if !left.remove(&edge(start, *first)) {
+                    continue;
+                }
+                let (mut line, mut at) = (vec![start, *first], *first);
+                while let [a, b] = next[&at][..] {
+                    let Some(on) = [a, b].into_iter().find(|n| left.remove(&edge(at, *n))) else {
+                        break;
+                    };
+                    line.push(on);
+                    at = on;
+                }
+                all.push(line.iter().map(|i| self.p[*i as usize]).collect());
+            }
+        }
+        all
     }
 
     /// One step of Catmull-Clark with half-sharp creases (DeRose 1998). The
@@ -981,6 +1044,12 @@ impl Cage {
                 let m = first_edge + info.0;
                 out.sharp.insert(edge(e.0, m), s - 1.0);
                 out.sharp.insert(edge(e.1, m), s - 1.0);
+            }
+        }
+        for e in &self.edges {
+            if let Some(info) = edges.get(e) {
+                let m = first_edge + info.0;
+                out.edges.extend([edge(e.0, m), edge(e.1, m)]);
             }
         }
         out

@@ -30,6 +30,6 @@
   "roof": {"things": [{"kit": "helipad", "at": [8, 0]}, {"kit": "roof_ac", "at": [-14, 0]}, {"kit": "stair_head", "at": [-6, 0]}]},
   "rooms": {
     "kind": "ward",
-    "plan": [{"block": "main", "plan": "corridor", "with": {"kf": "ward", "kb": "ward", "k0": "office", "rw": 5.2}}, {"kind": "lobby", "at": [0, 0], "size": ["=W", "=D"], "block": "entry"}, {"block": "wing", "floor": "*", "kind": "ward", "at": [0, 0], "size": ["=W", "=D"]}]
+    "plan": [{"block": "main", "plan": "corridor", "with": {"kf": "ward", "kb": "ward", "k0": "office", "rw": 5.2, "full": 1, "spare": 5}}, {"kind": "lobby", "at": [0, 0], "size": ["=W", "=D"], "block": "entry"}, {"block": "wing", "floor": "*", "kind": "ward", "at": [0, 0], "size": ["=W", "=D"]}]
   }
 }

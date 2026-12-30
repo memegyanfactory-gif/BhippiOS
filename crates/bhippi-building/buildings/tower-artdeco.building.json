@@ -25,6 +25,6 @@
   },
   "rooms": {
     "kind": "office",
-    "plan": [{"block": "main", "plan": "tower", "with": {"full": 1}}, {"block": "mid", "plan": "tower", "with": {"full": 0, "k0": "office"}}, {"block": "top", "plan": "tower", "with": {"full": 0, "k0": "office"}}]
+    "plan": [{"block": "main", "plan": "tower", "with": {"full": 0, "plain": 5}}, {"block": "mid", "plan": "tower", "with": {"full": 0, "k0": "office"}}, {"block": "top", "plan": "tower", "with": {"full": 0, "k0": "office"}}]
   }
 }

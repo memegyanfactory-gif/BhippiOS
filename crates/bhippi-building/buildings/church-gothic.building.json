@@ -32,7 +32,7 @@
   "extras": [
     {"kit": {"kit": "buttress", "with": {"h2": 7.0}}, "on": ["nave.left.0", "nave.right.0", "choir.left.0", "choir.right.0"], "at": [2.15, 0, 0]}
   ],
-  "roof": {"things": [{"kit": {"kit": "cross_iron", "with": {"h": 1.8}}, "at": [0, 15.6]}]},
+  "roof": {"things": [{"kit": {"kit": "cross_iron", "with": {"h": 1.8}}, "at": [0, 0], "on": ["tower"]}]},
   "rooms": {
     "kind": "church",
     "slab": 0.4,

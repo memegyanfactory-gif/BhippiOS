@@ -13,7 +13,7 @@ use crate::mesh::*;
 use crate::parts::lamp::{Aim, BRIM, Made, halo, projector, shine};
 use crate::parts::trim::mat;
 use crate::shop::Shop;
-use crate::spec::P3;
+use crate::spec::{P3, Side};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -42,6 +42,9 @@ pub struct Spot {
     pub rim_m: String,
     pub glass: String,
     pub both: bool,
+    /// Laid on the body, as seen from this side at `at`: it looks the way
+    /// the body does there. For the `button` style.
+    pub seat: Option<Side>,
 }
 
 impl Default for Spot {
@@ -59,6 +62,7 @@ impl Default for Spot {
             rim_m: "chrome".into(),
             glass: "lens".into(),
             both: false,
+            seat: None,
         }
     }
 }
@@ -91,11 +95,23 @@ fn bowl_of(light: Mat) -> Mat {
 pub(crate) fn spot(shop: &Shop, s: &Spot) -> Result<Geo, String> {
     let light = mat(&format!("lamp_{}", s.f.replace('+', "_")))?;
     let glass = mat(&s.glass)?;
-    let (r, at) = (s.r, V::of(s.at));
+    let r = s.r;
     if r < 0.01 {
         return Err("a round lamp needs a radius `r`".into());
     }
-    let aim = Aim::new(V::of(s.dir));
+    let (at, dir) = match s.seat {
+        Some(side) => {
+            let (a, b) = match side {
+                Side::S => (s.at[2], s.at[1]),
+                Side::T => (s.at[0], s.at[2]),
+                Side::F | Side::R => (s.at[0], s.at[1]),
+            };
+            let (p, n) = shop.master(None)?.seen(side, a, b);
+            (p + n * 0.0012, n)
+        }
+        None => (V::of(s.at), V::of(s.dir)),
+    };
+    let aim = Aim::new(dir);
     let put = |g: Geo| g.moved(|p| aim.lathe(at, p));
     let mut made = Made::default();
     let mut lights: Vec<Light> = Vec::new();

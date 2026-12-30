@@ -1014,6 +1014,22 @@ pub enum Part {
         lin: bool,
         #[serde(default)]
         both: bool,
+        /// Its ends are round and run out over this much.
+        #[serde(default)]
+        cap: f64,
+        /// Or they run out into the surface it stands on, over this much.
+        #[serde(default)]
+        taper: f64,
+        /// Measured points: waves of up to this much are left out.
+        #[serde(default)]
+        even: f64,
+        /// It lies this far beside its points: a rubber strip on a bumper has
+        /// the bumper's own points.
+        #[serde(default)]
+        off: f64,
+        /// And ends this much earlier at both ends.
+        #[serde(default)]
+        short: f64,
     },
     Box {
         at: P3,
@@ -1258,6 +1274,12 @@ pub enum Part {
         size: P2,
         #[serde(default)]
         both: bool,
+        /// A black block behind it, this deep, that fills up to the body.
+        #[serde(default)]
+        plinth: f64,
+        /// It lies on the body at this place, wherever that is along z.
+        #[serde(default)]
+        seat: bool,
     },
     /// A plate cut to an outline, `[a, b]` or `[a, b, corner radius]` as seen
     /// from `v`: frames, gussets, booms, armour, the sides of a bucket.
@@ -1517,6 +1539,14 @@ pub enum Part {
     },
     /// A round lamp by itself, with its case, ring, glass and mirror.
     Spot(crate::parts::spot::Spot),
+    /// A frame along a panel's borders, as round an open car's windscreen.
+    Surround(crate::parts::onto::Surround),
+    /// Slats over a sloping window.
+    Slats(crate::parts::onto::Slats),
+    /// The net behind a race car's side window.
+    Net(crate::parts::onto::Net),
+    /// A small wing that grows out of the body.
+    Fin(crate::parts::onto::Fin),
     /// A piece of a motorcycle, a scooter or a bicycle.
     Cycle(crate::parts::cycle::Cycle),
     /// A wheel that is carried along: its middle, and which axle's wheel.

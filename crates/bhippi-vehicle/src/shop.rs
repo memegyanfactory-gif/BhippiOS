@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use crate::master::{ArchAt, Master};
 use crate::math::*;
+use crate::mesh::Geo;
 use crate::panel::crossing;
 use crate::seams::arc;
 use crate::spec::{Curve, Part, Press, Side, Spec};
@@ -33,6 +34,12 @@ pub(crate) struct Shop {
     pub coarse: f64,
     /// How large each panel and part is, when somebody asks ([`crate::counts`]).
     pub counts: std::cell::RefCell<Option<Vec<crate::Count>>>,
+    /// The four borders of each panel, once they are fitted to each other,
+    /// and which master it lies on.
+    pub sides: HashMap<String, ([Line; 4], Option<String>)>,
+    /// The door handles that have a hollow of their own in the door: their
+    /// places, exactly as they were written.
+    pub cups: std::collections::HashSet<[u64; 2]>,
 }
 
 pub(crate) struct Tip {
@@ -79,11 +86,19 @@ pub(crate) fn arches(spec: &Spec) -> Vec<ArchAt> {
 }
 
 impl Shop {
-    /// Notes how many quads a panel or a part has, for whoever asked.
-    pub fn count(&self, what: impl FnOnce() -> [String; 2], quads: usize) {
+    /// Notes how many quads a panel or a part has and which of them are
+    /// folded, for whoever asked.
+    pub fn count(&self, what: impl FnOnce() -> [String; 2], g: &Geo) {
         if let Some(all) = self.counts.borrow_mut().as_mut() {
             let [what, kind] = what();
-            all.push(crate::Count { what, kind, quads });
+            all.push(crate::Count { what, kind, quads: g.q.len(), folds: crate::folds::of(g) });
+        }
+    }
+    /// The same for a panel, whose folds were looked for already.
+    pub fn count_panel(&self, name: &str, g: &Geo, folds: Vec<crate::Fold>) {
+        if let Some(all) = self.counts.borrow_mut().as_mut() {
+            let what = format!("panel {name}");
+            all.push(crate::Count { what, kind: String::new(), quads: g.q.len(), folds });
         }
     }
     pub fn new(spec: &Spec) -> Result<Shop, String> {
@@ -127,6 +142,8 @@ impl Shop {
             signals: Signals::of(spec),
             coarse: if spec.quad > 0.035 { spec.quad / 0.022 } else { 1.0 },
             counts: Default::default(),
+            sides: Default::default(),
+            cups: Default::default(),
         };
         for (name, c) in spec.curves.iter().filter(|c| c.1.around.is_empty()) {
             let on = c.on.clone().unwrap_or_else(|| "body".into());
@@ -364,6 +381,11 @@ fn dense(c: &Curve) -> Result<Vec<V>, String> {
     let ends = [middle(&p[0]), middle(&p[p.len() - 1])];
     let line = spline_from(&p, &corners, c.closed, per, ends);
     if !round.iter().any(|r| r.is_some_and(|r| r > 0.0)) {
+        // One with many points was measured, and waves a little.
+        let measured = p.len() >= 7 && !c.closed && !corners.iter().any(|c| *c);
+        if measured {
+            return Ok(Line::new(line).faired(0.0022, 0.42, ends).p);
+        }
         return Ok(line);
     }
     // Round the corners: cut both ways off and bend across.

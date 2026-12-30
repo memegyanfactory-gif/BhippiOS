@@ -106,7 +106,7 @@
     {"t":"grille", "c":"recess", "style":"none", "size":0.03, "w":0.004, "d":0.004, "back":0.004, "m":"paint", "dir":[0, 0, -1], "room":0.016},
     {"t":"text", "text":"AEON", "v":"r", "at":[0, 0.79], "h":0.03, "w":0.15, "d":0.0026, "m":"gloss"},
     {"t":"plate", "at":[0, 0.575, -2.42], "rot":[0, 180, 0], "text":"AE 0 E"},
-    {"t":"plate", "at":[0, 0.4, 2.2621], "text":"AE 0 E"},
+    {"t": "plate", "at": [0, 0.4, 2.2621], "text": "AE 0 E", "seat": true},
     {"t":"box", "at":[0, 0.33, -2.3687], "size":[0.24, 0.014, 0.018], "r":0.005, "m":"lamp_brake"}
   ],
   "format": "bhippi-vehicle",

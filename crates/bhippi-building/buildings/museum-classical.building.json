@@ -30,6 +30,7 @@
   ],
   "bays": {"main.front.0": [4.4, 4.4, 4.4, 7.6, 4.4, 4.4, 4.4], "main.back.0": [4.4, 4.4, 4.4, 7.6, 4.4, 4.4, 4.4], "main.left.0": 4, "main.right.0": 4},
   "rows": {
+    "drum.s0.0": [{"is": "window", "times": 12, "with": {"w2": 1.0, "h2": 1.7, "sill": 0.75, "ny": 2, "head": 0}}],
     "main.front.0": ["window", "window", "blank", "door", "blank", "window", "window"],
     "main.back.0": "window*7",
     "main.left.0": ["window", "window", "window", "window"],

@@ -5,6 +5,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::f64::consts::{PI, TAU};
+use std::hash::{BuildHasherDefault, Hasher};
 use std::sync::{LazyLock, Mutex};
 
 use serde::{Deserialize, Serialize};
@@ -60,6 +61,10 @@ pub struct Pillow {
     pub upon: Vec<Part>,
     /// Quads across its width.
     pub n: usize,
+    /// Drawn with as few of them as keep its form within so many metres (0:
+    /// all). It looks as soft as before, for its shading stays that of the
+    /// whole: things in rooms that a building has many of.
+    pub few: f64,
     pub m: String,
     /// Cord and buttons; empty: as the cover.
     pub m2: String,
@@ -88,6 +93,7 @@ impl Default for Pillow {
             over: Vec::new(),
             upon: Vec::new(),
             n: 30,
+            few: 0.0,
             m: "fabric".into(),
             m2: String::new(),
             seed: 1.0,
@@ -148,6 +154,8 @@ pub struct Drape {
     pub fringe: f64,
     /// Size of its quads.
     pub q: f64,
+    /// Drawn with as few of them as keep its form within so many metres.
+    pub few: f64,
     pub m: String,
     /// The other side of it; empty: the same.
     pub m2: String,
@@ -176,6 +184,7 @@ impl Default for Drape {
             hang: None,
             fringe: 0.0,
             q: 0.055,
+            few: 0.0,
             m: "fabric".into(),
             m2: String::new(),
             seed: 1.0,
@@ -184,29 +193,155 @@ impl Default for Drape {
     }
 }
 
-/// What came to rest once lies there the same way for ever.
+/// What came to rest once lies there the same way for ever, whatever its
+/// colours are.
 static KNOWN: LazyLock<Mutex<HashMap<String, Geo>>> = LazyLock::new(Mutex::default);
 
-fn known(key: String, make: impl FnOnce() -> Result<Geo, String>) -> Result<Geo, String> {
-    if let Some(g) = KNOWN.lock().ok().and_then(|k| k.get(&key).cloned()) {
-        return Ok(g);
+/// The stuff itself and what is sewn to it, as long as they have no colours.
+const PLAIN: [Mat; 2] = [Mat::Fabric, Mat::Leather];
+
+/// A drawn thing's values without its colours: two of the same form are one.
+fn form(o: &impl Serialize) -> Result<String, String> {
+    fn bare(o: &mut serde_json::Value) {
+        match o {
+            serde_json::Value::Object(o) => {
+                o.retain(|k, v| !(v.is_string() && (k == "m" || k == "m2")));
+                o.values_mut().for_each(bare);
+            }
+            serde_json::Value::Array(a) => a.iter_mut().for_each(bare),
+            _ => {}
+        }
     }
-    let g = make()?;
+    let mut o = serde_json::to_value(o).map_err(|e| e.to_string())?;
+    bare(&mut o);
+    Ok(o.to_string())
+}
+
+fn known(
+    key: String,
+    colours: [Mat; 2],
+    make: impl FnOnce() -> Result<Geo, String>,
+) -> Result<Geo, String> {
+    let in_hand = KNOWN.lock().ok().and_then(|k| k.get(&key).cloned());
+    let mut g = match in_hand.or_else(|| shelf::take(&key)) {
+        Some(g) => g,
+        None => {
+            let g = make()?;
+            shelf::keep(&key, &g);
+            g
+        }
+    };
     if let Ok(mut k) = KNOWN.lock() {
         if k.len() > 400 {
             k.clear();
         }
-        k.insert(key, g.clone());
+        k.entry(key).or_insert_with(|| g.clone());
+    }
+    for m in &mut g.m {
+        *m = colours[usize::from(*m == PLAIN[1])];
     }
     Ok(g)
 }
 
+/// Tools that draw the same things again and again name a folder in
+/// `BHIPPI_CLOTH`; what came to rest is kept there from one run to the next.
+mod shelf {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    use std::path::PathBuf;
+
+    use super::{Geo, PLAIN, V, v};
+
+    /// To be raised whenever cloth comes to rest in another way.
+    const WAY: u64 = 3;
+
+    fn place(key: &str) -> Option<PathBuf> {
+        let folder = PathBuf::from(std::env::var_os("BHIPPI_CLOTH")?);
+        let sum = |more: u64| {
+            let mut h = DefaultHasher::new();
+            (WAY, more, key).hash(&mut h);
+            h.finish()
+        };
+        Some(folder.join(format!("{:016x}{:016x}.cloth", sum(1), sum(2))))
+    }
+
+    fn sum(b: &[u8]) -> u64 {
+        let mut h = DefaultHasher::new();
+        h.write(b);
+        h.finish()
+    }
+
+    pub(super) fn keep(key: &str, g: &Geo) {
+        let Some(at) = place(key) else { return };
+        let mut b: Vec<u8> = Vec::with_capacity(g.p.len() * 68 + g.q.len() * 17 + 32);
+        for n in [g.p.len(), g.n.len(), g.q.len()] {
+            b.extend((n as u64).to_le_bytes());
+        }
+        for p in g.p.iter().chain(&g.n) {
+            [p.x, p.y, p.z].iter().for_each(|x| b.extend(x.to_le_bytes()));
+        }
+        g.uv.iter().flatten().for_each(|x| b.extend(x.to_le_bytes()));
+        g.isl.iter().chain(g.q.iter().flatten()).for_each(|i| b.extend(i.to_le_bytes()));
+        b.extend(g.m.iter().map(|m| u8::from(*m == PLAIN[1])));
+        b.extend(sum(&b).to_le_bytes());
+        // Written aside first: another tool may be reading.
+        let aside = at.with_extension(format!("{}", std::process::id()));
+        if let Some(folder) = at.parent() {
+            let _ = std::fs::create_dir_all(folder);
+        }
+        if std::fs::write(&aside, &b).is_ok() && std::fs::rename(&aside, &at).is_err() {
+            let _ = std::fs::remove_file(&aside);
+        }
+    }
+
+    pub(super) fn take(key: &str) -> Option<Geo> {
+        let all = std::fs::read(place(key)?).ok()?;
+        let (b, end) = all.split_at_checked(all.len().checked_sub(8)?)?;
+        if sum(b).to_le_bytes() != end {
+            return None;
+        }
+        let mut at = 0;
+        let mut next = |n: usize| {
+            at += n;
+            b.get(at - n..at)
+        };
+        let mut whole = || Some(u64::from_le_bytes(next(8)?.try_into().ok()?) as usize);
+        let (np, nn, nq) = (whole()?, whole()?, whole()?);
+        let mut real = |n: usize| -> Option<Vec<f64>> {
+            next(n * 8)?
+                .chunks_exact(8)
+                .map(|c| Some(f64::from_le_bytes(c.try_into().ok()?)))
+                .collect()
+        };
+        let points =
+            |l: Vec<f64>| -> Vec<V> { l.chunks_exact(3).map(|c| v(c[0], c[1], c[2])).collect() };
+        let (p, n) = (points(real(np * 3)?), points(real(nn * 3)?));
+        let uv = real(np * 2)?.chunks_exact(2).map(|c| [c[0], c[1]]).collect();
+        let mut count = |n: usize| -> Option<Vec<u32>> {
+            next(n * 4)?
+                .chunks_exact(4)
+                .map(|c| Some(u32::from_le_bytes(c.try_into().ok()?)))
+                .collect()
+        };
+        let isl = count(np)?;
+        let q = count(nq * 4)?.chunks_exact(4).map(|c| [c[0], c[1], c[2], c[3]]).collect();
+        let m = next(nq)?.iter().map(|k| PLAIN[usize::from(*k == 1)]).collect();
+        Some(Geo { p, n, uv, isl, q, m })
+    }
+}
+
 impl Body {
+    /// Its own three ways as they lie.
+    fn ways(&self) -> [V; 3] {
+        [X, Y, Z].map(|a| turned(a, self.rot))
+    }
     /// How far outside of it a place is, and which way leads out; from inside
     /// it is the way back to where it came from, `was`.
-    fn out(&self, p: V, was: V) -> (f64, V) {
-        let (o, was) =
-            (unturned(p - V::of(self.at), self.rot), unturned(was - V::of(self.at), self.rot));
+    fn out(&self, ways: &[V; 3], p: V, was: V) -> (f64, V) {
+        let own = |p: V| {
+            let o = p - V::of(self.at);
+            v(o.dot(ways[0]), o.dot(ways[1]), o.dot(ways[2]))
+        };
+        let (o, was) = (own(p), own(was));
         let r = self.r.min(self.size.iter().copied().fold(f64::MAX, f64::min) / 2.0).max(0.0);
         let [a, b, c] = self.size.map(|s| s / 2.0 - r);
         let flat = (o.x * o.x + o.z * o.z).sqrt();
@@ -223,7 +358,7 @@ impl Body {
         };
         // It was above and is not beside it: up again, however thin it is.
         if was.y > 0.0 && far[0].0 < 0.0 && far[2].0 < 0.0 {
-            return (o.y - self.size[1] / 2.0, turned(Y, self.rot));
+            return (o.y - self.size[1] / 2.0, ways[1]);
         }
         let over = far.iter().fold(V::default(), |s, (d, w)| s + *w * d.max(0.0));
         let l = over.len();
@@ -233,32 +368,45 @@ impl Body {
             let k = far.iter().fold(far[0], |a, b| if b.0 > a.0 { *b } else { a });
             (k.0 - r, k.1)
         };
-        (d, turned(way, self.rot))
+        (d, ways[0] * way.x + ways[1] * way.y + ways[2] * way.z)
     }
-}
-
-fn unturned(p: V, deg: P3) -> V {
-    let p = turn(p, Z, -deg[2].to_radians());
-    let p = turn(p, Y, -deg[1].to_radians());
-    turn(p, X, -deg[0].to_radians())
 }
 
 /// Size of the cells in which the skin of other parts is looked up.
 const CELL: f64 = 0.03;
 
+/// Cells are looked up millions of times: their numbers need no more than this.
+#[derive(Default, Clone, Copy)]
+struct Quick(u64);
+
+impl Hasher for Quick {
+    fn finish(&self) -> u64 {
+        self.0 ^ self.0 >> 29
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        bytes.iter().for_each(|b| self.write_u64(u64::from(*b)));
+    }
+    fn write_u64(&mut self, n: u64) {
+        self.0 = (self.0.rotate_left(5) ^ n).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+}
+
+type Cells<T> = HashMap<u64, T, BuildHasherDefault<Quick>>;
+
 /// What soft things come to lie on.
 #[derive(Default)]
 pub(crate) struct Rests {
-    bodies: Vec<Body>,
+    bodies: Vec<(Body, [V; 3])>,
     floor: Option<f64>,
     /// For every cell near the skin of other parts: its nearest place there,
     /// the way out of it, and how far it is.
-    skin: HashMap<[i32; 3], (V, V, f64)>,
+    skin: Cells<(V, V, f64)>,
 }
 
 impl Rests {
     pub(crate) fn of(bodies: &[Body], floor: Option<f64>, skin: Option<&Geo>) -> Self {
-        let mut r = Self { bodies: bodies.to_vec(), floor, skin: HashMap::new() };
+        let bodies = bodies.iter().map(|b| (b.clone(), b.ways())).collect();
+        let mut r = Self { bodies, floor, skin: Cells::default() };
         let Some(g) = skin else { return r };
         for q in &g.q {
             let n = g.face_normal(*q).unit();
@@ -278,17 +426,20 @@ impl Rests {
         }
         r
     }
-    fn cell(p: V) -> [i32; 3] {
-        [p.x, p.y, p.z].map(|c| (c / CELL).floor() as i32)
+    fn cell(p: V) -> u64 {
+        Self::number([p.x, p.y, p.z].map(|c| (c / CELL).floor() as i64))
+    }
+    fn number(at: [i64; 3]) -> u64 {
+        at.iter().fold(0, |n, c| n << 21 | (c + (1 << 20)) as u64 & 0x1f_ffff)
     }
     fn put(&mut self, p: V, n: V) {
-        let [x, y, z] = Self::cell(p);
+        let [x, y, z] = [p.x, p.y, p.z].map(|c| (c / CELL).floor() as i64);
         for i in x - 2..=x + 2 {
             for j in y - 2..=y + 2 {
                 for k in z - 2..=z + 2 {
-                    let mid = [i, j, k].map(|c| (f64::from(c) + 0.5) * CELL);
+                    let mid = [i, j, k].map(|c| (c as f64 + 0.5) * CELL);
                     let far = (V::of(mid) - p).len();
-                    let e = self.skin.entry([i, j, k]).or_insert((p, n, f64::MAX));
+                    let e = self.skin.entry(Self::number([i, j, k])).or_insert((p, n, f64::MAX));
                     if far < e.2 {
                         *e = (p, n, far);
                     }
@@ -299,7 +450,7 @@ impl Rests {
     /// Highest place of it all.
     fn top(&self) -> f64 {
         let mut y = self.floor.unwrap_or(f64::MIN);
-        for b in &self.bodies {
+        for (b, _) in &self.bodies {
             let s = b.size;
             let corners = (0..8).map(|k| {
                 let f = |b: usize, s: f64| if k >> b & 1 == 1 { s / 2.0 } else { -s / 2.0 };
@@ -313,8 +464,8 @@ impl Rests {
     /// way that is; none when it is.
     fn away(&self, p: V, was: V, keep: f64) -> Option<(V, V)> {
         let (mut at, mut way) = (p, None);
-        for b in &self.bodies {
-            let (d, n) = b.out(at, was);
+        for (b, ways) in &self.bodies {
+            let (d, n) = b.out(ways, at, was);
             if d < keep {
                 at += n * (keep - d);
                 way = Some(n);
@@ -588,23 +739,22 @@ fn neighbours(count: usize, skin: &[[u32; 4]], seams: &HashSet<u32>) -> Vec<Vec<
 
 /// `under`: the skin of what it was thrown on.
 pub(crate) fn pillow(s: &Pillow, under: Option<&Geo>, mat: Mats<'_>) -> Result<Geo, String> {
-    let key = |s: &Pillow| serde_json::to_string(s).map_err(|e| e.to_string());
+    let colours = [mat(&s.m)?, mat(if s.m2.is_empty() { &s.m } else { &s.m2 })?];
     if !s.over.is_empty() || under.is_some() {
         let on = || Rests::of(&s.over, None, under);
-        return known(format!("p{}", key(s)?), || filled(s, &on(), mat));
+        return known(format!("p{}", form(s)?), colours, || filled(s, &on()));
     }
     let plain = Pillow { at: [0.0; 3], rot: [0.0; 3], both: false, ..s.clone() };
-    let g = known(format!("p{}", key(&plain)?), || filled(&plain, &Rests::default(), mat))?;
+    let g = known(format!("p{}", form(&plain)?), colours, || filled(&plain, &Rests::default()))?;
     Ok(g.turned(s.rot).at(V::of(s.at)))
 }
 
-fn filled(s: &Pillow, on: &Rests, mat: Mats<'_>) -> Result<Geo, String> {
+fn filled(s: &Pillow, on: &Rests) -> Result<Geo, String> {
     let [w, d] = s.size;
     if w < 0.02 || d < 0.02 || s.high < 0.002 {
         return Err("a pillow needs a size and a thickness".into());
     }
-    let m = mat(&s.m)?;
-    let trim = if s.m2.is_empty() { m } else { mat(&s.m2)? };
+    let [m, trim] = PLAIN;
     let (soft, foam) = (s.soft.clamp(0.0, 1.5), s.foam.clamp(0.0, 1.0));
     let corner = s.corner.clamp(0.0, w.min(d) * 0.48);
     let lines = |k: usize, fields: usize, long: f64| -> Vec<f64> {
@@ -825,7 +975,8 @@ fn filled(s: &Pillow, on: &Rests, mat: Mats<'_>) -> Result<Geo, String> {
             v(x, crown(i, j), z)
         })
         .collect();
-    let steps = 230;
+    // Foam finds its form soon.
+    let steps = if foam > 0.4 { 80 } else { 230 };
     for t in 0..steps {
         let late = f64::from(t) / f64::from(steps);
         net.go(0.90, if lies { v(0.0, -0.00045, 0.0) } else { V::default() });
@@ -930,25 +1081,82 @@ fn filled(s: &Pillow, on: &Rests, mat: Mats<'_>) -> Result<Geo, String> {
         g.add(grid(round, bands, m, |k, b| net.p[rings[b][k % round] as usize]));
     }
     let mut g = g.shaded(72.0);
+    let few = s.few.max(0.0);
+    let mut ring: Vec<usize> = (0..round).collect();
+    if few > 0.0 {
+        let mut up = vec![V::default(); net.p.len()];
+        for q in &skin {
+            let [a, b, c, d] = q.map(|i| net.p[i as usize]);
+            let n = (c - a).cross(d - b);
+            q.iter().for_each(|i| up[*i as usize] += n);
+        }
+        let of = |id: u32| (net.p[id as usize], up[id as usize].unit());
+        // Rows for both halves at once, or for the one that is seen.
+        let both = |k: usize, n: usize| (k % (n + 1), !s.board && k > n);
+        let sides = if s.board { 1 } else { 2 };
+        let fu = enough(
+            &us,
+            sides * (nv + 1) - 1,
+            few,
+            |k| k % (nv + 1) % nv == 0,
+            |i, k| {
+                let (j, under) = both(k, nv);
+                of(if under { low(i, j) } else { top(i, j) })
+            },
+        );
+        let fv = enough(
+            &vs,
+            sides * (nu + 1) - 1,
+            few,
+            |k| k % (nu + 1) % nu == 0,
+            |j, k| {
+                let (i, under) = both(k, nu);
+                of(if under { low(i, j) } else { top(i, j) })
+            },
+        );
+        let kept =
+            |(i, j): &(usize, usize)| fu.binary_search(i).is_ok() && fv.binary_search(j).is_ok();
+        ring = (0..round).filter(|k| kept(&edge[*k])).collect();
+        let one = nu * nv;
+        let mut q = fewer(&g.q[..one], nu, &fu, &fv, true);
+        let mut past = one;
+        if !s.board {
+            // What lies flat on something shows its under side to nobody.
+            if side <= 0.0 || thrown {
+                q.extend(fewer(&g.q[one..one * 2], nu, &fu, &fv, false));
+            }
+            past += one;
+        }
+        if bands > 0 {
+            let around: Vec<usize> = ring.iter().copied().chain([round]).collect();
+            let down = if foam > 0.4 { vec![0, bands] } else { vec![0, bands / 2, bands] };
+            q.extend(fewer(&g.q[past..], round, &around, &down, false));
+        }
+        g.m = vec![m; q.len()];
+        g.q = q;
+        g = swept(g);
+    }
     if s.pipe > 0.0 {
-        let cord: Vec<[f64; 2]> = (0..6)
+        let n = if few > 0.0 { 3 } else { 6 };
+        let cord: Vec<[f64; 2]> = (0..n)
             .map(|k| {
-                let a = f64::from(k) / 6.0 * TAU;
+                let a = f64::from(k) / f64::from(n) * TAU;
                 [s.pipe * a.cos(), s.pipe * a.sin()]
             })
             .collect();
         let both = [Some(&rings[0]), if side > 0.0 && !s.board { rings.last() } else { None }];
         for r in both.into_iter().flatten() {
             // The cord lies outside the seam it is sewn into.
-            let path: Vec<V> = (r.iter().zip(&edge))
+            let path: Vec<V> = (ring.iter().map(|k| (r[*k], edge[*k])))
                 .map(|(k, (i, j))| {
-                    let (i, j) = ((*i).clamp(1, nu - 1), (*j).clamp(1, nv - 1));
+                    let (i, j) = (i.clamp(1, nu - 1), j.clamp(1, nv - 1));
                     let mid = (net.p[top(i, j) as usize] + net.p[low(i, j) as usize]) * 0.5;
-                    let (p, flat) = (net.p[*k as usize], side > 0.0);
+                    let (p, flat) = (net.p[k as usize], side > 0.0);
                     let out = p - if flat { v(mid.x, p.y, mid.z) } else { mid };
                     p + out.unit() * (s.pipe * if thrown && flat { 0.0 } else { 0.7 })
                 })
                 .collect();
+            let path = if few > 0.0 { straighter(&path, s.pipe * 0.6) } else { path };
             g.add(outwards(hoop(&path, &vec![Y; path.len()], &cord, trim), &path).shaded(80.0));
         }
     }
@@ -959,11 +1167,122 @@ fn filled(s: &Pillow, on: &Rests, mat: Mats<'_>) -> Result<Geo, String> {
         let up = if thrown { turned(Y, s.rot) } else { Y };
         let a = if up.x.abs() < 0.8 { X } else { Z };
         let b = up.cross(a).unit();
-        g.add(
-            lathe(&dome, 10, trim).shaded(60.0).framed(at, [up, a, b]).facing_out(at - up * 0.01),
-        );
+        let dome = if few > 0.0 {
+            lathe(&[dome[0], dome[2], dome[3]], 6, trim)
+        } else {
+            lathe(&dome, 10, trim)
+        };
+        g.add(dome.shaded(60.0).framed(at, [up, a, b]).facing_out(at - up * 0.01));
     }
     Ok(g)
+}
+
+/// The rows of a net that are enough: between them it lies within `few` of
+/// where all of them would lead, and hardly cuts into what lies under it.
+/// `at` gives the point of a row, of `across` + 1 in it, and its way out;
+/// `rim` says which of them lie on the border, whose outline is seen best.
+fn enough(
+    stops: &[f64],
+    across: usize,
+    few: f64,
+    rim: impl Fn(usize) -> bool,
+    at: impl Fn(usize, usize) -> (V, V),
+) -> Vec<usize> {
+    let last = stops.len() - 1;
+    if few <= 0.0 {
+        return (0..=last).collect();
+    }
+    let fits = |a: usize, b: usize| {
+        let mut off = 0;
+        for r in a + 1..b {
+            let t = (stops[r] - stops[a]) / (stops[b] - stops[a]);
+            for k in 0..=across {
+                let (p, up) = at(r, k);
+                let d = p - at(a, k).0.lerp(at(b, k).0, t);
+                let (l, out) = (d.len(), d.dot(up));
+                if l > few * if rim(k) { 0.4 } else { 3.0 } {
+                    return false;
+                }
+                off += usize::from(l > few || out > few * 0.7);
+            }
+        }
+        off * 16 <= (across + 1) * (b - a - 1)
+    };
+    let mut rows = vec![0];
+    let mut a = 0;
+    while a < last {
+        let mut b = a + 1;
+        while b < last && b - a < 8 && fits(a, b + 1) {
+            b += 1;
+        }
+        rows.push(b);
+        a = b;
+    }
+    rows
+}
+
+/// A closed line with as few points as keep it within `off` of where it was.
+fn straighter(path: &[V], off: f64) -> Vec<V> {
+    let n = path.len();
+    let fits = |a: usize, b: usize| {
+        let (p, q) = (path[a], path[b % n]);
+        (a + 1..b).all(|k| {
+            let t = (path[k] - p).dot(q - p) / (q - p).dot(q - p).max(1e-12);
+            (path[k] - p.lerp(q, t.clamp(0.0, 1.0))).len() < off
+        })
+    };
+    let mut out = vec![path[0]];
+    let mut a = 0;
+    while a < n {
+        let mut b = a + 1;
+        while b < n && b - a < 10 && fits(a, b + 1) {
+            b += 1;
+        }
+        if b < n {
+            out.push(path[b]);
+        }
+        a = b;
+    }
+    if out.len() < 4 { path.to_vec() } else { out }
+}
+
+/// The quads of a net of `nu` across, one for all those between two of the
+/// rows left. Each corner stays the one of the quad it belonged to, and with
+/// it the way it faces. `back`: they were turned to look the other way.
+fn fewer(q: &[[u32; 4]], nu: usize, us: &[usize], vs: &[usize], back: bool) -> Vec<[u32; 4]> {
+    let at = |i: usize, j: usize, k: usize| q[j * nu + i][if back { 3 - k } else { k }];
+    let mut out = Vec::with_capacity(us.len() * vs.len());
+    for v in vs.windows(2) {
+        for u in us.windows(2) {
+            let (a, b, c, d) = (u[0], u[1] - 1, v[0], v[1] - 1);
+            let mut q = [at(a, c, 0), at(b, c, 1), at(b, d, 2), at(a, d, 3)];
+            if back {
+                q.reverse();
+            }
+            out.push(q);
+        }
+    }
+    out
+}
+
+/// Only the points that a quad still has.
+fn swept(g: Geo) -> Geo {
+    let mut to = vec![u32::MAX; g.p.len()];
+    let mut o = Geo { m: g.m, ..Geo::default() };
+    for q in &g.q {
+        o.q.push(q.map(|i| {
+            let i = i as usize;
+            if to[i] == u32::MAX {
+                to[i] = o.p.len() as u32;
+                o.p.push(g.p[i]);
+                o.n.push(g.n[i]);
+                o.uv.push(g.uv[i]);
+                o.isl.push(g.isl[i]);
+            }
+            to[i]
+        }));
+    }
+    o
 }
 
 /// A closed cord whose quads look away from its middle line.
@@ -1050,11 +1369,11 @@ struct Laid {
 /// `under`: the skin of what it was laid over.
 pub(crate) fn drape(s: &Drape, under: Option<&Geo>, mat: Mats<'_>) -> Result<Geo, String> {
     let plain = Drape { at: [0.0; 3], rot: [0.0; 3], both: false, ..s.clone() };
-    let key = serde_json::to_string(&plain).map_err(|e| e.to_string())?;
-    let g = known(format!("d{key}"), || {
+    let colours = [mat(&s.m)?, mat(if s.m2.is_empty() { &s.m } else { &s.m2 })?];
+    let g = known(format!("d{}", form(&plain)?), colours, || {
         let on = Rests::of(&s.over, s.ground, under);
         let laid = if s.hang.is_some() { hung(&plain, &on)? } else { fallen(&plain, &on)? };
-        clothed(&plain, &laid, &on, mat)
+        clothed(&plain, &laid, &on)
     })?;
     Ok(g.turned(s.rot).at(V::of(s.at)))
 }
@@ -1510,9 +1829,8 @@ fn hung(s: &Drape, on: &Rests) -> Result<Laid, String> {
 }
 
 /// Both sides of it and its rim.
-fn clothed(s: &Drape, c: &Laid, on: &Rests, mat: Mats<'_>) -> Result<Geo, String> {
-    let m = mat(&s.m)?;
-    let other = if s.m2.is_empty() { m } else { mat(&s.m2)? };
+fn clothed(s: &Drape, c: &Laid, on: &Rests) -> Result<Geo, String> {
+    let [m, other] = PLAIN;
     let (nu, nv, wide) = (c.us.len() - 1, c.vs.len() - 1, c.us.len());
     let side = |way: f64, m: Mat| {
         let mut g = grid(nu, nv, m, |i, j| {
@@ -1527,27 +1845,7 @@ fn clothed(s: &Drape, c: &Laid, on: &Rests, mat: Mats<'_>) -> Result<Geo, String
         g
     };
     let mut g = side(1.0, m).flipped();
-    let mut low = side(-1.0, other);
-    // Nobody sees the under side where it lies on something.
-    let mut k = 0;
-    let shown = |q: &[u32; 4]| {
-        q.iter().any(|i| {
-            let k = *i as usize;
-            let (i, j) = (k % wide, k / wide);
-            !c.lies[k] || i < 2 || j < 2 || i + 2 > nu || j + 2 > nv
-        })
-    };
-    let keep: Vec<bool> = low.q.iter().map(shown).collect();
-    low.q.retain(|_| {
-        k += 1;
-        keep[k - 1]
-    });
-    k = 0;
-    low.m.retain(|_| {
-        k += 1;
-        keep[k - 1]
-    });
-    g.add(low);
+    g.add(side(-1.0, other));
     let edge = border(nu, nv);
     let round = edge.len();
     let at = |k: usize, b: usize| {
@@ -1557,9 +1855,37 @@ fn clothed(s: &Drape, c: &Laid, on: &Rests, mat: Mats<'_>) -> Result<Geo, String
     };
     g.add(grid(round, 1, m, at));
     let mut g = g.shaded(if s.thick > 0.012 { 80.0 } else { 62.0 });
+    let few = s.few.max(0.0);
+    let on_top = |i: usize, j: usize| {
+        let k = j * wide + i;
+        (c.p[k] + c.up[k] * c.half[k], c.up[k])
+    };
+    let fu = enough(&c.us, nv, few, |j| j % nv == 0, on_top);
+    let fv = enough(&c.vs, nu, few, |i| i % nu == 0, |j, i| on_top(i, j));
+    // Nobody sees the under side where it lies on something.
+    let mut shown = Vec::with_capacity(fu.len() * fv.len());
+    for v in fv.windows(2) {
+        for u in fu.windows(2) {
+            let rim = u[0] < 2 || v[0] < 2 || u[1] + 2 > nu || v[1] + 2 > nv;
+            let mut free = (v[0]..=v[1]).flat_map(|j| (u[0]..=u[1]).map(move |i| j * wide + i));
+            shown.push(rim || free.any(|k| !c.lies[k]));
+        }
+    }
+    let one = nu * nv;
+    let mut q = fewer(&g.q[..one], nu, &fu, &fv, true);
+    let upper = q.len();
+    let low = fewer(&g.q[one..one * 2], nu, &fu, &fv, false);
+    q.extend(low.into_iter().zip(&shown).filter(|(_, s)| **s).map(|(q, _)| q));
+    let both = q.len();
+    let kept = |(i, j): &(usize, usize)| fu.binary_search(i).is_ok() && fv.binary_search(j).is_ok();
+    let around: Vec<usize> = (0..round).filter(|k| kept(&edge[*k])).chain([round]).collect();
+    q.extend(fewer(&g.q[one * 2..], round, &around, &[0, 1], false));
+    g.m = (0..q.len()).map(|k| if (upper..both).contains(&k) { other } else { m }).collect();
+    g.q = q;
+    g = swept(g);
     if s.fringe > 0.0 {
         let mut chance = Chance(s.seed.to_bits() ^ 0x77);
-        let r = (s.thick * 0.35).clamp(0.0012, 0.003);
+        let r = (s.thick * 0.35).clamp(0.0012, 0.003) * if few > 0.0 { 1.9 } else { 1.0 };
         // Each thread goes on as the cloth does and falls until it lies.
         let fall = |from: V, to: V| {
             let mut p = to;
@@ -1573,7 +1899,7 @@ fn clothed(s: &Drape, c: &Laid, on: &Rests, mat: Mats<'_>) -> Result<Geo, String
         };
         for (j, before) in [(0, 1), (nv, nv - 1)] {
             for i in 0..nu {
-                let wide = (c.us[i + 1] - c.us[i]) / 0.017;
+                let wide = (c.us[i + 1] - c.us[i]) / if few > 0.0 { 0.040 } else { 0.017 };
                 for h in 0..(wide.round().max(1.0) as usize) {
                     let t = (h as f64 + 0.3 + 0.4 * chance.next()) / wide.round().max(1.0);
                     let at =
@@ -1584,6 +1910,14 @@ fn clothed(s: &Drape, c: &Laid, on: &Rests, mat: Mats<'_>) -> Result<Geo, String
                     let (p, a) = (at(j), at(j) - way * 0.004);
                     let mid = fall(p, p + way.unit() * long);
                     let end = fall(mid, mid + (mid - p).unit() * long);
+                    if few > 0.0 {
+                        // Three sides are enough, and nobody sees their ends.
+                        let mut g3 = tube(&[a, mid, end], r, 3, m);
+                        g3.q.truncate(6);
+                        g3.m.truncate(6);
+                        g.add(g3.shaded(80.0));
+                        continue;
+                    }
                     g.add(tube(&[a, mid, end], r, 3, m).shaded(80.0));
                 }
             }
@@ -1659,5 +1993,47 @@ mod tests {
         assert!(low > 0.744, "it sank to {low}");
         let hem = g.p.iter().map(|p| p.y).fold(9.0, f64::min);
         assert!(hem > 0.3 && hem < 0.6, "its hem hangs at {hem}");
+    }
+
+    #[test]
+    #[ignore]
+    fn how_long() {
+        let t = |name: &str, f: &dyn Fn() -> Geo| {
+            let a = std::time::Instant::now();
+            let g = f();
+            println!("{name}: {:.2} s, {} quads", a.elapsed().as_secs_f64(), g.q.len());
+            g
+        };
+        let seat = Pillow {
+            size: [0.74, 0.75],
+            high: 0.17,
+            side: 0.12,
+            corner: 0.05,
+            foam: 0.1,
+            soft: 0.55,
+            n: 12,
+            ..Pillow::default()
+        };
+        let g = t("seat", &|| pillow(&seat, None, &mat).unwrap());
+        let foam = Pillow { foam: 0.9, ..seat.clone() };
+        t("foam", &|| pillow(&foam, None, &mat).unwrap());
+        t("free pillow", &|| pillow(&Pillow { n: 14, ..Pillow::default() }, None, &mat).unwrap());
+        let on = Pillow { n: 14, at: [0.0, 0.4, 0.0], rot: [60.0, 10.0, 0.0], ..Pillow::default() };
+        t("thrown pillow", &|| pillow(&on, Some(&g), &mat).unwrap());
+        let over = vec![Body { at: [0.0, 0.0, 0.0], size: [1.6, 0.4, 2.0], ..Body::default() }];
+        let quilt = Drape {
+            size: [2.2, 2.0],
+            thick: 0.05,
+            puff: 0.9,
+            quilt: [5, 4],
+            back: 0.3,
+            over: over.clone(),
+            ground: Some(-0.4),
+            ..Drape::default()
+        };
+        t("quilt", &|| drape(&quilt, None, &mat).unwrap());
+        t("quilt upon", &|| drape(&quilt, Some(&g), &mat).unwrap());
+        let throw = Drape { size: [0.6, 2.0], q: 0.05, over, ..Drape::default() };
+        t("throw", &|| drape(&throw, None, &mat).unwrap());
     }
 }

@@ -249,7 +249,7 @@ pub(crate) fn slab(s: &SlabShape, m: Mat) -> Result<Geo, String> {
         corners = all[..4].to_vec();
     }
     corners.sort_unstable();
-    let r = s.r.clamp(0.0004, s.thick * 0.45);
+    let r = s.r.max(0.0004).min(s.thick * 0.45);
     let (line, place) = rounded(&p, r * 1.6 + 0.0004);
     let part = |a: usize, b: usize| -> Vec<(P, P)> {
         let b = if b <= a { b + line.len() } else { b };

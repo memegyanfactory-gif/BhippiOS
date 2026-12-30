@@ -1,6 +1,6 @@
 {
-  "about": "Flats left and right of a stairwell; wide blocks have several such houses side by side. shops 1: a shop on the ground instead, of the kind `shop`",
-  "with": {"units": "=max(1, floor(W/13.4+0.12))", "U": "=W/units", "C": 2.75, "L": "=(U-C)/2", "zf": "=D*0.52", "bw": "=max(1.7, L*0.26)", "kw": "=(L-bw)*0.46", "sd": "=min(4.6, D*0.5)", "zb": "=min(4.0, D*0.38)", "kd": 2.4, "stairs": "stairs_plain", "shops": 0, "shop": "shop"},
+  "about": "Flats left and right of a stairwell; wide blocks have several such houses side by side. shops 1: a shop on the ground instead, of the kind `shop`. full: how many floors are furnished in full, the others plainly (room_spare)",
+  "with": {"units": "=max(1, floor(W/13.4+0.12))", "U": "=W/units", "C": 2.75, "L": "=(U-C)/2", "zf": "=D*0.52", "bw": "=max(1.7, L*0.26)", "kw": "=(L-bw)*0.46", "sd": "=min(4.6, D*0.5)", "zb": "=min(4.0, D*0.38)", "kd": 2.4, "stairs": "stairs_plain", "full": 2, "shops": 0, "shop": "shop"},
   "rooms": [
     {"repeat": "=units", "as": "u", "rooms": [
       {"with": {"X": "=u*U"}, "rooms": [
@@ -22,15 +22,23 @@
                 {"floor": 0, "kind": "bedroom", "at": ["=x0+k*1.95", "=D-zb"], "size": ["=L-1.95", "=zb"]},
                 {"floor": 0, "kind": "bath", "at": ["=x0+(1-k)*(L-1.95)", "=D-zb"], "size": [1.95, "=zb"]}]}]},
             {"if": "=L>7", "rooms": [
-              {"floor": "1-*", "kind": "living", "at": ["=x0", 0], "size": ["=L", "=zf"]},
-              {"floor": "1-*", "kind": "kitchen", "at": ["=x0+k*(L-kw)", "=zf"], "size": ["=kw", "=D-zf"]},
-              {"floor": "1-*", "kind": "bath", "at": ["=x0+if(k, L-kw-bw, kw)", "=zf"], "size": ["=bw", "=D-zf"]},
-              {"floor": "1-*", "kind": "bedroom", "at": ["=x0+if(k, 0, kw+bw)", "=zf"], "size": ["=L-kw-bw", "=D-zf"]}]},
+              {"floor": "1-*", "if": "=floor<=full-1", "kind": "living", "at": ["=x0", 0], "size": ["=L", "=zf"]},
+              {"floor": "1-*", "if": "=floor>full-1", "kind": "living", "at": ["=x0", 0], "size": ["=L", "=zf"], "kit": {"kit": "room_spare", "with": {"what": 0}}, "view": []},
+              {"floor": "1-*", "if": "=floor<=full-1", "kind": "kitchen", "at": ["=x0+k*(L-kw)", "=zf"], "size": ["=kw", "=D-zf"]},
+              {"floor": "1-*", "if": "=floor>full-1", "kind": "kitchen", "at": ["=x0+k*(L-kw)", "=zf"], "size": ["=kw", "=D-zf"], "kit": {"kit": "room_spare", "with": {"what": 1}}, "view": []},
+              {"floor": "1-*", "if": "=floor<=full-1", "kind": "bath", "at": ["=x0+if(k, L-kw-bw, kw)", "=zf"], "size": ["=bw", "=D-zf"]},
+              {"floor": "1-*", "if": "=floor>full-1", "kind": "bath", "at": ["=x0+if(k, L-kw-bw, kw)", "=zf"], "size": ["=bw", "=D-zf"], "kit": {"kit": "room_spare", "with": {"what": 2}}, "view": []},
+              {"floor": "1-*", "if": "=floor<=full-1", "kind": "bedroom", "at": ["=x0+if(k, 0, kw+bw)", "=zf"], "size": ["=L-kw-bw", "=D-zf"]},
+              {"floor": "1-*", "if": "=floor>full-1", "kind": "bedroom", "at": ["=x0+if(k, 0, kw+bw)", "=zf"], "size": ["=L-kw-bw", "=D-zf"], "kit": {"kit": "room_spare", "with": {"what": 3}}, "view": []}]},
             {"if": "=L<=7", "rooms": [
-              {"floor": "1-*", "kind": "living", "at": ["=x0", 0], "size": ["=L", "=D-zb-kd"]},
-              {"floor": "1-*", "kind": "kitchen", "at": ["=x0", "=D-zb-kd"], "size": ["=L", "=kd"]},
-              {"floor": "1-*", "kind": "bedroom", "at": ["=x0+k*1.95", "=D-zb"], "size": ["=L-1.95", "=zb"]},
-              {"floor": "1-*", "kind": "bath", "at": ["=x0+(1-k)*(L-1.95)", "=D-zb"], "size": [1.95, "=zb"]}]}
+              {"floor": "1-*", "if": "=floor<=full-1", "kind": "living", "at": ["=x0", 0], "size": ["=L", "=D-zb-kd"]},
+              {"floor": "1-*", "if": "=floor>full-1", "kind": "living", "at": ["=x0", 0], "size": ["=L", "=D-zb-kd"], "kit": {"kit": "room_spare", "with": {"what": 0}}, "view": []},
+              {"floor": "1-*", "if": "=floor<=full-1", "kind": "kitchen", "at": ["=x0", "=D-zb-kd"], "size": ["=L", "=kd"]},
+              {"floor": "1-*", "if": "=floor>full-1", "kind": "kitchen", "at": ["=x0", "=D-zb-kd"], "size": ["=L", "=kd"], "kit": {"kit": "room_spare", "with": {"what": 1}}, "view": []},
+              {"floor": "1-*", "if": "=floor<=full-1", "kind": "bedroom", "at": ["=x0+k*1.95", "=D-zb"], "size": ["=L-1.95", "=zb"]},
+              {"floor": "1-*", "if": "=floor>full-1", "kind": "bedroom", "at": ["=x0+k*1.95", "=D-zb"], "size": ["=L-1.95", "=zb"], "kit": {"kit": "room_spare", "with": {"what": 3}}, "view": []},
+              {"floor": "1-*", "if": "=floor<=full-1", "kind": "bath", "at": ["=x0+(1-k)*(L-1.95)", "=D-zb"], "size": [1.95, "=zb"]},
+              {"floor": "1-*", "if": "=floor>full-1", "kind": "bath", "at": ["=x0+(1-k)*(L-1.95)", "=D-zb"], "size": [1.95, "=zb"], "kit": {"kit": "room_spare", "with": {"what": 2}}, "view": []}]}
           ]}]}
       ]}]}
   ]
