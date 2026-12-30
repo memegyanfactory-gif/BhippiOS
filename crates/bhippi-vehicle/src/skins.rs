@@ -10,6 +10,8 @@ use crate::bake::{self, Picture};
 use crate::math::*;
 use crate::mats::hex;
 
+mod cloth;
+
 type C = [f64; 3];
 
 /// How a place looks: its height in metres, colour, roughness, metal.
@@ -154,6 +156,19 @@ pub const NAMES: &[&str] = &[
     "carpet_loop",
     "carpet_square",
     "rug",
+    "cloth_weave",
+    "cloth_linen",
+    "cloth_tweed",
+    "cloth_velvet",
+    "cloth_knit",
+    "cloth_terry",
+    "cloth_ticking",
+    "cloth_gingham",
+    "cloth_plaid",
+    "cloth_felt",
+    "cloth_plush",
+    "hide",
+    "wicker",
     "burlap",
     "tarpaulin",
     "awning",
@@ -309,7 +324,7 @@ fn kind(name: &str) -> Option<Kind> {
         "rock_chalk" => stone(3.0, "#c9b98f", true, rock_chalk),
         "pebble" => stone(0.9, "#e4e0d6", true, pebble),
         "moss" => stone(0.9, "#8c9a3c", true, moss),
-        _ => return None,
+        _ => return cloth::kind(name),
     })
 }
 
