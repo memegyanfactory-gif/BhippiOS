@@ -12,6 +12,7 @@ struct Surf{
  float alpha; // 0: nothing is there
  float glow;  // how much of its glow shows
  float spec;  // how much shine it has beside its own kind
+ vec2 slope;  // only from a photograph: how steep it is, along and up
 };
 
 uint hu(uint x){x^=x>>16u;x*=0x7feb352du;x^=x>>15u;x*=0x846ca68bu;x^=x>>16u;return x;}

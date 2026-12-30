@@ -149,7 +149,7 @@ void main(){
  float so=in_?1.:openTo(nv,oc,r),so2=in_?1.:openTo(ncv,oc,cr);vec3 lobe=vec3(0),X=vec3(1,0,0);
  #define ROOM(q,rr) (in_?mix(uInner.rgb,Eo/PI,.7):around(vW,q,rr))
  if(aniso>.05&&uCheap<.5){vec4 k=uL[0];int way=int(k.w);vec3 l=vec3(k.y,-k.z,0);if(way==2){vec3 px=dFdx(vP),py=dFdy(vP);float d=Ux.x*Uy.y-Ux.y*Uy.x;l=normalize(px*Uy.y-py*Ux.y)*sign(d);X=normalize(turn*l);}
-  else{vec3 m=way==1?turnBy(vF,n0):n0,w=abs(m);l=back_(w.x>w.y&&w.x>w.z?0:w.y>w.z?1:2,l.xy,m);if(way==1)l=turnBy(vec4(-vF.xyz,vF.w),l);X=normalize(turn*l);}
+  else{vec3 m=way==1?turnBy(vF,n0):n0,w=sides(m);l=w.x*back_(0,l.xy,m)+w.y*back_(1,l.xy,m)+w.z*back_(2,l.xy,m)+vec3(1e-5,0,0);if(way==1)l=turnBy(vec4(-vF.xyz,vF.w),l);X=normalize(turn*l);}
   vec3 ac=normalize(cross(N,X)+1e-5);float j=fract(ign(gl_FragCoord.xy)+uSeed*.61803399),wide=mix(r,min(r*2.1,.55),aniso)*.62;for(int i=0;i<6;i++){float u=((float(i)+j)/6.*2.-1.)*.97,e=wide*u/sqrt(1.-u*u);vec3 q=reflect(-V,normalize(N+ac*e));q=dot(q,N)<.02?normalize(q+N*(.02-dot(q,N))):q;lobe+=ROOM(q,r*mix(1.,.62,aniso));}lobe/=6.;}
  else lobe=ROOM(normalize(mix(R,N,r*r*.5)),r);
 

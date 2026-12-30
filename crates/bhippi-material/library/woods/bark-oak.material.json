@@ -13,9 +13,23 @@
  },
  "layers": [
   {
-   "surface": "bark",
+   "surface": "bark_plates",
+   "set": {
+    "big": 0.12,
+    "tall": 1,
+    "open_": 0.95,
+    "layers_": 0.35,
+    "lichen": 0.45
+   },
    "lay": "own",
-   "turn": 90
+   "size": 0.85,
+   "deep": 0.034,
+   "colors": {
+    "main": "#7b7061",
+    "fresh": "#8a6f58",
+    "deep": "#2a211b",
+    "lichen": "#8d9683"
+   }
   }
  ]
 }

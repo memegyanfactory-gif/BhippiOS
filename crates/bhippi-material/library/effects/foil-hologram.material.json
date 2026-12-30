@@ -14,12 +14,12 @@
    "surface": "metal_foil",
    "size": 0.12,
    "colors": {
-    "main": "#9a9ca0"
+    "main": "#a9abb0"
    },
    "look": {
-    "film": 620,
-    "film_vary": 0.9,
-    "film_ior": 2.4
+    "film": 340,
+    "film_vary": 0.8,
+    "film_ior": 2.55
    }
   }
  ]

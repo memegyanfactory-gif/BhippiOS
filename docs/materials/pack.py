@@ -6,16 +6,31 @@ and every material (crates/bhippi-material/library/<kind>/<id>.material.json) in
 Writes docs/vehicles/data/materials.js. A surface says of itself in its first lines, after `//!`:
 name, kind, about, size (metres one tile covers), deep (metres from its lowest to its highest place),
 needs (another file with helpers), `set key value low..high words`, `color key #rrggbb words`,
+picture (a photograph it is painted from, crates/bhippi-material/pictures/<name>; its size, its depth and
+a colour that says `auto` come from there),
 `look key=value ...` (its physical nature where it is not the usual one). In a material a layer
 can name a measured metal, `"metal": "copper"`, and gets its colour from metals.py.
 """
-import json, re, sys
+import base64, json, re, sys
 from pathlib import Path
 
 import metals
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / 'crates' / 'bhippi-material'
+
+
+def picture(name, path):
+    """A photograph for the page, as one script; only written when it changed."""
+    folder = SRC / 'pictures' / name
+    if not (folder / 'about.json').exists():
+        raise ValueError(f'{path.name}: there is no picture called {name}')
+    files = {k: folder / f'{k}.jpg' for k in ('color', 'shape', 'touch')}
+    to = ROOT / 'docs' / 'vehicles' / 'data' / 'pic' / f'{name}.js'
+    if not to.exists() or to.stat().st_mtime < max(f.stat().st_mtime for f in files.values()):
+        to.parent.mkdir(parents=True, exist_ok=True)
+        to.write_text(f"window.MATPICS['{name}'] = " + json.dumps({k: base64.b64encode(f.read_bytes()).decode() for k, f in files.items()}, separators=(',', ':')) + ';\n', encoding='utf-8', newline='\n')
+    return json.loads((folder / 'about.json').read_text(encoding='utf-8'))
 
 
 def surface(path):
@@ -34,7 +49,7 @@ def surface(path):
                 raise ValueError(f'{path.name}: cannot read "{line}"')
             out['sets'].append({'key': q[1], 'value': float(q[2]), 'low': float(q[3]), 'high': float(q[4]), 'about': q[5]})
         elif k == 'color':
-            q = re.match(r'(\w+)\s+(#[0-9a-fA-F]{6})\s+(.*)', v)
+            q = re.match(r'(\w+)\s+(#[0-9a-fA-F]{6}|auto)\s+(.*)', v)
             if not q:
                 raise ValueError(f'{path.name}: cannot read "{line}"')
             out['colors'].append({'key': q[1], 'value': q[2], 'about': q[3]})
@@ -48,6 +63,15 @@ def surface(path):
             out[k] = float(v)
         else:
             out[k] = v
+    if 'picture' in out:
+        a = picture(out['picture'], path)
+        out['mean'] = a['main']
+        out['made'] = a['made_with']
+        out.setdefault('size', a['size'])
+        out.setdefault('deep', a['deep'])
+        for q in out['colors']:
+            if q['value'] == 'auto':
+                q['value'] = a['main']
     out['code'] = '\n'.join(code).strip()
     if len(out['sets']) > 32 or len(out['colors']) > 6:
         raise ValueError(f'{path.name}: too many settings')

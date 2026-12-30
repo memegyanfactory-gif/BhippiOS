@@ -13,11 +13,11 @@
   {
    "surface": "wood",
    "set": {
-    "rings": 0.4,
-    "wild": 0.55,
+    "rings": 0.28,
+    "wild": 0.75,
     "pores": 0.65,
-    "contrast": 0.6,
-    "stripes": 0.7
+    "contrast": 0.85,
+    "stripes": 0.8
    },
    "colors": {
     "light": "#a9794a",

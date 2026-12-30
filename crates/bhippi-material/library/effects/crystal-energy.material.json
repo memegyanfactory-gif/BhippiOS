@@ -21,11 +21,11 @@
     "ior": 1.6,
     "glass_depth": 0.01,
     "glow": 0.1,
-    "veil": 0.6,
-    "veil_size": 0.004,
-    "veil_dense": 160,
+    "veil": 0.35,
+    "veil_size": 0.008,
+    "veil_dense": 90,
     "veil_color": "#b0f4ff",
-    "cloudy": 20,
+    "cloudy": 9,
     "cloud_color": "#30c8ff",
     "bounces": 6
    }

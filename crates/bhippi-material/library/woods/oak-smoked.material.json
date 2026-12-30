@@ -13,11 +13,12 @@
   {
    "surface": "wood",
    "set": {
-    "rings": 0.45,
+    "rings": 0.3,
+    "wild": 0.75,
     "pores": 0.7,
-    "contrast": 0.6,
-    "flecks": 0.2,
-    "stripes": 0.5
+    "contrast": 0.8,
+    "flecks": 0.25,
+    "stripes": 0.6
    },
    "colors": {
     "light": "#6d4d33",
