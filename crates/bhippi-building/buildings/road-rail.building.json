@@ -6,7 +6,7 @@
  "category": "roads",
  "order": 30170,
  "about": "Rails on wooden sleepers in a bed of broken stone.",
- "mats": {"road": "asphalt #595855/0.9 #3b3a39", "kerb": "granite #a39f98/0.8", "walk": "paving #a9a59b/0.88", "gutter": "concrete #8d8a82/0.88", "line": "#dcdad0/0.7", "iron": "#4a4744/0.55/0.7", "dark": "#0c0c0c/0.95", "base": "gravel #7c766c/0.95", "under": "earth #5d4a37/0.95", "edge": "concrete #97948c/0.9", "leaf1": "#96602a/0.75", "leaf2": "#b5822f/0.75", "leaf3": "#5c4526/0.8", "tar": "#1d1d1f/0.45", "road2": "asphalt #3f4043/0.88 #2a2a2c", "ballast": "gravel #7d7871/0.95", "sleeper": "beam #5d5346/0.85", "railtop": "#c4c8cb/0.22/1", "railside": "#5b4636/0.92/0.2", "stone1": "rock_granite #8f8a82/0.86"},
+ "mats": {"road": "asphalt #595855/0.9 #3b3a39", "kerb": "granite #a39f98/0.8", "walk": "paving #a9a59b/0.88", "gutter": "concrete #8d8a82/0.88", "line": "#dcdad0/0.7", "iron": "#4a4744/0.55/0.7", "dark": "#0c0c0c/0.95", "base": "gravel #7c766c/0.95", "under": "earth #5d4a37/0.95", "edge": "concrete #97948c/0.9", "leaf1": "#96602a/0.75", "leaf2": "#b5822f/0.75", "leaf3": "#5c4526/0.8", "tar": "#1d1d1f/0.45", "road2": "asphalt #3f4043/0.88 #2a2a2c", "ballast": "ballast #807a73/0.95 #63574a", "sleeper": "beam #5d5346/0.85", "railtop": "#98948c/0.46/0.55", "railside": "#5b4636/0.92/0.2", "stone1": "rock_granite #8f8a82/0.86"},
  "wear": {"level": 1, "film": 0.5, "grime": 0.8, "streaks": 0, "rust": 0.5, "chips": 1, "fade": 0.5, "scuffs": 0.5, "soot": 0, "dirt": "#6f675b", "primer": "#5b5a57", "seed": 88},
  "views": [{"n": "On foot", "at": [1.9, 1.7, 4.8], "to": [-0.2, 0.2, -3]}],
  "parts": [
