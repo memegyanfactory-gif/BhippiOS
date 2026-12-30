@@ -1,0 +1,19 @@
+{
+ "format": "layered-material",
+ "version": 2,
+ "name": "Ivy wall",
+ "kind": "masonry",
+ "family": "grown over",
+ "about": "A wall that has gone under dark ivy, young leaves lighter.",
+ "order": 540,
+ "show": {
+  "shape": "sphere",
+  "size": 1.3,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "photo_ivy_wall"
+  }
+ ]
+}

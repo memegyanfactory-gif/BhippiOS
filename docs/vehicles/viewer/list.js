@@ -3,7 +3,7 @@
 // when they come into view, cards are kept, and the list stays where it was.
 'use strict';
 (() => {
-  const BV = window.BV, { Ui, svg } = BV, { h, button, press, say, tag } = BV.dom;
+  const BV = window.BV, { Ui, svg } = BV, { h, button, press, say, tag, made } = BV.dom;
 
   // The shelves, in their order (docs/vehicles/FLEET.md, "Categories").
   const CATS = (BV.CATS = [['sports', 'Race and sports cars'], ['cars', 'Sedans and everyday cars'], ['offroad', 'SUVs and off-roaders'], ['trucks', 'Trucks, vans and buses'], ['bikes', 'Bikes and scooters'], ['army', 'Tanks and army'], ['planes', 'Planes'], ['jets', 'Fighter jets'], ['helicopters', 'Helicopters'], ['space', 'Rockets, spaceships and UFOs'], ['flying', 'Flying cars'], ['boats', 'Boats and jet skis'], ['ships', 'Ships and warships'], ['machines', 'Work machines'], ['other', 'Everything else']]);
@@ -140,7 +140,7 @@
   };
   P.card = function (v) {
     let e = this.cards.get(v.id); if (e) return e;
-    e = h('button', { class: 'item', type: 'button', 'data-id': v.id, onclick: () => this.open(v.id) }, this.thumb(v, '', true), h('span', { class: 'mark' }), h('span', { class: 'beside', tip: 'Show beside the one in view', html: svg('compare', 15), onclick: (x) => { x.stopPropagation(); this.beside(v.id); } }), h('span', { class: 'words' }, h('b', {}, v.name), v.kind && v.kind !== v.name ? h('small', {}, v.kind) : null), tag(v.maker, true));
+    e = h('button', { class: 'item' + (made(v) ? '' : ' plain'), type: 'button', 'data-id': v.id, onclick: () => this.open(v.id) }, this.thumb(v, '', true), h('span', { class: 'mark' }), h('span', { class: 'beside', tip: 'Show beside the one in view', html: svg('compare', 15), onclick: (x) => { x.stopPropagation(); this.beside(v.id); } }), h('span', { class: 'words' }, h('b', {}, v.name), v.kind && v.kind !== v.name ? h('small', {}, v.kind) : null), made(v) ? tag(v.maker, true) : null);
     this.cards.set(v.id, e); return e;
   };
   P.fillList = function (stay) {

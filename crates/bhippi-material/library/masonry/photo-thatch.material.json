@@ -1,0 +1,19 @@
+{
+ "format": "layered-material",
+ "version": 2,
+ "name": "Thatched roof",
+ "kind": "masonry",
+ "family": "roofs",
+ "about": "Dry reed in thick layers, grey with age.",
+ "order": 534,
+ "show": {
+  "shape": "sphere",
+  "size": 0.9,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "photo_thatch"
+  }
+ ]
+}

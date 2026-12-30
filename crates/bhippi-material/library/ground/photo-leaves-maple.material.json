@@ -1,0 +1,19 @@
+{
+ "format": "layered-material",
+ "version": 2,
+ "name": "Maple leaves",
+ "kind": "ground",
+ "family": "leaves",
+ "about": "Red, orange and yellow, freshly fallen.",
+ "order": 635,
+ "show": {
+  "shape": "sphere",
+  "size": 1.0,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "photo_leaves_autumn"
+  }
+ ]
+}

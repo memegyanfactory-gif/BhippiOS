@@ -7,7 +7,7 @@
 //! set hammer 0.0 0..1 Hammered skin
 //! set cracks_ 0.0 0..1 Cracks from one point
 //! set count 0.45 0..1 How fine
-//! color main #e3f0ea What colour is left after its own depth
+//! color main #e3f0ea Its colour: what is left of white light after its own depth
 //! look coat=0 ior=1.52 glass=1 glass_depth=0.25
 //! lay: up
 void surface(vec2 u,inout Surf s){

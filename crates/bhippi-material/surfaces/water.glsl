@@ -5,7 +5,7 @@
 //! deep: 0.060
 //! set waves 0.4 0..1 Long waves
 //! set ripples 0.3 0..1 Small ripples from the wind
-//! color main #7fc4d0 What colour is left after its own depth
+//! color main #7fc4d0 Its colour: what is left of white light after its own depth
 //! lay: top
 //! look coat=0 ior=1.333 glass=1 glass_depth=2
 void surface(vec2 u,inout Surf s){

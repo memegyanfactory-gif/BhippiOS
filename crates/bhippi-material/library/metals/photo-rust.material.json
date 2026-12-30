@@ -1,0 +1,19 @@
+{
+ "format": "layered-material",
+ "version": 2,
+ "name": "Flaking rust",
+ "kind": "metals",
+ "family": "iron",
+ "about": "Steel eaten by rust that lifts off in scales, last chips of blue paint.",
+ "order": 227,
+ "show": {
+  "shape": "sphere",
+  "size": 0.7,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "photo_rust_flaking"
+  }
+ ]
+}
