@@ -22,7 +22,7 @@ use super::{FileKind, Migrations, check_file};
 use crate::world::{EngineError, Registry, did_you_mean};
 
 /// Top-level entries a project may have.
-const TOP_LEVEL: [&str; 16] = [
+const TOP_LEVEL: [&str; 17] = [
     "LICENSE",
     "LICENSE.md",
     "game.json",
@@ -32,6 +32,7 @@ const TOP_LEVEL: [&str; 16] = [
     "docs",
     "scenes",
     "prefabs",
+    "world",
     "scripts",
     "ui",
     "materials",

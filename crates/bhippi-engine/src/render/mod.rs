@@ -449,11 +449,17 @@ struct GpuModel {
     /// The lamps in its rooms, when it is a building.
     rooms: Vec<lamps::Room>,
     /// Its materials' pictures: held here so that other models find them.
-    #[cfg_attr(not(test), expect(dead_code, reason = "it only has to be there"))]
     pictures: Vec<Arc<maker::Picture>>,
 }
 
 impl GpuModel {
+    /// Video memory it takes. Pictures that others have too count for each.
+    fn bytes(&self) -> u64 {
+        let parts = self.parts.iter().filter(|p| p.copy.is_none());
+        let parts: u64 = parts.map(|p| p.vertices.size() + p.indices.size()).sum();
+        parts + self.pictures.iter().map(|p| p.bytes).sum::<u64>()
+    }
+
     /// How each of its nodes has left its place (`anim::moved`).
     fn moved(&self, world: &World, e: Entity) -> Vec<Option<M4>> {
         let moved = |rig| crate::anim::moved(rig, &moves::shifts(world, e, rig));
@@ -558,6 +564,12 @@ pub struct GameRenderer {
     loader: Option<pieces::Loader>,
     /// Models with versions for farther off: their files, or none.
     versions: HashMap<String, Option<[Arc<str>; pieces::VERSIONS]>>,
+    /// Video memory for the models of a world, in bytes, and how many
+    /// pictures one that nobody needs stays when it is full. When each was
+    /// last needed, and what number the last picture had.
+    room: (u64, u64),
+    needed: HashMap<String, u64>,
+    looks: u64,
     /// A picture waits for all its models. A running game does not: what is
     /// not there yet shows a little later.
     pub patient: bool,
@@ -1241,6 +1253,9 @@ impl GameRenderer {
             still_in: None,
             loader: None,
             versions: HashMap::new(),
+            room: (pieces::ROOM, pieces::UNSEEN),
+            needed: HashMap::new(),
+            looks: 0,
             patient: true,
             cascade_views,
             quad_views,
@@ -1394,7 +1409,7 @@ impl GameRenderer {
         if self.models.contains_key(file) {
             return;
         }
-        let model = self.maker.model(&self.project.join(file));
+        let model = self.maker.model(&self.project.join(file), u32::MAX);
         self.take_model(file, model);
     }
 

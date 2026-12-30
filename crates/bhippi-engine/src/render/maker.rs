@@ -1,6 +1,7 @@
 //! Makes what a model needs on the GPU. It has all it takes for that by
 //! itself, so other threads can do it while pictures are drawn.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::path::Path;
@@ -21,18 +22,47 @@ pub(super) struct Picture {
     view: wgpu::TextureView,
     /// How smooth the smoothest parts are, where it says how rough.
     gloss: f32,
+    /// Video memory it takes, with its smaller copies.
+    pub bytes: u64,
 }
 
-/// What tells pictures apart: their file, and whether they are colours.
-type Key = ([u64; 2], bool);
+/// What tells pictures apart: their file, whether they are colours, and how
+/// large they may be.
+type Key = ([u64; 2], bool, u32);
 
-fn key(file: &[u8], colour: bool) -> Key {
+/// The largest side of a model's pictures where it stands among hundreds of
+/// others.
+pub(super) const AMONG_MANY: u32 = 1024;
+
+/// A picture no larger than this: each point the middle of those it stands for.
+pub(super) fn within(t: &bhippi_formats::Texture, most: u32) -> (u32, u32, Cow<'_, [u8]>) {
+    let (mut w, mut h) = (t.width.max(1), t.height.max(1));
+    let mut rgba = Cow::Borrowed(&t.rgba[..]);
+    while w.max(h) > most && w.min(h) > 1 {
+        let line = w as usize * 4;
+        let (half_w, half_h) = (w as usize / 2, h as usize / 2);
+        let mut half = Vec::with_capacity(half_w * half_h * 4);
+        for rows in rgba.chunks_exact(line * 2).take(half_h) {
+            let (above, below) = rows.split_at(line);
+            for (a, b) in above.chunks_exact(8).zip(below.chunks_exact(8)) {
+                half.extend((0..4).map(|c| {
+                    let sum = [a[c], a[c + 4], b[c], b[c + 4]].map(u16::from).iter().sum::<u16>();
+                    ((sum + 2) / 4) as u8
+                }));
+            }
+        }
+        (w, h, rgba) = (half_w as u32, half_h as u32, Cow::Owned(half));
+    }
+    (w, h, rgba)
+}
+
+fn key(file: &[u8], colour: bool, most: u32) -> Key {
     let half = |k: u8| {
         let mut all = DefaultHasher::new();
         (k, file).hash(&mut all);
         all.finish()
     };
-    ([half(0), half(1)], colour)
+    ([half(0), half(1)], colour, most)
 }
 
 pub(super) struct Maker {
@@ -76,10 +106,11 @@ impl Maker {
         })
     }
 
-    /// Reads a model's file and hands it to the GPU.
-    pub fn model(&self, path: &Path) -> Result<GpuModel, String> {
+    /// Reads a model's file and hands it to the GPU, with pictures no larger
+    /// than `most`.
+    pub fn model(&self, path: &Path, most: u32) -> Result<GpuModel, String> {
         let mut m = bhippi_formats::read_parts(path).map_err(|e| e.to_string())?;
-        let pictures = self.pictures(&mut m);
+        let pictures = self.pictures(&mut m, most);
         let white = crate::viewer::upload_mipped(&self.device, &self.queue, 1, 1, &[255; 4], false);
         // Colours are sRGB, the other maps linear.
         let view = |slot: Option<usize>, colour| {
@@ -185,7 +216,11 @@ impl Maker {
 
     /// The pictures of a model, by their number and whether they are used as
     /// colours: those the GPU has already, and the others made now.
-    fn pictures(&self, m: &mut bhippi_formats::Model) -> HashMap<(usize, bool), Arc<Picture>> {
+    fn pictures(
+        &self,
+        m: &mut bhippi_formats::Model,
+        most: u32,
+    ) -> HashMap<(usize, bool), Arc<Picture>> {
         use bhippi_formats::TextureSource::Bytes;
         let mut used: Vec<(usize, bool)> = (m.materials.iter())
             .flat_map(|m| {
@@ -205,7 +240,9 @@ impl Maker {
         let mut keys: HashMap<(usize, bool), Key> = HashMap::new();
         for p in &m.pending_textures {
             if let Bytes(file) = &p.source {
-                keys.extend(used.iter().filter(|u| u.0 == p.slot).map(|u| (*u, key(file, u.1))));
+                keys.extend(
+                    used.iter().filter(|u| u.0 == p.slot).map(|u| (*u, key(file, u.1, most))),
+                );
             }
         }
         let mut all: HashMap<(usize, bool), Arc<Picture>> = HashMap::new();
@@ -224,10 +261,11 @@ impl Maker {
         for u in used {
             // One that could not be read is no longer in its material.
             let Some(t) = m.textures.get(u.0).filter(|_| !all.contains_key(&u)) else { continue };
-            let (w, h) = (t.width.max(1), t.height.max(1));
+            let (w, h, rgba) = within(t, most);
             let picture = Arc::new(Picture {
-                view: crate::viewer::upload_mipped(&self.device, &self.queue, w, h, &t.rgba, u.1),
-                gloss: if u.1 { 1.0 } else { screen::gloss(1.0, Some(&t.rgba)) },
+                view: crate::viewer::upload_mipped(&self.device, &self.queue, w, h, &rgba, u.1),
+                gloss: if u.1 { 1.0 } else { screen::gloss(1.0, Some(&rgba)) },
+                bytes: u64::from(w) * u64::from(h) * 16 / 3,
             });
             if let (Some(key), Ok(mut known)) = (keys.get(&u), self.pictures.lock()) {
                 known.insert(*key, Arc::downgrade(&picture));

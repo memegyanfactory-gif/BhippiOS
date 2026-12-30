@@ -245,8 +245,9 @@ declare const engine: {
      *  `transform`; it looks along its own +z. */
     moving(): { id: EntityId; piece: string; kind: "rolls" | "flies" | "floats"; speed: number;
       size: [number, number, number]; ready: boolean }[];
-    /** How many kinds of its pieces have a model, of how many. */
-    pieces(): { ready: number; all: number };
+    /** How many kinds of its pieces have a model, of how many, and how many are
+     *  being made now: those that show from where one is. */
+    pieces(): { ready: number; all: number; making: number };
   };
   /** The places on models that a game can use, as their files list them. */
   places: {

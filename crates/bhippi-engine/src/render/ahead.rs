@@ -28,9 +28,8 @@ fn make_all<T: Send>(
                     let i = next.fetch_add(1, Ordering::Relaxed);
                     let Some(file) = files.get(i) else { break };
                     // A reader that breaks off is a fault of that file only.
-                    let one =
-                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| make(file)))
-                            .unwrap_or_else(|_| Err("The file could not be read.".into()));
+                    let one = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| make(file)))
+                        .unwrap_or_else(|_| Err("The file could not be read.".into()));
                     if let Ok(mut place) = out[i].lock() {
                         *place = Some(one);
                     }
@@ -54,7 +53,7 @@ impl GameRenderer {
         if new.len() < 2 {
             return;
         }
-        let made = make_all(&new, |file| self.maker.model(&self.project.join(file)));
+        let made = make_all(&new, |file| self.maker.model(&self.project.join(file), u32::MAX));
         for (file, model) in new.into_iter().zip(made) {
             self.take_model(file, model);
         }
