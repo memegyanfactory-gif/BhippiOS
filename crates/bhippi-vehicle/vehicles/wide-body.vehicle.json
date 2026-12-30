@@ -100,7 +100,7 @@
   "parts": [
     {"t":"floor", "y":0.14, "ends":[1.98, -2.26], "x":0.798, "fins":0},
     {"t":"lamp", "c":"lamp_f", "dir":[0.45, 0.1, 1], "depth":0.11, "items":[{"i":"projector", "at":[0.3, 0.56], "r":0.026, "d":0.04, "m":"satin", "f":"high"}, {"i":"projector", "at":[0.55, 0.56], "r":0.026, "d":0.045, "m":"satin"}, {"i":"led", "p":[[0.03, 0.15], [0.4, 0.13], [0.75, 0.16], [0.965, 0.4]], "w":0.008, "d":0.01, "m":"led_white"}]},
-    {"t":"grille", "c":"grille", "style":"mesh", "size":0.034, "w":0.0045, "d":0.012, "back":0.03, "m":"satin", "frame":0.014, "frame_m":"chrome"},
+    {"t":"grille", "c":"grille", "style":"mesh", "size":0.050, "w":0.0046, "d":0.020, "back":0.060, "m":"gloss", "frame":0.014, "frame_m":"chrome"},
     {"t":"grille", "c":"duct", "style":"mesh", "size":0.03, "w":0.004, "d":0.01, "back":0.035, "m":"gloss"},
     {"t":"grille", "c":"vent", "dir":[1, 0, 0], "style":"slats", "size":0.04, "w":0.006, "d":0.02, "back":0.022, "m":"gloss"},
     {"t":"grille", "c":"scoop", "dir":[0, 1, 0], "style":"slats", "size":0.036, "w":0.007, "d":0.012, "back":0.01, "m":"gloss"},
