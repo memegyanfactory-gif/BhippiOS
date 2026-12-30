@@ -1,0 +1,30 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Glow in the dark",
+ "kind": "effects",
+ "family": "light",
+ "about": "Pale green plastic that keeps the light.",
+ "order": 112,
+ "show": {
+  "size": 0.18
+ },
+ "layers": [
+  {
+   "surface": "plastic",
+   "set": {
+    "grain": 0.2,
+    "shine": 0.4,
+    "scuffs": 0.2
+   },
+   "colors": {
+    "main": "#b9e8a8"
+   },
+   "look": {
+    "glow": 0.12,
+    "scatter": 0.6,
+    "scatter_color": "#c8ffb0"
+   }
+  }
+ ]
+}

@@ -1,0 +1,23 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Glass, dichroic",
+ "kind": "glass",
+ "family": "glass",
+ "about": "Two colours at once: one goes through, the other comes back.",
+ "order": 117,
+ "layers": [
+  {
+   "surface": "clear",
+   "colors": {
+    "main": "#f0d8ff"
+   },
+   "look": {
+    "glass": 1,
+    "ior": 1.52,
+    "glass_depth": 0.12,
+    "film": 390
+   }
+  }
+ ]
+}

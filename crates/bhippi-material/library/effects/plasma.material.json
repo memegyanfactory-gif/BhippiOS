@@ -1,0 +1,18 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Plasma",
+ "kind": "effects",
+ "family": "energy",
+ "about": "Threads of lightning in a glass ball.",
+ "order": 122,
+ "show": {
+  "shape": "sphere",
+  "size": 0.3
+ },
+ "layers": [
+  {
+   "surface": "plasma"
+  }
+ ]
+}

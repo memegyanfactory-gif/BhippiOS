@@ -1,0 +1,31 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Rose quartz",
+ "kind": "gems",
+ "family": "polished",
+ "about": "Milky pink, polished as a ball.",
+ "order": 120,
+ "show": {
+  "shape": "sphere",
+  "size": 0.05
+ },
+ "layers": [
+  {
+   "surface": "clear",
+   "colors": {
+    "main": "#f2b8bc"
+   },
+   "look": {
+    "glass": 1,
+    "ior": 1.544,
+    "glass_depth": 0.04,
+    "veil": 0.7,
+    "veil_size": 0.03,
+    "veil_dense": 60,
+    "cloudy": 8,
+    "cloud_color": "#f6cfd0"
+   }
+  }
+ ]
+}

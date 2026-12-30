@@ -1,0 +1,22 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Measuring grid, blue",
+ "kind": "effects",
+ "family": "measuring",
+ "about": "For water and what moves.",
+ "order": 162,
+ "show": {
+  "size": 1,
+  "shape": "cube"
+ },
+ "layers": [
+  {
+   "surface": "blockout",
+   "colors": {
+    "main": "#2a63a8",
+    "line": "#dcebff"
+   }
+  }
+ ]
+}

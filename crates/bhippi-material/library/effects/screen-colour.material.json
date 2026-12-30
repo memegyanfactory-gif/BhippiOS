@@ -1,0 +1,20 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Screen, colour waves",
+ "kind": "effects",
+ "family": "light",
+ "about": "A wall of small lamps with a moving picture.",
+ "order": 113,
+ "show": {
+  "size": 0.4
+ },
+ "layers": [
+  {
+   "surface": "screen",
+   "set": {
+    "picture": 0
+   }
+  }
+ ]
+}

@@ -1,0 +1,28 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Sapphire",
+ "kind": "gems",
+ "family": "cut",
+ "about": "Corundum with iron and titanium.",
+ "order": 102,
+ "show": {
+  "shape": "gem",
+  "size": 0.012
+ },
+ "layers": [
+  {
+   "surface": "clear",
+   "colors": {
+    "main": "#1a3fc4"
+   },
+   "look": {
+    "glass": 1,
+    "ior": 1.768,
+    "glass_depth": 0.006,
+    "disperse": 0.009,
+    "bounces": 7
+   }
+  }
+ ]
+}

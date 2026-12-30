@@ -1,0 +1,19 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Embers",
+ "kind": "effects",
+ "family": "fire",
+ "about": "Burning coal with ash on top.",
+ "order": 102,
+ "show": {
+  "size": 0.5,
+  "shape": "sphere",
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "embers"
+  }
+ ]
+}

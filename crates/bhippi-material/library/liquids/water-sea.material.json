@@ -1,0 +1,33 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Water, sea",
+ "kind": "liquids",
+ "family": "water",
+ "about": "Green-blue; light is lost after a few metres.",
+ "order": 101,
+ "show": {
+  "shape": "pool",
+  "size": 4,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "water",
+   "colors": {
+    "main": "#0f5a63"
+   },
+   "look": {
+    "glass": 1,
+    "ior": 1.339,
+    "glass_depth": 1.2,
+    "cloudy": 0.22,
+    "cloud_color": "#1f7a80"
+   },
+   "set": {
+    "waves": 0.7,
+    "ripples": 0.5
+   }
+  }
+ ]
+}

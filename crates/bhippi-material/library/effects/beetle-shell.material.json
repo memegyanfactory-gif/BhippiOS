@@ -1,0 +1,31 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Beetle shell",
+ "kind": "effects",
+ "family": "shimmer",
+ "about": "Green, gold and violet, though there is no paint: only layers.",
+ "order": 151,
+ "show": {
+  "size": 0.1,
+  "shape": "sphere"
+ },
+ "layers": [
+  {
+   "surface": "metal_plain",
+   "set": {
+    "polish": 0.7,
+    "waves": 0.6
+   },
+   "colors": {
+    "main": "#4a6a3a"
+   },
+   "look": {
+    "film": 470,
+    "film_vary": 0.35,
+    "coat": 1,
+    "coat_rough": 0.06
+   }
+  }
+ ]
+}

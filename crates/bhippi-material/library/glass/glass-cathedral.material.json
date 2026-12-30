@@ -1,0 +1,28 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Glass, hammered",
+ "kind": "glass",
+ "family": "glass",
+ "about": "Bathroom glass with a skin like ripples on a pond.",
+ "order": 113,
+ "show": {
+  "size": 0.24
+ },
+ "layers": [
+  {
+   "surface": "glass_cut",
+   "colors": {
+    "main": "#e3efe9"
+   },
+   "look": {
+    "glass": 1,
+    "ior": 1.52,
+    "glass_depth": 0.25
+   },
+   "set": {
+    "hammer": 1
+   }
+  }
+ ]
+}

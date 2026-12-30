@@ -1,0 +1,54 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Oil on water",
+ "kind": "effects",
+ "family": "shimmer",
+ "about": "A drop of oil on a wet road.",
+ "order": 152,
+ "show": {
+  "size": 0.7
+ },
+ "layers": [
+  {
+   "surface": "asphalt",
+   "rough": [
+    -0.2,
+    0.6
+   ]
+  },
+  {
+   "surface": "gem_bands",
+   "size": 0.7,
+   "set": {
+    "bands": 0,
+    "lustre": 1
+   },
+   "colors": {
+    "main": "#0a0b0d",
+    "second": "#0a0b0d",
+    "line": "#0a0b0d",
+    "light": "#0a0b0d"
+   },
+   "rough": [
+    0,
+    0.4
+   ],
+   "look": {
+    "film": 520,
+    "film_vary": 1,
+    "coat": 0,
+    "ior": 2.4
+   },
+   "mask": {
+    "amount": 0.62,
+    "noise": 1,
+    "noise_size": 0.5,
+    "contrast": 0.25
+   },
+   "blend": {
+    "fill": 0.6
+   }
+  }
+ ]
+}

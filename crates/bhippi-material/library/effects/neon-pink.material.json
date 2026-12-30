@@ -1,0 +1,26 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Neon, pink",
+ "kind": "effects",
+ "family": "light",
+ "about": "The sign over a bar.",
+ "order": 111,
+ "show": {
+  "size": 0.1
+ },
+ "layers": [
+  {
+   "surface": "clear",
+   "colors": {
+    "main": "#ff2a86"
+   },
+   "look": {
+    "glass": 0,
+    "glow": 2.6,
+    "coat": 1,
+    "coat_rough": 0.02
+   }
+  }
+ ]
+}

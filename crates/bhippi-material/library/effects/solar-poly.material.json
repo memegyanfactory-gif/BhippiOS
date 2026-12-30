@@ -1,0 +1,24 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Solar cells, blue",
+ "kind": "effects",
+ "family": "technology",
+ "about": "Blue crystals, as on older roofs.",
+ "order": 141,
+ "show": {
+  "shape": "panel",
+  "size": 0.5
+ },
+ "layers": [
+  {
+   "surface": "solar",
+   "set": {
+    "poly": 1
+   },
+   "colors": {
+    "main": "#14316e"
+   }
+  }
+ ]
+}

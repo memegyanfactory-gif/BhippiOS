@@ -1,0 +1,26 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Hologram foil",
+ "kind": "effects",
+ "family": "shimmer",
+ "about": "Every colour, and another one with every step you take.",
+ "order": 150,
+ "show": {
+  "size": 0.2
+ },
+ "layers": [
+  {
+   "surface": "metal_foil",
+   "size": 0.12,
+   "colors": {
+    "main": "#9a9ca0"
+   },
+   "look": {
+    "film": 620,
+    "film_vary": 0.9,
+    "film_ior": 2.4
+   }
+  }
+ ]
+}

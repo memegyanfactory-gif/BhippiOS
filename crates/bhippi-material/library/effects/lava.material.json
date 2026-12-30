@@ -1,0 +1,19 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Lava",
+ "kind": "effects",
+ "family": "fire",
+ "about": "Cooling crust, white-hot in the gaps.",
+ "order": 100,
+ "show": {
+  "size": 1.5,
+  "shape": "sphere",
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "lava"
+  }
+ ]
+}

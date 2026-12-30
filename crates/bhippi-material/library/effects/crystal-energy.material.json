@@ -1,0 +1,34 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Crystal, energy",
+ "kind": "effects",
+ "family": "energy",
+ "about": "A stone that shines from inside.",
+ "order": 124,
+ "show": {
+  "shape": "gem",
+  "size": 0.03
+ },
+ "layers": [
+  {
+   "surface": "clear",
+   "colors": {
+    "main": "#58e0ff"
+   },
+   "look": {
+    "glass": 1,
+    "ior": 1.6,
+    "glass_depth": 0.01,
+    "glow": 0.1,
+    "veil": 0.6,
+    "veil_size": 0.004,
+    "veil_dense": 160,
+    "veil_color": "#b0f4ff",
+    "cloudy": 20,
+    "cloud_color": "#30c8ff",
+    "bounces": 6
+   }
+  }
+ ]
+}

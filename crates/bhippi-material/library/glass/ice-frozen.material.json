@@ -1,0 +1,34 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Ice, white",
+ "kind": "glass",
+ "family": "ice",
+ "about": "From the freezer: cloudy heart, frosted skin.",
+ "order": 131,
+ "show": {
+  "size": 0.12
+ },
+ "layers": [
+  {
+   "surface": "clear",
+   "colors": {
+    "main": "#d8eaf2"
+   },
+   "look": {
+    "glass": 1,
+    "ior": 1.31,
+    "glass_depth": 0.2,
+    "veil": 0.62,
+    "veil_size": 0.06,
+    "veil_dense": 70,
+    "cloudy": 0.4
+   },
+   "set": {
+    "waves": 0.5,
+    "bubbles": 0.7,
+    "frost": 0.16
+   }
+  }
+ ]
+}

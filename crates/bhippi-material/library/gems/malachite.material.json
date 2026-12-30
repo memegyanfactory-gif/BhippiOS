@@ -1,0 +1,27 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Malachite",
+ "kind": "gems",
+ "family": "carved",
+ "about": "Bands of green round bands of green.",
+ "order": 133,
+ "show": {
+  "shape": "sphere",
+  "size": 0.05
+ },
+ "layers": [
+  {
+   "surface": "gem_bands",
+   "set": {
+    "count": 0.55
+   },
+   "colors": {
+    "main": "#0f6a4a",
+    "second": "#07402c",
+    "line": "#052a1c",
+    "light": "#4fa67e"
+   }
+  }
+ ]
+}

@@ -1,0 +1,27 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Turquoise",
+ "kind": "gems",
+ "family": "carved",
+ "about": "Sky blue with a brown net.",
+ "order": 131,
+ "show": {
+  "shape": "sphere",
+  "size": 0.05
+ },
+ "layers": [
+  {
+   "surface": "gem_net",
+   "set": {
+    "net": 0.48
+   },
+   "colors": {
+    "main": "#3f9f98",
+    "second": "#2f8580",
+    "line": "#3a2a1c",
+    "light": "#8a7a50"
+   }
+  }
+ ]
+}

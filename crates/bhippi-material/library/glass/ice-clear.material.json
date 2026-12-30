@@ -1,0 +1,33 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Ice, clear",
+ "kind": "glass",
+ "family": "ice",
+ "about": "Lake ice: clear as glass, with trapped air.",
+ "order": 130,
+ "show": {
+  "size": 0.2
+ },
+ "layers": [
+  {
+   "surface": "clear",
+   "colors": {
+    "main": "#dff1f6"
+   },
+   "look": {
+    "glass": 1,
+    "ior": 1.31,
+    "glass_depth": 0.25,
+    "veil": 0.35,
+    "veil_size": 0.05,
+    "veil_dense": 30
+   },
+   "set": {
+    "waves": 0.6,
+    "bubbles": 0.8,
+    "frost": 0.03
+   }
+  }
+ ]
+}

@@ -1,0 +1,29 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Obsidian",
+ "kind": "gems",
+ "family": "polished",
+ "about": "Black glass from a volcano.",
+ "order": 123,
+ "show": {
+  "shape": "sphere",
+  "size": 0.05
+ },
+ "layers": [
+  {
+   "surface": "clear",
+   "colors": {
+    "main": "#1a1614"
+   },
+   "look": {
+    "glass": 1,
+    "ior": 1.49,
+    "glass_depth": 0.006
+   },
+   "set": {
+    "waves": 0.6
+   }
+  }
+ ]
+}

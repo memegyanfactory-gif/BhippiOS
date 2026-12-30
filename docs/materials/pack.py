@@ -91,7 +91,7 @@ def material(p, surfaces, measured):
 KNOWN = {
     'mask': {'amount', 'edges', 'hollows', 'up', 'under', 'foot', 'noise', 'noise_size', 'contrast', 'streaks'},
     'blend': {'fill', 'own', 'soft', 'lift'},
-    'look': {'ior', 'f0', 'coat', 'coat_rough', 'coat_bump', 'sheen', 'sheen_color', 'aniso', 'scatter', 'scatter_color', 'film', 'f82', 'glow'},
+    'look': {'ior', 'f0', 'coat', 'coat_rough', 'coat_bump', 'sheen', 'sheen_color', 'aniso', 'scatter', 'scatter_color', 'film', 'film_vary', 'film_ior', 'f82', 'glow', 'glass', 'glass_depth', 'disperse', 'cloudy', 'cloud_color', 'veil', 'veil_size', 'veil_color', 'veil_dense', 'bounces', 'thin'},
 }
 
 

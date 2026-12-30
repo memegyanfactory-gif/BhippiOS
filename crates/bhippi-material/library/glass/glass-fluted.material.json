@@ -1,0 +1,28 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Glass, fluted",
+ "kind": "glass",
+ "family": "glass",
+ "about": "Ribbed glass of an old office door.",
+ "order": 112,
+ "show": {
+  "size": 0.24
+ },
+ "layers": [
+  {
+   "surface": "glass_cut",
+   "colors": {
+    "main": "#dcefe6"
+   },
+   "look": {
+    "glass": 1,
+    "ior": 1.52,
+    "glass_depth": 0.25
+   },
+   "set": {
+    "flutes": 1
+   }
+  }
+ ]
+}

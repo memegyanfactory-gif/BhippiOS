@@ -1,0 +1,27 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Steel, red-hot",
+ "kind": "effects",
+ "family": "fire",
+ "about": "Out of the forge: orange in the middle, scale at the edges.",
+ "order": 103,
+ "show": {
+  "size": 0.3
+ },
+ "layers": [
+  {
+   "surface": "lava",
+   "set": {
+    "heat_": 0.35,
+    "open_": 1,
+    "ropes": 0.1
+   },
+   "size": 0.5,
+   "deep": 0.002,
+   "colors": {
+    "main": "#3a3330"
+   }
+  }
+ ]
+}

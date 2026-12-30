@@ -82,7 +82,7 @@ float rimOf(vec2 in_,vec2 size,float gap,float r){vec2 d=abs(in_)*size*.5-size*.
 vec3 ramp3(vec3 a,vec3 b,vec3 c,float t){return t<.5?mix(a,b,sat(t*2.)):mix(b,c,sat(t*2.-1.));}
 vec3 ramp4(vec3 a,vec3 b,vec3 c,vec3 d,float t){float k=sat(t)*3.;return k<1.?mix(a,b,k):k<2.?mix(b,c,k-1.):mix(c,d,k-2.);}
 // What shines at a heat of `t` kelvin, its brightest part 1.
-vec3 heat(float t){float x=t/1000.;vec3 c;c.r=1.;c.g=sat(.390*log(max(x,.01))-.10+.08*max(x-1.,0.));c.b=x<1.9?0.:sat(.543*log(x-1.)-.10);return pow(c,vec3(2.2));}
+vec3 heat(float t){float x=t/1000.;vec3 c;c.r=1.;c.g=sat(.390*log(max(x,.01))+.266);c.b=x<1.9?0.:sat(.543*log(x-1.)+.055);return pow(c,vec3(2.2));}
 
 // Many thin things lying about: blades, fibres, needles, straws. One layer:
 // one to a cell. Gives how high (0 none), along it (0 root, 1 tip), across it

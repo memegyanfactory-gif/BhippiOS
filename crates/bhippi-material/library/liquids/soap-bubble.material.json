@@ -1,0 +1,38 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Soap bubble",
+ "kind": "liquids",
+ "family": "soft",
+ "about": "A skin thinner than light is long.",
+ "order": 132,
+ "show": {
+  "shape": "sphere",
+  "size": 0.12
+ },
+ "layers": [
+  {
+   "look": {
+    "glass": 1,
+    "ior": 1.33,
+    "glass_depth": 1,
+    "thin": 1,
+    "film": 440,
+    "film_vary": 1,
+    "coat": 0
+   },
+   "surface": "gem_bands",
+   "size": 0.16,
+   "set": {
+    "bands": 0,
+    "lustre": 1
+   },
+   "colors": {
+    "main": "#ffffff",
+    "second": "#ffffff",
+    "line": "#ffffff",
+    "light": "#ffffff"
+   }
+  }
+ ]
+}

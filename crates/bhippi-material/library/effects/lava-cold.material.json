@@ -1,0 +1,24 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Lava, nearly cold",
+ "kind": "effects",
+ "family": "fire",
+ "about": "Black ropes of rock, a last red glow deep down.",
+ "order": 101,
+ "show": {
+  "size": 1.5,
+  "shape": "sphere",
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "lava",
+   "set": {
+    "heat_": 0.12,
+    "open_": 0.12,
+    "ropes": 1
+   }
+  }
+ ]
+}

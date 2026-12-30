@@ -1,0 +1,28 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Peridot",
+ "kind": "gems",
+ "family": "cut",
+ "about": "Olive green, a bit oily.",
+ "order": 107,
+ "show": {
+  "shape": "gem",
+  "size": 0.012
+ },
+ "layers": [
+  {
+   "surface": "clear",
+   "colors": {
+    "main": "#9ac43a"
+   },
+   "look": {
+    "glass": 1,
+    "ior": 1.654,
+    "glass_depth": 0.008,
+    "disperse": 0.01,
+    "bounces": 6
+   }
+  }
+ ]
+}

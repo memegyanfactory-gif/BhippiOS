@@ -1,0 +1,23 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Lead crystal",
+ "kind": "glass",
+ "family": "glass",
+ "about": "Heavier and brighter than glass: it splits light into colours.",
+ "order": 101,
+ "layers": [
+  {
+   "surface": "clear",
+   "colors": {
+    "main": "#fafafa"
+   },
+   "look": {
+    "glass": 1,
+    "ior": 1.62,
+    "glass_depth": 0.3,
+    "disperse": 0.012
+   }
+  }
+ ]
+}

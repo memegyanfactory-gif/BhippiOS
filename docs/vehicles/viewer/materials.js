@@ -7,7 +7,7 @@
   const SHAPES = (BV.SHAPES = {}); for (let i = list.length - 1; i >= 0; i--) if (/^shape-/.test(list[i].id)) { SHAPES[list[i].id.slice(6)] = list[i]; list.splice(i, 1); }
   // How big each shape is, across; which ones are laid out in metres round
   // them; which have a net fine enough to be really raised.
-  const WIDE = { ball: 0.3, sphere: 0.3, cube: 0.26, panel: 0.5, cloth: 0.3 }, ROUND = { ball: 1, sphere: 1, cloth: 1 }, FINE = { sphere: 1, ball: 1 };
+  const WIDE = { ball: 0.3, sphere: 0.3, cube: 0.26, panel: 0.5, cloth: 0.3, gem: 0.3, pool: 0.42 }, ROUND = { ball: 1, sphere: 1, cloth: 1 }, FINE = { sphere: 1, ball: 1, pool: 1 };
   // How many metres one step of each shape's own map is, along and up (measured
   // on the shapes): round the middle it closes, and what is square stays square.
   const MAP = { ball: [0.948, 0.661], sphere: [0.948, 0.601], cloth: [1.6, 1.6] };

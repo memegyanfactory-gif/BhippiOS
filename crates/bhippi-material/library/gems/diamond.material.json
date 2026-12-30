@@ -1,0 +1,28 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Diamond",
+ "kind": "gems",
+ "family": "cut",
+ "about": "n 2.42: nearly all light is thrown back up, split into fire.",
+ "order": 100,
+ "show": {
+  "shape": "gem",
+  "size": 0.012
+ },
+ "layers": [
+  {
+   "surface": "clear",
+   "colors": {
+    "main": "#fdfdfd"
+   },
+   "look": {
+    "glass": 1,
+    "ior": 2.417,
+    "glass_depth": 0.03,
+    "disperse": 0.022,
+    "bounces": 8
+   }
+  }
+ ]
+}

@@ -1,0 +1,58 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Glass, unwashed",
+ "kind": "glass",
+ "family": "glass",
+ "about": "A window of an empty factory: dust, runs of rain, finger marks.",
+ "order": 115,
+ "show": {
+  "size": 0.7
+ },
+ "layers": [
+  {
+   "surface": "clear",
+   "colors": {
+    "main": "#cfe6da"
+   },
+   "look": {
+    "glass": 1,
+    "ior": 1.52,
+    "glass_depth": 0.25
+   }
+  },
+  {
+   "surface": "grime",
+   "set": {
+    "wiped": 0.7,
+    "drops": 0.6
+   },
+   "size": 0.5,
+   "colors": {
+    "main": "#6d6455"
+   },
+   "mask": {
+    "amount": 0.34,
+    "foot": 0.3,
+    "noise": 0.8,
+    "noise_size": 0.3,
+    "contrast": 1.2,
+    "streaks": 0.5
+   }
+  },
+  {
+   "surface": "dust",
+   "colors": {
+    "main": "#a3978a"
+   },
+   "mask": {
+    "amount": 0.02,
+    "up": 0.35,
+    "hollows": 0.3,
+    "noise": 0.9,
+    "noise_size": 0.3,
+    "contrast": 1.2
+   }
+  }
+ ]
+}

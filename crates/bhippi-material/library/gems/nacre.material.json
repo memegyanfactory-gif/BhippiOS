@@ -1,0 +1,38 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Mother of pearl",
+ "kind": "gems",
+ "family": "carved",
+ "about": "The inside of a shell: green, pink and silver.",
+ "order": 137,
+ "show": {
+  "shape": "sphere",
+  "size": 0.12
+ },
+ "layers": [
+  {
+   "surface": "gem_bands",
+   "set": {
+    "bands": 0.35,
+    "lustre": 1,
+    "count": 0.3
+   },
+   "size": 0.12,
+   "colors": {
+    "main": "#a9b2af",
+    "second": "#8a9999",
+    "line": "#7b8987",
+    "light": "#d6d2ca"
+   },
+   "look": {
+    "coat": 1,
+    "coat_rough": 0.05,
+    "coat_bump": 0.3,
+    "film": 520,
+    "film_vary": 0.9,
+    "ior": 1.6
+   }
+  }
+ ]
+}

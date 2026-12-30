@@ -1,0 +1,32 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Water, clear",
+ "kind": "liquids",
+ "family": "water",
+ "about": "n 1.333, blue only by the metre.",
+ "order": 100,
+ "show": {
+  "shape": "pool",
+  "size": 0.6,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "water",
+   "colors": {
+    "main": "#a8d8e4"
+   },
+   "look": {
+    "glass": 1,
+    "ior": 1.333,
+    "glass_depth": 3.0
+   },
+   "set": {
+    "waves": 0.12,
+    "ripples": 0.12
+   },
+   "size": 0.6
+  }
+ ]
+}

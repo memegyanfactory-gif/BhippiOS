@@ -1,0 +1,26 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Ink, blue",
+ "kind": "liquids",
+ "family": "soft",
+ "about": "So strong that a drop colours a glass.",
+ "order": 133,
+ "show": {
+  "shape": "sphere",
+  "size": 0.1
+ },
+ "layers": [
+  {
+   "surface": "clear",
+   "colors": {
+    "main": "#0a1060"
+   },
+   "look": {
+    "glass": 1,
+    "ior": 1.34,
+    "glass_depth": 0.004
+   }
+  }
+ ]
+}

@@ -1,0 +1,26 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Screen, bars",
+ "kind": "effects",
+ "family": "light",
+ "about": "The meter of a sound system.",
+ "order": 114,
+ "show": {
+  "shape": "panel",
+  "size": 0.4
+ },
+ "layers": [
+  {
+   "surface": "screen",
+   "set": {
+    "picture": 0.5,
+    "round_": 0.1
+   },
+   "colors": {
+    "main": "#1fe07a",
+    "second": "#ff3b1f"
+   }
+  }
+ ]
+}

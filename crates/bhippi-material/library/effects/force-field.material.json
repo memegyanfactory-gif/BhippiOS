@@ -1,0 +1,18 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Force field",
+ "kind": "effects",
+ "family": "energy",
+ "about": "Hexagons of light in the air.",
+ "order": 120,
+ "show": {
+  "shape": "sphere",
+  "size": 0.6
+ },
+ "layers": [
+  {
+   "surface": "field"
+  }
+ ]
+}

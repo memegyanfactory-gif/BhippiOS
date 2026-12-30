@@ -1,0 +1,28 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Orange juice",
+ "kind": "liquids",
+ "family": "drinks",
+ "about": "Cloudy, full of light.",
+ "order": 124,
+ "show": {
+  "shape": "sphere",
+  "size": 0.1
+ },
+ "layers": [
+  {
+   "surface": "clear",
+   "colors": {
+    "main": "#ff9a10"
+   },
+   "look": {
+    "glass": 1,
+    "ior": 1.35,
+    "glass_depth": 0.02,
+    "cloudy": 55,
+    "cloud_color": "#f09a1c"
+   }
+  }
+ ]
+}

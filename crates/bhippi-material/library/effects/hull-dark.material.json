@@ -1,0 +1,38 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Hull plates, dark",
+ "kind": "effects",
+ "family": "spaceship",
+ "about": "Dark plates, burnt by many landings.",
+ "order": 131,
+ "show": {
+  "size": 1.8
+ },
+ "layers": [
+  {
+   "surface": "hull",
+   "set": {
+    "worn": 0.6
+   },
+   "colors": {
+    "main": "#3c4045",
+    "second": "#24272b"
+   }
+  },
+  {
+   "surface": "grime",
+   "mask": {
+    "amount": 0.12,
+    "hollows": 0.8,
+    "noise": 0.9,
+    "noise_size": 0.6,
+    "contrast": 0.8,
+    "streaks": 0.5
+   },
+   "colors": {
+    "main": "#151311"
+   }
+  }
+ ]
+}

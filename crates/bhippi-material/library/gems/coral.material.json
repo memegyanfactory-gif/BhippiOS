@@ -1,0 +1,36 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Coral, red",
+ "kind": "gems",
+ "family": "carved",
+ "about": "Polished red coral with its fine lines.",
+ "order": 138,
+ "show": {
+  "shape": "sphere",
+  "size": 0.05
+ },
+ "layers": [
+  {
+   "surface": "gem_bands",
+   "set": {
+    "bands": 0.35,
+    "count": 0.9,
+    "wild": 0.2
+   },
+   "colors": {
+    "main": "#b2331f",
+    "second": "#972616",
+    "line": "#7a1a10",
+    "light": "#cc5238"
+   },
+   "look": {
+    "coat": 1,
+    "coat_rough": 0.06,
+    "coat_bump": 0.2,
+    "scatter": 0.4,
+    "scatter_color": "#ff8060"
+   }
+  }
+ ]
+}

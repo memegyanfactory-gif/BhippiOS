@@ -1,0 +1,32 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Slime",
+ "kind": "liquids",
+ "family": "soft",
+ "about": "Green, sticky, a bit luminous.",
+ "order": 131,
+ "show": {
+  "shape": "sphere",
+  "size": 0.1
+ },
+ "layers": [
+  {
+   "surface": "clear",
+   "colors": {
+    "main": "#58d818"
+   },
+   "look": {
+    "glass": 1,
+    "ior": 1.4,
+    "glass_depth": 0.03,
+    "cloudy": 6,
+    "cloud_color": "#7cf038"
+   },
+   "set": {
+    "waves": 0.8,
+    "bubbles": 0.8
+   }
+  }
+ ]
+}

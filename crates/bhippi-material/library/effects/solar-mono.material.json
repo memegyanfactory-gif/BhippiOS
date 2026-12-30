@@ -1,0 +1,18 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Solar cells",
+ "kind": "effects",
+ "family": "technology",
+ "about": "Black silicon with silver lines.",
+ "order": 140,
+ "show": {
+  "shape": "panel",
+  "size": 0.5
+ },
+ "layers": [
+  {
+   "surface": "solar"
+  }
+ ]
+}

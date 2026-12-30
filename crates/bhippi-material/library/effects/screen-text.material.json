@@ -1,0 +1,28 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Display, amber dots",
+ "kind": "effects",
+ "family": "light",
+ "about": "One colour, round dots: a sign at a station.",
+ "order": 115,
+ "show": {
+  "size": 0.4
+ },
+ "layers": [
+  {
+   "surface": "screen",
+   "set": {
+    "picture": 0,
+    "round_": 1,
+    "count": 0.25,
+    "gap": 0.5,
+    "single": 1
+   },
+   "colors": {
+    "main": "#ff9a1a",
+    "second": "#ff9a1a"
+   }
+  }
+ ]
+}

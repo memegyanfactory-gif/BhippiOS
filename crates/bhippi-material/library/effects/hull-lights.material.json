@@ -1,0 +1,26 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Hull plates, lit seams",
+ "kind": "effects",
+ "family": "spaceship",
+ "about": "Blue light runs in the seams.",
+ "order": 132,
+ "show": {
+  "size": 1.6
+ },
+ "layers": [
+  {
+   "surface": "hull",
+   "set": {
+    "lights": 1,
+    "worn": 0.2,
+    "count": 0.5
+   },
+   "colors": {
+    "main": "#2a2d31",
+    "second": "#17191c"
+   }
+  }
+ ]
+}

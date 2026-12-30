@@ -15,7 +15,9 @@
    },
    "metal": "niobium",
    "look": {
-    "film": 270
+    "film": 190,
+    "film_vary": 1,
+    "film_ior": 2.3
    }
   }
  ]

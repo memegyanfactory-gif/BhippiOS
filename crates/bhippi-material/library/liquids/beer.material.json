@@ -1,0 +1,29 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Beer",
+ "kind": "liquids",
+ "family": "drinks",
+ "about": "Gold with rising bubbles.",
+ "order": 121,
+ "show": {
+  "shape": "sphere",
+  "size": 0.1
+ },
+ "layers": [
+  {
+   "surface": "clear",
+   "colors": {
+    "main": "#e09a20"
+   },
+   "look": {
+    "glass": 1,
+    "ior": 1.345,
+    "glass_depth": 0.05
+   },
+   "set": {
+    "bubbles": 1
+   }
+  }
+ ]
+}

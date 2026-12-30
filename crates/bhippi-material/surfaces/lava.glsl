@@ -1,20 +1,16 @@
 //! name: Lava
-//! kind: ground
-//! about: A crust that has just gone black, broken into plates; it glows where they have come apart.
-//! size: 1.8
-//! deep: 0.09
-//! needs: stone_tools
-//! set hot 0.5 0..1 How far the cracks stand open
-//! set plates 0.5 0..1 Many small or few big plates
-//! set ash 0.3 0..1 Grey ash on it
-//! color main #262322 The crust
-//! color ash #5a5550 Ash
-//! look glow=1
+//! kind: effects
+//! about: Cooling crust in plates, white-hot to dark red where it is still open.
+//! size: 1.2
+//! deep: 0.070
+//! set heat_ 0.55 0..1 How hot: from the last glow to white
+//! set open_ 0.45 0..1 How far it is open
+//! set ropes 0.5 0..1 Folds like ropes on the crust
+//! color main #2b2624 The crust
+//! look glow=2.2
 void surface(vec2 u,inout Surf s){
- vec4 a=f4(u,ivec2(3),5,.56,3);vec4 b=f4(u,ivec2(20),5,.66,23);vec4 c=f4(u,ivec2(190),2,.85,41);int n=int(mix(8.,4.,plates));Cel p=cell(u+.045*a.xy+.009*b.xy,ivec2(n),.95,11);vec4 r=r4(p.id,12);Cel q=cell(u+.014*b.zw,ivec2(n*3+1),1.,13);vec4 k=r4(q.id,14);
- float open_=.02+.17*hot*sat(.55+.75*a.z);float w=smoothstep(open_*1.35,open_*.15,p.edge+.018*b.x);float w2=.75*smoothstep(.075*hot+.01,.005,q.edge+.02*b.y)*smoothstep(.05,.55,a.w+.25*hot+.3*(k.x-.5));float fire=max(w,w2);
- vec4 f=broken(u+.012*b.xy,ivec2(n*3),1.,16.,1.6,.1,17);float rope=.5+.5*gn(rot(r.x*6.28)*u+.020*a.zw,ivec2(1),19);float fold=abs(gn(vec2(p.f1*1.2+r.y,rope),ivec2(7,2),21));
- float h=.58+.15*(r.z-.5)+dot(p.to,r.xy-.5)*.20+.07*f.x+.10*fold*(1.-.6*w)+.05*b.x+.025*c.x+.10*smoothstep(.30,.06,p.edge)*(1.-fire);h=mix(h,.10+.05*b.z,smoothstep(.15,.9,fire));
- vec3 col=c_main*(1.+.25*b.w+.16*c.y+.35*(r.w-.5)+.25*(f.z-.5));col=over(col,c_ash*(1.+.15*c.x),ash*.75*smoothstep(-.1,.9,a.y+.4*b.z)*(1.-fire));float T=mix(850.,1650.,sat(fire*1.1+.18*b.y-.10*a.x));vec3 g=heat(T);col=mix(col,g,smoothstep(.10,.55,fire));
- s.col=col;s.h=h;s.rough=mix(.86-.18*smoothstep(.1,.7,b.y),.6,fire);s.glow=sq(smoothstep(.05,.95,fire+.10*b.y));s.ao=1.;
+ vec2 q=bend(u,ivec2(3),4,.75,3);Cel c=cel(q,ivec2(4),.95,5);Cel d=cel(bend(u,ivec2(9),3,.6,7),ivec2(11),.95,9);vec4 r=r4(c.id,11);float w=mix(.03,.20,open_)*(.5+r.x);float e=min(c.edge,.55*d.edge+.10*step(.45,r1(d.id,12)));
+ float crust=smoothstep(w*.35,w,e+.05*fbm(u,ivec2(24),4,.7,13));float fold=belly(q+vec2(0,.03*gn(u,ivec2(3),15)),ivec2(4,22),4,.55,17);float rough_=fbm(u,ivec2(60),4,.75,19);
+ float h=.12+crust*(.42+.22*r.y+.18*fold*ropes+.05*rough_);float t=(1.-crust)*(.55+.45*fb(u,ivec2(9),4,.6,21));float vein=smoothstep(.90,.99,ridge(q,ivec2(11),4,.6,23))*crust*.55;t=max(t,vein*heat_);
+ float K=mix(750.,1500.,heat_)*(.55+.55*t);vec3 hot=heat(K)*pow(sat((K-650.)/850.),2.2);s.col=mix(c_main*(.75+.35*fold+.12*rough_),hot,smoothstep(.02,.35,t));s.glow=smoothstep(.02,.4,t);s.h=h;s.rough=mix(.80,.5,t)+.08*rough_;s.ao=mix(.65,1.,crust);
 }

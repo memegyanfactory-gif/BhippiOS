@@ -1,0 +1,31 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Honey",
+ "kind": "liquids",
+ "family": "oil and syrup",
+ "about": "Clear gold that darkens with depth.",
+ "order": 112,
+ "show": {
+  "shape": "sphere",
+  "size": 0.1
+ },
+ "layers": [
+  {
+   "surface": "clear",
+   "colors": {
+    "main": "#d98308"
+   },
+   "look": {
+    "glass": 1,
+    "ior": 1.49,
+    "glass_depth": 0.03,
+    "cloudy": 1.5,
+    "cloud_color": "#e8a030"
+   },
+   "set": {
+    "bubbles": 0.35
+   }
+  }
+ ]
+}

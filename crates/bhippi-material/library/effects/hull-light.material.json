@@ -1,0 +1,44 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Hull plates, light",
+ "kind": "effects",
+ "family": "spaceship",
+ "about": "White-grey plates of a spaceship.",
+ "order": 130,
+ "show": {
+  "size": 1.8
+ },
+ "layers": [
+  {
+   "surface": "hull"
+  },
+  {
+   "surface": "grime",
+   "mask": {
+    "amount": 0.1,
+    "hollows": 0.8,
+    "noise": 0.9,
+    "noise_size": 0.5,
+    "contrast": 0.7,
+    "streaks": 0.4
+   },
+   "colors": {
+    "main": "#2b2826"
+   }
+  },
+  {
+   "surface": "scratches",
+   "size": 0.6,
+   "set": {
+    "much": 0.3
+   },
+   "colors": {
+    "main": "#cfd2d4"
+   },
+   "mask": {
+    "amount": 0.3
+   }
+  }
+ ]
+}

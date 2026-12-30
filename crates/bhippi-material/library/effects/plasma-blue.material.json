@@ -1,0 +1,26 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Plasma, blue",
+ "kind": "effects",
+ "family": "energy",
+ "about": "Cold blue threads, close together.",
+ "order": 123,
+ "show": {
+  "shape": "sphere",
+  "size": 0.3
+ },
+ "layers": [
+  {
+   "surface": "plasma",
+   "set": {
+    "threads": 0.9,
+    "fog": 0.7
+   },
+   "colors": {
+    "main": "#3aa0ff",
+    "second": "#0a1a34"
+   }
+  }
+ ]
+}

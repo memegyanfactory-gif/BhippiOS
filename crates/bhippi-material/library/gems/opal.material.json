@@ -1,0 +1,35 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Opal",
+ "kind": "gems",
+ "family": "carved",
+ "about": "Milk with fire in it: patches of every colour.",
+ "order": 135,
+ "show": {
+  "shape": "sphere",
+  "size": 0.05
+ },
+ "layers": [
+  {
+   "surface": "gem_silk",
+   "set": {
+    "fibres_": 0,
+    "fire": 1
+   },
+   "colors": {
+    "main": "#8fa3ad",
+    "second": "#52687a",
+    "line": "#e8ecec",
+    "light": "#ffffff"
+   },
+   "look": {
+    "coat": 1,
+    "coat_rough": 0.02,
+    "coat_bump": 0,
+    "scatter": 0.5,
+    "scatter_color": "#e0f0ff"
+   }
+  }
+ ]
+}

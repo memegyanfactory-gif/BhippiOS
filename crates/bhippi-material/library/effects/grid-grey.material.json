@@ -1,0 +1,18 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Measuring grid, grey",
+ "kind": "effects",
+ "family": "measuring",
+ "about": "A line every metre and every ten centimetres: to try out a level.",
+ "order": 160,
+ "show": {
+  "size": 1,
+  "shape": "cube"
+ },
+ "layers": [
+  {
+   "surface": "blockout"
+  }
+ ]
+}

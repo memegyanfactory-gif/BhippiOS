@@ -1,0 +1,26 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Resin",
+ "kind": "glass",
+ "family": "clear plastic",
+ "about": "Cast resin with bubbles in it.",
+ "order": 142,
+ "layers": [
+  {
+   "surface": "clear",
+   "colors": {
+    "main": "#e8b440"
+   },
+   "look": {
+    "glass": 1,
+    "ior": 1.54,
+    "glass_depth": 0.06
+   },
+   "set": {
+    "waves": 0.25,
+    "bubbles": 1
+   }
+  }
+ ]
+}

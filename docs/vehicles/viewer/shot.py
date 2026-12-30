@@ -18,7 +18,7 @@ with phase=0..1, the moment of its flash (lit up to 0.55, running outwards up
 to 0.3), flash=1 for emergency lights (phase is the moment in their round). Several pictures in one call share one browser and are much quicker.
 Several calls may run at once. Uses only what Python and Edge (or Chrome) bring along.
 """
-import base64, json, os, shutil, socket, struct, subprocess, sys, tempfile, time, urllib.request
+import base64, json, os, socket, struct, subprocess, sys, tempfile, time, urllib.request
 from pathlib import Path
 
 PAGE = Path(__file__).resolve().parent.parent / 'index.html'
@@ -92,7 +92,7 @@ def turn(places=int(os.environ.get('BHIPPI_BROWSERS', 2))):
     """Waits for one of the places: more browsers at once and the PC's own screen lags."""
     files = [open(Path(tempfile.gettempdir()) / f'bhippi-browser-{i}.lock', 'w') for i in range(max(places, 1))]
     while True:
-        for f in files:
+        for i, f in enumerate(files):
             try:
                 if os.name == 'nt':
                     import msvcrt
@@ -100,7 +100,7 @@ def turn(places=int(os.environ.get('BHIPPI_BROWSERS', 2))):
                 else:
                     import fcntl
                     fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                return f
+                return i, f
             except OSError:
                 pass
         time.sleep(0.2)
@@ -110,8 +110,12 @@ def shots(jobs, w=1600, h=900, angle='d3d11' if os.name == 'nt' else 'default', 
     exe = next((b for b in BROWSERS if os.path.exists(b)), None)
     if not exe:
         raise SystemExit('No Edge or Chrome was found.')
-    place = turn()
-    home = tempfile.mkdtemp(prefix='bhippi-shot-')
+    # Each place keeps its own folder: what the graphics card has compiled once is
+    # there the next time, and the same picture is ten times quicker.
+    nth, place = turn()
+    home = Path(tempfile.gettempdir()) / f'bhippi-browser-{nth}'
+    home.mkdir(exist_ok=True)
+    (home / 'DevToolsActivePort').unlink(missing_ok=True)
     p = subprocess.Popen([exe, '--headless=new', f'--user-data-dir={home}', '--remote-debugging-port=0', f'--use-angle={angle}', '--ignore-gpu-blocklist', '--mute-audio', '--no-first-run', '--no-default-browser-check',
                           '--disable-extensions', '--disable-sync', '--hide-scrollbars', '--force-device-scale-factor=1', f'--window-size={w},{h}', 'about:blank'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     bad = 0
@@ -176,11 +180,7 @@ def shots(jobs, w=1600, h=900, angle='d3d11' if os.name == 'nt' else 'default', 
                 p.wait(20)
             except subprocess.TimeoutExpired:
                 pass
-        for _ in range(20):
-            shutil.rmtree(home, ignore_errors=True)
-            if not os.path.exists(home):
-                break
-            time.sleep(0.1)
+        place.close()
     return bad
 
 

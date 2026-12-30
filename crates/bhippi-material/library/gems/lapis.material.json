@@ -1,0 +1,29 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Lapis lazuli",
+ "kind": "gems",
+ "family": "carved",
+ "about": "Ultramarine with gold sparks of pyrite.",
+ "order": 132,
+ "show": {
+  "shape": "sphere",
+  "size": 0.05
+ },
+ "layers": [
+  {
+   "surface": "gem_net",
+   "set": {
+    "net": 0.22,
+    "sparks": 0.9,
+    "clouds": 1
+   },
+   "colors": {
+    "main": "#1c3796",
+    "second": "#0a1550",
+    "line": "#7f8798",
+    "light": "#d8b45a"
+   }
+  }
+ ]
+}

@@ -1,0 +1,37 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Jade",
+ "kind": "gems",
+ "family": "carved",
+ "about": "Green, oily, light sinks in.",
+ "order": 130,
+ "show": {
+  "shape": "sphere",
+  "size": 0.05
+ },
+ "layers": [
+  {
+   "surface": "marble",
+   "set": {
+    "veins": 0.25,
+    "thin": 0.3,
+    "clouds": 0.8,
+    "polish": 0.9
+   },
+   "size": 0.09,
+   "colors": {
+    "main": "#476f50",
+    "vein": "#7f9d80",
+    "cloud": "#2c5239",
+    "gold": "#93ab8e"
+   },
+   "look": {
+    "coat": 0.9,
+    "coat_rough": 0.04,
+    "scatter": 0.6,
+    "scatter_color": "#a8d0a4"
+   }
+  }
+ ]
+}

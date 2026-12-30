@@ -1,0 +1,30 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Glass, cracked",
+ "kind": "glass",
+ "family": "glass",
+ "about": "Hit once: cracks run from one point.",
+ "order": 114,
+ "show": {
+  "shape": "panel",
+  "size": 0.5
+ },
+ "layers": [
+  {
+   "surface": "glass_cut",
+   "colors": {
+    "main": "#d8efe4"
+   },
+   "look": {
+    "glass": 1,
+    "ior": 1.52,
+    "glass_depth": 0.25
+   },
+   "set": {
+    "cracks_": 1
+   },
+   "size": 0.5
+  }
+ ]
+}

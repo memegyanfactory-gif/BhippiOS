@@ -1,0 +1,22 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Measuring grid, orange",
+ "kind": "effects",
+ "family": "measuring",
+ "about": "For what one can touch or climb.",
+ "order": 161,
+ "show": {
+  "size": 1,
+  "shape": "cube"
+ },
+ "layers": [
+  {
+   "surface": "blockout",
+   "colors": {
+    "main": "#c8701e",
+    "line": "#ffe8cf"
+   }
+  }
+ ]
+}

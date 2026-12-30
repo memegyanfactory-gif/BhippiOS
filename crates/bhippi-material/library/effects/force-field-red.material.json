@@ -1,0 +1,24 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Force field, red",
+ "kind": "effects",
+ "family": "energy",
+ "about": "The same as an alarm.",
+ "order": 121,
+ "show": {
+  "shape": "sphere",
+  "size": 0.6
+ },
+ "layers": [
+  {
+   "surface": "field",
+   "set": {
+    "lit": 0.55
+   },
+   "colors": {
+    "main": "#ff3a2a"
+   }
+  }
+ ]
+}

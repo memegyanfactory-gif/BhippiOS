@@ -1,0 +1,33 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Water, muddy",
+ "kind": "liquids",
+ "family": "water",
+ "about": "After the rain: brown and nearly opaque.",
+ "order": 103,
+ "show": {
+  "shape": "pool",
+  "size": 1.4,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "water",
+   "colors": {
+    "main": "#6a4a28"
+   },
+   "look": {
+    "glass": 1,
+    "ior": 1.333,
+    "glass_depth": 0.12,
+    "cloudy": 9,
+    "cloud_color": "#8a6a44"
+   },
+   "set": {
+    "waves": 0.3,
+    "ripples": 0.3
+   }
+  }
+ ]
+}

@@ -1,0 +1,24 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Tiger eye",
+ "kind": "gems",
+ "family": "carved",
+ "about": "Golden fibres that shift as it turns.",
+ "order": 134,
+ "show": {
+  "shape": "sphere",
+  "size": 0.05
+ },
+ "layers": [
+  {
+   "surface": "gem_silk",
+   "look": {
+    "coat": 1,
+    "coat_rough": 0.03,
+    "coat_bump": 0,
+    "aniso": 0.8
+   }
+  }
+ ]
+}

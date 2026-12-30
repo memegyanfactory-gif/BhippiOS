@@ -1,0 +1,38 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Pearl",
+ "kind": "gems",
+ "family": "carved",
+ "about": "Nacre: a hundred thin layers.",
+ "order": 136,
+ "show": {
+  "shape": "sphere",
+  "size": 0.05
+ },
+ "layers": [
+  {
+   "surface": "gem_bands",
+   "set": {
+    "bands": 0,
+    "lustre": 0.15
+   },
+   "colors": {
+    "main": "#d9cfc2",
+    "second": "#cfc3b5",
+    "line": "#c8bcb0",
+    "light": "#e6ddd4"
+   },
+   "look": {
+    "coat": 1,
+    "coat_rough": 0.14,
+    "coat_bump": 0.2,
+    "scatter": 0.5,
+    "scatter_color": "#ffe8dc",
+    "film": 400,
+    "film_vary": 0.5,
+    "ior": 1.6
+   }
+  }
+ ]
+}
