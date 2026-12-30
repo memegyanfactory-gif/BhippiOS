@@ -1,0 +1,16 @@
+{
+ "format": "bhippi-building",
+ "version": 1,
+ "name": "Slate outcrop",
+ "kind": "Slate",
+ "category": "stones",
+ "order": 40230,
+ "about": "A ledge of slate that breaks out of a slope.",
+ "mats": {"slate2": "rock_slate #6a6a6c/0.75 #6a5138"},
+ "wear": {"level": 1, "film": 0.15, "grime": 0.7, "streaks": 0.3, "rust": 0, "chips": 0, "fade": 0.3, "scuffs": 0, "soot": 0, "dirt": "#5f5442", "seed": 72},
+ "parts": [
+  {"t": "rock", "i": "layers", "at": [0, 0, 0], "rot": [6, 0, 11], "size": [4.4, 1.7, 2.4], "m": "slate2", "seed": 71, "layer": 0.11, "step": 0.2, "round": 0.06, "faces": 8, "rough": 0.03, "taper": [1, 0.9, 0.7], "sink": 0.25},
+  {"t": "rock", "i": "layers", "at": [1.7, 0, 1.35], "rot": [3, 30, 14], "size": [1.6, 0.6, 1.1], "m": "slate2", "seed": 72, "layer": 0.08, "step": 0.09, "round": 0.05, "faces": 7, "rough": 0.02, "sink": 0.12},
+  {"t": "rock", "i": "block", "at": [-1.4, 0, 1.5], "rot": [0, 20, 6], "size": [0.36, 0.16, 0.28], "m": "slate2", "seed": 73, "round": 0.1, "faces": 17, "rough": 0.012, "sink": 0.03}
+ ]
+}

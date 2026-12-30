@@ -1,0 +1,20 @@
+{
+ "format": "bhippi-building",
+ "version": 1,
+ "name": "Stepping stones",
+ "kind": "Path",
+ "category": "stones",
+ "order": 41210,
+ "about": "Flat stones across a brook, one step apart.",
+ "mats": {"granite3": "rock_granite #7d7f80/0.86"},
+ "wear": {"level": 1, "film": 0.15, "grime": 0.7, "streaks": 0.3, "rust": 0, "chips": 0, "fade": 0.3, "scuffs": 0, "soot": 0, "dirt": "#5f5442", "seed": 82},
+ "parts": [
+  {"t": "rock", "i": "boulder", "at": [-0.24, -0.14, -2.1], "rot": [0, 0, 0], "size": [0.66, 0.5, 0.5412], "m": "granite3", "seed": 220, "round": 0.45, "faces": 11, "rough": 0.03, "sink": 0.1, "flat": 0.62},
+  {"t": "rock", "i": "boulder", "at": [0.24, -0.14, -1.4], "rot": [0, 63, 0], "size": [0.58, 0.5, 0.4756], "m": "granite3", "seed": 221, "round": 0.45, "faces": 11, "rough": 0.03, "sink": 0.1, "flat": 0.62},
+  {"t": "rock", "i": "boulder", "at": [0.08, -0.14, -0.7], "rot": [0, 126, 0], "size": [0.7, 0.5, 0.574], "m": "granite3", "seed": 222, "round": 0.45, "faces": 11, "rough": 0.03, "sink": 0.1, "flat": 0.62},
+  {"t": "rock", "i": "boulder", "at": [-0.08, -0.14, 0], "rot": [0, 189, 0], "size": [0.55, 0.5, 0.451], "m": "granite3", "seed": 223, "round": 0.45, "faces": 11, "rough": 0.03, "sink": 0.1, "flat": 0.62},
+  {"t": "rock", "i": "boulder", "at": [-0.24, -0.14, 0.7], "rot": [0, 252, 0], "size": [0.64, 0.5, 0.5248], "m": "granite3", "seed": 224, "round": 0.45, "faces": 11, "rough": 0.03, "sink": 0.1, "flat": 0.62},
+  {"t": "rock", "i": "boulder", "at": [0.24, -0.14, 1.4], "rot": [0, 315, 0], "size": [0.6, 0.5, 0.492], "m": "granite3", "seed": 225, "round": 0.45, "faces": 11, "rough": 0.03, "sink": 0.1, "flat": 0.62},
+  {"t": "rock", "i": "boulder", "at": [0.08, -0.14, 2.1], "rot": [0, 378, 0], "size": [0.68, 0.5, 0.5576], "m": "granite3", "seed": 226, "round": 0.45, "faces": 11, "rough": 0.03, "sink": 0.1, "flat": 0.62}
+ ]
+}

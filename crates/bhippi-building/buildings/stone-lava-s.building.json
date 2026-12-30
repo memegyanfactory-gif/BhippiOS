@@ -1,0 +1,16 @@
+{
+ "format": "bhippi-building",
+ "version": 1,
+ "name": "Lava lumps",
+ "kind": "Lava",
+ "category": "stones",
+ "order": 40510,
+ "about": "Light, sharp and full of holes.",
+ "mats": {"lava": "rock_lava #36312f/0.93"},
+ "wear": {"level": 1, "film": 0.15, "grime": 0.7, "streaks": 0.3, "rust": 0, "chips": 0, "fade": 0.3, "scuffs": 0, "soot": 0, "dirt": "#5f5442", "seed": 61},
+ "parts": [
+  {"t": "rock", "i": "lump", "at": [-0.4, 0, 0.02], "rot": [0, 20, 0], "size": [0.62, 0.44, 0.52], "m": "lava", "seed": 121, "rough": 0.035, "faces": 9},
+  {"t": "rock", "i": "lump", "at": [0.18, 0, 0.26], "rot": [0, 80, 0], "size": [0.46, 0.36, 0.4], "m": "lava", "seed": 122, "rough": 0.028, "faces": 9},
+  {"t": "rock", "i": "lump", "at": [0.38, 0, -0.24], "rot": [0, 140, 0], "size": [0.52, 0.4, 0.44], "m": "lava", "seed": 123, "rough": 0.03, "faces": 9}
+ ]
+}

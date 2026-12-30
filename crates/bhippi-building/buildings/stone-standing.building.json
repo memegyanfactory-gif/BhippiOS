@@ -1,0 +1,16 @@
+{
+ "format": "bhippi-building",
+ "version": 1,
+ "name": "Standing stones",
+ "kind": "Monument",
+ "category": "stones",
+ "order": 41110,
+ "about": "Three stones that people set up four thousand years ago.",
+ "mats": {"granite": "rock_granite #9a948c/0.86", "moss": "moss #47601f/0.97 #7d8b34"},
+ "wear": {"level": 1, "film": 0.15, "grime": 0.7, "streaks": 0.3, "rust": 0, "chips": 0, "fade": 0.3, "scuffs": 0, "soot": 0, "dirt": "#5f5442", "seed": 79},
+ "parts": [
+  {"t": "rock", "i": "block", "at": [-1.75, 0, 0.1], "rot": [0, 8, 2.5], "size": [1.05, 3.1, 0.75], "m": "granite", "seed": 201, "round": 0.45, "faces": 17, "rough": 0.0735, "moss": 0.25, "m2": "moss", "sink": 0.3},
+  {"t": "rock", "i": "block", "at": [0.05, 0, -0.25], "rot": [0, -6, -3], "size": [1.2, 2.5, 0.7], "m": "granite", "seed": 202, "round": 0.45, "faces": 17, "rough": 0.066, "moss": 0.25, "m2": "moss", "sink": 0.3},
+  {"t": "rock", "i": "block", "at": [1.75, 0, 0.15], "rot": [0, 14, 4], "size": [0.95, 2, 0.65], "m": "granite", "seed": 203, "round": 0.45, "faces": 17, "rough": 0.054, "moss": 0.25, "m2": "moss", "sink": 0.3}
+ ]
+}
