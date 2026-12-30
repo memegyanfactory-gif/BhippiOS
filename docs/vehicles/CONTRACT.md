@@ -202,6 +202,33 @@ wall.
 `extras.dynamic.paint` is the colour the tiles were drawn in: another colour for
 the material is `baseColorFactor` = the new one divided by this, as with paint.
 
+## Rain
+
+Nothing in a file speaks of rain; how a thing takes it follows from its material.
+The scene holds one number, `wet`, from 0 (dry) to 1 (soaked), as `mud` is one,
+and a second one for how hard it rains. A game or an AI may set both. The rules
+of the page (`viewer/rain.js`, and the parts under `#ifdef WET` in `viewer/glsl.js`
+and `viewer/worldgl.js`), for the engine too:
+
+- **What gets wet.** `got = wet x open`. `open` is the share of the rain that gets
+  there: it falls a little aslant to all sides (20 degrees) and does not pass a
+  roof, a balcony or a pane. A piece alone looks that up in four depth pictures
+  from above; in a world the sky light of the point is enough (0.14 dry, 0.40 and
+  more open). The lowest 40 cm of a wall get splashes wherever they stand.
+- **Porous** is what is rough (0.42 not at all, 0.66 fully), no metal, no glass
+  and without lacquer. It gets darker, `base x 0.44 / (1 - 0.56 base)`: about half
+  for dark stone, two thirds for pale one. Its roughness goes to 0.35, its
+  reflection to that of water under water (0.024). High places of the relief stay
+  dry longest and are the first to dry.
+- **Film and puddles** are a second shine over it, as lacquer is on a car: index
+  1.33, roughness 0.12 for the film and 0.02 for standing water. Puddles stand on
+  what is level (within 8 degrees), first in joints and where the relief is low;
+  drops make rings in them while it rains.
+- **Smooth things** (glass, paint, metal) keep their colour. Drops stand on them,
+  and thin lines run down upright ones.
+- **Leaves** get darker by a sixth and shine.
+- **Time.** All is soaked after ten seconds of rain and dry a minute after it.
+
 ## World
 
 One scene of many pieces: a town with its streets, plants and traffic. The page
@@ -230,6 +257,7 @@ z south; the middle of the ground is x 0, z 0; north is −z.
 | kinds | `lawn` (also `grass`), `meadow`, `field`, `forest`, `earth`, `sand`, `rock`, `gravel`, `paving`, `concrete`, `asphalt`; `none` is a hole, for a piece that brings its own ground |
 | `sets` | pieces that stand still: `id` from the library, `at` one entry each: [x, y, z, yaw, scale, colour]. y `null` puts it on the ground. Yaw turns about y: 0 leaves the front looking south (+z), 90 looks east (+x). Scale and colour (`"#rrggbb"`, for the main paint) may be left out |
 | `moving` | a way `p` through points, its corners rounded, a `speed` in metres a second, a `start` in metres along it. `loop` closes it. The piece looks along the way; its wheels turn and steer, aircraft lean into the bend, boats rock. Points [x, z] without a height follow the ground |
+| `cards` | cards of pieces that are not in the library's list yet, only for tests; may be left out |
 | `views` | `n` name, `at` where the eye is, `to` what it looks at, `time` hour of the day (0 to 24), `rain` true, `lens` degrees from top to bottom (55 when left out). `at` with y `null` is a person's eye, 1.7 m above the ground |
 
 The sun rises in the east at 6, stands highest in the south at 13 and sets in the
