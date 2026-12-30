@@ -204,6 +204,9 @@ void main(){vec3 p=vec3(vT,uZ);float w=0.,a=.5;int n=3;for(int i=0;i<5;i++){w+=a
   const TURF = `
 vec3 turf(vec2 p){float a=vn(vec3(p*.13,1.)),b=vn(vec3(p*.62,5.)),c=vn(vec3(p*2.3,9.)),e=vn(vec3(p*.021,2.));
  return mix(vec3(.070,.088,.030),vec3(.165,.150,.075),clamp(a*.8+e*.7-.35,0.,1.))*(.52+.50*b+.42*c);}
+// A meadow: young grass, drier places, clover here and there.
+vec3 lawn(vec2 p){float a=vn(vec3(p*.11,1.)),b=vn(vec3(p*.47,5.)),c=vn(vec3(p*1.9,9.)),e=vn(vec3(p*.023,2.));
+ return mix(vec3(.046,.078,.020),vec3(.104,.114,.044),clamp(a*.7+e*.8-.42,0.,1.))*(.66+.36*b+.30*c);}
 // 0 on the runway, 1 beside it.
 float beside(vec2 p){float w=1.1*(vn(vec3(p*.45,3.))-.5)+.5*(vn(vec3(p*2.1,4.))-.5),x=max(abs(p.x)-27.,abs(p.y)-68.)+w,k=max(fwidth(x),.10);return smoothstep(-k,k,x);}
 `;
@@ -220,8 +223,12 @@ void main(){
  vec3 N=normalize(vN),d=vW-vec3(0,1.2,0);float far=length(d);d/=far;vec3 h=normalize(vec3(d.x,0.,d.z)),alb,add=vec3(0);
  vec3 E=uSunC*max(dot(N,uSunDir),0.)+uSkyE*(.5+.5*N.y)+uFloorL*PI*(.5-.5*N.y);
  if(vK<0){
+#ifdef LAND
+  float r=length(vW.xz)/uShore;alb=lawn(vW.xz/uShore);
+#else
   if(uShore>1.5){o=vec4(uFloorL+bare(normalize(vec3(d.x,.04-d.y,d.z)))*.45,1.);return;}
   float r=length(vW.xz);alb=mix(uFloorA*(.86+.28*vn(vec3(vW.xz*.3,1.))),turf(vW.xz),beside(vW.xz));
+#endif
   // It is darker under the trees.
   E*=mix(1.,.38,smoothstep(74.,92.,r+9.*(vn(vec3(vW.xz*.16,2.))-.5)));
  }else if(vK<2){
@@ -274,6 +281,15 @@ void main(){float top=.12+.10*soft(vT,240,3),tone=.075+.05*soft(vT,300,4);lay(66
 float h(vec2 d){return texture(tA,vT+d/1024.).g;}
 void main(){vec4 a=texture(tA,vT);vec2 s=vec2(h(vec2(1,0))-h(vec2(-1,0)),h(vec2(0,1))-h(vec2(0,-1)));float low=0.;for(int i=0;i<8;i++){float t=float(i)*.7854;low+=max(h(vec2(cos(t),sin(t))*4.)-a.g,0.);}
  o=vec4(a.r*(1.-.55*min(low*.45,1.)),a.g,s*.62+.5);}`;
+  // Grass from above, a metre and a half of it: each blade bends from its root
+  // to its tip, the higher one covers the lower. Then `stonesB`, as for stones.
+  S.turfF = NOISE + `in vec2 vT;out vec4 o;
+void lay(int n,int k,float far,float wide,float low,float high,inout float top,inout float tone){vec2 q=vT*float(n);ivec2 i=ivec2(floor(q));
+ for(int y=-2;y<=2;y++)for(int x=-2;x<=2;x++){ivec2 c=i+ivec2(x,y),m=((c%n)+n)%n;for(int j=0;j<3;j++){
+  vec3 r=rnd(ivec3(m,k+j*17)),s=rnd(ivec3(m,k+j*17+7)),z=rnd(ivec3(m,k+j*17+11));vec2 w=q-vec2(c)-r.xy;float t=r.z*2.*PI,L=far*(.50+.85*s.x),b=(s.y-.5)*1.5;vec2 d=vec2(cos(t),sin(t));
+  float u=dot(w,d)/L;if(u<0.||u>1.)continue;float v=dot(w,vec2(-d.y,d.x))-b*L*u*u*.5,W=wide*(.7+.6*z.x)*(1.-u*u*u)*(.45+.55*min(1.,u*5.));float a=abs(v)/W;if(a>1.)continue;
+  float h=low+(high-low)*(s.z*.55+.45)*sin(min(u*1.75,1.57))*(1.-.22*u*u)+.03*(1.-a*a);if(h>top){top=h;tone=(.20+.62*pow(u,.75))*(.66+.62*z.y)*(1.-.26*exp(-a*a*14.))*(z.z>.95?1.5:1.);}}}}
+void main(){float top=.05,tone=.10+.06*rnd(ivec3(ivec2(vT*300.),3)).x;lay(22,11,1.5,.050,.05,.55,top,tone);lay(26,31,1.4,.050,.10,.72,top,tone);lay(30,51,1.6,.052,.15,.90,top,tone);lay(20,71,1.35,.040,.25,1.,top,tone);o=vec4(tone,top,0.,1.);}`;
   // 26 m of it: how the tone changes, cracks and seams, where water stands, tar.
   S.macroF = NOISE + `in vec2 vT;out vec4 o;
 float soft(vec2 p,ivec2 n,int k){p*=vec2(n);vec2 i=floor(p),f=p-i;f=f*f*f*(f*(f*6.-15.)+10.);ivec2 c=ivec2(i);
@@ -1009,6 +1025,12 @@ void main(){
 // focus. Trees and halls stand some 100 m away, so what one sees of them moves
 // with the eye.
 uniform vec3 uBackA,uBackB,uBackC;uniform vec4 uGlow;uniform samplerCube tCube;uniform float uOff,uShore;
+// How soft. Behind a building nothing is out of focus.
+#ifdef LAND
+#define SOFT .0008
+#else
+#define SOFT (ENV<4?.0030:.0068)
+#endif
 vec3 behind(vec3 d,vec3 eye,float low,float big){
 #if ENV<2
  float y=d.y;vec3 c=mix(uBackA,uBackB,smoothstep(.0,.42,y));c=mix(c,uBackC,smoothstep(-.02,-.35,y));
@@ -1018,7 +1040,7 @@ vec3 behind(vec3 d,vec3 eye,float low,float big){
  {float D=100.*uShore*big;vec3 p=(eye-vec3(0,low+1.2*big,0))/D,w=d/max(length(d.xz),.04);float b=dot(p.xz,w.xz),k=dot(w.xz,w.xz);d=normalize(p+w*max((-b+sqrt(max(b*b+k*(1.-dot(p.xz,p.xz)),0.)))/max(k,1e-4),0.));}
 #endif
  vec3 u=normalize(cross(vec3(0,1,0),d)),w=cross(d,u),c=vec3(0);float a=fract(ign(gl_FragCoord.xy)+uOff*.61803399)*2.*PI;
- for(int i=0;i<12;i++){vec2 o=vogel(i,12.,a)*(ENV<4?.0030:.0068);c+=textureLod(tCube,d+u*o.x+w*o.y,0.).rgb;}
+ for(int i=0;i<12;i++){vec2 o=vogel(i,12.,a)*SOFT;c+=textureLod(tCube,d+u*o.x+w*o.y,0.).rgb;}
  return c/12.;
 #endif
 }`;
@@ -1090,6 +1112,16 @@ uniform sampler2D tStones,tMacro;uniform float uWet;
 vec4 way(sampler2D t,vec2 p,float k,vec2 off){p=HEAD*p;vec2 a=dFdx(p)*k,b=dFdy(p)*k,r=HEAD*vec2(0,uRide.z*k);return textureGrad(t,(p+uRide.xy)*k+off,a+r*.5,b+r*.5);}
 // A painted line: how much of a pixel it covers.
 float line(float x,float half_){float k=max(fwidth(x),.004);return clamp((half_-abs(x))/k+.5,0.,1.)*min(1.,2.*half_/k);}
+#ifdef LAND
+#define SIDE side
+uniform sampler2D tTurf;uniform vec4 uYard,uYardK;
+// A picture that repeats: which part of it one sees changes from place to place.
+vec4 many(sampler2D t,vec2 q,vec2 x,vec2 y,float k){float i=floor(k),f=smoothstep(.3,.7,k-i);return mix(textureGrad(t,q+.37*vec2(i*1.7,i*i*.61),x,y),textureGrad(t,q+.37*vec2((i+1.)*1.7,(i+1.)*(i+1.)*.61),x,y),f);}
+// How far outside the yard round the building a place is.
+float yard(vec2 p){vec2 q=abs(p-uYard.xy)-uYard.zw+uYardK.y;return length(max(q,0.))+min(max(q.x,q.y),0.)-uYardK.y;}
+#else
+#define SIDE beside(p/uBig)
+#endif
 void main(){
  vec3 V=normalize(uEye-vW);float far=length(vW.xz)/uBig,grain=1./max(1.,uBig*.4);vec4 e=floorAt(vW.xz,0.);e.rgb*=stands(vW.xz);
 #ifdef PHOTO
@@ -1100,6 +1132,43 @@ void main(){
  #define SUM c
  float seen=sunSeen(vW,vec3(0,1,0)),lit=e.g/max(uFloorE0.g,1e-4);
 #endif
+#ifdef LAND
+ // Round a building: grass, and what it stands on, at true size.
+ vec2 p=vW.xz,dx=dFdx(p),dy=dFdy(p);float wide=length(dx)+length(dy),close=clamp(1.-wide*30.,0.,1.),pool=0.,damp=0.,out_=uYardK.x<.5?1.:yard(p);
+ vec4 m=textureGrad(tMacro,p/26.,dx/26.,dy/26.),s=vec4(0,.5,.5,.5);float rough=.8,pits=1.,tar=0.,shift=textureGrad(tMacro,p/71.+vec2(.3,.1),dx/71.,dy/71.).b*7.;vec3 alb=vec3(0),n=vec3(0,1,0);
+ // What brings its own ground lies in a gap of it.
+ if(uYardK.x>3.5&&out_<0.)discard;
+ out_+=.05*(vn(vec3(p*3.1,3.))-.5)*step(.5,uYardK.x)*step(uYardK.x,3.5);float edge=max(fwidth(out_),.004),side=smoothstep(-edge,edge,out_);
+ if(side<1.){
+  if(uYardK.x<1.5){
+   // Slabs in courses, each a little unlike the next.
+   vec2 z=uYardK.zw,q=p/z;float r=floor(q.y);q.x+=.5*mod(r,2.);vec2 i=floor(q),e=(.5-abs(fract(q)-.5))*z,w=max(vec2(abs(dx.x)+abs(dy.x),abs(dx.y)+abs(dy.y)),1e-4),g=(1.-smoothstep(.0025-w*.6,.0025+w*.6,e))*min(vec2(1.),.0065/w);float joint=max(g.x,g.y),seen_=1.-smoothstep(.25,1.,max(w.x/z.x,w.y/z.y));vec3 h=rnd(ivec3(ivec2(i),41));
+   s=many(tStones,p/.62,dx/.62,dy/.62,shift);float mean=textureLod(tStones,vec2(.5),12.).r;
+   alb=vec3(.300,.290,.268)*(1.+seen_*(vec3(.30,.29,.27)*(h.x-.5)+vec3(.05,0.,-.05)*(h.y-.5)))*mix(1.,s.r/mean,.22)*mix(.74,1.22,m.r);
+   alb=mix(alb,vec3(.050,.050,.038),joint*.80);alb*=1.-.22*smoothstep(.030,.0,min(e.x,e.y))*close;rough=mix(.74,.92,joint);pits=1.-.35*joint;
+   vec2 tilt=(1.-s.ba*2.)*.25+(h.yz-.5)*.012*seen_;n=normalize(vec3(tilt.x,1.,tilt.y));
+  }else{
+   bool loose=uYardK.x>2.5;float T=loose?2.3:.9;s=many(tStones,p/T,dx/T,dy/T,shift);float mean=textureLod(tStones,vec2(.5),12.).r;
+   if(loose){alb=vec3(.330,.300,.255)*mix(1.,s.r/mean,.8)*mix(.8,1.16,m.r);pits=mix(1.,.45+.75*s.g,close);rough=.9;vec2 tilt=(1.-s.ba*2.)*1.6;n=normalize(vec3(tilt.x,1.,tilt.y));}
+   else{alb=vec3(.105,.104,.102)*(s.r/mean)*mix(.70,1.30,m.r)*mix(vec3(1.03,1.,.95),vec3(.97,1.,1.03),m.b);tar=m.a*(1.-.35*m.g);alb*=1.-.80*m.g;alb=mix(alb,vec3(.021,.021,.022),tar*.86);rough=mix(.68,.40,tar);vec2 tilt=(1.-s.ba*2.)*1.25*(1.-.7*tar);n=normalize(vec3(tilt.x,1.,tilt.y));pits=mix(1.,.50+.62*s.g,close)*(1.-.45*m.g);}
+  }
+  // A row of kerb stones keeps the grass out.
+  if(uYardK.x<2.5){float k=smoothstep(-.125-edge,-.125+edge,out_);vec2 a=abs(p-uYard.xy)-uYard.zw;float along=a.x>a.y?p.y:p.x,gap=line(fract(along+.5)-.5,.004);alb=mix(alb,vec3(.37,.36,.335)*(.86+.2*m.r)*(1.-.7*gap)*(1.-.5*line(out_+.125,.004)),k);rough=mix(rough,.7,k);n=normalize(mix(n,vec3(0,1,0),k*.8));pits=mix(pits,1.,k);}
+  if(uWet>0.){float low=m.b+(s.g-.35)*.05*close-.02*m.g;pool=smoothstep(.425+.03*uWet,.405+.03*uWet,low)*step(.01,uWet)*step(uYardK.x,2.5);damp=max(pool,uWet*smoothstep(.78,.44,low));
+   alb*=mix(1.,.44,damp);rough=mix(rough,.24,damp*.8);n=normalize(mix(n,vec3(0,1,0),max(pool,damp*.35)));pits=mix(pits,1.,pool);}
+ }
+ if(side>0.){
+  // Grass: near by one looks down between the blades.
+  const float T=1.5,H=.050;vec2 q=p/T,gx=dx/T,gy=dy/T;float near_=clamp(1.-wide*42.,0.,1.),down=0.;vec4 g;float o_=shift;
+  if(near_>.01&&V.y>0.){vec2 go=-V.xz/max(V.y,.10)*H/T;float j=fract(ign(gl_FragCoord.xy)+uSeed*.61803399);
+   for(int i=0;i<9;i++){down=(float(i)+j)/9.;g=many(tTurf,q+go*down*near_,gx,gy,o_);if(g.g>1.-down)break;}}
+  else g=many(tTurf,q,gx,gy,o_);
+  vec3 c=mix(lawn(p),lawn(p/(uBig*uShore)),smoothstep(30.,66.,far/uShore))*mix(1.,g.r*2.05,.35+.65*clamp(1.-wide*14.,0.,1.))*mix(vec3(1.),vec3(1.16,1.03,.86),clamp(g.r*1.6-.65,0.,1.))*(1.+.10*(m.r-.5));
+  vec2 t=(1.-g.ba*2.)*.8*near_;
+  s=mix(s,vec4(.5,1.,.5,.5),side);alb=mix(alb,c,side);rough=mix(rough,.85,side);pits=mix(pits,mix(.80,mix(.38,1.12,g.g),clamp(1.-wide*20.,0.,1.)),side);n=normalize(mix(n,normalize(vec3(t.x,1.,t.y)),side));pool*=1.-side;damp*=1.-side;tar*=1.-side;
+  float r=length(p)/(uBig*uShore);pits*=mix(1.,.42,side*smoothstep(74.,92.,r+9.*(vn(vec3(p/(uBig*uShore)*.16,2.))-.5)));
+ }
+#else
  // An old runway: stones in tar, laid in strips, mended here and there.
  vec2 p=vW.xz;vec4 m=way(tMacro,p,grain/26.,vec2(0)),s;
  {float q=way(tMacro,p,grain/71.,vec2(.3,.1)).b*7.,i=floor(q),f=smoothstep(.3,.7,q-i);
@@ -1125,6 +1194,7 @@ void main(){
  if(side>0.){vec3 g=turf(p/uBig);alb=mix(alb,g,side);rough=mix(rough,.9,side);pool*=1.-side;damp*=1.-side;pits=mix(pits,1.,side);n=normalize(mix(n,vec3(0,1,0),side));
   float r=length(p)/uBig;pits*=mix(1.,.42,side*smoothstep(74.,92.,r+9.*(vn(vec3(p/uBig*.16,2.))-.5)));}
 #endif
+#endif
 #ifdef PHOTO
  vec3 c=alb/PI*e.rgb*pits,wd=alb*pits,sun=alb/PI*uSunC*max(dot(n,uSun),0.)*mix(1.,smoothstep(.08,.42,s.g+.5*uSun.y),.6*close);
 #else
@@ -1135,7 +1205,7 @@ void main(){
  for(int i=0;i<4;i++)if(uHead[i].w>0.){vec3 a=vW-uHead[i].xyz;float l=length(a);c+=alb/PI*vec3(1.,.985,.95)*uHead[i].w*thrown(a/l,uHeadD[i].xyz)*uHead[i].y/(l*l*l);}
  // What it mirrors: next to nothing when dry and seen from above.
  vec3 up=normalize(mix(n,vec3(0,1,0),.6));float nv=max(dot(up,V),.02),F=(damp>.5?.021:.035)+.96*pow(1.-nv,5.),a=max(rough*rough,.02);
- if(seen>0.&&uSunS[0].w>0.){vec3 H=normalize(uSun+V);float nl=max(dot(n,uSun),0.),nh=max(dot(n,H),0.),w=mix(a,.004,pool);SUM+=min(uSunC*seen*nl*(.035+.96*pow(1.-max(dot(V,H),0.),5.))*ggx(nh,max(w*w,1e-5))*smith(max(dot(n,V),.03),max(nl,.03),w*w)*mix(.045+.12*s.g,1.,damp)*mix(1.,.25,beside(p/uBig)),vec3(40.));}
+ if(seen>0.&&uSunS[0].w>0.){vec3 H=normalize(uSun+V);float nl=max(dot(n,uSun),0.),nh=max(dot(n,H),0.),w=mix(a,.004,pool);SUM+=min(uSunC*seen*nl*(.035+.96*pow(1.-max(dot(V,H),0.),5.))*ggx(nh,max(w*w,1e-5))*smith(max(dot(n,V),.03),max(nl,.03),w*w)*mix(.045+.12*s.g,1.,damp)*mix(1.,.25,SIDE),vec3(40.));}
  float dull=mix(rough,.03,pool);vec3 R=reflect(-V,normalize(mix(up,vec3(0,1,0),pool)));R.y=max(R.y,.012);
  vec3 sky=around(vW+vec3(0,.02*uBig,0),normalize(R),max(dull,.24));if(pool>.01)sky=mix(sky,behind(normalize(R),vec3(vW.x,uGround+.02*uBig,vW.z),uGround,uBig)*uAll.x,pool);
 #if ENV<4

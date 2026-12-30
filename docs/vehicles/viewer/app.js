@@ -86,12 +86,13 @@
       } catch (e) { if (e.message === 'passed over' && s.id !== id) return; console.error(e); if (s.id === id) { s.busy = false; s.error = e.message; this.tell('state'); this.wake(); } }
     }
     drop(s) { if (s.bake) { s.bake.free(); s.bake = null; } s.next = null; if (s.heard) { s.heard(); s.heard = null; } }
-    // The surroundings for a vehicle: what swims has water in place of the floor.
-    placeFor(car) { return this.placeOf(this.look.place, this.look.water && car.swims); }
-    placeOf(name, water) {
-      const key = name + (water ? '~' : '');
+    // The surroundings for a vehicle: what swims has water in place of the floor,
+    // what is rooted has land round it.
+    placeFor(car) { const p = BV.PLACES[this.look.place]; return this.placeOf(this.look.place, car.rooted ? (p.open || p.n > 3 ? car.land : '') : this.look.water && car.swims ? '~' : ''); }
+    placeOf(name, where) {
+      const key = name + where;
       if (!this.places.has(key)) {
-        this.places.set(key, new BV.Place(this.g, name, water));
+        this.places.set(key, new BV.Place(this.g, name, where));
         const used = new Set([key, ...this.slots.flatMap((s) => [s.place && s.place.key, s.bake && s.bake.place.key])]);
         for (const [k, p] of this.places) if (this.places.size > 2 && !used.has(k)) { p.free(); this.places.delete(k); }
       }
@@ -129,6 +130,11 @@
       for (const m of car.moves) { if (m.by || m.hi - m.lo < 1e-6) continue; const k = m.gear ? 'gear' : titles.get(of(m)) > 2 ? of(m) : m.pair || m.name; (lots.get(k) || lots.set(k, []).get(k)).push(m); }
       const ways = [...lots.values()].map((list, i) => { const m = list[0], span = m.hi - m.lo, long = m.kind === 'turn' ? Math.max(3.2, Math.min(12, span / 24)) : 3.6; return { list, long, wait: i * 0.45, at: Math.acos(1 - 2 * Math.max(0, Math.min(1, (m.v - m.lo) / span))) / Math.PI }; }); let t = 0;
       car.playing = (dt) => { if (car.gone) return false; t += dt; for (const w of ways) { const k = 0.5 - 0.5 * Math.cos(Math.PI * (w.at + Math.max(0, t - w.wait) / w.long)); for (const m of w.list) car.set(m, m.lo + (m.hi - m.lo) * k); } this.tell('parts'); return true; }; this.live.add(car.playing); this.wake(); this.tell('parts');
+    }
+    // Doors swing open or shut within a second or two.
+    swing(car, list, to) {
+      if (car.swinging) this.live.delete(car.swinging); const ways = list.filter((m) => m.hi - m.lo > 1e-6).map((m) => ({ m, a: m.v, b: to(m) })).filter((w) => Math.abs(w.a - w.b) > 1e-4); if (!ways.length) return; const long = Math.max(0.9, Math.min(2.4, ...ways.map((w) => Math.abs(w.b - w.a) / (w.m.kind === 'turn' ? 70 : 1.2)))); let t = 0;
+      car.swinging = (dt) => { if (car.gone) return false; t = Math.min(1, t + dt / long); const k = t * t * (3 - 2 * t); for (const w of ways) car.set(w.m, w.a + (w.b - w.a) * k); this.tell('parts'); if (t < 1) return true; car.swinging = null; this.soon(car); this.tell('state'); return false; }; this.live.add(car.swinging); this.wake();
     }
     setEngine(v) { this.setLamps({ engine: v }); this.redraw(); }
     setMode(mode) { if (!(mode in BV.MODES)) return; this.look.mode = mode; this.tell('state'); this.redraw(); }
@@ -173,7 +179,35 @@
       for (let i = 0; i < 8; i++) { const p = V.sub([i & 1 ? car.hi[0] : car.lo[0], i & 2 ? car.hi[1] : car.base, i & 4 ? car.hi[2] : car.lo[2]], at), z = V.dot(eyeDir, p); d = Math.max(d, z + Math.abs(V.dot(x, p)) / kx, z + Math.abs(V.dot(y, p)) / ky); }
       return d;
     }
+    // A building or a tree from where one would take its picture. `eye`: how high
+    // one stands, in metres; `most`: how far off at most, then one looks up at it.
+    stand(car, yaw, eye, fov, fill = 0.86, most = 1e9) {
+      const at = this.centre(car), g = car.ground; let pitch = 0, dist = 1; yaw *= RAD;
+      for (let i = 0; i < 6; i++) { dist = this.distance(car, yaw, pitch, fov, at, fill); if (dist > most) { dist = most; at[1] = Math.min(at[1], g + eye + most * 0.46); } pitch = Math.asin(Math.max(-0.95, Math.min(0.95, (g + eye - at[1]) / dist))); }
+      return { yaw, pitch, at, fov, dist };
+    }
+    // How close one goes to a wall or a trunk: to a place on it that one sees from
+    // the front, on a building beside a window or a door.
+    closeTo(car) {
+      const t = car.tree, g = car.ground, far = 3 * Math.max(...car.size) + 5, look = (x, y) => { const h = BV.cast(t, [x, g + y, car.hi[2] + far], [0, 0, -1], 1e9, true); return h ? { p: [x, g + y, car.hi[2] + far - h.t], mat: h.mat } : null; };
+      if (car.sort === 'plants') { for (const y of [1.3, 0.9, 0.5, 0.25]) { const h = look(car.mid[0] * 0 + 0, y); if (h) return { at: h.p, wide: Math.min(1.1, 0.35 + 0.1 * car.size[1]) }; } return { at: this.centre(car), wide: 0.8 }; }
+      const n = 90, w = car.size[0], y = Math.min(1.5, car.size[1] * 0.4), row = Array.from({ length: n }, (_, i) => look(car.lo[0] + ((i + 0.5) / n) * w, y)), wall = (h) => h && (car.tiled(car.mats[h.mat]) || h.mat === car.main); let best = null, least = 1e9;
+      row.forEach((h, i) => { if (!wall(h)) return; let near = 9; for (let k = 1; k < 12; k++) for (const s of [1, -1]) { const o = row[i + s * k]; if (o && !wall(o)) near = Math.min(near, Math.abs((k * w) / n - 0.55)); } const cost = near + 0.05 * Math.abs(h.p[0]) + 0.3 * (car.hi[2] - h.p[2]); if (cost < least) { least = cost; best = h; } });
+      return best ? { at: best.p, wide: 1.9 } : { at: this.centre(car), wide: Math.max(1.5, 0.3 * car.size[1]) };
+    }
+    // The views have one key each; what a wheel is to a car, the street is to a house.
+    static viewFor(car, name) { const as = { vehicles: { street: 'wheel', below: 'wheel', wall: 'paint', bark: 'paint', air: 'top' }, buildings: { wheel: 'street', below: 'street', paint: 'wall', bark: 'wall', top: 'air' }, plants: { wheel: 'below', street: 'below', paint: 'bark', wall: 'bark', top: 'air', cabin: 'front34' } }; return (car && as[car.sort][name]) || name; }
     preset(name, car = this.car) {
+      name = App.viewFor(car, name); if (car.rooted && name !== 'cabin') {
+        const H = car.hi[1] - car.base, W = Math.max(car.size[0], car.size[2]), eye = Math.max(Math.min(1.65, 0.6 * H), Math.min(9, 0.42 * H)), lens = 25 * RAD;
+        switch (name) {
+          case 'side': return this.stand(car, 90, eye, lens); case 'front': return this.stand(car, 0, eye, lens); case 'rear': return this.stand(car, 180, eye, lens); case 'rear34': return this.stand(car, 145, eye, lens); case 'high34': case 'air': { const at = this.centre(car), yaw = 38 * RAD, pitch = 36 * RAD; return { yaw, pitch, at, fov: lens, dist: this.distance(car, yaw, pitch, lens, at, 0.88) }; }
+          case 'street': return this.stand(car, 27, Math.min(1.65, 0.6 * H), 56 * RAD, 0.94, Math.max(9, 0.5 * W + 26));
+          case 'below': return { yaw: 25 * RAD, pitch: -50 * RAD, at: [car.mid[0], car.ground + Math.max(0.4 * H, 1), car.mid[2]], fov: 62 * RAD, dist: Math.max(0.6, (Math.max(0.4 * H, 1) - Math.min(1.4, 0.2 * H)) / Math.sin(50 * RAD)) };
+          case 'wall': case 'bark': { const { at, wide } = this.closeTo(car); return { yaw: 32 * RAD, pitch: 4 * RAD, at, fov: lens, dist: wide / (2 * Math.tan(lens / 2)) }; }
+          default: return this.stand(car, 37, eye, lens);
+        }
+      }
       const fov = LENS, mid = this.centre(car), near = Math.max(Math.min(1, car.big), Math.pow(car.big, 0.75));
       const round = (yaw, pitch, fill) => { yaw *= RAD; pitch *= RAD; return { yaw, pitch, at: mid, fov, dist: this.distance(car, yaw, pitch, fov, mid, fill) }; };
       const wheel = car.groups.find((g) => g.name === 'wheel_fl') || car.groups.find((g) => g.wheel && !g.hub);
@@ -202,7 +236,7 @@
     sit(i) { const n = this.car ? this.car.seats.length : 1; this.seat = ((i % n) + n) % n; this.view('cabin'); }
     camOf(s, c = this.cam) { if (this.seat === null || !s.car || !this.car || s.car === this.car) return c; return { ...c, at: V.add(c.at, V.sub(this.seatOf(s.car).eye, this.seatOf(this.car).eye)) }; }
     look_(f) { this.goal = null; const c = this.cam; f(c); c.pitch = Math.max(-1.15, Math.min(1.25, c.pitch)); c.fov = Math.max(0.30, Math.min(1.75, c.fov)); const h = this.head; for (const [i, m] of [0.30, 0.13, 0.30].entries()) h[i] = Math.max(-m, Math.min(m, h[i])); c.at = V.add(this.seatOf(this.car).eye, h); this.redraw(); }
-    view(name, at_once = false) { if (name === 'cabin' && this.car && !this.car.sitsIn) name = 'high34'; this.viewName = name; if (name !== 'cabin') this.seat = null; else { if (this.seat === null) this.seat = 0; this.head = [0, 0, 0]; } const to = this.where(name); if (to) this.fly(to, at_once); this.tell('view'); }
+    view(name, at_once = false) { if (name === 'cabin' && this.car && !this.car.sitsIn) name = 'high34'; name = App.viewFor(this.car, name); this.viewName = name; if (name !== 'cabin') this.seat = null; else { if (this.seat === null) this.seat = 0; this.head = [0, 0, 0]; } const to = this.where(name); if (to) this.fly(to, at_once); this.tell('view'); }
     fly(to, at_once) {
       if (at_once) { this.cam = { ...this.cam, ...to }; this.goal = null; this.redraw(); return; }
       const d = to.yaw - this.cam.yaw; to.yaw = this.cam.yaw + d - 2 * Math.PI * Math.round(d / (2 * Math.PI));
@@ -219,7 +253,7 @@
       this.live.add(this.insetMove); this.wake();
     }
     // Moved by hand: no preset is on any more.
-    nudge(f) { this.goal = null; f(this.cam); const c = this.cam; c.pitch = Math.max(-0.12, Math.min(1.5533, c.pitch)); const B = this.car ? this.car.big : 1, low = this.car ? this.car.ground : 0, top = this.car ? this.car.hi[1] * 1.2 : 0; c.dist = Math.max(0.10 * Math.min(1, B), Math.min(60 * B, c.dist)); c.at[1] = Math.max(low + 0.02 * Math.min(1, B), Math.min(Math.max(6 * B, top), c.at[1])); { const least = low + 0.03 * Math.min(B, 1 + c.dist * 0.02); if (c.at[1] + c.dist * Math.sin(c.pitch) < least) c.pitch = Math.asin(Math.max(-1, Math.min(1, (least - c.at[1]) / c.dist))); } if (this.viewName) { this.viewName = null; this.tell('view'); } this.redraw(); }
+    nudge(f) { this.goal = null; f(this.cam); const c = this.cam, up = !!this.car && this.car.rooted; c.pitch = Math.max(up ? -1.2 : -0.12, Math.min(1.5533, c.pitch)); const B = this.car ? this.car.big : 1, low = this.car ? this.car.ground : 0, top = this.car ? this.car.hi[1] * 1.2 : 0; c.dist = Math.max(0.10 * Math.min(1, B), Math.min(60 * B, c.dist)); c.at[1] = Math.max(low + 0.02 * Math.min(1, B), Math.min(Math.max(6 * B, top), c.at[1])); { const least = low + (up ? Math.min(1.5, Math.max(0.05, 0.16 * c.dist)) : 0.03 * Math.min(B, 1 + c.dist * 0.02)); if (c.at[1] + c.dist * Math.sin(c.pitch) < least) c.pitch = Math.asin(Math.max(-1, Math.min(1, (least - c.at[1]) / c.dist))); } if (this.viewName) { this.viewName = null; this.tell('view'); } this.redraw(); }
 
     // ---- lamps: what is switched on, for all that is shown
     setLamps(q) {

@@ -59,24 +59,36 @@
     return { data, w: COLS, h: ROWS * 2, sun: through(0, sinUp) };
   };
 
+  // The sky half an hour after the sun has gone, in the same measure: warm where
+  // it went down, blue overhead and on the other side.
+  BV.dusk = () => {
+    const data = new Float32Array(COLS * ROWS * 2 * 4), soft = (x) => { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); }, far = [[0.150, 0.170, 0.260], [0.118, 0.160, 0.285], [0.052, 0.098, 0.215], [0.020, 0.046, 0.120]], near = [[1.250, 0.500, 0.165], [0.660, 0.390, 0.260], [0.118, 0.162, 0.275], [0.022, 0.050, 0.126]], ways = [0, 7, 24, 78];
+    for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) {
+      const e = 90 * (y / (ROWS - 1)) ** 2, side = 0.5 + 0.5 * Math.cos((Math.PI * x) / (COLS - 1)), k = Math.max(0, ways.findIndex((w) => w > e) - 1), i = e >= ways[3] ? 2 : k, t = soft((e - ways[i]) / (ways[i + 1] - ways[i]));
+      const at = (j) => far[j].map((f, c) => f + (near[j][c] - f) * Math.pow(side, [3.2, 2.2, 1.5, 1][j])), a = at(i), b = at(i + 1); for (let c = 0; c < 3; c++) data[(y * COLS + x) * 4 + c] = a[c] + (b[c] - a[c]) * t;
+    }
+    return { data, w: COLS, h: ROWS * 2, sun: [0, 0, 0] };
+  };
+
   // What stands round the place. Trees: where, how high and wide, of which
   // kind; halls: where, how big, how turned. Metres; the middle is empty.
-  BV.plan = (sunAt, shore) => {
+  // `far`: how many times farther off; `bare`: no halls and no lamp posts.
+  BV.plan = (sunAt, far_ = 1, bare = far_ > 1) => {
     const r = BV.chance(23), trees = [], wave = (a) => 0.5 + 0.28 * Math.sin(a * 3 + 1.1) + 0.22 * Math.sin(a * 7 + 0.4), gap = (a) => { let d = Math.abs(((a - sunAt + 9 * Math.PI) % (2 * Math.PI)) - Math.PI); return Math.min(1, Math.max(0, (d - 0.10) / 0.35)); };
-    const hall = (a) => shore ? false : [2.30, 4.05, 5.50].some((h) => Math.abs(((a - h + 9 * Math.PI) % (2 * Math.PI)) - Math.PI) < 0.235);
+    const hall = (a) => bare ? false : [2.30, 4.05, 5.50].some((h) => Math.abs(((a - h + 9 * Math.PI) % (2 * Math.PI)) - Math.PI) < 0.235);
     const put = (a, far, high, wide, kind) => trees.push(Math.sin(a) * far, Math.cos(a) * far, high, wide, kind, trees.length * 7 + 3, kind === 2 ? 0 : high * (0.10 + 0.14 * r()), r());
     // A wood farther back closes most of the gaps.
-    for (let i = 0; i < 560; i++) { const a = r() * 2 * Math.PI; if (Math.sin(a * 2 + 0.6) + 0.6 * Math.sin(a * 5 + 2.2) < -0.55 + 0.5 * r()) continue; const far = 150 + 70 * r(), pine = r() < 0.3, high = (9 + 8 * r()) * (0.45 + 0.55 * gap(a)); put(a, shore ? far * 5 : far, high, high * (pine ? 0.19 : 0.30 + 0.16 * r()), pine ? 1 : 0); }
+    for (let i = 0; i < 560; i++) { const a = r() * 2 * Math.PI; if (Math.sin(a * 2 + 0.6) + 0.6 * Math.sin(a * 5 + 2.2) < -0.55 + 0.5 * r()) continue; const far = 150 + 70 * r(), pine = r() < 0.3, high = (9 + 8 * r()) * (0.45 + 0.55 * gap(a)); put(a, far * far_, high, high * (pine ? 0.19 : 0.30 + 0.16 * r()), pine ? 1 : 0); }
     const wood = trees.length / 8;
     for (let i = 0; i < 270; i++) {
       const a = r() * 2 * Math.PI, w = wave(a), g = gap(a); if (r() > 0.25 + 0.9 * w) continue;
       const back = hall(a), far = back ? 132 + 20 * r() : 84 + 48 * Math.pow(r(), 1.3), pine = r() < 0.22, high = (pine ? 9 + 7 * r() : 6.5 + 8 * r()) * (0.35 + 0.65 * g) * (back ? 1.25 : 1);
-      put(a, shore ? far * 5 : far, high, pine ? high * 0.17 : high * (0.27 + 0.16 * r()), pine ? 1 : 0);
+      put(a, far * far_, high, pine ? high * 0.17 : high * (0.27 + 0.16 * r()), pine ? 1 : 0);
     }
     const near = trees.length / 8;
-    for (let i = 0; i < 620; i++) { const a = r() * 2 * Math.PI, back = hall(a); if (back && r() < 0.75) continue; const far = back ? 90 + 4 * r() : 80 + 50 * r(), high = 0.7 + 2.9 * r() * r() + 1.1 * wave(a); put(a, shore ? far * 5 : far, high, 1.4 + 2.2 * r(), 2); }
+    for (let i = 0; i < 620; i++) { const a = r() * 2 * Math.PI, back = hall(a); if (back && r() < 0.75) continue; const far = back ? 90 + 4 * r() : 80 + 50 * r(), high = 0.7 + 2.9 * r() * r() + 1.1 * wave(a); put(a, far * far_, high, 1.4 + 2.2 * r(), 2); }
     const box = [], one = (a, far, w, h, d, kind, turn = 0) => box.push(Math.sin(a) * far, h / 2, Math.cos(a) * far, kind, w / 2, h / 2, d / 2, a + turn);
-    if (!shore) {
+    if (!bare) {
       one(2.30, 112, 46, 8.6, 26, 0, 0.05); one(4.05, 116, 34, 7.2, 22, 1, -0.06); one(4.19, 104, 12, 4.4, 9, 1, -0.06); one(5.50, 118, 40, 9.4, 24, 0, 0.10);
       for (const a of [0.62, 1.35, 2.78, 3.62, 4.60, 5.02, 5.95]) { one(a, 72, 0.17, 9.2, 0.17, 2); one(a, 72, 1.5, 0.16, 0.34, 3); box[box.length - 7] = 9.2; }
     }

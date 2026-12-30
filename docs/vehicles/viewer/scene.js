@@ -17,6 +17,12 @@
     night: { inn: 3, lamp: [0.7, 0.42], beam: [1.1, 0.08, 0.8], pool: 60, spill: 2.2, n: 4, name: 'Night street', room: [[-11, 0, -20], [11, 7, 20]], floor: [0.085, 0.088, 0.095], exp: 2.1, flat: 60, wet: 0.9, gloss: [0.3, 1, 0.0, 1], sun: { dir: aim(52, 50), color: [1.05, 0.72, 0.42], size: 2.2 }, sat: 1.2, swatch: ['#1b2340', '#07090f', '#ffb46a'] },
   };
 
+  // What is rooted, a building or a tree, stands on land of its own: grass, paving
+  // or asphalt at its true size and a wood far off all round. At night there is an
+  // evening sky in place of the street (`dark`: its lamps light the place).
+  const LAND = {
+    night: { n: 2, dark: true, name: 'Evening', room: null, sun: null, floor: [0.140, 0.137, 0.132], exp: 2.5, wet: 0.55, gloss: [0.3, 1, 0, 1], open: { turn: 236, up: 2, dusk: true, light: 1, white: [1, 1, 1], cloud: [0, 1500, 900, 0.028], veil: [0, 0.46, 0.74], hills: [0.80, 0.42, 900] }, sat: 1.2 },
+  };
   // Water in place of a floor: what comes back out of it, and how much light
   // it swallows on each metre.
   // Half the width of the lens, as a share of how far off the sharp place is.
@@ -31,10 +37,12 @@
     get road() {
       if (!this.stones) {
         const g = this.g, gl = g.gl, make = (size, fs, from) => { const t = g.texture({ w: size, h: size, mips: true, wrap: true }), f = g.target([t]); g.into(f, size, size); gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); if (from) g.bind('tA', from); g.use(g.program(S.fill, fs)); g.fill(); g.mips(t); gl.deleteFramebuffer(f); return t; };
-        const raw = make(1024, S.stonesA); this.stones = make(1024, S.stonesB, raw); gl.deleteTexture(raw); this.macro = make(2048, S.macroF); g.forget();
+        const raw = make(1024, S.stonesA); this.stones = make(1024, S.stonesB, raw); gl.deleteTexture(raw); this.macro = make(2048, S.macroF); g.forget(); this.make = make;
       }
       return this;
     }
+    // Grass from above, once something stands on it.
+    get turf() { if (!this.blades) { const { g, make } = this.road, raw = make(1024, S.turfF); this.blades = make(1024, S.stonesB, raw); g.gl.deleteTexture(raw); g.forget(); } return this.blades; }
     constructor(g) {
       this.g = g; const gl = g.gl, N = 1024;
       // Scratches and drops are drawn point by point; the card does the rest.
@@ -78,13 +86,15 @@
 
   // ---- surroundings
   class Place {
-    constructor(g, key, water) {
-      const gl = g.gl, p = (this.p = water ? { ...BV.PLACES[key], floor: SEA, water: true } : BV.PLACES[key]), SIZE = 1024, LEVELS = 7;
-      this.key = key + (water ? '~' : ''); this.name = key; this.g = g;
+    // `where`: '' on the runway, '~' on water, '^' on land, '^^' the same with
+    // its wood farther off, for what is very large.
+    constructor(g, key, where = '') {
+      const water = where === '~', land = where[0] === '^', gl = g.gl, p = (this.p = water ? { ...BV.PLACES[key], floor: SEA, water: true } : land && LAND[key] ? { ...BV.PLACES[key], ...LAND[key] } : BV.PLACES[key]), SIZE = 1024, LEVELS = 7;
+      this.key = key + where; this.name = key; this.g = g; this.land = land;
       const room = p.room || [[-1, 0, -1], [1, 1, 1]];
       this.lo = [...room[0], 0]; this.hi = [...room[1], p.room ? (p.n === 4 ? 2 : 1) : 0];
       this.sun = p.open ? aim(p.open.turn, p.open.up) : p.sun ? V.unit(p.sun.dir) : SUN_NONE; this.sunC = p.sun ? p.sun.color || [0, 0, 0] : [0, 0, 0];
-      this.defs = { ENV: p.n }; this.shore = water && p.open ? 5 : 1;
+      this.defs = land && p.open ? { ENV: p.n, LAND: 1 } : { ENV: p.n }; this.shore = !p.open ? 1 : water ? 5 : where === '^^' ? 4 : 1;
       const make = (size, levels, inner) => {
         const t = gl.createTexture();
         gl.activeTexture(g.spare); gl.bindTexture(gl.TEXTURE_CUBE_MAP, t);
@@ -119,7 +129,7 @@
       };
       if (p.open) {
         // The sky first, on its own; then with hills, trees and halls in its light.
-        const o = p.open, sky = BV.air(o.up, o.haze), k = o.white.map((x) => x * o.light); this.sunC = sky.sun.map((x, c) => x * k[c] * (o.sunny ?? 1)); 
+        const o = p.open, sky = o.dusk ? BV.dusk() : BV.air(o.up, o.haze), k = o.white.map((x) => x * o.light); this.sunC = sky.sun.map((x, c) => x * k[c] * (o.sunny ?? 1)); 
         const air = g.texture({ w: sky.w, h: sky.h, data: sky.data.map((x, i) => (i % 4 < 3 ? x * k[i % 4] : 0)), format: 'RGBA16F' }), foam = g.foam || (g.foam = BV.foam(g)), same = g.program(S.fill, S.sameCube);
         const all = { ...base, uSunDir: this.sun, uSunC: this.sunC, uSkyE: this.sunC.map((x) => x * 0.2 + 0.4 * (o.grey || 0)), uHaze: o.hills, uCloud: o.cloud, uVeil: [...o.veil, 0], uGrey: o.grey || 0, uFloorL: this.floorL, uFloorA: p.floor, uShore: this.shore }, lay = () => { g.bind('tAir', air); g.bind('tFoam', foam, 3); };
         lay(); faces(rough, 0, 512, draw, all); read(); level(); Object.assign(all, { uSkyE: this.floorE0, uFloorL: this.floorL });
@@ -158,10 +168,10 @@
     }
     // Ground, halls and trees into the picture of the surroundings.
     plant(f, size, all) {
-      const g = this.g, gl = g.gl, o = this.p.open, plan = BV.plan(o.turn * RAD, this.shore > 1), n = plan.trees.length / 8, eye = [0, 1.2, 0];
+      const g = this.g, gl = g.gl, o = this.p.open, plan = BV.plan(o.turn * RAD, this.shore, this.land || this.shore > 1), n = plan.trees.length / 8, eye = [0, 1.2, 0];
       const depth = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, depth); gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, size, size); g.into(f, size, size); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth);
       const map = g.texture({ w: 2, h: n, data: plan.trees, format: 'RGBA32F', nearest: true }), boxes = new Float32Array(160); boxes.set(plan.boxes); g.bind('tPlan', map); gl.bindVertexArray(g.empty); gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE);
-      const land = g.program(S.landV, S.landF), tree = g.program(S.treeV, S.treeF);
+      const land = g.program(S.landV, S.landF, this.land ? { LAND: 1 } : undefined), tree = g.program(S.treeV, S.treeF);
       for (const i of [0, 1, 4, 5, 3]) {
         gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_CUBE_MAP_POSITIVE_X + i, this.back, 0); gl.clear(gl.DEPTH_BUFFER_BIT); const uSide = BV.side(i, eye);
         g.use(land, { ...all, uSide, uKind: 0, uBox: boxes }); gl.drawArrays(gl.TRIANGLES, 0, 6); if (i === 3) break;
@@ -205,8 +215,10 @@
       // How big it is beside a car (1): rooms, distances and shadows follow it.
       const wide = Math.max(this.size[0], this.size[2]), cat = BV.catOf ? BV.catOf(entry) : '', told = (entry.facts || {}).waterline ?? glb.waterline;
       this.big = Math.max(wide < 3.6 ? wide / 3.6 : Math.max(1, wide / 6), this.size[1] / 3.4);
+      // Buildings and plants are rooted: no wheels, no water, a ground of their own.
+      this.sort = BV.sectionOf ? BV.sectionOf(entry) : 'vehicles'; this.rooted = this.sort !== 'vehicles'; this.land = this.big > 13 ? '^^' : '^';
       // Boats float (`water`), up to their water line; what flies may leave the ground.
-      this.swims = cat === 'boats' || cat === 'ships' || (told !== undefined && this.lo[1] < told - 0.02); this.flies = ['planes', 'jets', 'helicopters', 'space', 'flying'].includes(cat); this.line = told ?? this.lo[1] + 0.085 * Math.pow(wide, 0.85); this.water = false; this.lift = 0;
+      this.swims = !this.rooted && (cat === 'boats' || cat === 'ships' || (told !== undefined && this.lo[1] < told - 0.02)); this.flies = !this.rooted && ['planes', 'jets', 'helicopters', 'space', 'flying'].includes(cat); this.line = told ?? this.lo[1] + 0.085 * Math.pow(wide, 0.85); this.water = false; this.lift = 0;
       const buffer = (data, to = gl.ARRAY_BUFFER) => { const b = gl.createBuffer(); gl.bindBuffer(to, b); gl.bufferData(to, data, gl.STATIC_DRAW); return b; };
       gl.bindVertexArray(null);
       const P = buffer(glb.pos), N = buffer(glb.nor), U = buffer(glb.uv);
@@ -361,7 +373,15 @@
     groundIn(place) { return place.p.water ? this.line : (this.swims ? this.lo[1] : 0) - this.lift; }
     litKey(place) { return place.key + '@' + this.groundIn(place).toFixed(3) + '/' + this.litPose + '#' + this.coatN; }
     // The lowest part one sees: a floating hull begins at the water.
-    get base() { return this.water ? this.line : this.lo[1]; }
+    // What a building has under the ground does not count.
+    get base() { return this.water ? this.line : this.rooted ? Math.max(0, this.lo[1]) : this.lo[1]; }
+    // What it stands on, and how far that reaches: its middle and half its size;
+    // 0 grass, 1 slabs, 2 asphalt, 3 gravel; how round the corners are; the slabs.
+    yard() {
+      if (this.yard_) return this.yard_; const w = String(this.entry.ground || '').toLowerCase(), kind = w === 'none' ? 4 : /pav|slab|plaza|square|stone|concrete/.test(w) ? 1 : /asphalt|tar|road|street|park/.test(w) ? 2 : /gravel|sand|dirt|earth/.test(w) ? 3 : 0;
+      const lo = this.rest.lo, hi = this.rest.hi, m = Math.max(2.5, Math.min(26, 0.16 * Math.max(hi[0] - lo[0], hi[2] - lo[2]) + 0.05 * hi[1] + 1.5)), large = this.big > 7;
+      const e = kind === 4 ? 0 : m; return (this.yard_ = { uYard: [(lo[0] + hi[0]) / 2, (lo[2] + hi[2]) / 2, (hi[0] - lo[0]) / 2 + e, (hi[2] - lo[2]) / 2 + e], uYardK: [kind, kind === 4 ? 0 : Math.min(1.5, m * 0.4), large ? 1.2 : 0.6, large ? 0.8 : 0.4] });
+    }
 
     // Does a piece belong to the cabin? Files that have a `cabin` say so
     // themselves; in the others it is what no wear reaches, lamps aside.
@@ -906,7 +926,7 @@
     setting(car, place, cam, look, part, count) {
       const g = this.g, gl = g.gl, k = this.scale, w = Math.round(this.w * k), h = Math.round(this.h * k), uv = [w / this.w, h / this.h], blink = part > 1, beat = part - 4;
       this.big = car.big; const sea = car.water ? { WATER: 1 } : {}; car.refresh(); car.burn(part);
-      const sun = this.sunMap(car, place, cam), j = count ? [BV.halton(count, 2) - 0.5, BV.halton(count, 3) - 0.5] : null, way = count * 2.39996323, out = Math.sqrt((count % 32) / 32), { eye, vp } = this.camera(cam, j, undefined, count && look.mode === 'full' ? [Math.cos(way) * out, Math.sin(way) * out] : null);
+      const sun = this.sunMap(car, place, cam), j = count ? [BV.halton(count, 2) - 0.5, BV.halton(count, 3) - 0.5] : null, way = count * 2.39996323, out = Math.sqrt((count % 32) / 32), { eye, vp } = this.camera(cam, j, undefined, count && look.mode === 'full' && !car.rooted ? [Math.cos(way) * out, Math.sin(way) * out] : null);
       this.vp = vp; this.eye = eye; const room = this.roomNow(car, eye, place), inn = this.inside(car, eye, place, room), all = room ? { HALL: 1, ...sea } : sea; this.most = room && inn.uInner[3] > 0 ? 96 : 32; this.sits = inn.uInner[3] > 0.5; // clay windows would shut out the view
       const mode = MODES[look.mode] || 0, wire = look.mode === 'wire' || look.mode === 'claywire', flat = mode >= 4;
       const pv = place.values(), l = car.level, to = V.sub(car.mid, eye); to[1] = Math.max(to[1] * 0.4, -0.02 * V.len(to));
@@ -935,8 +955,10 @@
     // The floor, the road or the water. `turned`: the vehicle upside down.
     ground(car, place, { g, gl, sea, blink, values }, defs, turned, mirror = turned !== g.black) {
       const road = place.p.n > 1 && !car.water ? this.shared.road : null; if (car.water) { g.bind('tWaves', this.shared.waves); gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.ONE, gl.SRC_ALPHA, gl.ZERO, gl.ONE); gl.depthMask(true); }
-      g.bind('tMirror', turned); g.bind('tShineF', car.floorS[0]); g.bind('tShineG', car.floorS[1]); if (road) { g.bind('tStones', road.stones); g.bind('tMacro', road.macro); }
-      g.use(g.program(S.floorV, S.floorF, { ...defs, ...place.defs, ...sea }), { ...values, uView: [1 / this.w, 1 / this.h], ...car.thrown(place), ...(blink ? { uHead: NONE.subarray(0, 16) } : null), uMirrorOn: mirror ? 1 : 0, ...car.stands(), uRide: [...car.lane, car.pace || 0, car.heading] }); gl.bindVertexArray(g.empty); gl.drawArrays(gl.TRIANGLES, 0, 6); if (car.water) { gl.depthMask(false); gl.disable(gl.BLEND); }
+      g.bind('tMirror', turned); g.bind('tShineF', car.floorS[0]); g.bind('tShineG', car.floorS[1]); if (road) { g.bind('tStones', road.stones); g.bind('tMacro', road.macro); if (place.defs.LAND) g.bind('tTurf', this.shared.turf); }
+      // Floors and paving at the height of the ground lie on it.
+      if (car.rooted) { gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1, 6); }
+      g.use(g.program(S.floorV, S.floorF, { ...defs, ...place.defs, ...sea }), { ...values, uView: [1 / this.w, 1 / this.h], ...car.thrown(place), ...(blink ? { uHead: NONE.subarray(0, 16) } : null), uMirrorOn: mirror ? 1 : 0, ...car.stands(), uRide: [...car.lane, car.pace || 0, car.heading], ...(place.defs.LAND ? car.yard() : null) }); gl.bindVertexArray(g.empty); gl.drawArrays(gl.TRIANGLES, 0, 6); if (car.rooted) gl.disable(gl.POLYGON_OFFSET_FILL); if (car.water) { gl.depthMask(false); gl.disable(gl.BLEND); }
     }
 
     wire(car, vp, mode, w) {
@@ -994,14 +1016,14 @@
     }
     // Seen from outside through its door: by day a dim hall, at night it glows.
     through(car, place, room) {
-      const lum = (c) => c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722, p = place.p, lamps = room.isLit() ? (Math.PI * (p.n === 4 ? 1.5 : 0.42)) / (this.exp * room.lamp) : 0, tone = room.colour.map((x) => Math.pow(x, p.n === 4 ? 0.9 : 0.6));
+      const lum = (c) => c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722, p = place.p, dark = p.n === 4 || p.dark, lamps = room.isLit() ? (Math.PI * (dark ? 1.5 : 0.42)) / (this.exp * room.lamp) : 0, tone = room.colour.map((x) => Math.pow(x, dark ? 0.9 : 0.6));
       return { ...room.values, uVolL: [...tone.map((x) => (x * lamps) / lum(tone)), 1], uVolD: [1, 1, 1], uOutW: [1, 1, 1], uReach: Math.max(0.5, 1.9 * Math.max(...room.c)), uTree: car.treeAt, uProbe: [...room.eye, 0], uLampK: Math.min(lamps, 7 / p.exp) };
     }
     // In a room to stand in: its lamps burn as bright as it takes for a picture
     // that shows the room and still something of what is outside.
     stand(car, eye, place, room, k, off) {
       const lum = (c) => c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722, p = place.p, day = room.day, D = lum(day), grey = Math.PI * 1.08 * Math.max(0.85, Math.min(1.4, Math.pow(0.40 / Math.max(room.tint, 0.02), 0.45))), lamps = room.isLit() ? Math.max(0.5 * D, grey / ((p.inn || BRIGHT) * p.exp) - D) / room.lamp : 0, tone = room.colour.map((x) => Math.pow(x, 0.45)), L = tone.map((x) => (x * lamps) / lum(tone)), white = this.balance(day, 0.78), E = day.map((x, c) => x * white[c] + L[c] * room.lamp);
-      const want = Math.max(p.exp * 0.6, Math.min(p.exp * (p.n === 4 ? 9 : 36), grey / Math.max(lum(E), 1e-6))); this.exp = p.exp * Math.pow(want / p.exp, k); this.dim = p.exp / this.exp;
+      const want = Math.max(p.exp * 0.6, Math.min(p.exp * (p.n === 4 || p.dark ? 9 : 36), grey / Math.max(lum(E), 1e-6))); this.exp = p.exp * Math.pow(want / p.exp, k); this.dim = p.exp / this.exp;
       return { ...off, ...room.values, uVolL: [...L, 1], uVolD: white, uOutW: this.beyond(day, 0.45 * k), uReach: Math.max(0.5, 1.9 * Math.max(...room.c)), uTree: car.treeAt, uProbe: [...room.eye, 6], uLampK: Math.min(lamps, 9 / this.exp), uShow: 1.3 / this.exp, uInner: [...E.map((x) => (x * 0.10) / Math.PI), k], uDome: [...eye, 0] };
     }
 

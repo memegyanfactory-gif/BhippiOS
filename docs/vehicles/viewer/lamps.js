@@ -83,13 +83,13 @@ void main(){
   // projectors are for the night, the rest is for the day.
   P.learn = function () {
     this.mats.forEach((m, i) => {
-      m.does = null; m.side = 0; if (m.screen) return; if (this.matIn[i] && !m.lamp) { if (m.lit) m.u[11] = 4; return; }
+      m.does = null; m.side = 0; if (m.screen) return; if (this.matIn[i] && !m.lamp && !this.rooted) { if (m.lit) m.u[11] = 4; return; }
       const of = (k) => [m.u[8] * k, m.u[9] * k, m.u[10] * k]; let d = null;
       if (m.lamp) { d = {}; const beam = m.u[11] === 5; for (const k of [...WORK, 'turn', 'flash']) if (m.lamp[k]) { const q = beam ? Math.max(1, 3.5 / Math.max(1e-3, top3(m.lamp[k]))) : 1; d[k] = m.lamp[k].map((x) => x * q); } m.side = { left: 1, right: -1 }[m.lamp.side] || 0; } else if (!m.lit) return;
-      else if (m.amber) d = { turn: of(Math.max(1, 7 / top3(m.emit))) }; else if (m.red) d = { tail: of(1), brake: of(3.4) }; else if (m.u[11] === 5) d = { beam: of(1), high: of(1.6) }; else d = { day: of(1) };
+      else if (this.rooted) d = { day: of(1) }; else if (m.amber) d = { turn: of(Math.max(1, 7 / top3(m.emit))) }; else if (m.red) d = { tail: of(1), brake: of(3.4) }; else if (m.u[11] === 5) d = { beam: of(1), high: of(1.6) }; else d = { day: of(1) };
       m.does = d; if (!m.u[11] || m.u[11] === 2) m.u[11] = 1; m.u.set([0, 0, 0], 8); m.u[26] = m.lamp ? 1 : 0; m.u.set(d.turn ? [...d.turn, m.side > 0 ? 1 : m.side < 0 ? 2 : 3] : d.flash ? [...d.flash, 4] : [0, 0, 0, 0], 28);
       // Lit windows and position lights: bright, but with next to no glow.
-      m.window = !!m.lamp && !!d.day && /window/.test(m.name); m.room = !!m.lamp && this.matIn[i] && Object.keys(d).join() === 'day'; if (m.window || m.room) m.u[11] = 6; if (m.lamp && Object.keys(d).join() === 'day') { const most = top3(d.day); if (m.window || most < 5) m.u[31] = m.window ? -0.06 : -0.3; }
+      m.window = (!!m.lamp || this.rooted) && !!d.day && /window/.test(m.name); m.room = (!!m.lamp || this.rooted) && this.matIn[i] && Object.keys(d).join() === 'day'; if (m.window || m.room) m.u[11] = 6; if (m.lamp && Object.keys(d).join() === 'day') { const most = top3(d.day); if (m.window || most < 5) m.u[31] = m.window ? -0.06 : -0.3; }
     });
     // Places in the round of the flashing lights, four at most.
     const at = new Set(), idx = this.glb.idx, uv = this.glb.uv; for (const q of this.list) if (this.mats[q.mat].does && this.mats[q.mat].does.flash) for (let i = q.first; i < q.first + q.count; i++) at.add(Math.round(part_(uv[idx[i] * 4] + 1e-4) * 100) / 100 % 1);
@@ -100,7 +100,7 @@ void main(){
   // Is a strip taken by the signal on its side now?
   const sideOf = (q) => (q.side > 0 ? 0 : 2);
   P.taken = function (q) { return q.seg && this.sigNow[sideOf(q) + 1] >= 0; };
-  const still = (car, m) => { if (m.room) return m.does.day; const c = [0, 0, 0]; for (const k of WORK) { const e = m.does[k], v = car.on[k]; if (e && v > 0) for (let i = 0; i < 3; i++) c[i] = Math.max(c[i], e[i] * v); } return c; };
+  const still = (car, m) => { if (m.room && !car.rooted) return m.does.day; const c = [0, 0, 0]; for (const k of WORK) { const e = m.does[k], v = car.on[k]; if (e && v > 0) for (let i = 0; i < 3; i++) c[i] = Math.max(c[i], e[i] * v); } return c; };
   P.stillNow = function (q) { return this.taken(q) ? [0, 0, 0] : still(this, this.mats[q.mat]); };
   P.turnNow = function (q) { if (!this.taken(q)) return [0, 0, 0]; const o = sideOf(q), k = this.sigNow[o] * Math.max(0, Math.min(1, (this.sigNow[o + 1] * 1.05 - q.seg[0]) / (q.seg[1] - q.seg[0]))); return this.mats[q.mat].does.turn.map((x) => x * k); };
 
@@ -117,6 +117,8 @@ void main(){
   P.easeLamps = function (dt) {
     const w = this.wants, to = { day: w.lights > 0, beam: w.lights > 1, high: w.lights > 2, fog: w.fog, tail: w.lights > 1, brake: w.brake, reverse: w.reverse, engine: w.engine }; let more = false;
     for (const k of WORK) { const t = +to[k], v = this.on[k]; if (v === t) continue; const n = v + (t - v) * (1 - Math.exp(-dt * (k === 'brake' || k === 'reverse' ? 34 : k === 'engine' ? 3 : 14))); this.on[k] = Math.abs(n - t) < 0.012 ? t : n; this.stillOld = true; if (this.on[k] !== t) more = true; }
+    // In a house one switch is for all its lamps, those of the rooms too.
+    if (this.rooted) this.domeOn = this.on.day > 0.02;
     return more;
   };
   P.lampsAt = function () { this.easeLamps(1e3); };
