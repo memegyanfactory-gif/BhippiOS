@@ -376,8 +376,19 @@ int linkOf(float w){return int(w*32767.+.5);}
 vec4 carry(int k,out vec3 t){t=vec3(0);if(uBelt.x<.5)return vec4(0,0,0,1);ivec2 p=ivec2(k*2,int(uBelt.x+.5)-1);t=texelFetch(tBelt,p+ivec2(1,0),0).xyz;return texelFetch(tBelt,p,0);}
 `;
 
+  // A wheel that has turned keeps the light of the place, not of its corners:
+  // `tRound` has for each wheel what light lies where round its axle, by the
+  // way a face looks and how far out it is (rows), and by the angle (columns).
+  const HUB = `uniform vec4 uHub,uHubA;uniform float uHubT;uniform highp sampler2D tRound;
+int hubRow(vec3 p,vec3 n,out float a){vec3 d=p-uHub.xyz,k=uHubA.xyz,r=d-k*dot(d,k),x=normalize(cross(abs(k.y)<.9?vec3(0,1,0):vec3(0,0,1),k));float R=length(r),u=dot(n,k),v=R>1e-5?dot(n,r)/R:0.,s=R/uHubA.w;
+ a=fract(atan(dot(r,cross(k,x)),dot(r,x))/6.2831853);return (abs(u)>.7?(u>0.?0:1):v>.5?2:v<-.5?3:4)*4+(s<.5?0:s<.8?1:s<.93?2:3)+20*(int(uHub.w+.5)-1);}
+// The mean of what lies there, softly over some fifteen degrees. Below zero: nothing does.
+vec4 hubLight(float a,int r){a=a*24.-.5;float f=floor(a),t=a-f,h=1.-t;vec4 k=vec4(h*h*h,3.*t*t*t-6.*t*t+4.,3.*h*h*h-6.*h*h+4.,t*t*t),s=vec4(0);float o=0.;
+ for(int j=0;j<4;j++){int c=(int(f)+j+23)%24;s+=k[j]*texelFetch(tRound,ivec2(c,r),0);o+=k[j]*texelFetch(tRound,ivec2(c+24,r),0).r;}return s.w>0.?vec4(s.rgb,o)/s.w:vec4(-1);}
+`;
+
   // ---- the car
-  S.carV = NOISE + DENT + BELT + `
+  S.carV = NOISE + DENT + BELT + HUB + `
 layout(location=0)in vec3 aP;layout(location=1)in vec4 aN;layout(location=2)in vec4 aU;
 uniform mat4 uVP,uAnim,uWas;uniform sampler2D tBake,tLean,tRoom,tPts;uniform float uMirror,uSoft,uShineK,uRowsP,uSpill,uGround;uniform vec2 uAll;
 out vec3 vP,vNo,vW,vM,vR;out vec4 vU;out vec4 vE;flat out vec4 vQ;flat out int vK;
@@ -394,13 +405,20 @@ void main(){
  vec3 far;vK=linkOf(aN.w);vQ=carry(vK,far);if(uBelt.x>.5)q=turned(vQ,q)+far;
  vec4 w=uAnim*vec4(q,1.);vP=aP;vNo=aN.xyz;vW=w.xyz;vU=aU;
  nA=nB=gl_VertexID;nT=0.;if(uBelt.x>.5&&uBelt.z>.5){int n=int(uBelt.y),s=int(uBelt.z),on=int(uBelt.w);nT=uBelt.w-float(on);nA+=((vK+on)%n-vK)*s;nB+=((vK+on+1)%n-vK)*s;}
- vE=lit(tBake,0);vM=mat3(uWas)*lit(tLean,0).xyz;vR=lit(tRoom,0).rgb;if(nB!=nA)vM=turned(vec4(-vQ.xyz,vQ.w),vM);
+ vE=lit(tBake,0);
+ if(uHub.w>.5){float a;int r=hubRow(aP,normalize(aN.xyz),a);vec4 was=hubLight(a,r),now=hubLight(a+uHubT,r);if(was.a>=0.&&now.a>=0.)vE=mix(vE,now*clamp((vE+1e-4)/(was+1e-4),.35,2.5),smoothstep(0.,.05,.5-abs(fract(uHubT)-.5)));}
+ vM=mat3(uWas)*lit(tLean,0).xyz;vR=lit(tRoom,0).rgb;if(nB!=nA)vM=turned(vec4(-vQ.xyz,vQ.w),vM);
  // Light of the lamps: what burns, and what blinks.
  int r=int(uRowsP);vec3 l=(lit(tPts,r*3).rgb*uAll.x+lit(tPts,r*4).rgb*uAll.y)*uShineK*uSpill;vE.rgb=vE.rgb*uAll.x+l;
 #ifdef PHOTO
  vL=l;
 #endif
  if(uMirror<0.)w.y=2.*uGround-w.y;gl_Position=uVP*w;}`;
+  // The light of a wheel's corners into its rows; the second time how open they lie.
+  S.roundV = HUB + `layout(location=0)in vec3 aP;layout(location=1)in vec4 aN;uniform sampler2D tBake;uniform vec2 uSize;flat out vec4 vA;
+void main(){int i=gl_VertexID;vec4 e=texelFetch(tBake,ivec2(i&1023,i>>10),0);float a;int r=hubRow(aP,normalize(aN.xyz),a);
+ gl_Position=vec4((vec2(floor(a*23.999)+uHubT*24.,r)+.5)/uSize*2.-1.,0.,1.);gl_PointSize=1.;vA=uHubT>.5?vec4(e.a,0,0,0):vec4(e.rgb,1);}`;
+  S.roundF = `flat in vec4 vA;out vec4 o;void main(){o=vA;}`;
   S.depthV = NOISE + DENT + BELT + `
 layout(location=0)in vec3 aP;layout(location=1)in vec4 aN;uniform mat4 uVP,uAnim;uniform float uSoft;
 void main(){vec3 q=aP;if(uSoft>.5)for(int i=0;i<int(uDentN);i++){vec3 g,w;float h=dent(aP,i,g,w);q+=w*h;}
