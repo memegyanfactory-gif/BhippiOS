@@ -131,13 +131,13 @@ stands in `FLEET.md`. 419 pieces now.
 | trailer-container | Selkirk Box 40 | Container trailer | 175,973 | 12.5 m |
 | trailer-lowboy | Oxbow Low 60 | Low loader | 314,159 | 14.0 m |
 | van-cargo | Carta 35 | Panel van | 301,221 | 6.0 m |
-| van-service | Carta 35 Workshop | Service van | 336,067 | 6.6 m |
+| van-service | Carta 35 Workshop | Service van | 335,867 | 6.6 m |
 | ambulance | Carta Medic | Ambulance | 348,710 | 6.3 m |
 | van-police | Carta Patrol | Police van | 339,455 | 6.0 m |
 | van-camper | Carta Driftwood | Camper van | 326,938 | 6.9 m |
 | van-ice-cream | Carta Gelato | Ice-cream van | 363,338 | 6.0 m |
 | van-cash | Carta Vault | Cash van | 319,684 | 6.1 m |
-| van-box | Carta Box | Box van | 295,208 | 7.1 m |
+| van-box | Carta Box | Box van | 295,224 | 7.1 m |
 | van-tipper | Carta Tipper | Builder's tipper | 255,939 | 6.1 m |
 | motorhome | Carta Wanderly | Motorhome | 350,718 | 7.4 m |
 | van-parcel | Parcelway 70 | Parcel van | 260,465 | 6.5 m |
