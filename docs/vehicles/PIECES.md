@@ -283,7 +283,7 @@ stands in `FLEET.md`. 419 pieces now.
 | jet-sixties | Bulldog 64 | Two-seat fighter-bomber of the 1960s | 268,184 | 17.7 m |
 | jet-interceptor | Pike 62 | Supersonic interceptor | 204,402 | 18.2 m |
 | jet-high | Stratus U9 | High-altitude reconnaissance aircraft | 229,627 | 31.0 m |
-| jet-fast | Obsidian R3 | High-speed reconnaissance aircraft | 308,075 | 30.8 m |
+| jet-fast | Obsidian R3 | High-speed reconnaissance aircraft | 308,075 | 30.9 m |
 | jet-light | Sparrow 5 | Light twin-engine fighter | 199,149 | 15.4 m |
 | jet-bomber | Monarch B7 | Strategic bomber | 459,745 | 43.7 m |
 | jet-wing | Nocturne B3 | Stealth bomber | 192,023 | 40.0 m |
@@ -300,7 +300,7 @@ stands in `FLEET.md`. 419 pieces now.
 | helicopter-light | Wren 4 | Light helicopter | 126,596 | 11.8 m |
 | helicopter-news | Halo 350 | News helicopter | 185,709 | 12.7 m |
 | helicopter-police | Aegis P2 | Police helicopter | 190,741 | 11.9 m |
-| helicopter-medevac | Samar H5 | Air ambulance without a tail rotor | 203,039 | 11.9 m |
+| helicopter-medevac | Samar H5 | Air ambulance without a tail rotor | 203,423 | 11.9 m |
 | helicopter-transport | Tusk T60 | Army transport helicopter | 249,235 | 18.5 m |
 | helicopter-naval | Tern N9 | Naval helicopter | 260,538 | 19.6 m |
 | helicopter-tandem | Colossus T47 | Tandem rotor transport helicopter | 285,075 | 21.5 m |
@@ -397,14 +397,14 @@ stands in `FLEET.md`. 419 pieces now.
 | boat-kayak | Selkie 17 | Sea kayak | 45,602 | 5.4 m |
 | sail-cruiser | Albion 47 | Sailing yacht | 195,239 | 21.1 m |
 | boat-dinghy | Wagtail 42 | Sailing dinghy | 28,820 | 7.1 m |
-| boat-trawler | Morag Ann | Trawler | 104,345 | 19.3 m |
-| boat-tug | Brawn | Harbour tug | 80,908 | 27.4 m |
-| boat-lifeboat | Courage | Rescue cruiser | 179,357 | 17.0 m |
-| boat-police | Harbour Watch 11 | Police boat | 87,160 | 13.8 m |
-| boat-fire | Cascade | Fire boat | 98,067 | 24.9 m |
+| boat-trawler | Morag Ann | Trawler | 104,530 | 19.3 m |
+| boat-tug | Brawn | Harbour tug | 81,214 | 27.4 m |
+| boat-lifeboat | Courage | Rescue cruiser | 179,452 | 17.0 m |
+| boat-police | Harbour Watch 11 | Police boat | 87,272 | 13.8 m |
+| boat-fire | Cascade | Fire boat | 98,307 | 24.9 m |
 | boat-pilot | Guide 4 | Pilot boat | 136,730 | 17.0 m |
 | boat-taxi | Serafina | Venetian water taxi | 243,238 | 9.9 m |
-| boat-landing | Mule 27 | Landing craft | 110,626 | 15.1 m |
+| boat-landing | Mule 27 | Landing craft | 110,644 | 15.1 m |
 | boat-runabout | Bellamar 84 | Mahogany runabout | 171,783 | 8.9 m |
 | boat-gondola | Colomba | Gondola | 62,714 | 11.3 m |
 | jetski-stand | Sprat 800 R | Stand-up jet ski | 31,871 | 2.5 m |
