@@ -8,6 +8,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use super::{Frame, with_world};
+use crate::land::close;
 use crate::moves;
 use crate::world::{StableId, World};
 
@@ -35,6 +36,8 @@ const API: &str = r#"
       }),
     steer: (id, degrees) => run("steer", id, { steer: number("steer", degrees) }),
     engine: (id, much) => run("engine", id, { engine: number("engine", much) }),
+    at: (from, way, reach = 2.5) =>
+      run("at", 0, { look: [...from, ...way, reach].map((v) => number("at", v)) }) ?? undefined,
   };
 })();
 "#;
@@ -61,10 +64,19 @@ struct Ask {
     over: Option<f32>,
     steer: Option<f32>,
     engine: Option<f32>,
+    /// From where, which way, how far.
+    look: Option<[f32; 7]>,
 }
 
 /// Does what is asked, or with nothing asked reads it all. The answer is JSON.
 fn run(world: &mut World, id: f64, ask: Option<Ask>) -> Result<String, String> {
+    if let Some([x, y, z, a, b, c, reach]) = ask.as_ref().and_then(|a| a.look) {
+        let found = close::at(world, [x, y, z], [a, b, c], reach).map(|f| {
+            json!({ "id": f.id.0, "part": f.part, "label": f.label, "now": f.now, "ends": f.ends,
+                "distance": f.distance })
+        });
+        return serde_json::to_string(&found).map_err(|e| e.to_string());
+    }
     let e = world.entity(StableId(id as u64));
     let Some(ask) = ask else {
         let now = e.and_then(|e| moves::now(world, e));

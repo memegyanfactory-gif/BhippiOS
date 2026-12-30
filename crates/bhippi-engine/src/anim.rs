@@ -331,6 +331,11 @@ impl Rigs {
         &self.project
     }
 
+    /// The rig of a file that somebody else has read.
+    pub(crate) fn known(&mut self, file: &str, rig: Arc<Rig>) {
+        self.rigs.entry(file.to_string()).or_insert(Some(rig));
+    }
+
     pub fn get(&mut self, file: &str) -> Option<Arc<Rig>> {
         if let Some(r) = self.rigs.get(file) {
             return r.clone();

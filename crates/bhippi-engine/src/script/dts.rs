@@ -216,6 +216,32 @@ declare const engine: {
     steer(id: EntityId, degrees: number): boolean;
     /** How fast rotors and propellers turn, 0 to 1. */
     engine(id: EntityId, engine: number): boolean;
+    /** What one could open where somebody looks: the door, drawer or window of
+     *  a piece of the world (`landscape`) that is within `reach` metres (2.5)
+     *  with nothing before it. `part` is that one alone: `set` moves it
+     *  between its `ends`; 0 is how it is built, mostly shut. */
+    at(from: [number, number, number], way: [number, number, number], reach?: number): {
+      id: EntityId; part: string; label: string; now: number; ends: [number, number];
+      distance: number } | undefined;
+  };
+  /** The world from a file, when the scene has the `landscape` component.
+   *  Without one there is no height and all lists are empty. */
+  land: {
+    /** Height of the ground there in metres, without what stands on it. */
+    height(x: number, z: number): number | undefined;
+    /** Height of the water, where the world has some. */
+    water(): number | undefined;
+    /** The places to look from that its file names: hour of the day, rain or
+     *  not, and the camera's `lens` as its fov. */
+    views(): { name: string; at: [number, number, number]; to: [number, number, number];
+      hour: number; rain: boolean; lens: number }[];
+    /** What goes along its ways, in the file's order: metres a second, width,
+     *  height and length, and whether its model is there. Its place is its
+     *  `transform`; it looks along its own +z. */
+    moving(): { id: EntityId; piece: string; kind: "rolls" | "flies" | "floats"; speed: number;
+      size: [number, number, number]; ready: boolean }[];
+    /** How many kinds of its pieces have a model, of how many. */
+    pieces(): { ready: number; all: number };
   };
 };
 

@@ -18,6 +18,7 @@
 
 pub mod dts;
 mod lamps;
+mod land;
 mod moves;
 pub mod transpile;
 mod wear;
@@ -80,6 +81,8 @@ struct Frame {
     registry: Option<*const Registry>,
     inputs: HashMap<String, f32>,
     logs: Vec<String>,
+    /// The project's folder.
+    project: std::path::PathBuf,
 }
 
 /// A change scripts made to the HUD (`engine.ui.*`), applied by the
@@ -371,6 +374,7 @@ impl ScriptHost {
             wear::install(&ctx, &frame)?;
             lamps::install(&ctx, &frame)?;
             moves::install(&ctx, &frame)?;
+            land::install(&ctx, &frame)?;
             ctx.eval::<(), _>(PRELUDE)?;
             Ok(())
         })
@@ -490,6 +494,11 @@ impl ScriptHost {
         });
         self.started.set(None);
         r
+    }
+
+    /// Where the project's files are: `engine.land` reads its world there.
+    pub fn set_project(&mut self, project: &std::path::Path) {
+        self.frame.borrow_mut().project = project.to_path_buf();
     }
 
     /// Tells `engine.ui` the HUD's widgets as (id, text); scripts may then

@@ -1,11 +1,11 @@
 //! What one stands on and bumps into in a world from a file: its ground, and
 //! the shapes of its pieces.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use bhippi_formats::Model;
-use rapier3d::prelude::{Pose, Rotation, SharedShape, TriMeshFlags, Vector};
+use rapier3d::prelude::{ColliderHandle, Pose, Rotation, SharedShape, TriMeshFlags, Vector};
 
 use super::{KINDS, Land, Landscape};
 use crate::physics::Physics3d;
@@ -19,32 +19,71 @@ const MOST: usize = 12_000;
 /// A shape and where it is.
 pub type Solid = (SharedShape, Pose);
 
-/// Puts what the world's file has, if there is one, into its physics.
-pub fn under(world: &World, project: &Path, physics: &mut Physics3d) {
-    let Some((e, of)) = world.query::<Landscape>().next() else { return };
-    if let Ok(land) = Land::load(project, &of.file) {
-        physics.stand_on(e, solids(project, of, &land));
-    }
+/// What of a world's file is in the physics.
+#[derive(Default)]
+pub struct Laid {
+    turn: u64,
+    pieces: HashSet<String>,
+    /// Where each kind's middle is and how far it reaches from there.
+    pub(crate) boxes: HashMap<String, [V3; 2]>,
+    /// The shape of each place, by its set and its number there.
+    pub(crate) seats: HashMap<(usize, usize), ColliderHandle>,
 }
 
-/// Everything that stands still.
-pub fn solids(project: &Path, landscape: &Landscape, land: &Land) -> Vec<Solid> {
-    let mut out: Vec<Solid> = ground(land).into_iter().collect();
+/// Puts what the world's file has, if there is one, into its physics, and
+/// later what has come since.
+pub fn under(world: &World, project: &Path, physics: &mut Physics3d) {
+    let Some((e, of)) = world.query::<Landscape>().next() else { return };
+    let Ok(land) = Land::load(project, &of.file) else { return };
+    let made = land.made(project, of);
+    if physics.laid.turn == made.turn {
+        return;
+    }
+    let first = physics.laid.turn == 0;
+    physics.laid.turn = made.turn;
+    let new = |id: &&str| made.has(id) && !physics.laid.pieces.contains(*id);
+    let ids: HashSet<String> =
+        land.sets.iter().map(|s| s.id.as_str()).filter(new).map(str::to_string).collect();
+    if let Some((shape, at)) = first.then(|| ground(&land)).flatten() {
+        physics.lay(e, shape, at);
+    }
+    let mut boxes = HashMap::new();
+    for (seat, (shape, at)) in solids(project, of, &land, &ids, &mut boxes) {
+        let handle = physics.lay(e, shape, at);
+        physics.laid.seats.insert(seat, handle);
+    }
+    physics.laid.boxes.extend(boxes);
+    physics.laid.pieces.extend(ids);
+}
+
+/// All pieces of these kinds that stand still.
+fn solids(
+    project: &Path,
+    landscape: &Landscape,
+    land: &Land,
+    ids: &HashSet<String>,
+    boxes: &mut HashMap<String, [V3; 2]>,
+) -> Vec<((usize, usize), Solid)> {
+    let mut out = Vec::new();
     // A piece in a few sizes at most: its trees need not have a shape each.
     let mut shapes: HashMap<(&str, i32), Option<SharedShape>> = HashMap::new();
     let mut hulls: HashMap<&str, Vec<[V3; 3]>> = HashMap::new();
-    for set in &land.sets {
+    for (s, set) in land.sets.iter().enumerate().filter(|(_, s)| ids.contains(&s.id)) {
         let faces = hulls
             .entry(&set.id)
             .or_insert_with(|| faces(project, &format!("{}/{}.glb", landscape.pieces, set.id)));
-        for seat in &set.at {
+        if let Some(its) = around(faces.iter().flatten().copied()) {
+            boxes.entry(set.id.clone()).or_insert(its);
+        }
+        for (i, seat) in set.at.iter().enumerate() {
             let size = (seat.scale * 20.0).round().max(1.0) as i32;
             let shape = shapes.entry((&set.id, size)).or_insert_with(|| {
                 let by = size as f32 / 20.0;
                 shape(faces.iter().map(|t| t.map(|p| math::scale(p, by))))
             });
             if let Some(shape) = shape {
-                out.push((shape.clone(), pose(&super::placed(seat.at, seat.yaw, 1.0))));
+                let at = pose(&super::placed(seat.at, seat.yaw, 1.0));
+                out.push(((s, i), (shape.clone(), at)));
             }
         }
     }
@@ -78,7 +117,7 @@ fn ground(land: &Land) -> Option<Solid> {
     Some((shape(whole)?, Pose::IDENTITY))
 }
 
-fn shape(faces: impl Iterator<Item = [V3; 3]>) -> Option<SharedShape> {
+pub(super) fn shape(faces: impl Iterator<Item = [V3; 3]>) -> Option<SharedShape> {
     let points: Vec<Vector> = faces.flatten().map(|[x, y, z]| Vector::new(x, y, z)).collect();
     let triangles: Vec<[u32; 3]> =
         (0..points.len() as u32 / 3).map(|t| [t * 3, t * 3 + 1, t * 3 + 2]).collect();
@@ -129,7 +168,11 @@ fn solid(model: &Model) -> Vec<[V3; 3]> {
 pub(crate) fn size(project: &Path, file: &str) -> Option<[V3; 2]> {
     let files = crate::render::versions_of(project, file);
     let model = bhippi_formats::read_parts(&project.join(&**files.last()?)).ok()?;
-    let mut all = solid(&model).into_iter().flatten();
+    around(solid(&model).into_iter().flatten())
+}
+
+/// The middle of the box around some points, and how far it reaches.
+fn around(mut all: impl Iterator<Item = V3>) -> Option<[V3; 2]> {
     let first = all.next()?;
     let (lo, hi) = all.fold((first, first), |(lo, hi), p| {
         ([0, 1, 2].map(|k| lo[k].min(p[k])), [0, 1, 2].map(|k| hi[k].max(p[k])))
@@ -150,7 +193,8 @@ mod tests {
         let mut world = World::default();
         let e = world.spawn();
         let mut physics = Physics3d::default();
-        physics.stand_on(e, solids(Path::new("."), &Landscape::default(), &land));
+        let (shape, at) = ground(&land).unwrap();
+        physics.lay(e, shape, at);
         physics.step(&mut world, 1.0 / 60.0);
         for (x, z) in [(0.0, 0.0), (-3.0, 2.0), (5.0, -4.0), (-14.0, 7.0), (6.0, 6.0)] {
             let hit = physics.raycast([x, 20.0, z], [0.0, -1.0, 0.0], 100.0).unwrap();

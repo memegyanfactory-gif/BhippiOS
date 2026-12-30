@@ -19,6 +19,7 @@ use super::paint::{self, Kind};
 use super::views::Eye;
 use super::{GameRenderer, GpuModel, Light, LightKind, ObjectU, objects_buffer, round, screen};
 use crate::day::Hour;
+use crate::land::close::Stands;
 use crate::land::{Land, Landscape};
 use crate::world::{Entity, StableId, World};
 
@@ -73,6 +74,9 @@ struct PartOf {
 }
 
 struct KindOf {
+    id: String,
+    /// Nobody has made its model yet.
+    awaited: bool,
     files: [Arc<str>; VERSIONS],
     ready: [Option<Ready>; VERSIONS],
     failed: bool,
@@ -84,7 +88,12 @@ struct KindOf {
     light: Option<(V3, [f32; 3])>,
 }
 
+/// Of what waits on its way.
+const NOWHERE: (usize, usize) = (usize::MAX, 0);
+
 struct SeatOf {
+    /// Its set and its number there.
+    of: (usize, usize),
     m: M4,
     scale: f32,
     paint: Option<[f32; 3]>,
@@ -111,6 +120,8 @@ pub(super) fn window(material: &str) -> Option<usize> {
 pub(super) struct Pieces {
     key: (String, String),
     pub land: Arc<Land>,
+    /// `Made::turn` of what is known to be there.
+    turn: u64,
     entity: Entity,
     pub ground: Option<GroundMesh>,
     kinds: Vec<KindOf>,
@@ -120,6 +131,8 @@ pub(super) struct Pieces {
     sent: usize,
     /// Those that give light at night.
     lit: Vec<Shines>,
+    /// Those that are entities by now, as somebody is near.
+    close: HashSet<(usize, usize)>,
     /// How much of a night it is for them, and how many windows are lit.
     night: [f32; 2],
     /// The ways' starts are among the seats: nothing moves yet.
@@ -210,6 +223,7 @@ impl Pieces {
         let mut s = Self {
             key: (of.file.clone(), of.pieces.clone()),
             land: land.clone(),
+            turn: 0,
             entity,
             ground: None,
             kinds: Vec::new(),
@@ -217,6 +231,7 @@ impl Pieces {
             still: Vec::new(),
             sent: 0,
             lit: Vec::new(),
+            close: HashSet::new(),
             night: [0.0; 2],
             standing,
         };
@@ -230,23 +245,25 @@ impl Pieces {
             });
             all[k].1.push(seat);
         };
-        for set in &land.sets {
-            for seat in &set.at {
+        for (s, set) in land.sets.iter().enumerate() {
+            for (i, seat) in set.at.iter().enumerate() {
                 let (m, scale, paint) = (seat.matrix(), seat.scale, seat.paint);
-                put(&set.id, SeatOf { m, scale, paint });
+                put(&set.id, SeatOf { of: (s, i), m, scale, paint });
             }
         }
         for way in land.moving.iter().filter(|_| standing) {
             let m = way.matrix(way.start);
-            put(&way.id, SeatOf { m, scale: 1.0, paint: way.paint });
+            put(&way.id, SeatOf { of: NOWHERE, m, scale: 1.0, paint: way.paint });
         }
         for (id, seats) in all {
             let first = s.seats.len();
             s.seats.extend(seats);
             s.kinds.push(KindOf {
+                id: id.to_string(),
+                awaited: true,
                 files: files(project, &format!("{}/{id}.glb", of.pieces)),
                 ready: Default::default(),
-                failed: false,
+                failed: true,
                 round: None,
                 seats: first..s.seats.len(),
                 light: None,
@@ -303,6 +320,13 @@ impl GameRenderer {
         self.loader.as_ref().is_some_and(|l| !l.waiting.is_empty())
     }
 
+    /// Whether a still picture would look different after a while: files are
+    /// being read, or pieces of the world are still to be made.
+    pub fn awaits(&self) -> bool {
+        let missing = |p: &Pieces| p.kinds.iter().any(|k| k.awaited);
+        self.loading() || self.pieces.as_ref().is_some_and(missing)
+    }
+
     /// Looks which world there is, and which versions of its pieces this eye
     /// needs, and gets them. True when what the GPU has of them has changed.
     pub(super) fn ready_pieces(
@@ -346,8 +370,19 @@ impl GameRenderer {
             }
         };
         pieces.entity = entity;
+        let made = land.made(&self.project, &of);
+        if pieces.turn != made.turn {
+            pieces.turn = made.turn;
+            self.versions.clear();
+            for kind in pieces.kinds.iter_mut().filter(|k| k.awaited && made.has(&k.id)) {
+                (kind.awaited, kind.failed) = (false, false);
+                kind.files = files(&self.project, &format!("{}/{}.glb", of.pieces, kind.id));
+            }
+        }
         let before = pieces.still.len();
-        let mut changed = before == 0;
+        let close = world.query::<Stands>().map(|(_, s)| (s.set, s.seat)).collect();
+        let mut changed = before == 0 || close != pieces.close;
+        pieces.close = close;
         for k in 0..pieces.kinds.len() {
             changed |= self.ready_kind(&mut pieces, k, eye, height, loaded);
         }
@@ -623,6 +658,9 @@ impl GameRenderer {
             let mut groups = [usize::MAX; VERSIONS];
             for s in kind.seats.clone() {
                 let seat = &pieces.seats[s];
+                if pieces.close.contains(&seat.of) {
+                    continue;
+                }
                 let at = math::point(&seat.m, middle);
                 let radius = radius * seat.scale;
                 let seen = sides.iter().all(|s| math::dot([s[0], s[1], s[2]], at) + s[3] > -radius);

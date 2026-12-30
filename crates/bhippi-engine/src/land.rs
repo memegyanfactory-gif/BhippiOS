@@ -7,14 +7,15 @@
 //! This is what it says, without a picture: the renderer draws it, the physics
 //! stand on it, and what moves goes by it.
 
+pub mod close;
 pub mod going;
 pub mod solid;
 pub(crate) mod surfaces;
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -54,6 +55,28 @@ impl SceneComponent for Landscape {
             return Err("landscape.time is a number of seconds.".into());
         }
         Ok(())
+    }
+}
+
+/// How long until missing pieces are looked for again.
+const LOOKS_AGAIN: Duration = Duration::from_secs(2);
+
+/// Which pieces of a world have a model. The others may be made while the
+/// game runs: they are looked for every other second, and come in by
+/// themselves.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Made {
+    /// Goes up when some have come.
+    pub turn: u64,
+    /// How many kinds of pieces the world has.
+    pub all: usize,
+    /// Those without a model.
+    pub missing: Vec<String>,
+}
+
+impl Made {
+    pub fn has(&self, id: &str) -> bool {
+        !self.missing.iter().any(|m| m == id)
     }
 }
 
@@ -503,6 +526,39 @@ impl Land {
             .map(Arc::new);
         known.insert(path, (changed, land.clone()));
         land
+    }
+
+    /// Which of its pieces are there already.
+    pub fn made(&self, root: &Path, of: &Landscape) -> Arc<Made> {
+        struct Known {
+            key: (PathBuf, String, String),
+            looked: Instant,
+            made: Arc<Made>,
+        }
+        static KNOWN: Mutex<Vec<Known>> = Mutex::new(Vec::new());
+        let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+        let all = self.pieces();
+        let there = |id: &str| root.join(&of.pieces).join(format!("{id}.glb")).is_file();
+        let its = |k: &&mut Known| {
+            k.key.0 == root && k.key.1 == of.file && k.key.2 == of.pieces && k.made.all == all.len()
+        };
+        if let Some(k) = known.iter_mut().find(its) {
+            if !k.made.missing.is_empty() && k.looked.elapsed() > LOOKS_AGAIN {
+                k.looked = Instant::now();
+                let still = |id: &&String| !there(id);
+                let missing: Vec<_> = k.made.missing.iter().filter(still).cloned().collect();
+                if missing.len() < k.made.missing.len() {
+                    k.made = Arc::new(Made { turn: k.made.turn + 1, all: all.len(), missing });
+                }
+            }
+            return k.made.clone();
+        }
+        let missing = all.iter().filter(|id| !there(id)).map(|id| id.to_string()).collect();
+        let made = Arc::new(Made { turn: 1, all: all.len(), missing });
+        let key = (root.to_path_buf(), of.file.clone(), of.pieces.clone());
+        known.retain(|k| k.key != key);
+        known.push(Known { key, looked: Instant::now(), made: made.clone() });
+        made
     }
 
     /// Every piece it needs from the library, once.

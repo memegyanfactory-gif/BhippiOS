@@ -252,6 +252,8 @@ pub struct Physics3d {
     character_cursor: ChangeCursor,
     /// Transforms scripts move: kinematic bodies follow them.
     transform_cursor: ChangeCursor,
+    /// What of a world from a file is in here already.
+    pub(crate) laid: crate::land::solid::Laid,
     /// What drives about in a world from a file, by its size.
     riders: HashMap<Entity, RigidBodyHandle>,
     /// Each character's vertical speed (gravity and jumps).
@@ -278,21 +280,40 @@ impl Physics3d {
             collider_cursor: ChangeCursor::default(),
             character_cursor: ChangeCursor::default(),
             transform_cursor: ChangeCursor::default(),
+            laid: Default::default(),
             riders: HashMap::new(),
             fall: HashMap::new(),
             grounded: HashMap::new(),
         }
     }
 
-    /// Puts what a world from a file consists of under and around everything:
-    /// shapes that stay where they are. `of` is the entity they belong to.
-    pub fn stand_on(&mut self, of: Entity, solids: Vec<crate::land::solid::Solid>) {
-        for (shape, place) in solids {
-            let mut c = ColliderBuilder::new(shape).friction(0.9).build();
-            c.set_position(place);
-            let handle = self.world.colliders.insert(c);
-            self.by_collider.insert(handle, of);
+    /// Puts a shape there that stays where it is until it is told otherwise:
+    /// what a world from a file consists of. `of` is the entity it belongs to.
+    pub(crate) fn lay(&mut self, of: Entity, shape: SharedShape, at: Pose) -> ColliderHandle {
+        let mut c = ColliderBuilder::new(shape).friction(0.9).build();
+        c.set_position(at);
+        let handle = self.world.colliders.insert(c);
+        self.by_collider.insert(handle, of);
+        handle
+    }
+
+    /// Moves such a shape.
+    pub(crate) fn place(&mut self, handle: ColliderHandle, at: Pose) {
+        if let Some(c) = self.world.colliders.get_mut(handle) {
+            c.set_position(at);
         }
+    }
+
+    /// Whether such a shape is in anybody's way.
+    pub(crate) fn stands(&mut self, handle: ColliderHandle, does: bool) {
+        if let Some(c) = self.world.colliders.get_mut(handle) {
+            c.set_enabled(does);
+        }
+    }
+
+    pub(crate) fn take(&mut self, handle: ColliderHandle) {
+        self.by_collider.remove(&handle);
+        self.world.remove_collider(handle);
     }
 
     /// What drives about gets a body as large as it is.
@@ -405,18 +426,24 @@ impl Physics3d {
                 self.remove(e);
             }
         }
-        // Kinematic bodies (not characters) go where scripts put them.
+        // Kinematic bodies go where scripts put them, characters at once.
         let moved = world.read_changes::<Transform>(&mut self.transform_cursor);
         for e in moved.changed.iter().chain(&moved.added) {
-            if world.has::<Character>(*e)
-                || world.get::<RigidBody>(*e).is_none_or(|b| b.kind != BodyKind::Kinematic)
-            {
+            if world.get::<RigidBody>(*e).is_none_or(|b| b.kind != BodyKind::Kinematic) {
                 continue;
             }
             let (Some(handle), Some(t)) = (self.bodies.get(e), world.get::<Transform>(*e)) else {
                 continue;
             };
-            if let Some(rb) = self.world.bodies.get_mut(*handle) {
+            let Some(rb) = self.world.bodies.get_mut(*handle) else { continue };
+            if world.has::<Character>(*e) {
+                // Where it walked to it is already.
+                let pose = pose_of(t);
+                if (rb.position().translation - pose.translation).length() > 1e-3 {
+                    rb.set_position(pose, true);
+                    self.fall.remove(e);
+                }
+            } else {
                 rb.set_next_kinematic_position(pose_of(t));
             }
         }

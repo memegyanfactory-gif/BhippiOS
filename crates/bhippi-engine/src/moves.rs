@@ -292,6 +292,17 @@ pub(crate) fn movers(model: &Model) -> Vec<Mover> {
 }
 
 impl Mover {
+    pub(crate) fn bone(&self) -> usize {
+        self.bone
+    }
+
+    /// A door, a drawer, a hatch: somebody opens it and it stays so.
+    pub(crate) fn opens(&self) -> bool {
+        let [lo, hi] = self.ends;
+        let named = !self.own.is_empty() && self.by == By::Nothing && self.lead.is_none();
+        named && !self.kind.endless() && !self.round() && lo < hi
+    }
+
     /// Every name it can be called by.
     pub(crate) fn names(&self) -> impl Iterator<Item = &str> {
         self.own.iter().chain(&self.pair).map(String::as_str)
@@ -742,6 +753,27 @@ pub fn now(world: &World, e: Entity) -> Option<Now> {
         }
     }
     Some(out)
+}
+
+/// What opens there: the part on a bone, or the nearest one it hangs on. Its
+/// own name, what it is called, where it is and its ends.
+pub(crate) fn part(
+    world: &World,
+    e: Entity,
+    bone: usize,
+) -> Option<(String, String, f32, [f32; 2])> {
+    let running = world.get::<Running>(e)?;
+    let rig = running.rig.as_ref()?;
+    let mut at = Some(bone);
+    while let Some(b) = at {
+        let of = rig.movers.iter().zip(&running.at).find(|(m, _)| m.bone == b && m.opens());
+        if let Some((mover, now)) = of {
+            let name = rig.bones[b].name.clone();
+            return Some((name, mover.label.clone(), mover.within(now.now), mover.ends));
+        }
+        at = rig.bones[b].parent.filter(|p| *p < b);
+    }
+    None
 }
 
 /// Tells a part where to be, `over` so many seconds, or with no place lets go

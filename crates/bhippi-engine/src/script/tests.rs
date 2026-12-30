@@ -469,3 +469,45 @@ export function onUpdate(state) {
     assert!(after.to.is_empty() && after.steer == 50.0, "what is wrong changes nothing: {after:?}");
     std::fs::remove_dir_all(dir).ok();
 }
+
+/// `engine.land` answers from the world's file, and says what is missing.
+#[test]
+fn engine_land_knows_the_ground_and_what_goes_about() {
+    use crate::land::{Landscape, going};
+    let dir = std::env::temp_dir().join(format!("bhippi-script-land-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    let text = r#"window.worldData({"size":[100,100],"water":-2,
+        "ground":{"step":50,"heights":[0,0,0, 0,8,0, 0,0,0]},
+        "sets":[{"id":"oak","at":[[1,null,2]]}],
+        "moving":[{"id":"van","p":[[-40,0],[40,0]],"speed":9}],
+        "views":[{"n":"Hill","at":[0,20,30],"to":[0,8,0],"time":19,"rain":true}]});"#;
+    std::fs::write(dir.join("world/town.json"), text).unwrap();
+    let mut reg = Registry::default();
+    reg.register::<Landscape>("landscape");
+    let mut w = World::default();
+    let e = w.spawn();
+    w.insert(e, Landscape { file: "world/town.json".into(), ..Default::default() });
+    let rigs = crate::anim::Rigs::new(&dir);
+    going::step(&mut w, &rigs, 0.0);
+    let mut host = ScriptHost::new(1).unwrap();
+    host.set_project(&dir);
+    let code = r#"export function onStart() {
+        const land = engine.land, [view] = land.views(), [van] = land.moving();
+        engine.log([land.height(0, 0), land.height(25, 0), land.water()].join());
+        engine.log([view.name, view.hour, view.rain, view.lens, view.at[2]].join());
+        engine.log([van.piece, van.kind, van.ready, engine.find("van 1") === van.id].join());
+        engine.log(JSON.stringify(land.pieces()));
+    }"#;
+    host.load("scripts/a.ts", code).unwrap();
+    let logs = host.update(&mut w, &reg, &Default::default(), 1.0 / 60.0).unwrap();
+    let want = ["8,4,-2", "Hill,19,true,55,30", "van,rolls,false,true", r#"{"all":2,"ready":0}"#];
+    assert_eq!(logs, want);
+    // Without a world there is nothing to know.
+    let mut empty = World::default();
+    let code = "export function onStart() { engine.log(`${engine.land.height(0, 0)} \
+                ${engine.land.views().length} ${engine.land.pieces().all}`); }";
+    host.load("scripts/b.ts", code).unwrap();
+    let logs = host.update(&mut empty, &reg, &Default::default(), 1.0 / 60.0).unwrap();
+    assert_eq!(logs.last().unwrap(), "undefined 0 0");
+    std::fs::remove_dir_all(&dir).ok();
+}

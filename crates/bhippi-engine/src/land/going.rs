@@ -46,16 +46,28 @@ pub fn step(world: &mut World, rigs: &Rigs, dt: f32) {
         for (i, way) in land.moving.iter().enumerate() {
             let e = world.spawn();
             world.insert(e, Name(format!("{} {}", way.id, i + 1)));
-            let file = format!("{}/{}.glb", of.pieces, way.id);
-            let size = super::solid::size(rigs.project(), &file);
-            let model = Some(file);
-            world.insert(e, MeshRenderer { model, paint: way.paint, ..Default::default() });
-            world.insert(e, Moves { auto: true, ..Moves::default() });
-            world.insert(e, Lamps::default());
             let kind = Going::of(&land, way);
             let speed = if kind == Going::Rolls { 0.0 } else { way.speed };
-            world.insert(e, Rides { way: i, kind, metres: way.start, speed, waits: 0.0, size });
+            let metres = way.start;
+            world.insert(e, Rides { way: i, kind, metres, speed, waits: 0.0, size: None });
         }
+    }
+    // It gets its model as soon as there is one.
+    let made = land.made(rigs.project(), &of);
+    let bare: Vec<_> = world
+        .query::<Rides>()
+        .filter(|(e, _)| world.get::<Lamps>(*e).is_none())
+        .filter_map(|(e, r)| Some((e, *r, land.moving.get(r.way)?)))
+        .filter(|(_, _, way)| made.has(&way.id))
+        .collect();
+    for (e, rides, way) in bare {
+        let file = format!("{}/{}.glb", of.pieces, way.id);
+        let size = super::solid::size(rigs.project(), &file);
+        let model = Some(file);
+        world.insert(e, MeshRenderer { model, paint: way.paint, ..Default::default() });
+        world.insert(e, Moves { auto: true, ..Moves::default() });
+        world.insert(e, Lamps::default());
+        world.insert(e, Rides { size, ..rides });
     }
     if dt > 0.0 {
         of.time += dt;
@@ -263,8 +275,11 @@ mod tests {
     #[test]
     fn what_moves_drives_flies_and_floats_and_has_its_lamps_on_at_night() {
         let dir = std::env::temp_dir().join(format!("bhippi-going-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(dir.join("assets/pieces")).unwrap();
         std::fs::write(dir.join("w.json"), WORLD).unwrap();
+        for id in Land::read(WORLD).unwrap().pieces() {
+            std::fs::write(dir.join(format!("assets/pieces/{id}.glb")), "a model").unwrap();
+        }
         let mut world = World::default();
         let ground = world.spawn();
         world.insert(ground, Landscape { file: "w.json".into(), ..Landscape::default() });
