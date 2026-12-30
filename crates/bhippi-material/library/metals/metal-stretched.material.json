@@ -1,0 +1,32 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Stretched metal",
+ "kind": "metals",
+ "family": "open metal",
+ "about": "Slit and pulled into diamonds: grating of a stair.",
+ "order": 313,
+ "show": {
+  "size": 0.3
+ },
+ "layers": [
+  {
+   "surface": "metal_holes",
+   "set": {
+    "shape": 3,
+    "count": 0.18,
+    "open_": 0.6
+   },
+   "metal": "iron",
+   "size": 0.3,
+   "deep": 0.004
+  },
+  {
+   "surface": "rust",
+   "set": {
+    "spread": 0.5
+   },
+   "size": 0.5
+  }
+ ]
+}

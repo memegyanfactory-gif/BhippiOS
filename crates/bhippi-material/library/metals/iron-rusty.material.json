@@ -1,31 +1,20 @@
 {
-  "format": "bhippi-material",
-  "version": 1,
-  "name": "Iron, rusting",
-  "kind": "metals",
-  "family": "iron",
-  "order": 380,
-  "about": "Rust eats in from the edges: orange where it is new, dark where it is thick, bare metal between.",
-  "words": ["old", "wreck", "rust"],
-  "metal": "iron",
-  "rough": 0.38,
-  "pattern": {
-    "draw": "rusty",
-    "size": 0.022,
-    "deep": 0.00022,
-    "much": 0.6,
-    "colors": [[0.3, 0.098, 0.026], [0.085, 0.028, 0.013]],
-    "roughs": [0.93],
-    "seed": 5
-  },
-  "weather": { "porous": 0.4, "beads": 0.1, "dirt": 0.8, "mohs": 4, "rust": "iron" },
-  "density": 7874,
-  "show": { "piece": "cog" },
-  "from": {
-    "rough": "[unverified] set by eye beside photographs",
-    "pattern": "[unverified] size and depth by eye beside photographs",
-    "density": "Wikipedia, infobox of the element, density at 20 °C",
-    "weather": "Wikipedia, Hardnesses of the elements (data page), Mohs",
-    "color": "physicallybased.info, Rust (measured) lies between both"
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Rusty iron",
+ "kind": "metals",
+ "family": "iron",
+ "about": "Iron that lay outside for twenty years.",
+ "order": 222,
+ "layers": [
+  {
+   "surface": "rust",
+   "set": {
+    "spread": 1,
+    "powder": 0.5,
+    "flakes": 0.45,
+    "pits": 0.6
+   }
   }
+ ]
 }

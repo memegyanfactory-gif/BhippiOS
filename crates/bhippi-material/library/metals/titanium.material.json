@@ -1,0 +1,21 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Titanium",
+ "kind": "metals",
+ "family": "others",
+ "about": "Warm grey titanium, fine-ground.",
+ "order": 270,
+ "layers": [
+  {
+   "surface": "metal_brushed",
+   "set": {
+    "lines": 0.35,
+    "coarse": 0.3,
+    "stray": 0.25,
+    "smears": 0.2
+   },
+   "metal": "titanium"
+  }
+ ]
+}

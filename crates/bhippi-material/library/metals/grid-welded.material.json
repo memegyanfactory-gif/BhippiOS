@@ -1,0 +1,32 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Welded grid",
+ "kind": "metals",
+ "family": "open metal",
+ "about": "Wires laid across and welded, a little rust at the joints.",
+ "order": 312,
+ "show": {
+  "size": 0.4
+ },
+ "layers": [
+  {
+   "surface": "metal_holes",
+   "set": {
+    "shape": 2,
+    "count": 0.12,
+    "open_": 0.75
+   },
+   "metal": "zinc",
+   "size": 0.4,
+   "deep": 0.006
+  },
+  {
+   "surface": "rust",
+   "set": {
+    "spread": 0.45
+   },
+   "size": 0.5
+  }
+ ]
+}

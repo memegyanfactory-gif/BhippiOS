@@ -1,0 +1,25 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Old dark rust",
+ "kind": "metals",
+ "family": "iron",
+ "about": "Thick brown crust, hardly any powder.",
+ "order": 223,
+ "layers": [
+  {
+   "surface": "rust",
+   "set": {
+    "spread": 1,
+    "powder": 0.15,
+    "flakes": 0.8,
+    "pits": 0.7
+   },
+   "colors": {
+    "main": "#4e2b1c",
+    "light": "#8a5230",
+    "dark": "#27191a"
+   }
+  }
+ ]
+}

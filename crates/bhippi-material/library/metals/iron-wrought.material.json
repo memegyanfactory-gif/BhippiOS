@@ -1,0 +1,56 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Wrought iron",
+ "kind": "metals",
+ "family": "iron",
+ "about": "Black forged iron, waxed, bright on the corners.",
+ "order": 221,
+ "layers": [
+  {
+   "surface": "metal_hammered",
+   "set": {
+    "polish": 0.38,
+    "aged": 0.7,
+    "even": 0.05
+   },
+   "colors": {
+    "main": "#4a4b4e",
+    "deep": "#232427"
+   },
+   "size": 0.42,
+   "bump": 0.55,
+   "look": {
+    "f82": [
+     0.8,
+     0.8,
+     0.8
+    ]
+   }
+  },
+  {
+   "surface": "metal_plain",
+   "set": {
+    "polish": 0.5,
+    "hairlines": 0.6
+   },
+   "metal": "iron",
+   "mask": {
+    "amount": -0.25,
+    "edges": 1.0,
+    "noise": 0.7,
+    "noise_size": 0.04,
+    "contrast": 0.4
+   }
+  },
+  {
+   "surface": "rust",
+   "set": {
+    "spread": 0.22,
+    "powder": 0.4,
+    "streaks": 0.2
+   },
+   "size": 0.4
+  }
+ ]
+}

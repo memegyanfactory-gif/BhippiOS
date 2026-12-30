@@ -1,0 +1,41 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Lead sheet",
+ "kind": "metals",
+ "family": "others",
+ "about": "Soft lead: dents, white bloom, dull blue-grey.",
+ "order": 273,
+ "layers": [
+  {
+   "surface": "metal_plain",
+   "set": {
+    "polish": 0.18,
+    "hairlines": 0.7,
+    "smears": 0.9,
+    "waves": 0.9
+   },
+   "metal": "lead",
+   "deep": 0.0009
+  },
+  {
+   "surface": "patina",
+   "set": {
+    "runs": 0.5,
+    "crust": 0.45,
+    "thin": 0.4
+   },
+   "size": 0.9,
+   "colors": {
+    "main": "#7d8286",
+    "second": "#64696e",
+    "light": "#b4b8ba"
+   },
+   "mask": {
+    "amount": 0.9,
+    "edges": -0.4,
+    "noise": 0.5
+   }
+  }
+ ]
+}

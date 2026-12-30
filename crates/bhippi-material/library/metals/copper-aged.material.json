@@ -1,30 +1,45 @@
 {
-  "format": "bhippi-material",
-  "version": 1,
-  "name": "Copper, brown",
-  "kind": "metals",
-  "family": "copper",
-  "order": 150,
-  "about": "Copper after some years indoors: a skin of brown oxide, thin where hands touch it.",
-  "words": ["old", "roof"],
-  "metal": "copper",
-  "rough": 0.3,
-  "pattern": {
-    "draw": "tarnished",
-    "size": 0.03,
-    "deep": 0.000002,
-    "much": 0.72,
-    "colors": [[0.105, 0.042, 0.024]],
-    "roughs": [0.46],
-    "seed": 15
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Copper, aged",
+ "kind": "metals",
+ "family": "copper",
+ "about": "Brown copper with the first green in the hollows.",
+ "order": 122,
+ "layers": [
+  {
+   "surface": "metal_tarnish",
+   "set": {
+    "grown": 0.5,
+    "clouds": 0.8,
+    "polish": 0.55
+   },
+   "metal": "copper",
+   "colors": {
+    "dark": "#2f1a14"
+   }
   },
-  "weather": { "porous": 0.0, "beads": 0.7, "dirt": 0.3, "mohs": 3, "rust": "copper" },
-  "density": 8935,
-  "show": { "piece": "vase" },
-  "from": {
-    "rough": "[unverified] set by eye beside photographs",
-    "pattern": "[unverified] size and depth by eye beside photographs",
-    "density": "Wikipedia, infobox of the element, density at 20 °C",
-    "weather": "Wikipedia, Hardnesses of the elements (data page), Mohs"
+  {
+   "surface": "patina",
+   "set": {
+    "runs": 0.25,
+    "clouds": 0.8,
+    "thin": 0.5
+   },
+   "size": 0.4,
+   "colors": {
+    "main": "#5f8f7c",
+    "second": "#456f61",
+    "light": "#8aae9d"
+   },
+   "mask": {
+    "amount": -0.22,
+    "hollows": 1.1,
+    "foot": 0.25,
+    "noise": 0.95,
+    "noise_size": 0.05,
+    "contrast": 0.6
+   }
   }
+ ]
 }

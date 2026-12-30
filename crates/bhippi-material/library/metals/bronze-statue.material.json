@@ -1,0 +1,62 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Bronze, statue",
+ "kind": "metals",
+ "family": "bronze",
+ "about": "Cast bronze with brown patina, green in the folds and where rain runs, rubbed gold on what stands out.",
+ "order": 140,
+ "layers": [
+  {
+   "surface": "metal_cast",
+   "set": {},
+   "metal": "red-brass",
+   "size": 0.25
+  },
+  {
+   "surface": "patina",
+   "set": {
+    "crust": 0.1,
+    "clouds": 0.8,
+    "runs": 0.2,
+    "thin": 0.25
+   },
+   "size": 0.5,
+   "colors": {
+    "main": "#3a2a1e",
+    "second": "#241a14",
+    "light": "#5a4632"
+   },
+   "mask": {
+    "amount": 1,
+    "edges": -0.85,
+    "noise": 0.5,
+    "noise_size": 0.08,
+    "contrast": 0.5
+   }
+  },
+  {
+   "surface": "patina",
+   "set": {
+    "runs": 0.5,
+    "crust": 0.7,
+    "thin": 0.45
+   },
+   "size": 0.7,
+   "colors": {
+    "main": "#5f8a78",
+    "second": "#41665a",
+    "light": "#8bb09f"
+   },
+   "mask": {
+    "amount": 0.02,
+    "hollows": 0.8,
+    "foot": 0.2,
+    "noise": 0.95,
+    "noise_size": 0.28,
+    "contrast": 1.1,
+    "streaks": 0.35
+   }
+  }
+ ]
+}

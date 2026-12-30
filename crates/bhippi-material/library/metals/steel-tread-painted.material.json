@@ -1,0 +1,58 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Tread plate, painted",
+ "kind": "metals",
+ "family": "steel",
+ "about": "Yellow floor plate, worn to bare metal on the bars.",
+ "order": 209,
+ "layers": [
+  {
+   "surface": "metal_tread",
+   "metal": "stainless-ferritic"
+  },
+  {
+   "surface": "paint",
+   "colors": {
+    "main": "#b98312"
+   },
+   "set": {
+    "shine": 0.45
+   },
+   "mask": {
+    "amount": 0.86,
+    "noise": 0.9,
+    "noise_size": 0.3,
+    "contrast": 0.08
+   },
+   "blend": {
+    "fill": 0.55,
+    "lift": 0.18
+   }
+  },
+  {
+   "surface": "grime",
+   "mask": {
+    "amount": 0.12,
+    "hollows": 0.9,
+    "noise": 0.7,
+    "noise_size": 0.4,
+    "contrast": 0.7
+   }
+  },
+  {
+   "surface": "dust",
+   "colors": {
+    "main": "#a3978a"
+   },
+   "mask": {
+    "amount": -0.1,
+    "up": 0.4,
+    "hollows": 0.4,
+    "noise": 0.8,
+    "noise_size": 0.25,
+    "contrast": 0.9
+   }
+  }
+ ]
+}

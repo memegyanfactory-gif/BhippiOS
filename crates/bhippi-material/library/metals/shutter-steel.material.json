@@ -1,0 +1,37 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Roller shutter",
+ "kind": "metals",
+ "family": "sheets",
+ "about": "The slats of a shop at night.",
+ "order": 304,
+ "show": {
+  "rise": 1,
+  "shape": "sphere",
+  "size": 0.7
+ },
+ "layers": [
+  {
+   "surface": "metal_sheet",
+   "set": {
+    "shape": 2,
+    "count": 0.42,
+    "dents_": 0.5,
+    "polish": 0.35
+   },
+   "metal": "zinc"
+  },
+  {
+   "surface": "grime",
+   "mask": {
+    "amount": 0.18,
+    "hollows": 0.8,
+    "noise": 0.8,
+    "noise_size": 0.7,
+    "contrast": 0.7,
+    "streaks": 0.6
+   }
+  }
+ ]
+}

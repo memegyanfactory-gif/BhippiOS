@@ -1,0 +1,18 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Aluminium foil",
+ "kind": "metals",
+ "family": "aluminium",
+ "about": "Kitchen foil, crumpled and smoothed again.",
+ "order": 250,
+ "show": {
+  "rise": 0
+ },
+ "layers": [
+  {
+   "surface": "metal_foil",
+   "metal": "aluminium"
+  }
+ ]
+}

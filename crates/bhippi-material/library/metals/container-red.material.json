@@ -1,0 +1,84 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Shipping container, red",
+ "kind": "metals",
+ "family": "sheets",
+ "about": "Red-brown ribs, faded by the sea.",
+ "order": 303,
+ "show": {
+  "rise": 1,
+  "shape": "sphere",
+  "size": 1.2
+ },
+ "layers": [
+  {
+   "surface": "metal_sheet",
+   "set": {
+    "shape": 1,
+    "count": 0.25,
+    "screws": 0,
+    "dents_": 0.6,
+    "polish": 0.05,
+    "metal_": 0
+   },
+   "colors": {
+    "main": "#5b3524"
+   }
+  },
+  {
+   "surface": "rust",
+   "set": {
+    "spread": 1,
+    "powder": 0.6
+   },
+   "size": 0.8
+  },
+  {
+   "surface": "paint",
+   "colors": {
+    "main": "#7c2f24"
+   },
+   "mask": {
+    "amount": 0.9,
+    "edges": -0.5,
+    "hollows": -0.1,
+    "noise": 0.95,
+    "noise_size": 0.6,
+    "contrast": 0.05,
+    "streaks": 0.6
+   },
+   "blend": {
+    "lift": 0.25
+   },
+   "set": {
+    "shine": 0.2
+   }
+  },
+  {
+   "surface": "dust",
+   "colors": {
+    "main": "#a08878"
+   },
+   "mask": {
+    "amount": 0.12,
+    "up": 0.3,
+    "hollows": 0.2,
+    "noise": 0.9,
+    "noise_size": 0.8,
+    "contrast": 1
+   }
+  },
+  {
+   "surface": "grime",
+   "mask": {
+    "amount": 0.12,
+    "hollows": 0.5,
+    "noise": 0.9,
+    "noise_size": 1.0,
+    "contrast": 0.7,
+    "streaks": 0.9
+   }
+  }
+ ]
+}

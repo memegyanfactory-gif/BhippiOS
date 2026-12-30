@@ -1,0 +1,44 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Stainless steel, worn",
+ "kind": "metals",
+ "family": "steel",
+ "about": "A kitchen top after years of use.",
+ "order": 202,
+ "layers": [
+  {
+   "surface": "metal_brushed",
+   "set": {
+    "lines": 0.4,
+    "coarse": 0.2,
+    "stray": 0.9,
+    "smears": 0.5
+   },
+   "metal": "stainless"
+  },
+  {
+   "surface": "scratches",
+   "size": 0.4,
+   "set": {
+    "much": 0.65
+   },
+   "colors": {
+    "main": "#d8dadc"
+   },
+   "mask": {
+    "amount": 0.9
+   }
+  },
+  {
+   "surface": "grime",
+   "mask": {
+    "amount": 0.02,
+    "hollows": 0.5,
+    "noise": 0.8,
+    "noise_size": 0.2,
+    "contrast": 0.8
+   }
+  }
+ ]
+}

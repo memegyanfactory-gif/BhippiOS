@@ -1,0 +1,14 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Engine-turned steel",
+ "kind": "metals",
+ "family": "steel",
+ "about": "Overlapping swirls, as on old dashboards.",
+ "order": 207,
+ "layers": [
+  {
+   "surface": "metal_turned"
+  }
+ ]
+}

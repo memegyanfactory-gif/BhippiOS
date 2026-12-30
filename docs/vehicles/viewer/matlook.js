@@ -60,7 +60,7 @@ void main(){
  Px=dFdx(vP)*uReal.x;Py=dFdy(vP)*uReal.x;Tx=dFdx(vT)*uReal.x;Ty=dFdy(vT)*uReal.x;Ux=dFdx(vU.zw)*uReal.x;Uy=dFdy(vU.zw)*uReal.x;
  // What the shape tells of this place.
  float open_=clamp(vE.a,0.,1.),occ=1.,E=0.,C=clamp(1.-open_*1.15,0.,1.);
- if(uM[5].w>.5){vec4 q=texture(tGuide,vU.xy*uM[3].w);occ=mix(1.,q.r,uM[4].w);E=q.g;C=max(C*.6,q.b);}
+ if(uM[5].w>.5){vec4 q=texture(tGuide,vU.xy*uM[3].w);occ=mix(1.,q.r,uM[4].w);E=smoothstep(.04,.46,q.g);C=max(C*.6,q.b);}
  vec3 nw=normalize(turn*n0);float up=clamp(nw.y,0.,1.),foot=1.-smoothstep(0.,1.,(vW.y-uGround)/max(uBoxY.x,.05));
  // ---- the layers, one over the other
  Lay s=lay(0,n0);vec4 p2=uL[2],p6=uL[6],p7=uL[7],p8=uL[8],p9=uL[9];
@@ -73,13 +73,13 @@ void main(){
    k=mix(k,clamp((k*(1.+soft)-(1.-v))/soft,0.,1.),w);}
   if(k<=.002)continue;if(!have)t=lay(i,n0);k*=t.alpha;if(k<=.002)continue;
   vec4 a=uL[b+2],c=uL[b+6],d=uL[b+7],f=uL[b+8],z=uL[b+9];
-  // A film of dust or water is laid into what is under it; thick stuff hides it.
-  float thick=c.x*uReal.w,hide=smoothstep(.0,1.,k)*clamp(thick,0.,1.);
-  col=mix(col,t.col,k);g=mix(g,t.g,mix(k*.5,k,clamp(thick*2.,0.,1.)));h=mix(h,max(h,t.h),k);r=mix(r,t.r,k);metal=mix(metal,t.metal,k);ao=mix(ao,t.ao,hide);glow=mix(glow,t.glow,k);f0=mix(f0,a.z*t.spec,k);coat=mix(coat,c.y*t.spec,k);cr=mix(cr,c.z,k);sheen=mix(sheen,d.rgb,k);f82=mix(f82,f.rgb,k);aniso=mix(aniso,f.w,k);sc=mix(sc,z.rgb,k);nm=mix(nm,z.w,k);border+=d.w*k;}
+  // A coat of paint or dust follows the relief under it; thick stuff fills it.
+  float over=clamp(c.x*1.2/max(p6.x,1e-6),0.,1.);
+  col=mix(col,t.col,k);g=mix(g,g*(1.-over)+t.g,k);h=mix(h,max(h,t.h),k*over);r=mix(r,t.r,k);metal=mix(metal,t.metal,k);ao=mix(ao,mix(ao*t.ao,t.ao,over),k);glow=mix(glow,t.glow,k);f0=mix(f0,a.z*t.spec,k);coat=mix(coat,c.y*t.spec,k);cr=mix(cr,c.z,k);sheen=mix(sheen,d.rgb,k);f82=mix(f82,f.rgb,k);aniso=mix(aniso,f.w,k);sc=mix(sc,z.rgb,k);nm=mix(nm,z.w,k);border+=d.w*k;}
  if(alpha<.5)discard;
  // The step at the border of a layer that lies on another one.
  {vec3 r1_=cross(Py,n0),r2_=cross(n0,Px);float det=dot(Px,r1_);vec3 q=(dFdx(border)*r1_+dFdy(border)*r2_)*sign(det)/max(abs(det),1e-12);float l=length(q);g+=l>1.5?q*1.5/l:q;}
- g-=n0*dot(g,n0);float st=length(g);if(st>3.)g*=3./st;vec3 n=normalize(n0-g),nc=normalize(n0-g*(coat>.3?.35:1.));
+ g-=n0*dot(g,n0);float st=length(g);if(st>3.)g*=3./st;vec3 n=normalize(n0-g),nc=normalize(n0-g*fract(uL[0].w)*1.1111);
  if(uMode==1){col=vec3(.40);metal=0.;f0=.04;r=.52;coat=0.;sheen=sc=vec3(0);glow=nm=aniso=0.;}
  vec3 V=normalize(uEye-vW),N=normalize(turn*n),Nc=normalize(turn*nc),Ng=normalize(turn*n0);
  if(uMode>=4){float lit=.55+.45*max(dot(Ng,normalize(vec3(.35,.8,.45))),0.);vec3 c=uMode==4?pow(N*.5+.5,vec3(2.2)):uMode==6?vec3(pow(min(open_,ao*occ),1.4)):uMode==7?vec3(E):uMode==8?vec3(C):col*lit;
@@ -104,7 +104,7 @@ void main(){
  #define ROOM(q,rr) (in_?mix(uInner.rgb,Eo/PI,.7):around(vW,q,rr))
  if(aniso>.05&&uCheap<.5){vec4 k=uL[0];int way=int(k.w);vec3 l=vec3(k.y,-k.z,0);if(way==2){vec3 px=dFdx(vP),py=dFdy(vP);float d=Ux.x*Uy.y-Ux.y*Uy.x;l=normalize(px*Uy.y-py*Ux.y)*sign(d);X=normalize(turn*l);}
   else{vec3 m=way==1?turnBy(vF,n0):n0,w=abs(m);l=back_(w.x>w.y&&w.x>w.z?0:w.y>w.z?1:2,l.xy,m);if(way==1)l=turnBy(vec4(-vF.xyz,vF.w),l);X=normalize(turn*l);}
-  vec3 ac=normalize(cross(N,X)+1e-5);float j=fract(ign(gl_FragCoord.xy)+uSeed*.61803399),wide=mix(r,min(r*2.1,.55),aniso)*.62;for(int i=0;i<6;i++){float u=((float(i)+j)/6.*2.-1.)*.97,e=wide*u/sqrt(1.-u*u);vec3 q=reflect(-V,normalize(N+ac*e));q=dot(q,N)<.02?normalize(q+N*(.02-dot(q,N))):q;lobe+=ROOM(q,r*mix(1.,.45,aniso));}lobe/=6.;}
+  vec3 ac=normalize(cross(N,X)+1e-5);float j=fract(ign(gl_FragCoord.xy)+uSeed*.61803399),wide=mix(r,min(r*2.1,.55),aniso)*.62;for(int i=0;i<6;i++){float u=((float(i)+j)/6.*2.-1.)*.97,e=wide*u/sqrt(1.-u*u);vec3 q=reflect(-V,normalize(N+ac*e));q=dot(q,N)<.02?normalize(q+N*(.02-dot(q,N))):q;lobe+=ROOM(q,r*mix(1.,.62,aniso));}lobe/=6.;}
  else lobe=ROOM(normalize(mix(R,N,r*r*.5)),r);
  vec3 out_=lit+lobe*fr*so*(1.+F*(1./max(ab.x+ab.y,.2)-1.)*.6);vec3 H=normalize(L+V);float nh=max(dot(N,H),0.),vh=max(dot(V,H),0.);
  if(hard>0.&&nl>0.){float a=r*r;a*=a;float d;if(aniso>.05){float q=r*r;d=ggxA(H,N,normalize(cross(cross(N,X),N)),max(q*mix(1.,.30,aniso),.003),max(q*mix(1.,2.2,aniso),.003));}else d=ggx(nh,max(a,2e-4));out_+=uSunC*hard*nl*(F+(1.-F)*pow(1.-vh,5.))*d*smith(nv,nl,a);}
@@ -151,7 +151,7 @@ void main(){vec2 u=gl_FragCoord.xy*uPx;float a=fb(bend(u,ivec2(3),3,.6,3),ivec2(
       const u = this.u; u.fill(0); const list = this.layers(), lib = Look.lib();
       list.forEach((l, i) => {
         const s = lib.surfaces[l.surface], b = i * ROWS * 4, k = { ...s.look, ...l.look }, m = l.mask || {}, d = l.blend || {}, size = num(l.size, s.size), deep = num(l.deep, s.deep) * (size / s.size), t = num(l.turn, 0) * Math.PI / 180, tint = three(l.tint, [1, 1, 1]), way = { any: 0, grain: 1, own: 2, up: 0 }[l.lay || (this.own && (s.lay === 'up' || s.lay === 'grain' || s.lay === 'own') ? 'own' : s.lay) || 'any'] ?? 0;
-        u.set([1 / size, Math.cos(t), Math.sin(t), way], b); u.set([...tint, num(l.bump, 1)], b + 4); const rough = l.rough === undefined ? [0, 1] : Array.isArray(l.rough) ? l.rough : [Number(l.rough), 1]; u.set([rough[0], rough[1], k.f0 !== undefined ? num(k.f0) : F0(num(k.ior, 1.5)), num(l.vary, 0)], b + 8);
+        u.set([1 / size, Math.cos(t), Math.sin(t), way + 0.9 * Math.min(1, Math.max(0, num(k.coat_bump, 0.35)))], b); u.set([...tint, num(l.bump, 1)], b + 4); const rough = l.rough === undefined ? [0, 1] : Array.isArray(l.rough) ? l.rough : [Number(l.rough), 1]; u.set([rough[0], rough[1], k.f0 !== undefined ? num(k.f0) : F0(num(k.ior, 1.5)), num(l.vary, 0)], b + 8);
         u.set([i === 0 ? 1 : num(m.amount, 1), num(m.edges, 0), num(m.hollows, 0), num(m.up, 0)], b + 12); u.set([num(m.under, 0), num(m.foot, 0), i === 0 ? 0 : num(m.noise, 0), num(m.noise_size, 0.6)], b + 16);
         u.set([num(m.contrast, 0.35), num(m.streaks, 0), num(d.fill, 0), num(d.own, 0)], b + 20); u.set([deep * num(l.bump, 1), num(k.coat, 0), num(k.coat_rough, 0.04), num(k.glow, 0) * 6], b + 24);
         const sheen = three(k.sheen_color, [1, 1, 1]).map((x) => x * num(k.sheen, 0)), sc = three(k.scatter_color, [1, 0.6, 0.4]).map((x) => x * num(k.scatter, 0)); u.set([...sheen, num(d.lift, 0) / 1000], b + 28); u.set([...three(k.f82, [1, 1, 1]), num(k.aniso, 0)], b + 32); u.set([...sc, num(k.film, 0)], b + 36);

@@ -1,0 +1,25 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Woven wire",
+ "kind": "metals",
+ "family": "open metal",
+ "about": "Fine sieve of steel wire.",
+ "order": 311,
+ "show": {
+  "size": 0.08
+ },
+ "layers": [
+  {
+   "surface": "metal_holes",
+   "set": {
+    "shape": 1,
+    "count": 0.45,
+    "open_": 0.45
+   },
+   "metal": "stainless",
+   "size": 0.06,
+   "deep": 0.0011
+  }
+ ]
+}

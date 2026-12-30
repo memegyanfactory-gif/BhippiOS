@@ -1,30 +1,26 @@
 {
-  "format": "bhippi-material",
-  "version": 1,
-  "name": "Cast iron",
-  "kind": "metals",
-  "family": "iron",
-  "order": 360,
-  "about": "A pan or a manhole cover: black grey, grainy, soft shine on what stands out.",
-  "words": ["stove", "pan", "manhole", "bollard"],
-  "metal": "iron",
-  "rough": 0.46,
-  "pattern": {
-    "draw": "cast",
-    "size": 0.0011,
-    "deep": 0.00015,
-    "much": 0.8,
-    "colors": [[0.045, 0.044, 0.044]],
-    "roughs": [0.62],
-    "seed": 13
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Cast iron",
+ "kind": "metals",
+ "family": "iron",
+ "about": "Grey cast iron with the grain of the sand mould.",
+ "order": 220,
+ "layers": [
+  {
+   "surface": "metal_cast",
+   "set": {},
+   "metal": "iron"
   },
-  "weather": { "porous": 0.0, "beads": 0.7, "dirt": 0.6, "mohs": 4, "rust": "iron" },
-  "density": 7200,
-  "show": { "piece": "cog" },
-  "from": {
-    "rough": "[unverified] set by eye beside photographs",
-    "pattern": "[unverified] size and depth by eye beside photographs",
-    "density": "[unverified]",
-    "weather": "Wikipedia, Hardnesses of the elements (data page), Mohs"
+  {
+   "surface": "grime",
+   "mask": {
+    "amount": 0.12,
+    "hollows": 0.6,
+    "noise": 0.6,
+    "noise_size": 0.3,
+    "contrast": 0.8
+   }
   }
+ ]
 }

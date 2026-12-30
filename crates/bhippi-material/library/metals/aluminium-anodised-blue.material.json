@@ -1,24 +1,44 @@
 {
-  "format": "bhippi-material",
-  "version": 1,
-  "name": "Aluminium, anodised blue",
-  "kind": "metals",
-  "family": "aluminium",
-  "order": 300,
-  "about": "Blasted aluminium under twelve micrometres of its own oxide, dyed blue; the metal shines through the colour.",
-  "words": ["phone", "camera", "bicycle"],
-  "metal": "aluminium",
-  "rough": 0.3,
-  "coat": { "index": 1.62, "rough": 0.22, "thick": 0.000012, "absorb": [142200.0, 32500.0, 17900.0] },
-  "pattern": { "draw": "blasted", "size": 0.00022, "deep": 0.000005, "much": 0.5, "seed": 4 },
-  "weather": { "porous": 0.0, "beads": 0.7, "dirt": 0.2, "mohs": 8.5, "rust": "none" },
-  "density": 2699,
-  "show": { "piece": "cog" },
-  "from": {
-    "rough": "[unverified] set by eye beside photographs",
-    "pattern": "[unverified] size and depth by eye beside photographs",
-    "density": "Wikipedia, infobox of the element, density at 20 °C",
-    "coat": "[unverified] index of sealed oxide and its thickness; colour: physicallybased.info, Anodized aluminum (measured), taken as twice the way through the oxide",
-    "weather": "[unverified] hardness of anodic oxide"
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Aluminium, anodised blue",
+ "kind": "metals",
+ "family": "aluminium",
+ "about": "Fine-blasted aluminium with dyed oxide.",
+ "order": 244,
+ "layers": [
+  {
+   "surface": "metal_plain",
+   "set": {
+    "polish": 0.48,
+    "hairlines": 0.12,
+    "smears": 0.12,
+    "waves": 0.04
+   },
+   "colors": {
+    "main": "#164a9c"
+   },
+   "look": {
+    "f82": [
+     0.9,
+     0.9,
+     0.9
+    ]
+   }
+  },
+  {
+   "surface": "metal_plain",
+   "set": {
+    "polish": 0.6
+   },
+   "metal": "aluminium",
+   "mask": {
+    "amount": -0.2,
+    "edges": 1.05,
+    "noise": 0.85,
+    "noise_size": 0.03,
+    "contrast": 0.08
+   }
   }
+ ]
 }

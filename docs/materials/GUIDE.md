@@ -113,7 +113,7 @@ The base layer has no mask. `look`, the physics of it:
 | Word | Meaning | Values |
 |---|---|---|
 | `ior` | what is not metal | plastic, stone, cloth 1.5 · water 1.33 · paint 1.5 · porcelain 1.55 · diamond 2.42 · leather 1.5 · skin 1.4 |
-| `coat`, `coat_rough` | clear lacquer over it | varnish 1 / 0.05, glaze 1 / 0.02 |
+| `coat`, `coat_rough`, `coat_bump` | clear lacquer over it, and how much of the relief it shows (0.35; 1 follows all of it, 0 lies flat over it) | varnish 1 / 0.05, glaze 1 / 0.02, resin over carbon 1 / 0.02 / 0 |
 | `sheen`, `sheen_color` | fine hairs that catch light at the rim | velvet 1, wool 0.4, cotton 0.12, dust 0.1 |
 | `aniso` | brushed one way along the tile's u: 0..1 | brushed steel 0.8, satin 0.6 |
 | `scatter`, `scatter_color` | light goes in and comes out again | wax 0.8, skin 0.5, marble 0.25, leaf 0.4, snow 0.35, cheese 0.6 |

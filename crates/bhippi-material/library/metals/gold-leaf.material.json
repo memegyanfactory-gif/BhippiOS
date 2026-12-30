@@ -1,29 +1,38 @@
 {
-  "format": "bhippi-material",
-  "version": 1,
-  "name": "Gold leaf on red clay",
-  "kind": "metals",
-  "family": "gold",
-  "order": 40,
-  "about": "Leaves of a tenth of a micrometre laid on red clay size and burnished; they lap over one another, wrinkle and tear, and the clay looks through.",
-  "words": ["gilding", "frame", "icon", "temple"],
-  "metal": "gold",
-  "rough": 0.23,
-  "pattern": {
-    "draw": "leaf",
-    "size": 0.08,
-    "deep": 0.000005,
-    "much": 0.5,
-    "colors": [[0.21, 0.035, 0.018]],
-    "seed": 3
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Gold leaf",
+ "kind": "metals",
+ "family": "gold",
+ "about": "Thin leaf laid on red ground: torn seams, rubbed edges.",
+ "order": 103,
+ "layers": [
+  {
+   "surface": "plaster",
+   "size": 0.5,
+   "colors": {
+    "main": "#6e2a1c"
+   }
   },
-  "weather": { "porous": 0.0, "beads": 0.7, "dirt": 0.3, "mohs": 2.5, "rust": "none" },
-  "density": 1900,
-  "show": { "piece": "vase" },
-  "from": {
-    "rough": "[unverified] set by eye beside photographs",
-    "pattern": "[unverified] size and depth by eye beside photographs",
-    "density": "[unverified] clay and wood below, not the leaf",
-    "weather": "Wikipedia, Hardnesses of the elements (data page), Mohs"
+  {
+   "surface": "metal_foil",
+   "set": {
+    "crumpled": 0.3,
+    "polish": 0.55
+   },
+   "metal": "gold",
+   "size": 0.35,
+   "deep": 0.0005,
+   "mask": {
+    "amount": 0.93,
+    "edges": -0.8,
+    "noise": 1,
+    "noise_size": 0.1,
+    "contrast": 0.03
+   },
+   "blend": {
+    "lift": 0.02
+   }
   }
+ ]
 }

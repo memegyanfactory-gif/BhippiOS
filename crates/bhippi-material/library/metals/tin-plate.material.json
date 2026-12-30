@@ -1,0 +1,17 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Tin plate",
+ "kind": "metals",
+ "family": "others",
+ "about": "A food can: dull shine, faint crystals.",
+ "order": 276,
+ "layers": [
+  {
+   "surface": "metal_zinc",
+   "set": {},
+   "metal": "tin",
+   "size": 0.25
+  }
+ ]
+}

@@ -1,20 +1,21 @@
 {
  "format": "bhippi-material",
  "version": 2,
- "name": "Gold",
+ "name": "Gold, polished",
  "kind": "metals",
+ "family": "gold",
  "about": "Polished gold with the hairlines of years of wiping.",
  "order": 100,
  "layers": [
   {
    "surface": "metal_plain",
-   "metal": "gold",
    "set": {
-    "polish": 0.82,
+    "polish": 0.85,
     "hairlines": 0.3,
     "smears": 0.25,
-    "waves": 0.12
-   }
+    "waves": 0.1
+   },
+   "metal": "gold"
   }
  ]
 }

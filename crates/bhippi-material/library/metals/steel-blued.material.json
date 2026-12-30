@@ -1,21 +1,57 @@
 {
-  "format": "bhippi-material",
-  "version": 1,
-  "name": "Steel, blued",
-  "kind": "metals",
-  "family": "steel",
-  "order": 470,
-  "about": "Watch hands and screws, heated evenly until they turn deep blue.",
-  "words": ["watch", "screw", "spring"],
-  "metal": "iron",
-  "rough": 0.1,
-  "film": { "nm": [62, 68], "index": "hematite", "by": "patches" },
-  "weather": { "porous": 0.0, "beads": 0.7, "dirt": 0.3, "mohs": 6, "rust": "iron" },
-  "density": 7850,
-  "show": { "piece": "cog" },
-  "from": {
-    "rough": "[unverified] set by eye beside photographs",
-    "density": "[unverified]",
-    "film": "[unverified] thickness by eye after the colour; index: table of hematite"
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Blued steel",
+ "kind": "metals",
+ "family": "steel",
+ "about": "Dark blue gun steel, worn bright on the edges.",
+ "order": 204,
+ "layers": [
+  {
+   "surface": "metal_plain",
+   "set": {
+    "polish": 0.7,
+    "hairlines": 0.5
+   },
+   "metal": "iron"
+  },
+  {
+   "surface": "metal_plain",
+   "set": {
+    "polish": 0.7,
+    "hairlines": 0.35,
+    "smears": 0.45
+   },
+   "colors": {
+    "main": "#39404f"
+   },
+   "look": {
+    "f82": [
+     0.8,
+     0.85,
+     0.95
+    ]
+   },
+   "mask": {
+    "amount": 1,
+    "edges": -1.15,
+    "noise": 0.7,
+    "noise_size": 0.05,
+    "contrast": 0.25
+   }
+  },
+  {
+   "surface": "grime",
+   "mask": {
+    "amount": 0.02,
+    "hollows": 0.7,
+    "noise": 0.7,
+    "noise_size": 0.12,
+    "contrast": 0.8
+   },
+   "colors": {
+    "main": "#1c1a18"
+   }
   }
+ ]
 }

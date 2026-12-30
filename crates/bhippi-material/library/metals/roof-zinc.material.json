@@ -1,0 +1,44 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Standing seam roof",
+ "kind": "metals",
+ "family": "sheets",
+ "about": "Zinc sheets with folded seams, weathered blue-grey.",
+ "order": 305,
+ "show": {
+  "rise": 1,
+  "shape": "sphere",
+  "size": 1.1
+ },
+ "layers": [
+  {
+   "surface": "metal_sheet",
+   "set": {
+    "shape": 3,
+    "count": 0.15,
+    "screws": 0,
+    "dents_": 0.15,
+    "polish": 0.2
+   },
+   "metal": "zinc"
+  },
+  {
+   "surface": "patina",
+   "set": {
+    "runs": 0.6,
+    "crust": 0.3,
+    "thin": 0.1
+   },
+   "size": 1.4,
+   "colors": {
+    "main": "#7b868d",
+    "second": "#626c73",
+    "light": "#a4adb2"
+   },
+   "mask": {
+    "amount": 0.95
+   }
+  }
+ ]
+}

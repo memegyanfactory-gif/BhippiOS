@@ -1,0 +1,21 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Gold, satin",
+ "kind": "metals",
+ "family": "gold",
+ "about": "Soft, fine-blasted gold with finger marks.",
+ "order": 101,
+ "layers": [
+  {
+   "surface": "metal_plain",
+   "set": {
+    "polish": 0.42,
+    "hairlines": 0.15,
+    "smears": 0.55,
+    "waves": 0.1
+   },
+   "metal": "gold"
+  }
+ ]
+}

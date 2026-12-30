@@ -1,0 +1,44 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Aluminium, anodised champagne",
+ "kind": "metals",
+ "family": "aluminium",
+ "about": "Fine-blasted aluminium with dyed oxide.",
+ "order": 246,
+ "layers": [
+  {
+   "surface": "metal_plain",
+   "set": {
+    "polish": 0.48,
+    "hairlines": 0.12,
+    "smears": 0.12,
+    "waves": 0.04
+   },
+   "colors": {
+    "main": "#c7a878"
+   },
+   "look": {
+    "f82": [
+     0.9,
+     0.9,
+     0.9
+    ]
+   }
+  },
+  {
+   "surface": "metal_plain",
+   "set": {
+    "polish": 0.6
+   },
+   "metal": "aluminium",
+   "mask": {
+    "amount": -0.2,
+    "edges": 1.05,
+    "noise": 0.85,
+    "noise_size": 0.03,
+    "contrast": 0.08
+   }
+  }
+ ]
+}

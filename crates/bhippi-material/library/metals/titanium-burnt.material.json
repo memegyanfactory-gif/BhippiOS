@@ -1,0 +1,22 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Titanium, burnt",
+ "kind": "metals",
+ "family": "others",
+ "about": "An exhaust tip: straw, violet, blue.",
+ "order": 271,
+ "layers": [
+  {
+   "surface": "metal_heat",
+   "set": {
+    "hot": 0.95,
+    "bands": 0.5,
+    "polish": 0.66,
+    "scale_": 0.1
+   },
+   "metal": "titanium",
+   "size": 0.6
+  }
+ ]
+}

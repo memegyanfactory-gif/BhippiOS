@@ -1,29 +1,52 @@
 {
-  "format": "bhippi-material",
-  "version": 1,
-  "name": "Brass, aged",
-  "kind": "metals",
-  "family": "brass",
-  "order": 190,
-  "about": "A door handle nobody polishes: brown and dull, still bright where hands go.",
-  "words": ["antique", "old"],
-  "metal": "brass",
-  "rough": 0.2,
-  "pattern": {
-    "draw": "tarnished",
-    "size": 0.022,
-    "deep": 0.000002,
-    "much": 0.62,
-    "colors": [[0.135, 0.078, 0.03]],
-    "roughs": [0.48],
-    "seed": 21
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Brass, aged",
+ "kind": "metals",
+ "family": "brass",
+ "about": "Old brass: brown film, bright where hands touch it.",
+ "order": 132,
+ "layers": [
+  {
+   "surface": "metal_tarnish",
+   "set": {
+    "grown": 0.42,
+    "clouds": 0.8,
+    "polish": 0.62
+   },
+   "metal": "brass",
+   "colors": {
+    "dark": "#3a2a18"
+   }
   },
-  "weather": { "porous": 0.0, "beads": 0.7, "dirt": 0.5, "mohs": 3, "rust": "copper" },
-  "density": 8530,
-  "show": { "piece": "goblet" },
-  "from": {
-    "rough": "[unverified] set by eye beside photographs",
-    "pattern": "[unverified] size and depth by eye beside photographs",
-    "density": "[unverified]"
+  {
+   "surface": "metal_plain",
+   "set": {
+    "polish": 0.7,
+    "hairlines": 0.7
+   },
+   "metal": "brass",
+   "size": 0.3,
+   "mask": {
+    "amount": -0.05,
+    "edges": 1.0,
+    "noise": 0.6,
+    "noise_size": 0.05,
+    "contrast": 0.5
+   }
+  },
+  {
+   "surface": "grime",
+   "mask": {
+    "amount": 0.02,
+    "hollows": 0.9,
+    "noise": 0.6,
+    "noise_size": 0.1,
+    "contrast": 0.6
+   },
+   "colors": {
+    "main": "#241a10"
+   }
   }
+ ]
 }

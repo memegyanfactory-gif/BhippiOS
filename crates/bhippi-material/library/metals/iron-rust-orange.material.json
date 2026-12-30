@@ -1,0 +1,35 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Fresh rust",
+ "kind": "metals",
+ "family": "iron",
+ "about": "Orange bloom on steel after one night of rain.",
+ "order": 225,
+ "layers": [
+  {
+   "surface": "metal_plain",
+   "set": {
+    "polish": 0.4,
+    "smears": 0.8
+   },
+   "metal": "iron"
+  },
+  {
+   "surface": "rust",
+   "set": {
+    "spread": 0.72,
+    "powder": 0.95,
+    "flakes": 0,
+    "pits": 0.1,
+    "streaks": 0.6
+   },
+   "size": 0.5,
+   "colors": {
+    "main": "#8a4a24",
+    "light": "#b87436",
+    "dark": "#5a2f1c"
+   }
+  }
+ ]
+}

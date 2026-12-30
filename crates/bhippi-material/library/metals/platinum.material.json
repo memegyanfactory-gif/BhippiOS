@@ -1,20 +1,20 @@
 {
-  "format": "bhippi-material",
-  "version": 1,
-  "name": "Platinum",
-  "kind": "metals",
-  "family": "platinum",
-  "order": 570,
-  "about": "Heavy, grey and warm; it never tarnishes.",
-  "words": ["ring", "jewellery"],
-  "metal": "platinum",
-  "rough": 0.09,
-  "weather": { "porous": 0.0, "beads": 0.7, "dirt": 0.3, "mohs": 3.5, "rust": "none" },
-  "density": 21452,
-  "show": { "piece": "goblet" },
-  "from": {
-    "rough": "[unverified] set by eye beside photographs",
-    "density": "Wikipedia, infobox of the element, density at 20 °C",
-    "weather": "Wikipedia, Hardnesses of the elements (data page), Mohs"
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Platinum",
+ "kind": "metals",
+ "family": "others",
+ "about": "A wedding ring in the shop window.",
+ "order": 275,
+ "layers": [
+  {
+   "surface": "metal_plain",
+   "set": {
+    "polish": 0.9,
+    "hairlines": 0.2,
+    "smears": 0.1
+   },
+   "metal": "platinum"
   }
+ ]
 }

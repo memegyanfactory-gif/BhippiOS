@@ -1,0 +1,22 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Steel, heat coloured",
+ "kind": "metals",
+ "family": "steel",
+ "about": "Straw, purple and blue from the welding torch.",
+ "order": 205,
+ "layers": [
+  {
+   "surface": "metal_heat",
+   "set": {
+    "hot": 0.6,
+    "bands": 0.55,
+    "polish": 0.55,
+    "scale_": 0.3
+   },
+   "metal": "iron",
+   "size": 0.55
+  }
+ ]
+}

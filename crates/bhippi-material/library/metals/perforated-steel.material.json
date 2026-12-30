@@ -1,0 +1,23 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Perforated steel",
+ "kind": "metals",
+ "family": "open metal",
+ "about": "Punched sheet of a loudspeaker or a fan.",
+ "order": 310,
+ "show": {
+  "size": 0.14
+ },
+ "layers": [
+  {
+   "surface": "metal_holes",
+   "set": {
+    "shape": 0,
+    "count": 0.3,
+    "open_": 0.55
+   },
+   "metal": "stainless"
+  }
+ ]
+}

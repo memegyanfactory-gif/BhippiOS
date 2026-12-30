@@ -1,0 +1,38 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Tread plate",
+ "kind": "metals",
+ "family": "steel",
+ "about": "Steel floor with raised bars, worn bright on top, dirt between.",
+ "order": 208,
+ "layers": [
+  {
+   "surface": "metal_tread",
+   "metal": "stainless-ferritic"
+  },
+  {
+   "surface": "grime",
+   "mask": {
+    "amount": 0.1,
+    "hollows": 0.9,
+    "noise": 0.6,
+    "noise_size": 0.3,
+    "contrast": 0.7
+   }
+  },
+  {
+   "surface": "scratches",
+   "set": {
+    "much": 0.6
+   },
+   "size": 0.4,
+   "colors": {
+    "main": "#d2d4d6"
+   },
+   "mask": {
+    "amount": 0.7
+   }
+  }
+ ]
+}

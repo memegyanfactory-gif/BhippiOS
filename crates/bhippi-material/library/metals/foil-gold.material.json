@@ -1,0 +1,19 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Gold foil",
+ "kind": "metals",
+ "family": "gold",
+ "about": "Crumpled gold wrapping.",
+ "order": 251,
+ "layers": [
+  {
+   "surface": "metal_foil",
+   "set": {
+    "crumpled": 0.85,
+    "polish": 0.85
+   },
+   "metal": "gold"
+  }
+ ]
+}

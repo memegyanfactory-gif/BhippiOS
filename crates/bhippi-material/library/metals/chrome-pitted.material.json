@@ -1,0 +1,41 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Chrome, pitted",
+ "kind": "metals",
+ "family": "chrome",
+ "about": "Old chrome: rust points come through.",
+ "order": 261,
+ "layers": [
+  {
+   "surface": "metal_plain",
+   "set": {
+    "polish": 0.9,
+    "hairlines": 0.5,
+    "smears": 0.4
+   },
+   "metal": "chromium"
+  },
+  {
+   "surface": "rust",
+   "set": {
+    "spread": 0.33,
+    "powder": 0.3,
+    "flakes": 0,
+    "pits": 0.2,
+    "streaks": 0.35
+   },
+   "size": 0.35
+  },
+  {
+   "surface": "grime",
+   "mask": {
+    "amount": 0.04,
+    "hollows": 0.7,
+    "noise": 0.8,
+    "noise_size": 0.2,
+    "contrast": 0.8
+   }
+  }
+ ]
+}

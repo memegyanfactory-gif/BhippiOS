@@ -13,8 +13,8 @@ void surface(vec2 u,inout Surf s){
  float p=fbm(u,ivec2(44),3,.6,3)*.5+fbm(u,ivec2(17),2,.5,5)*.35;
  vec2 q=u+vec2(0,.004*fbm(u,ivec2(3,4),3,.5,7));float b=gn(q,ivec2(3,150),9)*.5+gn(q,ivec2(6,64),11)*.45+gn(q,ivec2(2,260),13)*.35;b*=.65+.6*fb(u,ivec2(3,7),3,.5,15);
  float r=belly(bend(u,ivec2(60),2,.5,17),ivec2(66),2,.5,19)-.4;float d=smoothstep(.0,.9,spots(u,ivec2(26),.22*specks,.12,21));
- float cloud=fbm(u,ivec2(3),4,.55,25);
- s.col=c_main*(1.+.035*cloud+.05*b*brush+.03*r*roller);
+ float cloud=fbm(bend(u,ivec2(3),3,.6,27),ivec2(3),6,.6,25);float fine=fbm(u,ivec2(120),3,.8,29);
+ s.col=c_main*(1.+.055*cloud+.07*b*brush+.03*r*roller+.012*fine);
  s.h=.42+.16*p*peel+.30*b*brush+.34*r*roller+.35*d;
- s.rough=mix(.82,.05,pow(shine,.7))+.02*cloud+.05*brush*abs(b)+.04*roller*r;
+ s.rough=mix(.82,.05,pow(shine,.7))*(1.+.16*cloud+.05*fine)+.05*brush*abs(b)+.04*roller*r;
 }

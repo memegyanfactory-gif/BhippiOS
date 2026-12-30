@@ -1,0 +1,36 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Corrugated iron, new",
+ "kind": "metals",
+ "family": "sheets",
+ "about": "Galvanised waves with screws.",
+ "order": 300,
+ "show": {
+  "rise": 1,
+  "shape": "sphere",
+  "size": 0.9
+ },
+ "layers": [
+  {
+   "surface": "metal_sheet",
+   "set": {
+    "count": 0.45,
+    "dents_": 0.2,
+    "polish": 0.5
+   },
+   "metal": "zinc"
+  },
+  {
+   "surface": "grime",
+   "mask": {
+    "amount": 0.03,
+    "hollows": 0.4,
+    "noise": 0.9,
+    "noise_size": 0.8,
+    "contrast": 0.8,
+    "streaks": 0.5
+   }
+  }
+ ]
+}

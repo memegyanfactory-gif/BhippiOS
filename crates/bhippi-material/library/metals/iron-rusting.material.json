@@ -1,0 +1,41 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Rusting steel",
+ "kind": "metals",
+ "family": "iron",
+ "about": "Bare steel in the first wet winter: points, blotches, runs.",
+ "order": 224,
+ "layers": [
+  {
+   "surface": "metal_plain",
+   "set": {
+    "polish": 0.45,
+    "hairlines": 0.5,
+    "smears": 0.7,
+    "waves": 0.2
+   },
+   "metal": "iron"
+  },
+  {
+   "surface": "rust",
+   "set": {
+    "spread": 0.62,
+    "streaks": 0.6
+   },
+   "mask": {
+    "amount": 1
+   }
+  },
+  {
+   "surface": "grime",
+   "mask": {
+    "amount": 0.04,
+    "hollows": 0.5,
+    "noise": 0.8,
+    "noise_size": 0.4,
+    "contrast": 0.8
+   }
+  }
+ ]
+}

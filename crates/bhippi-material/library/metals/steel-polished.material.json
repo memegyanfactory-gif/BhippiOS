@@ -1,0 +1,21 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Stainless steel, polished",
+ "kind": "metals",
+ "family": "steel",
+ "about": "Mirror-bright stainless steel with fine wiping marks.",
+ "order": 200,
+ "layers": [
+  {
+   "surface": "metal_plain",
+   "set": {
+    "polish": 0.92,
+    "hairlines": 0.35,
+    "smears": 0.3,
+    "waves": 0.08
+   },
+   "metal": "stainless"
+  }
+ ]
+}

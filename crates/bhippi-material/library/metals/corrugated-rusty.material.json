@@ -1,0 +1,46 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Corrugated iron, rusty",
+ "kind": "metals",
+ "family": "sheets",
+ "about": "The roof of an old shed.",
+ "order": 301,
+ "show": {
+  "rise": 1,
+  "shape": "sphere",
+  "size": 0.9
+ },
+ "layers": [
+  {
+   "surface": "metal_sheet",
+   "set": {
+    "count": 0.45,
+    "dents_": 0.7,
+    "polish": 0.25
+   },
+   "metal": "zinc"
+  },
+  {
+   "surface": "rust",
+   "set": {
+    "spread": 0.74,
+    "powder": 0.5,
+    "streaks": 0.9,
+    "flakes": 0.25
+   },
+   "size": 1.1
+  },
+  {
+   "surface": "grime",
+   "mask": {
+    "amount": 0.12,
+    "hollows": 0.5,
+    "noise": 0.8,
+    "noise_size": 0.9,
+    "contrast": 0.7,
+    "streaks": 0.8
+   }
+  }
+ ]
+}

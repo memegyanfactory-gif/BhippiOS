@@ -1,0 +1,21 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Aluminium, raw",
+ "kind": "metals",
+ "family": "aluminium",
+ "about": "Mill-bright aluminium sheet with handling marks.",
+ "order": 240,
+ "layers": [
+  {
+   "surface": "metal_plain",
+   "set": {
+    "polish": 0.55,
+    "hairlines": 0.6,
+    "smears": 0.4,
+    "waves": 0.25
+   },
+   "metal": "aluminium"
+  }
+ ]
+}

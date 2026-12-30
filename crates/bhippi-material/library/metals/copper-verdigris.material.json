@@ -1,0 +1,55 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Copper roof, green",
+ "kind": "metals",
+ "family": "copper",
+ "about": "Copper that has been in the rain for a hundred years.",
+ "order": 123,
+ "layers": [
+  {
+   "surface": "metal_tarnish",
+   "set": {
+    "grown": 0.85,
+    "polish": 0.3
+   },
+   "metal": "copper",
+   "colors": {
+    "dark": "#33201a"
+   }
+  },
+  {
+   "surface": "patina",
+   "set": {
+    "runs": 0.75,
+    "clouds": 0.7,
+    "crust": 0.65,
+    "thin": 0.35
+   },
+   "colors": {
+    "main": "#6a9c89",
+    "second": "#47705f",
+    "light": "#a0c4b2"
+   },
+   "mask": {
+    "amount": 0.95,
+    "edges": -0.45,
+    "noise": 0.7,
+    "noise_size": 0.35,
+    "contrast": 0.4,
+    "streaks": 0.6
+   }
+  },
+  {
+   "surface": "grime",
+   "mask": {
+    "amount": 0.04,
+    "hollows": 0.5,
+    "noise": 0.8,
+    "noise_size": 0.6,
+    "contrast": 0.8,
+    "streaks": 0.7
+   }
+  }
+ ]
+}
