@@ -1,7 +1,7 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 418 pieces now.
+stands in `FLEET.md`. 419 pieces now.
 
 ## Race and sports cars (`sports`): 33
 
@@ -96,7 +96,7 @@ stands in `FLEET.md`. 418 pieces now.
 | amphibian-8x8 | Otter 8x8 | Amphibious eight-wheeler | 150,479 | 3.1 m |
 | desert-racer | Dust Devil 88 | Desert racing truck | 268,340 | 4.8 m |
 
-## Trucks, vans and buses (`trucks`): 48
+## Trucks, vans and buses (`trucks`): 49
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -115,7 +115,7 @@ stands in `FLEET.md`. 418 pieces now.
 | garbage-side | Magpie Reach 22 | Garbage truck, side loader | 335,999 | 8.7 m |
 | street-sweeper | Brushtail 15 | Street sweeper | 318,302 | 7.3 m |
 | truck-ladder | Redwing Reach 32 | Turntable ladder | 346,807 | 10.0 m |
-| truck-fridge | Meridian Frost | Refrigerated truck | 653,780 | 10.4 m |
+| truck-fridge | Meridian Frost | Refrigerated truck | 481,606 | 10.4 m |
 | truck-tanker | Meridian Lumena | Fuel tanker | 335,691 | 10.2 m |
 | truck-mixer | Meridian Site 32 | Concrete mixer | 362,457 | 10.2 m |
 | truck-dump | Meridian Site 41 | Dump truck | 477,499 | 8.8 m |
@@ -123,6 +123,7 @@ stands in `FLEET.md`. 418 pieces now.
 | truck-skip | Meridian Skip 18 | Skip loader | 438,557 | 7.8 m |
 | truck-tow | Dunmore Recovery | Tow truck | 380,277 | 7.8 m |
 | truck-snow | Dunmore Winter 26 | Snow plough | 307,167 | 10.7 m |
+| truck-carrier | Dunmore Autohaul | Car carrier | 571,831 | 10.2 m |
 | trailer-box | Longway 53 | Box trailer | 311,973 | 14.8 m |
 | trailer-curtain | Linea 136 Curtain | Curtain trailer | 249,981 | 13.8 m |
 | trailer-tanker | Lattea 30 | Milk tank trailer | 152,486 | 13.5 m |
@@ -198,7 +199,7 @@ stands in `FLEET.md`. 418 pieces now.
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
-| tank-main | Aurochs 120 | Main battle tank | 367,135 | 10.5 m |
+| tank-main | Aurochs 120 | Main battle tank | 367,015 | 10.5 m |
 | tank-medium | Hobnail 75 | Medium tank, 1940s | 308,452 | 6.7 m |
 | ifv | Bulwark 35 | Infantry fighting vehicle | 314,497 | 7.4 m |
 | howitzer | Basalt 155 | Self-propelled howitzer | 338,626 | 11.5 m |
@@ -213,7 +214,7 @@ stands in `FLEET.md`. 418 pieces now.
 | tank-1917 | Old Rhino | Heavy tank, 1917 | 299,484 | 7.2 m |
 | gun-towed | Longbow 105 | Field howitzer, 1940s | 48,816 | 5.5 m |
 | apc-wheeled | Vanguard 8x8 | Wheeled carrier 8x8 | 268,169 | 6.9 m |
-| armoured-car | Kestrel 37 | Armoured car, 1940s | 183,062 | 4.7 m |
+| armoured-car | Kestrel 37 | Armoured car, 1940s | 183,002 | 4.7 m |
 | mrap | Citadel | Mine-proof truck | 204,096 | 6.4 m |
 | scout-car | Whippet | Scout car, 1940s | 130,206 | 5.7 m |
 | half-track | Teamster | Half-track carrier, 1940s | 196,028 | 6.1 m |
