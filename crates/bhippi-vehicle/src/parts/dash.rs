@@ -541,7 +541,7 @@ fn spokes(g: &mut Geo, r: f64, style: &str, m: Mat, letter: &str) {
     for l in ribbons.iter().filter(|l| l.len() > 1) {
         let s = grid(l.len() - 1, 1, Mat::Satin, |i, j| {
             let q = l[i][j];
-            v((q[0] - long / 2.0) * h, (q[1] - 0.5) * h, 0.0236)
+            v((q[0] - long / 2.0) * h, (q[1] - 0.5) * h, 0.0240)
         });
         g.add(s.facing(Z).shaded(40.0));
     }
