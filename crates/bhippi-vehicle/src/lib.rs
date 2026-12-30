@@ -822,10 +822,10 @@ fn shape_of(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
                 return Err("a lathe needs two points or more".into());
             }
             let g = match arc {
-                Some(a) => mesh::lathe_arc(&l, *n, *a, m(k)?),
-                None => mesh::lathe(&l, *n, m(k)?),
+                Some(a) => mesh::rounded(mesh::lathe_arc(&l, *n, *a, m(k)?).shaded(38.0)),
+                None => mesh::lathe(&l, *n, m(k)?).shaded(38.0),
             };
-            pair(g.shaded(38.0).turned(*rot).at(V::of(*at)), *both)
+            pair(g.turned(*rot).at(V::of(*at)), *both)
         }
         Part::Loft { s, along, m: k, smooth, n, both } => {
             pair(trim::sections(s, along, *smooth, *n, m(k)?)?, *both)
@@ -3460,10 +3460,17 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>, limit: u32) -> Result<Vehicle, St
     for (k, p) in pieces.iter().enumerate() {
         let g = &p.geo;
         let from = p.as_piece.unwrap_or(k);
+        let moved = |m: Mat| match spec.skin.get(m.name()).and_then(|s| s.split(':').next()) {
+            Some("beam" | "log" | "bark") => f64::MAX,
+            Some(s) if s.starts_with("rock_") || s == "concrete" => 0.7,
+            _ => 0.0,
+        };
+        let sawn = g.sawn(moved);
         type Made = (SceneMesh, HashMap<(u32, u32), u32>, Vec<u16>);
         let mut parts: BTreeMap<usize, Made> = BTreeMap::new();
         for (j, (q, m)) in g.q.iter().zip(&g.m).enumerate() {
             let own = own_at(k, j);
+            let sawn = if moved(*m) > 0.0 { &sawn[..] } else { &[] };
             let at = keys[&(*m, p.inside, p.half(q, *m), shrink(k, p, q, *m), own.is_some())];
             // A face with a picture of its own shares no corner.
             let alone = own.map_or(u32::MAX, |_| j as u32);
@@ -3494,7 +3501,10 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>, limit: u32) -> Result<Vehicle, St
                         let uv = g.uv[i];
                         mesh.uvs2.push([(uv[0] * k + x) as f32, (uv[1] * k + y) as f32]);
                     } else if metric[at] > 0.0 {
-                        mesh.uvs2.push(g.uv[i].map(|c| (c * metric[at]) as f32));
+                        let [x, y] = sawn.get(i).copied().unwrap_or_default();
+                        let uv = g.uv[i];
+                        let c = [uv[0] * metric[at] + x, uv[1] * metric[at] + y];
+                        mesh.uvs2.push(c.map(|c| c as f32));
                     }
                     on.extend(p.belt.as_ref().map(|b| b.link(g.isl[i])));
                     mesh.positions.len() as u32 - 1

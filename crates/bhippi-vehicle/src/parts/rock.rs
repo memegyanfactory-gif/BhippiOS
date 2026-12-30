@@ -257,14 +257,15 @@ fn layered(r: &Rock, m: Mat) -> Geo {
     let [w, h, d] = r.size;
     let mut c = Chance((r.seed * 1013.0) as u64 + 29);
     // Its outline: upright planes round the middle.
-    let faces = r.faces.max(5);
-    let sides: Vec<([f64; 2], f64)> = (0..faces)
+    let around = r.faces.max(5);
+    let sides: Vec<([f64; 2], f64)> = (0..around)
         .map(|k| {
-            let a = (k as f64 + c.next() * 0.8) / faces as f64 * TAU;
+            let a = (k as f64 + c.next() * 0.8) / around as f64 * TAU;
             ([a.cos(), a.sin()], mix(0.80, 1.0, c.next()))
         })
         .collect();
     let sharp = mix(40.0, 3.0, r.round.clamp(0.0, 1.0).sqrt());
+    let sharp_ = smooth(0.34, 0.12, r.round);
     let q = if r.q > 0.0 { r.q } else { ((w + d) / 84.0).clamp(0.012, 0.4) };
     let n = (((w + d) * 1.6 / q) as usize / 4 * 4).clamp(16, 200);
     let wide = |y: f64| {
@@ -314,8 +315,14 @@ fn layered(r: &Rock, m: Mat) -> Geo {
                         0.62,
                         noise(v(co * 1.9 + 70.0, y / (r.layer * 1.7), s * 1.9 + r.seed), 0),
                     );
+                    // Broken faces, unless it is worn round.
+                    let (t, size) = (i as f64 / n as f64, [(w + d) * 1.5, h]);
+                    let broke =
+                        |tall: f64, k: f64| faces(t, y, size, tall.min(h), r.seed + k) * sharp_;
+                    let broke = 1.9 * broke(r.layer * 1.7, 5.0) + 0.9 * broke(r.layer * 0.7, 9.0);
                     let back = r.step * (0.45 * out + own + 0.5 * split)
                         + worn * (0.12 + 1.05 * open)
+                        - r.rough * broke
                         + r.rough * (0.5 * uneven(p, r.layer * 1.6, 3, r.seed) + 0.5)
                         + r.rough * 1.5 * uneven(p, (w + d + h) * 0.13, 3, r.seed + 6.0);
                     p - v(co, 0.0, s) * back + Y * wave(p)
@@ -463,10 +470,11 @@ fn round_about(x: f64, y: f64, waves: f64, seed: f64) -> f64 {
     noise(v(a.cos() * k + 40.0 + seed * 3.1, a.sin() * k + 40.0, y + seed * 7.7), 0)
 }
 
-/// The big faces of a crag, each leaning its own way, that meet in edges and
-/// clefts: 0 on the whole, the same at both ends of a stretch.
-fn faces(x: f64, y: f64, size: [f64; 2], seed: f64) -> f64 {
-    let high = size[1] / (size[1] / 2.6).round().max(1.0);
+/// The faces of a crag, about `tall` high, each leaning its own way, that
+/// meet in edges and clefts: 0 on the whole, the same at both ends of a
+/// stretch.
+fn faces(x: f64, y: f64, size: [f64; 2], tall: f64, seed: f64) -> f64 {
+    let high = size[1] / (size[1] / tall).round().max(1.0);
     let many = (size[0] / (high * 1.1)).round().max(3.0) as i64;
     let (cx, cy) = (x * many as f64, y / high);
     let (i, j) = (cx.floor() as i64, cy.floor() as i64);
@@ -488,7 +496,7 @@ fn faces(x: f64, y: f64, size: [f64; 2], seed: f64) -> f64 {
 fn cliff(r: &Rock, m: Mat, top: Mat) -> Geo {
     let [w, h, d] = r.size;
     let mut c = Chance((r.seed * 787.0) as u64 + 11);
-    let q = if r.q > 0.0 { r.q } else { (w / 120.0).clamp(0.04, 0.4) };
+    let q = if r.q > 0.0 { r.q } else { (w / 160.0).clamp(0.04, 0.4) };
     let n = (w / q).ceil() as usize;
     let waves = (w / 2.6).max(2.0);
     // Joints that go up through some beds: a number for the block between two
@@ -509,12 +517,21 @@ fn cliff(r: &Rock, m: Mat, top: Mat) -> Geo {
         (mix(half, own(i, 2), smooth(0.0, q * 1.6, edge)), edge)
     };
     let front = |x: f64, y: f64, bed: usize, set: usize, out: f64, worn: f64| -> V {
-        let own = round_about(x, bed as f64 * 5.3, waves * 2.0, r.seed + 2.0);
+        // Some beds have grown together: they stand out as one there, and no
+        // line shows between them.
+        let grown = smooth(0.42, 0.58, round_about(x, set as f64 * 2.9, waves, r.seed + 31.0));
+        let own = |b: f64| round_about(x, b * 5.3, waves * 2.0, r.seed + 2.0);
+        let own = mix(own(bed as f64), own(set as f64 + 0.5), grown);
+        let out = mix(out, lattice(set as i64, 5, r.seed as i64), grown);
         // A joint never runs quite straight, and it opens and closes.
-        let bend = round_about(x, y / (r.layer * 1.3), waves * 3.0, r.seed + 21.0) - 0.5;
-        let at = (x + bend * r.layer * 1.1 / w).rem_euclid(1.0);
-        let (id, edge) = block(at, set);
-        let (id2, edge2) = block((at + 0.37).fract(), set + 40);
+        let bend = round_about(x, y / (h * 0.36), waves * 1.1, r.seed + 21.0) - 0.5;
+        let shake = round_about(x, y / 0.7, waves * 1.6, r.seed + 27.0) - 0.5;
+        // The squares themselves lean with it: a joint keeps to one column of
+        // them, or it would be a stair.
+        let thick = r.layer.min(0.8);
+        let aside = thick * (0.55 * bend + 0.16 * shake) * smooth(0.0, 0.05, x.min(1.0 - x));
+        let (id, edge) = block(x.rem_euclid(1.0), set);
+        let (id2, edge2) = block((x + 0.37).fract(), set + 40);
         let open =
             smooth(0.38, 0.62, round_about(x, y / (r.layer * 2.4), waves * 1.8, r.seed + 23.0));
         let loose = smooth(0.36, 0.60, round_about(x, y / (h * 0.3), waves * 1.2, r.seed + 25.0));
@@ -527,16 +544,22 @@ fn cliff(r: &Rock, m: Mat, top: Mat) -> Geo {
         let fine = round_about(x, y / 0.55, w / 0.55, r.seed + 4.0) - 0.5;
         let least = (q * 4.5).max(0.16);
         let finer = round_about(x, y / least, w / least, r.seed + 6.0) - 0.5;
-        let z = d * (0.40 * big + 0.42 * faces(x, y, [w, h], r.seed) + 0.20 * mid - 0.42 * lean)
+        // Where it broke, small faces lie on the large ones.
+        let broke = |tall: f64, k: f64| faces(x, y, [w, h], tall, r.seed + k);
+        let sharp = 1.0 - r.round.clamp(0.0, 1.0);
+        let small = sharp * (2.6 * broke(1.05, 5.0) + 1.25 * broke(0.42, 9.0));
+        let z = d
+            * (0.30 * big + 0.62 * broke(2.9, 0.0) + mix(0.10, 0.20, 1.0 - sharp) * mid
+                - 0.42 * lean)
             - r.step * (blocks + joints)
-            - worn * (0.25 + 0.9 * open)
-            + r.rough * (fine * 1.7 + finer * 0.7);
+            - worn * (0.12 + 1.0 * open) * (1.0 - 0.9 * grown)
+            + r.rough * (small + mix(1.7, 0.6, sharp) * fine + mix(0.7, 0.5, sharp) * finer);
         // Beds dip and rise a little.
-        let wave = r.layer * 0.8 * (round_about(x, 0.0, waves * 0.45, r.seed + 12.0) - 0.5)
-            + r.layer
+        let wave = thick * 0.8 * (round_about(x, 0.0, waves * 0.45, r.seed + 12.0) - 0.5)
+            + thick
                 * 0.35
                 * (round_about(x, y / (r.layer * 2.0), waves * 2.2, r.seed + 13.0) - 0.5);
-        v((x - 0.5) * w, y + wave * smooth(0.0, h * 0.2, y), z)
+        v((x - 0.5) * w + aside, y + wave * smooth(0.0, h * 0.2, y), z)
     };
     let mut rows: Vec<Vec<V>> = Vec::new();
     let (mut set, mut left) = (0usize, 0usize);
@@ -618,13 +641,24 @@ fn arch(r: &Rock, m: Mat) -> Geo {
 fn heap(r: &Rock, m: Mat, under: Option<Mat>) -> Geo {
     let [w, h, d] = r.size;
     let mut c = Chance((r.seed * 1019.0) as u64 + 41);
+    // How far it reaches to a side: never a clean oval.
+    let reach = |s: f64, co: f64| {
+        let wild = noise(v(co * 2.0 + 9.0, s * 2.0 + 9.0, r.seed), 0)
+            + 0.4 * noise(v(co * 9.0 + 9.0, s * 9.0 + 9.0, r.seed), 0);
+        mix(0.78, 1.04, wild / 1.4)
+    };
     let high = |x: f64, z: f64| -> f64 {
         if h <= 0.0 {
             return 0.0;
         }
-        let t = (2.0 * x / w).hypot(2.0 * z / d);
+        let (a, b) = (2.0 * x / w, 2.0 * z / d);
+        let t = a.hypot(b);
+        let t = t / reach(b / t.max(1e-9), a / t.max(1e-9));
         let wild = uneven(v(x, 0.0, z), (w + d) * 0.12, 3, r.seed);
-        (h * (1.0 - t).max(0.0).powf(0.85) * (1.0 + 0.16 * wild)).max(0.0)
+        // It runs out thin at its rim.
+        let s = (1.0 - t).max(0.0);
+        let rim = (s / 0.3).min(1.0).powf(0.7);
+        (h * s.powf(0.85) * rim * (1.0 + 0.16 * wild)).max(0.0)
     };
     let mut g = Geo::default();
     if let Some(k) = under {
@@ -632,9 +666,7 @@ fn heap(r: &Rock, m: Mat, under: Option<Mat>) -> Geo {
         let ground = grid(na, nr, k, |i, j| {
             let (s, co) = ((i % na) as f64 / na as f64 * TAU).sin_cos();
             let t = 1.0 - j as f64 / nr as f64 * 0.985;
-            let wild = noise(v(co * 2.0 + 9.0, s * 2.0 + 9.0, r.seed), 0)
-                + 0.4 * noise(v(co * 9.0 + 9.0, s * 9.0 + 9.0, r.seed), 0);
-            let e = t * mix(0.78, 1.04, wild / 1.4);
+            let e = t * reach(s, co);
             let (x, z) = (co * w / 2.0 * e, s * d / 2.0 * e);
             let low = if h > 0.0 { 0.004 } else { 0.004 + 0.014 * (1.0 - t.powi(6)) };
             v(x, high(x, z) + low - if j == 0 { 0.03 } else { 0.0 }, z)
@@ -709,7 +741,8 @@ fn mossy(g: &Geo, r: &Rock, moss: Mat) -> Geo {
         let n = out.get(&key(*p)).copied().unwrap_or(Y).unit();
         let wish = clouds(*p * (3.4 / size.max(0.3)) + v(r.seed * 5.0, 2.0, 1.0), 5, 0);
         let up = smooth(0.10, 0.75, n.y);
-        let on = (wish + 0.42 * (up - 1.0) - (0.80 - 0.62 * r.moss)) / 0.10;
+        let steep = if r.i == "cliff" { 0.70 } else { 0.42 };
+        let on = (wish + steep * (up - 1.0) - (0.80 - 0.62 * r.moss)) / 0.10;
         grown[k] = on;
         let tuft = 0.65 + 0.7 * noise(*p * (1.0 / 0.055), 0);
         *p += (n + Y * 0.35).unit() * lift * on.clamp(-0.8, 1.0) * tuft;
@@ -764,7 +797,7 @@ pub(crate) fn rock(r: &Rock, mat: &dyn Fn(&str) -> Result<Mat, String>) -> Resul
         "block" => (stone(r, m), soft(26.0, 50.0)),
         "layers" => (layered(r, m), 34.0),
         "columns" => (columns(r, m), 36.0),
-        "cliff" => (cliff(r, m, top), 38.0),
+        "cliff" => (cliff(r, m, top), soft(26.0, 50.0)),
         "arch" => (arch(r, m), 50.0),
         "heap" => {
             let under = if r.m3.is_empty() { None } else { Some(top) };

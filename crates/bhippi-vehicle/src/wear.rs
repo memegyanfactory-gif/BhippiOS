@@ -161,6 +161,8 @@ struct House {
     brittle: Vec<Mat>,
     /// Cloth and leaves: no rain runs down them.
     spare: Vec<Mat>,
+    /// Grown stone and earth: nobody built or mended it.
+    grown: Vec<Mat>,
     /// 1 rust, 2 copper, 3 lead.
     bleeds: Vec<(Mat, u8)>,
     foot: f64,
@@ -277,6 +279,10 @@ impl Ways {
                 patches: one(w.patches, 0.20),
                 brittle: w.brittle.iter().map(mat).collect::<Result<_, _>>()?,
                 spare: w.spare.iter().map(mat).collect::<Result<_, _>>()?,
+                grown: (spec.skin.iter())
+                    .filter(|(_, s)| crate::skins::grown(s.split(':').next().unwrap_or("")))
+                    .filter_map(|(m, _)| Mat::of(m))
+                    .collect(),
                 bleeds: (w.bleeds.iter())
                     .map(|(m, what)| {
                         let kind = match what.as_str() {
@@ -441,7 +447,9 @@ impl Ways {
     fn drawn(&self, s: &Spot, f: f64, along: f64, seed: f64) -> f64 {
         let f = f.min(0.6 / self.px.max(1e-9));
         let t = self.flow.cross(s.n);
-        let k = self.side.map(|u| t.dot(u).abs().powi(3) + 1e-9);
+        // Seen from one side or the other, hardly both: along the depth of a
+        // rough face the noise would draw its heights like those on a map.
+        let k = self.side.map(|u| t.dot(u).abs().powi(12) + 1e-9);
         let d = s.p.dot(self.flow) * along;
         let one = |h: f64, z: f64| clouds(v(h * f, d, z), 2, 0);
         (one(s.p.dot(self.side[0]), seed) * k[0] + one(s.p.dot(self.side[1]), seed + 9.7) * k[1])
@@ -502,6 +510,58 @@ impl Ways {
             most = most.max(on * (real / thick).sqrt() * mix(0.5, 1.0, h(6.0)));
         }
         most
+    }
+
+    /// What weather leaves on grown stone: broad clouds, dark curtains where
+    /// water comes down its steep sides, ochre where no rain reaches, dirt in
+    /// its clefts and a damp foot. All its patterns are drawn in space, so
+    /// that none follows the way a small face happens to look.
+    fn grown(&self, h: &House, s: &Spot, was: Skin) -> Skin {
+        let mut o = was;
+        let (p, n) = (s.p, s.n);
+        let q = p + v(h.seed, h.seed * 0.37, h.seed * 1.7);
+        // Large on a cliff, small on a stone.
+        let f = 1.0 / self.unit.clamp(0.45, 2.2);
+        let (huge, big) = (self.cloud(q, 0.30 * f, 3, 3.0), self.cloud(q, 1.1 * f, 4, 13.0));
+        let (mid, fine) = (self.cloud(q, 4.2 * f, 4, 31.0), self.cloud(q, 19.0, 3, 71.0));
+        let (up, steep) = (smooth(0.25, 0.80, n.y), 1.0 - smooth(0.35, 0.80, n.y));
+        let tone = 0.70 * (huge - 0.5) + 0.60 * (big - 0.5) + 0.40 * (mid - 0.5);
+        o.color = o.color.map(|c| c * (1.0 + h.tone * tone).max(0.0));
+        // Curtains, drawn out downwards.
+        let down = |k: f64, long: f64, seed: f64| {
+            let b = (self.cloud(q, 1.3 * f, 2, seed) - 0.5) * 0.5 / f;
+            let p = v((q.x + b) * k * f, q.y * k * f / long, (q.z + b) * k * f);
+            clouds(p + v(seed, seed * 1.7, seed * 0.3), 3, 0)
+        };
+        if self.streaks > 0.0 && steep > 0.0 {
+            let k = 0.75 * smooth(0.50, 0.70, down(1.1, 9.0, 160.0))
+                + 0.55 * smooth(0.52, 0.72, down(3.6, 13.0, 170.0));
+            let k = k * steep * smooth(0.30, 0.62, huge) * (0.6 + 0.8 * mid);
+            let g = (0.2126 * was.color[0] + 0.7152 * was.color[1] + 0.0722 * was.color[2]) * 0.34;
+            let c = mix3([g * 0.98, g, g * 0.95], ALGAE[1], h.moss * 0.5);
+            o.under((k * (0.35 + 0.9 * self.streaks)).min(0.85), c, 0.90, 0.0);
+        }
+        // Ochre in the dry.
+        let dry = smooth(0.55, 0.25, s.light) * smooth(0.40, 0.62, big) * (1.0 - up);
+        let c = [was.color[0] * 1.10, was.color[1] * 0.80, was.color[2] * 0.48];
+        o.under(dry * h.tone * 0.55, c, 0.95, 0.0);
+        let shut = 1.0 - s.near;
+        let k = self.grime * smooth(0.18, 0.95, shut + 0.5 * (mid - 0.5) + 0.3 * (fine - 0.5));
+        o.under(k * 0.60, RUN, 0.93, 0.0);
+        // What looks up is bleached, and earth and dust stay on it.
+        if up > 0.0 {
+            let k = up * self.fade * 0.5;
+            o.color = o.color.map(|c| mix(c, c * 1.18 + 0.012, k));
+            let k = up * smooth(0.36, 0.66, 0.6 * mid + 0.4 * big);
+            o.under(k * (0.10 + self.film * 1.2).min(0.7), self.dirt, 0.95, 0.0);
+            let green = up * h.moss * smooth(0.44, 0.62, 0.5 * mid + 0.3 * fine + 0.2 * huge);
+            o.under(green * 0.70, ALGAE[1], 0.96, 0.0);
+        }
+        let y = (p.y - h.foot) / (0.10 + 0.55 * big) * f;
+        let wet = smooth(1.0, 0.15, y + 0.6 * (mid - 0.5)) * steep;
+        o.under(wet * h.damp * 0.75, [0.050, 0.044, 0.032], 0.86, 0.0);
+        o.color = o.color.map(|c| c.clamp(0.0, 1.0));
+        o
     }
 
     /// What years of sun, rain and frost leave of a building's skin.
@@ -646,7 +706,8 @@ impl Ways {
         // Rain: it runs off sills, ledges and copings, most at their ends, and
         // leaves what it carried.
         let green = h.moss * smooth(0.42, 0.68, huge);
-        if self.streaks > 0.0 && n.y < 0.92 && n.y > -0.3 {
+        let hangs = smooth(-0.45, -0.15, n.y) * smooth(0.96, 0.86, n.y);
+        if self.streaks > 0.0 && hangs > 0.0 {
             // Many thin ones of different length, not a few broad bars.
             let (a, b, c) = (col(9.0, 0.22, 100.0), col(31.0, 0.45, 120.0), col(83.0, 0.9, 130.0));
             let lines = (0.62 * smooth(0.46, 0.80, a)
@@ -673,7 +734,7 @@ impl Ways {
             }
             // And faint curtains where nothing is above.
             let free = lines * broken * smooth(0.44, 0.72, big) * (0.26 + 0.20 * top);
-            let k = self.streaks * line.max(free);
+            let k = self.streaks * line.max(free) * hangs;
             let c = match s.bleed {
                 1 if self.rust > 0.0 => mix3(RUN, STAIN, (0.45 + self.rust).min(1.0)),
                 2 => mix3(RUN, [0.115, 0.300, 0.230], 0.75),
@@ -779,6 +840,9 @@ impl Ways {
             return o;
         }
         if let Some(h) = &self.house {
+            if h.grown.contains(&s.m) {
+                return self.grown(h, s, was);
+            }
             return if h.spare.contains(&s.m) { was } else { self.weathered(h, s, was) };
         }
         let mut o = was;
@@ -1028,6 +1092,8 @@ impl Ways {
                 }
                 let far = 1.0 - t.max(0.0) / m.long;
                 let k = (1.0 - smooth(0.30, 1.0, off)) * far.powf(1.3) * (0.55 + 0.9 * (mid - 0.1));
+                // It begins softly: no line across a door.
+                let k = k * smooth(-1.2, -0.3, t / m.r);
                 o.under((k * self.soot * 1.15).min(0.94), SOOT, 0.94, 0.0);
             }
         }

@@ -84,6 +84,13 @@ light: `"lamp_engine": "#40ff90"`, and that of strips in a cabin: `"glow": "#ffe
 (spacecraft plating), `canvas` (doped fabric over ribs), `grip` (rough walkway), `net` (netting of knotted twine in folds), `rope` (rope wound side by side). With a skin give the paint `coat: 0`,
 `flakes: 0` and a roughness of 0.3 (gloss) to 0.7 (matt army paint): lacquer would hide it.
 
+**Surfaces of true size** have a colour and a relief of their own: `"skin": {"tone1": "rust:1:#8c4c2a"}` is name, scale and
+second colour; in a building's `mats` it is `"rust #64473a/0.93 #8c4c2a"`. All names stand in `NAMES` in `src/skins.rs`: walls,
+roofs, floors, wood, cloth, stone and ground. For things in the open: `rust` (burnt or bare steel, fresh rust in the second
+colour), `burlap` (sacks), `tarpaulin` (a dense weave: flags, covers), `awning` (stripes of both colours, 0.1 m wide), `gravel`
+(broken stones of 1 to 2 cm) and `ballast` (of 3 to 6 cm). Beams, trunks and stones of up to 0.7 m each show another part of
+the picture, so a row of them does not repeat.
+
 **Livery** is painted from sides: `area`, line `p` with `w`, `text` (its middle lies at `at`; `turn`: degrees, 90 stands it upright on a rocket's side), `disc`, `check`, `stripe [width, slant]`, `star` (points;
 `disc` is its radius), `camo [patch size, share, any number]`, `pixel` for square camouflage; `v` left out: from everywhere.
 `depth [a, b]` keeps a layer between two depths along the look: z for `f` and `r`, y for `t`, x from the middle for `s`; `only`

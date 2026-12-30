@@ -84,6 +84,63 @@ impl Geo {
             }
         }
     }
+    /// Every beam is sawn from its own place of the tree, every small stone is
+    /// broken off its own place of the rock: how far its picture is moved, in
+    /// tiles, for each corner. Without that a row of sleepers has the same knot
+    /// at the same place in every one. `most` says up to which size a piece of
+    /// a material is moved (0: it stays). Empty where nothing is.
+    pub fn sawn(&self, most: impl Fn(Mat) -> f64) -> Vec<[f64; 2]> {
+        let of = || self.q.iter().zip(&self.m).filter(|(_, m)| most(**m) > 0.0);
+        if of().next().is_none() {
+            return Vec::new();
+        }
+        // What touches in a corner is one piece.
+        let mut up: Vec<u32> = (0..self.p.len() as u32).collect();
+        fn root(up: &mut [u32], mut i: u32) -> u32 {
+            while up[i as usize] != i {
+                up[i as usize] = up[up[i as usize] as usize];
+                i = up[i as usize];
+            }
+            i
+        }
+        let mut first: HashMap<[i64; 3], u32> = HashMap::new();
+        let mut large = vec![0.0f64; self.p.len()];
+        for (q, m) in of() {
+            for i in q {
+                large[*i as usize] = most(*m);
+                let p = self.p[*i as usize];
+                let at = [p.x, p.y, p.z].map(|c| (c * 2e4).round() as i64);
+                let other = *first.entry(at).or_insert(*i);
+                for j in [q[0], other] {
+                    let (a, b) = (root(&mut up, *i), root(&mut up, j));
+                    up[a.max(b) as usize] = a.min(b);
+                }
+            }
+        }
+        let own: Vec<u32> = (0..self.p.len() as u32).map(|i| root(&mut up, i)).collect();
+        let mut size: HashMap<u32, [f64; 6]> = HashMap::new();
+        for (p, r) in self.p.iter().zip(&own) {
+            let s = size.entry(*r).or_insert([p.x, p.y, p.z, p.x, p.y, p.z]);
+            for (k, c) in [p.x, p.y, p.z].into_iter().enumerate() {
+                s[k] = s[k].min(c);
+                s[k + 3] = s[k + 3].max(c);
+            }
+        }
+        own.iter()
+            .zip(large)
+            .map(|(r, most)| {
+                let s = size[r];
+                if (0..3).any(|k| s[k + 3] - s[k] > most) {
+                    return [0.0; 2];
+                }
+                let c = [0, 1, 2].map(|k| ((s[k] + s[k + 3]) * 500.0).round());
+                [1.0, 2.0].map(|k| {
+                    let s = c[0] * 0.129_898 + c[1] * 0.782_33 + c[2] * 0.377_19 + k * 1.7;
+                    (s.sin() * 43_758.545_3).rem_euclid(1.0)
+                })
+            })
+            .collect()
+    }
     /// Its places in the unwrap in metres, whatever measure they were drawn
     /// in: letters are drawn one high and put up as large as they are wanted.
     pub fn metred(mut self) -> Geo {
@@ -714,6 +771,24 @@ pub(crate) fn lathe_arc(profile: &[(f64, f64)], n: usize, arc: [f64; 2], m: Mat)
     g
 }
 
+/// What is turned about x has no slope along the round. An arc's first and
+/// last points know of one face only and would lean away from it: they go on
+/// as the whole round does, or two arcs side by side have an edge of light
+/// between them. The flat ends of a shell stay as they are.
+pub(crate) fn rounded(mut g: Geo) -> Geo {
+    for (p, n) in g.p.iter().zip(&mut g.n) {
+        let r = p.y.hypot(p.z);
+        if r > 1e-6 {
+            let way = v(0.0, -p.z / r, p.y / r);
+            let along = n.dot(way);
+            if along.abs() < 0.5 {
+                *n = (*n - way * along).unit();
+            }
+        }
+    }
+    g
+}
+
 /// A tube along a path; the ends are closed.
 pub(crate) fn tube(path: &[V], r: f64, n: usize, m: Mat) -> Geo {
     let ring: Vec<[f64; 2]> = (0..n)
@@ -1084,6 +1159,39 @@ mod tests {
         assert!(!one_way(&bowl(V::default()).facing(from)));
         let sum: f64 = whole.q.iter().map(|q| whole.face_normal(*q).dot(from)).sum();
         assert!(sum > 0.0);
+    }
+
+    #[test]
+    fn every_beam_has_wood_of_its_own() {
+        let one = rbox([2.0, 0.1, 0.1], 0.005, Mat::Tone1);
+        let mut g = one.clone().at(v(0.0, 0.0, 0.0));
+        let n = g.p.len();
+        g.add(one.at(v(0.0, 0.0, 0.6)));
+        let up_to = |most: f64| g.sawn(|m| if m == Mat::Tone1 { most } else { 0.0 });
+        let s = up_to(3.0);
+        assert!(s[..n].iter().all(|o| *o == s[0]) && s[n..].iter().all(|o| *o == s[n]));
+        assert!(s[0] != s[n]);
+        // What is larger stays, and so does what is made of something else.
+        assert!(up_to(1.0).iter().all(|o| *o == [0.0; 2]));
+        assert!(g.sawn(|_| 0.0).is_empty());
+    }
+
+    #[test]
+    fn two_arcs_that_meet_have_the_same_light_at_their_border() {
+        let p = [(0.0, 0.20), (0.30, 0.20), (0.34, 0.14), (0.36, 0.14)];
+        let made = |arc| rounded(lathe_arc(&p, 14, arc, Mat::Paint).shaded(38.0));
+        // Straight up from the axle: z is the radius, y nothing.
+        let border = |g: &Geo| -> Vec<(V, V)> {
+            let all = g.p.iter().copied().zip(g.n.iter().copied());
+            all.filter(|(p, _)| p.y.abs() < 1e-9 && p.z > 0.0).collect()
+        };
+        let (a, b) = (border(&made([20.0, 90.0])), border(&made([90.0, 210.0])));
+        assert!(a.len() >= p.len() && a.len() == b.len());
+        for (at, n) in &a {
+            assert!(n.y.abs() < 1e-9, "{n:?} leans along the round");
+            let same = |(p, m): &(V, V)| (*p - *at).len() < 1e-9 && (*m - *n).len() < 1e-9;
+            assert!(b.iter().any(same), "{at:?} has another light there");
+        }
     }
 
     #[test]

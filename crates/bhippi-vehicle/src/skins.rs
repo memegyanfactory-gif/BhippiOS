@@ -4,7 +4,7 @@
 //! file names one for a material: `"skin": {"tone1": "brick:1:#b9b1a5"}` is
 //! brick in the colour of `tone1`, as large as it is, with that mortar.
 
-use std::f64::consts::PI;
+use std::f64::consts::{PI, TAU};
 
 use crate::bake::{self, Picture};
 use crate::math::*;
@@ -114,6 +114,7 @@ pub const NAMES: &[&str] = &[
     "lead",
     "thatch",
     "gravel",
+    "ballast",
     "bitumen",
     "sedum",
     "concrete",
@@ -153,6 +154,10 @@ pub const NAMES: &[&str] = &[
     "carpet_loop",
     "carpet_square",
     "rug",
+    "burlap",
+    "tarpaulin",
+    "awning",
+    "rust",
     "corrugate_wall",
     "cassette",
     "hull_hex",
@@ -169,6 +174,11 @@ pub const NAMES: &[&str] = &[
     "pebble",
     "moss",
 ];
+
+/// Whether it is grown stone, moss or the ground, that nobody built.
+pub(crate) fn grown(name: &str) -> bool {
+    name.starts_with("rock_") || matches!(name, "pebble" | "moss" | "earth" | "sand" | "snow")
+}
 
 fn kind(name: &str) -> Option<Kind> {
     Some(match name {
@@ -231,7 +241,8 @@ fn kind(name: &str) -> Option<Kind> {
         "copper" => stone(2.4, "#5b3a28", false, copper),
         "lead" => metal(1.8, "#4c4e50", |o| seam(o, 0.60, 0.030)),
         "thatch" => stone(1.8, "#3f3120", true, thatch),
-        "gravel" => stone(0.9, "#5c5750", true, |o| gravel(o, 0.020, 0.010)),
+        "gravel" => stone(0.9, "#5c5750", true, |o| gravel(o, 0.022, 0.0075)),
+        "ballast" => stone(1.8, "#5a544d", true, |o| gravel(o, 0.052, 0.026)),
         "bitumen" => stone(2.0, "#1a1a1b", false, bitumen),
         "sedum" => stone(1.8, "#6b3b2a", true, sedum),
         "concrete" => stone(3.0, "#57544e", false, concrete),
@@ -278,6 +289,10 @@ fn kind(name: &str) -> Option<Kind> {
         "carpet_loop" => stone(0.5, "#3c3a38", false, carpet_loop),
         "carpet_square" => stone(1.0, "#23262b", false, carpet_square),
         "rug" => stone(1.6, "#b0894a", true, rug),
+        "burlap" => stone(0.40, "#6e5a3a", true, |o| weave(o, 0.0040, 1.0)),
+        "tarpaulin" => stone(0.40, "#6d675a", true, |o| weave(o, 0.0020, 0.45)),
+        "awning" => stone(0.40, "#ece6d8", false, awning),
+        "rust" => stone(1.2, "#a5562a", true, rust),
         "corrugate_wall" => metal(2.0, "#6a3a1c", |o| corrugate(o, 0.20, 0.030)),
         "cassette" => metal(2.4, "#26282b", cassette),
         "hull_hex" => metal(2.4, "#3a4048", hull_hex),
@@ -522,7 +537,58 @@ fn noise2(x: f64, y: f64, wx: i64, wy: i64, seed: f64) -> f64 {
     mix(mix(at(0, 0), at(1, 0), tx), mix(at(0, 1), at(1, 1), tx), ty)
 }
 
+/// The same with a slope at each corner instead of a height, -0.7 to 0.7: it
+/// has no squares that show from near.
+fn slopes2(x: f64, y: f64, wide: i64, seed: f64) -> f64 {
+    let (fx, fy) = (x.floor(), y.floor());
+    let e = |t: f64| t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+    let (tx, ty) = (x - fx, y - fy);
+    let at = |dx: i64, dy: i64| {
+        let (i, j) = ((fx as i64 + dx).rem_euclid(wide), (fy as i64 + dy).rem_euclid(wide));
+        let (s, c) = (lattice(i, j, (seed * 16.0) as i64) * TAU).sin_cos();
+        c * (tx - dx as f64) + s * (ty - dy as f64)
+    };
+    mix(mix(at(0, 0), at(1, 0), e(tx)), mix(at(0, 1), at(1, 1), e(tx)), e(ty))
+}
+
 impl On {
+    /// Clouds for grown things, as wide as high, 0 to 1.
+    fn w(&self, grain: f64, octaves: u32, seed: f64) -> f64 {
+        let mut n = ((self.wide / grain).round() as i64).max(1);
+        let (x, y) = (self.x / self.wide, self.y / self.wide);
+        let (mut sum, mut amp, mut all) = (0.0, 1.0, 0.0);
+        for o in 0..octaves {
+            sum += slopes2(x * n as f64, y * n as f64, n, seed + f64::from(o) * 7.3) * amp;
+            all += amp;
+            amp *= 0.5;
+            n *= 2;
+        }
+        (0.5 + 1.25 * sum / all).clamp(0.0, 1.0)
+    }
+    /// The same, pushed aside here and there by up to `by` metres.
+    fn wild(&self, grain: f64, by: f64, seed: f64) -> On {
+        let to = |at: f64, k: f64| {
+            (at + (self.w(grain, 2, seed + k) - 0.5) * 2.0 * by).rem_euclid(self.wide)
+        };
+        On { x: to(self.x, 0.0), y: to(self.y, 5.0), ..*self }
+    }
+    /// Broken stone: small faces that lean each its own way and meet in
+    /// creases; how far a place stands out, about 0 to 0.5 of a face's width.
+    fn broken(&self, gx: f64, gy: f64, seed: f64) -> f64 {
+        let (nx, ny) = ((self.wide / gx).round().max(3.0), (self.wide / gy).round().max(3.0));
+        let (x, y) = (self.x / self.wide * nx, self.y / self.wide * ny);
+        let mut best = f64::MIN;
+        for j in -2..=2 {
+            for i in -2..=2 {
+                let (a, b) = (x.floor() + f64::from(i), y.floor() + f64::from(j));
+                let h = |k: f64| hash(a.rem_euclid(nx), b.rem_euclid(ny), seed + k);
+                let (dx, dy) = (x - a - h(1.0), y - b - h(2.0));
+                let lean = 1.2 * ((h(3.0) - 0.5) * dx + (h(4.0) - 0.5) * dy);
+                best = best.max(0.50 * h(5.0) + lean - 0.42 * (dx * dx + dy * dy));
+            }
+        }
+        best * gx.min(gy)
+    }
     /// Clouds with grains so wide and so high, 0 to 1.
     fn n(&self, gx: f64, gy: f64, octaves: u32, seed: f64) -> f64 {
         self.at(self.x, self.y, gx, gy, octaves, seed)
@@ -571,6 +637,40 @@ impl On {
             let near = 1.0 - l;
             if near > best.0 {
                 best = (near, h(7.0));
+            }
+        }
+        best
+    }
+    /// Broken stones that lie on each other, about `size` metres wide, each a
+    /// polygon with a top that leans: how high a place is, in stones, about 0
+    /// to 1, and a number of the stone that lies on top there.
+    fn heaped(&self, size: f64, seed: f64) -> (f64, f64) {
+        let n = (self.wide / size).round().max(5.0);
+        let (x, y) = (self.x / self.wide * n, self.y / self.wide * n);
+        let mut best = (f64::MIN, 0.0);
+        for j in -2..=2 {
+            for i in -2..=2 {
+                let (a, b) = (x.floor() + f64::from(i), y.floor() + f64::from(j));
+                let h = |k: f64| hash(a.rem_euclid(n), b.rem_euclid(n), seed + k);
+                let (dx, dy) = (x - a - h(1.0), y - b - h(2.0));
+                let r = mix(0.38, 1.05, h(3.0).powf(1.7));
+                if dx.hypot(dy) > r * 1.4 {
+                    continue;
+                }
+                let (turn, sides) = (h(4.0) * TAU, 4 + (h(5.0) * 2.99) as u32);
+                let out = (0..sides).fold(f64::MIN, |out, k| {
+                    let own = |q: f64| h(q + f64::from(k));
+                    let t =
+                        turn + (f64::from(k) + 0.6 * (own(10.0) - 0.5)) * TAU / f64::from(sides);
+                    out.max(dx * t.cos() + dy * t.sin() - r * mix(0.55, 0.95, own(20.0)))
+                });
+                let lean = 1.1 * ((h(6.0) - 0.5) * dx + (h(7.0) - 0.5) * dy);
+                // A broken edge first, then the side of the stone.
+                let down = 0.13 * smooth(-0.13, 0.0, out) + 2.6 * out.max(0.0);
+                let z = 0.90 * h(8.0) + lean - down;
+                if z > best.0 {
+                    best = (z, h(9.0));
+                }
             }
         }
         best
@@ -900,10 +1000,10 @@ fn granite(o: &On) -> Px {
 /// Lichen on a stone: pale crusts with torn rims that keep together, and
 /// few yellow ones.
 fn lichen(o: &On, c: C, share: f64, seed: f64) -> (C, f64) {
-    let here = smooth(0.50, 0.66, o.n(0.60, 0.60, 2, seed + 3.0));
-    let grown = o.n(0.075, 0.075, 5, seed);
-    let on = smooth(0.0, 0.035, grown - (0.74 - 0.16 * share * here));
-    let gold = smooth(0.68, 0.72, o.n(0.30, 0.30, 2, seed + 7.0));
+    let here = smooth(0.46, 0.64, o.w(0.60, 2, seed + 3.0));
+    let grown = o.w(0.085, 5, seed);
+    let on = smooth(0.0, 0.035, grown - (0.80 - 0.17 * share * here));
+    let gold = smooth(0.66, 0.72, o.w(0.30, 2, seed + 7.0));
     let crust = blend(blend(mul(c, 1.25), [0.42, 0.44, 0.36], 0.5), [0.40, 0.25, 0.05], 0.7 * gold);
     (blend(c, mul(crust, 0.70 + 0.60 * o.g(0.004, seed + 2.0)), on * 0.70), on)
 }
@@ -995,27 +1095,52 @@ fn rock_lava(o: &On) -> Px {
 }
 
 fn rock_lime(o: &On) -> Px {
-    let (flute, big) = (o.n(0.075, 0.80, 4, 13.0), o.n(0.60, 0.60, 5, 3.0));
-    let mut c = mul(o.a, 0.68 + 0.50 * big);
-    c = blend(c, o.b, 0.50 * wet(o, 0.16, 17.0) * smooth(0.36, 0.60, o.n(0.50, 0.80, 3, 18.0)));
-    c = blend(c, warm(mul(o.a, 0.80), 1.4), 0.46 * smooth(0.56, 0.78, o.n(0.30, 0.42, 5, 23.0)));
-    let crack = (1.0 - ((o.n(0.42, 0.30, 4, 27.0) - 0.5).abs() / 0.010).min(1.0))
-        * smooth(0.56, 0.66, o.n(0.40, 0.40, 2, 33.0));
-    let (c, crust) = lichen(o, mul(c, 1.0 - 0.14 * crack), 0.7, 31.0);
-    let h = (flute - 0.5) * 0.016 + (o.n(0.19, 0.17, 5, 21.0) - 0.5) * 0.046;
-    px(h - 0.0025 * crack + crust * 0.0008, c, 0.92)
+    let q = o.wild(0.50, 0.060, 51.0);
+    let (big, mid) = (o.w(0.95, 4, 3.0), q.w(0.24, 6, 21.0));
+    // Broken faces here, there a skin that rain has eaten.
+    let fresh = smooth(0.44, 0.60, o.w(0.80, 3, 67.0));
+    let (large, small) = (q.broken(0.40, 0.27, 61.0), q.broken(0.13, 0.090, 63.0));
+    let pit = smooth(0.0, 0.6, q.bits(0.060, 0.62, [0.006, 0.020], 41.0).0)
+        .max(0.7 * smooth(0.0, 0.6, q.bits(0.024, 0.66, [0.003, 0.009], 47.0).0));
+    let pit = pit * (1.0 - fresh) * smooth(0.40, 0.62, o.w(0.40, 3, 43.0));
+    let (e3, _, _) = q.stones(0.90, 0.62, 0.95, 71.0);
+    let crack = (1.0 - (e3 / 0.0036).min(1.0)) * smooth(0.55, 0.66, o.w(0.55, 3, 73.0));
+    let mut c = mul(o.a, 0.74 + 0.42 * big + 0.22 * (mid - 0.5));
+    c = blend(c, o.b, 0.46 * smooth(0.50, 0.78, q.w(0.42, 6, 17.0)));
+    c = blend(c, warm(mul(o.a, 0.86), 1.5), 0.42 * smooth(0.54, 0.76, o.w(0.55, 5, 23.0)));
+    c = mul(c, (0.93 + 0.14 * o.g(0.0052, 5.0)) * (1.0 + 0.07 * fresh));
+    c = mul(c, (1.0 - 0.34 * pit) * (1.0 - 0.55 * crack));
+    let (c, crust) = lichen(o, c, 0.7, 31.0);
+    let h = (big - 0.5) * 0.020
+        + (mid - 0.5) * 0.044
+        + (0.25 + 0.75 * fresh) * (0.42 * large - 0.40 * small)
+        + (o.g(0.0052, 5.0) - 0.5) * 0.0009;
+    px(h - 0.0060 * pit - 0.0045 * crack + crust * 0.0008, c, 0.92)
 }
 
+/// Chalk: soft and white, broken small, with rows of dark flints.
 fn rock_chalk(o: &On) -> Px {
-    let q = bent(o, 0.06, 5.0);
-    let (thin, big) = (q.n(1.5, 0.050, 3, 13.0), o.n(0.70, 0.70, 4, 3.0));
-    let mut c = mul(o.a, 0.86 + 0.20 * big);
-    c = blend(c, o.b, 0.50 * smooth(0.56, 0.80, o.n(0.16, 0.80, 3, 17.0)));
-    let crack = (1.0 - ((o.n(0.30, 0.22, 4, 27.0) - 0.5).abs() / 0.012).min(1.0))
-        * smooth(0.54, 0.66, o.n(0.36, 0.36, 2, 33.0));
-    c = mul(c, 1.0 - 0.30 * crack);
-    let h = (thin - 0.5) * 0.016 + (o.n(0.11, 0.08, 5, 21.0) - 0.5) * 0.032;
-    px(h - 0.005 * crack, c, 0.95)
+    let q = o.wild(0.40, 0.045, 51.0);
+    let (big, mid) = (o.w(1.0, 4, 3.0), q.w(0.20, 6, 21.0));
+    let (large, small) = (q.broken(0.25, 0.18, 61.0), q.broken(0.074, 0.054, 63.0));
+    let some = smooth(0.36, 0.60, o.w(0.60, 3, 67.0));
+    let mut c = mul(o.a, 0.88 + 0.18 * big + 0.12 * (mid - 0.5));
+    c = blend(c, o.b, 0.42 * smooth(0.52, 0.80, q.w(0.50, 5, 17.0)));
+    c = mul(c, 0.96 + 0.08 * o.g(0.0060, 5.0));
+    // Two rows of flints in three metres, none quite level.
+    let row = |y: f64, seed: f64| {
+        let off = o.y - o.wide * y - (o.w(1.5, 2, seed) - 0.5) * 0.16;
+        (-(off / 0.036).powi(2)).exp()
+    };
+    let (flint, id) = q.bits(0.105, 0.80, [0.014, 0.046], 41.0);
+    let flint = smooth(0.0, 0.35, flint) * smooth(0.25, 0.55, row(0.30, 81.0).max(row(0.77, 83.0)));
+    let dark = blend([0.030, 0.029, 0.030], [0.17, 0.155, 0.135], id * id);
+    c = blend(c, dark, 0.92 * smooth(0.25, 0.75, flint));
+    let h = (big - 0.5) * 0.020
+        + (mid - 0.5) * 0.034
+        + (0.40 + 0.60 * some) * (0.40 * large - 0.48 * small)
+        + 0.010 * flint;
+    px(h, c, 0.95 - 0.50 * smooth(0.3, 0.8, flint))
 }
 
 fn pebble(o: &On) -> Px {
@@ -1486,16 +1611,15 @@ fn thatch(o: &On) -> Px {
 }
 
 fn gravel(o: &On, big: f64, out: f64) -> Px {
-    let (d, id, _) = o.stones(big, big, 0.95, 3.0);
-    let round = 1.0 - (1.0 - (d / (big * 0.45)).clamp(0.0, 1.0)).powi(2);
-    let t = (id * 31.0).fract();
-    let c = blend(
-        mul(o.a, 0.60 + 0.80 * id),
-        mul(o.b, 0.6 + 0.8 * t),
-        if t > 0.6 { 0.75 } else { 0.15 },
-    );
-    let c = warm(c, ((id * 71.0).fract() - 0.5) * 1.4);
-    px(round * out * (0.6 + 0.7 * id), mul(c, 0.30 + 0.70 * round.sqrt()), 0.88)
+    let (z, id) = o.heaped(big, 3.0);
+    let (t, grain) = ((id * 31.0).fract(), o.g(big * 0.09, 5.0));
+    let c = mul(o.a, 0.72 + 0.80 * id);
+    let c = blend(c, mul(o.b, 0.72 + 0.80 * id), if t > 0.66 { 0.70 } else { 0.10 });
+    let c = warm(c, ((id * 71.0).fract() - 0.5) * 1.1);
+    let c = mul(c, 0.86 + 0.28 * grain);
+    // Dust lies in the depth; little light comes down there.
+    let deep = smooth(-0.35, 0.42, z);
+    px((z.max(-0.6) + 0.04 * (grain - 0.5)) * out, mul(c, 0.36 + 0.64 * deep), 0.90)
 }
 
 fn bitumen(o: &On) -> Px {
@@ -2052,6 +2176,57 @@ fn carpet_square(o: &On) -> Px {
     p
 }
 
+/// Threads over and under each other: sacks, tents, flags. `deep` is how
+/// coarse it looks.
+fn weave(o: &On, wide: f64, deep: f64) -> Px {
+    // Threads run a little uneven, thicker here and there.
+    let (x, y) =
+        (o.x + 0.0007 * (o.w(0.05, 2, 3.0) - 0.5), o.y + 0.0007 * (o.w(0.05, 2, 5.0) - 0.5));
+    let all = (o.wide / wide).round();
+    let (u, v) = (x / wide, y / wide);
+    let (iu, iv) = (u.floor(), v.floor());
+    let (hu, hv) = ((PI * (u - iu)).sin(), (PI * (v - iv)).sin());
+    let own = |i: f64, k: f64| hash(i.rem_euclid(all), 0.0, 40.0 + k);
+    let up = (iu + iv).rem_euclid(2.0) < 0.5;
+    let (across, along, tint) = if up { (hu, hv, own(iu, 0.0)) } else { (hv, hu, own(iv, 9.0)) };
+    let top = across.powf(0.6) * (0.55 + 0.45 * along);
+    let worn = smooth(0.52, 0.80, o.w(0.16, 3, 7.0));
+    let c = blend(mul(o.a, 1.0 + deep * 0.55 * (tint - 0.5)), o.b, 0.42 * worn);
+    px(wide * 0.28 * top, mul(c, 1.0 - deep * 0.62 * (1.0 - top)), 0.95)
+}
+
+/// Steel that nobody has painted for years: brown crust, fresh orange where
+/// it came off, dark scale, runs of water.
+fn rust(o: &On) -> Px {
+    let q = o.wild(0.16, 0.030, 51.0);
+    let (big, mid) = (o.w(0.55, 5, 1.0), q.w(0.110, 6, 2.0));
+    let (small, grain) = (q.w(0.026, 4, 3.0), o.g(0.0034, 5.0));
+    // Which of the browns: everything flows into everything.
+    let t = 0.42 * big + 0.36 * mid + 0.22 * small;
+    let fresh = smooth(0.47, 0.66, t) * (0.55 + 0.45 * smooth(0.35, 0.65, small));
+    let dark = smooth(0.53, 0.69, 0.62 * o.w(0.30, 5, 9.0) + 0.38 * q.w(0.05, 4, 11.0));
+    let run = smooth(0.52, 0.80, o.at(o.x, o.y, 0.011, 0.55, 3, 4.0));
+    let pit =
+        smooth(0.0, 0.7, q.bits(0.019, 0.55, [0.0012, 0.0046], 41.0).0) * smooth(0.40, 0.60, mid);
+    let mut c = mul(o.a, 0.66 + 0.40 * big + 0.30 * (small - 0.5));
+    c = blend(c, o.b, 0.50 * fresh + 0.14 * run);
+    c = blend(c, mul(o.a, 0.36), 0.66 * dark * (1.0 - 0.5 * fresh));
+    c = mul(c, (0.80 + 0.40 * grain) * (1.0 - 0.45 * pit));
+    let h = 0.0020 * (mid - 0.5) + 0.0016 * (small - 0.5) + 0.0006 * (grain - 0.5);
+    px(h + 0.0005 * dark - 0.0011 * pit, c, 0.90 + 0.06 * small)
+}
+
+fn awning(o: &On) -> Px {
+    let mut p = weave(o, 0.0020, 0.30);
+    let t = o.x.rem_euclid(0.20);
+    let k =
+        smooth(0.0994, 0.1006, t) - smooth(0.1994, 0.2006, t) + 1.0 - smooth(-0.0006, 0.0006, t);
+    let own = |c: C| mul(c, 0.94 + 0.10 * o.w(0.10, 3, 5.0));
+    let was = (p.c[0] / o.a[0].max(1e-4)).clamp(0.5, 1.2);
+    p.c = mul(blend(own(o.a), own(o.b), k.clamp(0.0, 1.0)), 0.55 + 0.45 * was);
+    p
+}
+
 fn rug(o: &On) -> Px {
     // A carpet of knots: diamonds in rows, a small ground between.
     let q = 0.0050;
@@ -2183,6 +2358,8 @@ mod tests {
     fn every_name_has_a_skin_and_none_is_secret() {
         for name in NAMES {
             assert!(kind(name).is_some(), "{name}");
+            // Nor is it the name of a relief that lies on a paint.
+            assert!(crate::maps::skin(name).is_none(), "{name} means two things");
         }
         assert!(make("cheese", [0.5; 3], None, 64).err().unwrap().contains("brick_old"));
     }
