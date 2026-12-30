@@ -6,6 +6,7 @@
 //! next project.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
@@ -149,7 +150,11 @@ fn tidy(kept: &Path) {
 /// Copies through a file of another name: nobody finds half a file.
 fn put(bytes: &[u8], to: &Path) -> std::io::Result<()> {
     let part = to.with_extension("glb.part");
-    std::fs::write(&part, bytes)?;
+    let mut file = std::fs::File::create(&part)?;
+    file.write_all(bytes)?;
+    // On the disk before it gets its name: the PC may lose its power.
+    file.sync_all()?;
+    drop(file);
     std::fs::rename(&part, to)
 }
 

@@ -155,6 +155,7 @@ impl Site {
     ) -> Result<Response<ureq::Body>, String> {
         let address = self.address.as_ref().ok_or(SILENT)?;
         let agent: ureq::Agent = ureq::Agent::config_builder()
+            .https_only(address.starts_with("https://"))
             .timeout_connect(Some(Duration::from_secs(8)))
             .timeout_recv_response(Some(Duration::from_secs(20)))
             // A large one may take its time.
@@ -183,7 +184,9 @@ impl Site {
     /// Asks for the list. `None`: it is still the one that is here.
     fn refresh(&self) -> Result<Option<List>, String> {
         let (file, mark) = (self.folder.join(LIST), self.folder.join("library.etag"));
-        let known = std::fs::read_to_string(&mark).ok().filter(|m| !m.is_empty() && file.is_file());
+        // A copy that cannot be read, after a power cut say, comes anew.
+        let known = std::fs::read_to_string(&mark).ok();
+        let known = known.filter(|m| !m.is_empty() && self.copy().is_some());
         let mut answer = self.ask(&format!("/{LIST}"), known.map(|m| ("If-None-Match", m)))?;
         if answer.status() == 304 {
             return Ok(None);
@@ -214,7 +217,7 @@ impl Site {
         let to = self.place(of, size);
         let turn = super::lock(&AT_IT).entry(to.clone()).or_default().clone();
         let _turn = super::lock(&turn);
-        if to.is_file() {
+        if is_whole(&to, of.file(size)) {
             return Ok(to);
         }
         let full = |e: std::io::Error| format!("It cannot be kept on this PC: {e}");
@@ -261,8 +264,14 @@ impl Site {
             done += n as u64;
             told(done.min(of.bytes), of.bytes);
         }
-        Ok(())
+        // On the disk before it gets its name: the PC may lose its power.
+        out.sync_all().map_err(full)
     }
+}
+
+/// Whether a file is on this PC in its full length.
+fn is_whole(at: &Path, of: &File) -> bool {
+    at.metadata().is_ok_and(|m| m.is_file() && m.len() == of.bytes)
 }
 
 /// Removes the versions of a model that are not this one.
@@ -329,7 +338,8 @@ pub fn size(id: &str) -> Option<u64> {
 /// The finished model, when it is on this PC already. Never waits.
 pub fn here(id: &str) -> Option<PathBuf> {
     let list = known()?;
-    Some(Site::ours()?.place(list.get(id)?, Size::Full)).filter(|p| p.is_file())
+    let of = list.get(id)?;
+    Some(Site::ours()?.place(of, Size::Full)).filter(|p| is_whole(p, &of.full))
 }
 
 fn get(id: &str, size: Size, told: &dyn Fn(u64, u64)) -> Result<PathBuf, String> {
@@ -470,6 +480,8 @@ mod tests {
         let list = site.refresh().unwrap().expect("a list");
         assert_eq!(list.items.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), ["oak"]);
         assert!(site.refresh().unwrap().is_none(), "it is still the same");
+        std::fs::write(site.folder.join(LIST), [0; 900]).unwrap();
+        assert!(site.refresh().unwrap().is_some(), "a damaged copy comes anew");
         let oak = list.get("oak").unwrap();
         asked();
 
