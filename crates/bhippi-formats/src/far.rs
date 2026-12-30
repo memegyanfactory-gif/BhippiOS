@@ -372,10 +372,15 @@ impl Soup {
         let shines = |g: &Vec<usize>| Shines::of(model.materials.get(self.of[g[0]])).is_some();
         let stays = |g: &Vec<usize>| large(g, if shines(g) { 0.6 } else { 2.0 });
         let mut lamps = Vec::new();
-        let mut solid: Vec<Vec<usize>> = self.groups(&solid).into_iter().filter(stays).collect();
+        let mut solid = self.groups(&solid);
         if plain {
             // From far away a lamp or a window is flat: a square will do.
             (lamps, solid) = solid.into_iter().partition(shines);
+            lamps = self.near_by(lamps, model);
+            lamps.retain(stays);
+        }
+        solid.retain(stays);
+        if plain {
             if lamps.len() > SQUARES {
                 solid.append(&mut lamps);
             }
@@ -549,6 +554,36 @@ impl Soup {
         far
     }
 
+    /// Many small lamps side by side are one from farther off.
+    fn near_by(&self, groups: Vec<Vec<usize>>, model: &Model) -> Vec<Vec<usize>> {
+        const GAP: f32 = 0.06;
+        let kind = |g: &[usize]| Shines::of(model.materials.get(self.of[g[0]]));
+        type Box = [V3; 2];
+        let around = |g: &[usize]| {
+            g.iter().flat_map(|f| self.corners_of(*f)).fold([[f32::MAX; 3], [f32::MIN; 3]], grow)
+        };
+        fn grow([lo, hi]: Box, p: V3) -> Box {
+            [[0, 1, 2].map(|k| lo[k].min(p[k])), [0, 1, 2].map(|k| hi[k].max(p[k]))]
+        }
+        let mut out: Vec<(Option<Shines>, Box, Vec<usize>)> = Vec::new();
+        for group in groups {
+            let (kind, mut its, mut faces) = (kind(&group), around(&group), group);
+            // Rooms were put together already, by their windows.
+            if !matches!(kind, Some(Shines::Window(_))) {
+                // It may close the gap between others.
+                while let Some(i) = out.iter().position(|(k, [lo, hi], _)| {
+                    *k == kind && (0..3).all(|k| its[0][k] - hi[k] < GAP && lo[k] - its[1][k] < GAP)
+                }) {
+                    let (_, [lo, hi], more) = out.swap_remove(i);
+                    its = grow(grow(its, lo), hi);
+                    faces.extend(more);
+                }
+            }
+            out.push((kind, its, faces));
+        }
+        out.into_iter().map(|(_, _, faces)| faces).collect()
+    }
+
     /// Lamps behind a lens, which from farther off is taken for solid, are
     /// put before it as squares.
     fn lamps_out(&mut self, model: &Model) {
@@ -565,7 +600,7 @@ impl Soup {
             .partition(|f| of(*f).is_some_and(see_through));
         let small = self.size() * 0.5 / UNTIL[1] * 0.5;
         let mut squares = Vec::new();
-        for group in self.groups(&behind).iter().take(SQUARES) {
+        for group in self.near_by(self.groups(&behind), model).iter().take(SQUARES) {
             let (f, first) = (group[0], self.corners[self.faces[group[0]][0] as usize]);
             for (corners, normal) in self.squares(group, 0.002, &solid) {
                 if dot(sub(corners[2], corners[0]), sub(corners[2], corners[0])).sqrt() < small {
@@ -2064,33 +2099,41 @@ mod tests {
     fn a_street_lamp_shines_down_through_its_lens_from_far_away() {
         let glass = Material { transmission: 0.9, base_color: [1.0; 4], ..Material::default() };
         let light = Some(crate::Lamp::default().with(LampFunction::Day, [1.5, 1.1, 0.7]));
-        let mut model = Model {
-            meshes: vec![
-                block([-0.06, 0.0, -0.06], [0.06, 8.05, 0.06], 0),
-                block([-0.15, 8.05, 0.0], [0.15, 8.2, 1.0], 0),
-                block([-0.15, 7.98, 0.0], [-0.13, 8.05, 1.0], 0),
-                block([0.13, 7.98, 0.0], [0.15, 8.05, 1.0], 0),
-                block([-0.13, 7.98, 0.0], [0.13, 8.05, 0.02], 0),
-                block([-0.13, 7.98, 0.98], [0.13, 8.05, 1.0], 0),
-                block([-0.13, 7.99, 0.02], [0.13, 8.0, 0.98], 1),
-                block([-0.08, 8.02, 0.2], [0.08, 8.045, 0.8], 2),
-            ],
-            materials: vec![
-                Material::default(),
-                glass,
-                Material { lamp: light, ..Material::default() },
-            ],
-            ..Model::default()
+        let post = [
+            block([-0.06, 0.0, -0.06], [0.06, 8.05, 0.06], 0),
+            block([-0.15, 8.05, 0.0], [0.15, 8.2, 1.0], 0),
+            block([-0.15, 7.98, 0.0], [-0.13, 8.05, 1.0], 0),
+            block([0.13, 7.98, 0.0], [0.15, 8.05, 1.0], 0),
+            block([-0.13, 7.98, 0.0], [0.13, 8.05, 0.02], 0),
+            block([-0.13, 7.98, 0.98], [0.13, 8.05, 1.0], 0),
+            block([-0.13, 7.99, 0.02], [0.13, 8.0, 0.98], 1),
+        ];
+        // One lamp, or many small ones side by side.
+        let one = vec![block([-0.08, 8.02, 0.2], [0.08, 8.045, 0.8], 2)];
+        let small = |i: i32| {
+            let (x, z) = ((i % 5 - 2) as f32 * 0.035, 0.2 + (i / 5) as f32 * 0.035);
+            block([x - 0.006, 8.03, z], [x + 0.006, 8.045, z + 0.012], 2)
         };
-        model.finish(0);
-        for file in &versions(&mut model).unwrap()[1..] {
-            let far = read_back(file);
-            let lamp = |m: &&Mesh| far.materials[m.material.unwrap()].lamp.is_some();
-            let mesh = far.meshes.iter().find(lamp).expect("it is there");
-            let looks = |y: f32| mesh.normals.iter().any(|n| n[1] * y > 0.9);
-            assert!(looks(-1.0) && !looks(1.0), "{:?}", mesh.normals);
-            let low = mesh.positions.iter().map(|p| p[1]).fold(9.0, f32::min);
-            assert!(low < 7.991, "before the lens: {low}");
+        for lamps in [one, (0..80).map(small).collect()] {
+            let mut model = Model {
+                meshes: post.iter().cloned().chain(lamps).collect(),
+                materials: vec![
+                    Material::default(),
+                    glass.clone(),
+                    Material { lamp: light, ..Material::default() },
+                ],
+                ..Model::default()
+            };
+            model.finish(0);
+            for file in &versions(&mut model).unwrap()[1..] {
+                let far = read_back(file);
+                let lamp = |m: &&Mesh| far.materials[m.material.unwrap()].lamp.is_some();
+                let mesh = far.meshes.iter().find(lamp).expect("it is there");
+                let looks = |y: f32| mesh.normals.iter().any(|n| n[1] * y > 0.9);
+                assert!(looks(-1.0) && !looks(1.0), "{:?}", mesh.normals);
+                let low = mesh.positions.iter().map(|p| p[1]).fold(9.0, f32::min);
+                assert!(low < 7.991, "before the lens: {low}");
+            }
         }
     }
 
