@@ -23,6 +23,6 @@ void surface(vec2 u,inout Surf s){
  float w=wide*(.55+.9*fb(u,ivec2(nx),2+Z0,.5,15));float e=sat((a.edge-w*.35)/.42);float round_=1.-pow(1.-e,mix(9.,2.4,dome));float gap=1.-smoothstep(w*.4,w*1.4,a.edge);
  float f2=0.;float net=0.;if(fine_>.01){Cel b=cell_(bend(u,ivec2(nx*4),2+Z0,.5,17),ivec2(n*5),1.,19);net=1.-smoothstep(.02,.20,b.edge);vec2 k=bend(u,ivec2(6),3+Z0,.7,21);f2=pow(1.-min(abs(gn(k,ivec2(nx*2,nx*5),23))*4.,1.),2.);}
  float pit=pits>.01?smoothstep(.3,.8,spots(u,ivec2(nx*6),.35*pits,.4,25)):0.;float h=.14+.70*round_*(.88+.24*(r.x-.5))-fine_*(.14*net+.16*f2)*(.4+.6*round_)-.12*pit+.015*mic+.02*mid;
- float mark=smoothstep(-.1,.5,slow+.9*tones*(r.y-.5));vec3 c=mix(c_main,c_second,mark*tones);c*=1.+tones*.34*(r.z-.5)+.09*mid+.06*mic;c=mix(c,c_deep,sat(fine_*(.55*net+.45*f2)+.5*pit));c=mix(c,c_high,smoothstep(.55,.95,round_)*smoothstep(-.3,.7,slow+.4*mid)*.40);c=mix(c,c_deep,gap*.92);
- s.col=c;s.h=sat(h);s.rough=mix(.82,.22,shine)+.30*gap+.10*fine_*net+.05*mid+.03*mic;s.ao=mix(1.,.5,gap)*(1.-.25*fine_*net);
+ float mark=smoothstep(-.1,.5,slow+.9*tones*(r.y-.5));vec3 c=mix(c_main,c_second,mark*tones);c*=1.+tones*.34*(r.z-.5)+.09*mid+.06*mic;c=mix(c,c_deep,sat(fine_*(.42*net+.36*f2)+.5*pit));c=mix(c,c_high,smoothstep(.55,.95,round_)*smoothstep(-.3,.7,slow+.4*mid)*.40);c=mix(c,c_deep,gap*.85);
+ s.col=c;s.h=sat(h);s.rough=mix(.82,.22,shine)+.30*gap+.10*fine_*net+.05*mid+.03*mic;s.ao=mix(1.,.66,gap)*(1.-.18*fine_*net);
 }

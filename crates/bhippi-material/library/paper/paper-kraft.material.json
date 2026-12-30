@@ -28,7 +28,7 @@
   }
  ],
  "show": {
-  "shape": "ball",
+  "shape": "cube",
   "size": 0.25
  }
 }

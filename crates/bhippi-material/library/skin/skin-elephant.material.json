@@ -10,25 +10,25 @@
   {
    "surface": "hide_plates",
    "set": {
-    "count": 13,
+    "count": 25,
     "jumble": 1,
-    "fine_": 0.85,
+    "fine_": 0.75,
     "shine": 0.12,
-    "dome": 0.75,
-    "wide": 0.1,
-    "pits": 0.2,
+    "dome": 1,
+    "wide": 0.02,
+    "pits": 0.25,
     "flank": 0,
-    "tones": 0.5,
-    "tall": 0.75
+    "tones": 0.35,
+    "tall": 0.8
    },
    "colors": {
-    "main": "#6b6560",
-    "second": "#57514c",
-    "deep": "#2f2a26",
-    "high": "#8b847b"
+    "main": "#6e6964",
+    "second": "#605b56",
+    "deep": "#4a4540",
+    "high": "#87817a"
    },
    "size": 0.5,
-   "deep": 0.007,
+   "deep": 0.003,
    "vary": 0.25
   },
   {

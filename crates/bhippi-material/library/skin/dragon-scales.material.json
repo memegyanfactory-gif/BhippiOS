@@ -13,23 +13,24 @@
     "count": 12,
     "pattern_": 1,
     "marks": 2,
-    "tones": 0.7,
+    "tones": 0.45,
     "keel": 1,
-    "growth": 1,
-    "shine": 0.45,
-    "edge_": 0.8,
-    "point_": 0.85,
-    "tall": 0.7
+    "growth": 0.5,
+    "shine": 0.55,
+    "edge_": 0.55,
+    "point_": 0.8,
+    "tall": 0.72
    },
    "colors": {
-    "main": "#5b2a22",
-    "second": "#3b1d1a",
-    "third": "#24110f",
-    "deep": "#0d0807",
-    "rim": "#a08063"
+    "main": "#4d2d28",
+    "second": "#3f2623",
+    "third": "#33211f",
+    "deep": "#120c0a",
+    "rim": "#80685a"
    },
    "size": 0.5,
-   "deep": 0.012
+   "deep": 0.011,
+   "lay": "own"
   },
   {
    "surface": "dust",

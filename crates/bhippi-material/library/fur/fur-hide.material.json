@@ -26,7 +26,11 @@
     "second": "#d3cabb"
    },
    "size": 0.4,
-   "deep": 0.0011
+   "deep": 0.0011,
+   "look": {
+    "sheen": 0.12,
+    "sheen_color": "#b59a80"
+   }
   }
  ],
  "show": {

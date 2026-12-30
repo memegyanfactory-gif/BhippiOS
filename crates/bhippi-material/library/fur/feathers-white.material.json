@@ -10,9 +10,18 @@
   {
    "surface": "feathers",
    "set": {
-    "count": 9
+    "count": 9,
+    "splits": 0.15,
+    "wide": 0.3,
+    "wild": 0.25
    },
-   "size": 0.34
+   "colors": {
+    "main": "#cfc9bf",
+    "tip": "#efece6",
+    "root": "#aba396"
+   },
+   "size": 0.55,
+   "deep": 0.0045
   }
  ],
  "show": {

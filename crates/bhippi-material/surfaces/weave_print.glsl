@@ -26,7 +26,7 @@ void surface(vec2 u,inout Surf s){
  else if(print_<1.5){vec2 p=q*float(m);vec2 f=min(abs(fract(p)-.5),9.);float d=min(length(f),length(.5-f));c=mix(c,c_second,smoothstep(.012+soft*.3,-soft*.1,d-.17));}
  else if(print_<2.5){for(int i=0;i<9+Z0;i++){vec2 p=q*float(m);ivec2 cc=ivec2(floor(p))+ivec2(i%3-1,i/3-1);vec4 r=r4(wr(cc,ivec2(m)),33);vec2 f=p-vec2(cc)-.5-(r.xy-.5)*.55;float a=atan(f.y,f.x)+r.z*6.28;float l=length(f);float w=.20+.10*r.w;float pet=w*(.72+.28*cos(a*5.));float leaf=w*1.45*pow(max(cos(a*1.5+.6),0.),6.);vec3 fc=r.z<.5?c_second:c_third;c=mix(c,c_fourth,smoothstep(.02,-.02,l-leaf)*step(.35,r.w));c=mix(c,fc*(.85+.3*smoothstep(0.,w,l)),smoothstep(.015,-.015,l-pet));c=mix(c,c_main*1.05,smoothstep(.01,-.01,l-w*.20));}}
  else{float x=fract(q.x*float(m));c=mix(c,c_second,smoothstep(-soft*.1,soft*.1,.12-abs(x-.3)));c=mix(c,c_second,smoothstep(-soft*.1,soft*.1,.022-abs(abs(x-.3)-.18)));c=mix(c,c_third,smoothstep(-soft*.1,soft*.1,.03-abs(x-.8)));}
- float rib=0.;if(ripstop>.5){vec2 p=u*float(int(ripstop));vec2 f=abs(fract(p)-.5);rib=max(smoothstep(.455,.47,f.x),smoothstep(.455,.47,f.y));}
- c*=1.+.12*tone+.14*fib+.07*slow+.05*mid;c=mix(c,mix(c,c_main*1.35,.6),washed*smoothstep(.70,.98,t.h)*(.55+.6*slow));c*=mix(.50,1.04,smoothstep(.28,.86,t.h));c*=1.-.06*rib;
- s.col=c;s.h=t.h*.62+.03*fib+.26*rib;s.rough=.88+.03*slow;s.ao=mix(.65,1.,smoothstep(.2,.7,t.h));s.spec=.7;
+ float rib=0.;if(ripstop>.5){vec2 p=u*float(int(ripstop));vec2 f=abs(fract(p)-.5);rib=max(smoothstep(.415,.44,f.x),smoothstep(.415,.44,f.y));}
+ c*=1.+.12*tone+.14*fib+.07*slow+.05*mid;c=mix(c,mix(c,c_main*1.35,.6),washed*smoothstep(.70,.98,t.h)*(.55+.6*slow));c*=mix(.50,1.04,smoothstep(.28,.86,t.h));c*=1.-.15*rib;
+ s.col=c;s.h=t.h*.62+.03*fib+.34*rib;s.rough=.88+.03*slow;s.ao=mix(.65,1.,smoothstep(.2,.7,t.h));s.spec=.7;
 }

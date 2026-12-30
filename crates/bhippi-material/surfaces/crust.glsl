@@ -25,8 +25,8 @@ void surface(vec2 u,inout Surf s){
   Cel d=cell_(bend(u,ivec2(30),3+Z0,.6,25),ivec2(22,26),1.,27);in_=(1.-smoothstep(.0,.045,d.edge))*smoothstep(.05,.6,mid+.25*slow)*cracks_*(1.-cr);}
  float pr=0.;float ring=0.;if(pricks>.5){vec2 p=u*float(int(pricks+.5));vec2 f=fract(p)-.5;ivec2 id=wr(ivec2(floor(p)),ivec2(int(pricks+.5)));f+=(r2(id,29)-.5)*.10;float d=length(f*(1.+.12*mid));pr=1.-smoothstep(.055,.085,d);ring=exp(-sq((d-.12)*13.));}
  float t=baked+.34*slow+.16*mid+.22*bl+.10*ring-.25*pr+.06*fine+.32*lip;vec3 c=ramp4(c_pale,mix(c_pale,c_main,.55),c_main,c_dark,sat(t));c*=1.+.10*fine+.10*mic;vec3 crumb=c_pale*(1.05+.20*fine+.14*mic+.16*mid);c=mix(c,crumb,sat(cr*.92));c=mix(c,c_dark,.45*in_);c=mix(c,c_dark*.55,pr*.8);
- float h=.46+.14*slow+.10*mid+.15*bl+crumbly*(.09*fine+.05*mic)-.30*cr*(1.-.30*(mid+.5))+.05*cr*fine+.12*lip-.07*in_-.46*pr+.05*ring;float ro=mix(.88,.42,shine)+.10*fine*crumbly+.25*cr;
+ float h=.46+.14*slow+.10*mid+.15*bl+crumbly*(.09*fine+.05*mic)-.30*cr*(1.-.30*(mid+.5))+.05*cr*fine+.12*lip-.07*in_-.46*pr+.05*ring;float ro=mix(.88,.42,shine)+.10*fine*crumbly+.25*cr+.14*smoothstep(.55,1.,t);
  if(flour>.01){float k=sat(flour*1.5*smoothstep(.25,.75,h+.18*fine+.22*slow)-.12*mic-cr*.6);c=mix(c,c_white*(1.+.05*mic),k*.85);ro=mix(ro,.96,k);h+=.015*k;}
  if(sugar>.01){Cel g=cell_(u,ivec2(110),1.,31);vec4 r=r4(g.id,33);float k=step(1.-.42*sugar,r.x)*(1.-smoothstep(.24,.36,g.f1+.10*(r.y-.5)))*(1.-pr);c=mix(c,c_white*(.80+.3*r.z),k*.8);h+=.09*k*(1.-g.f1);ro=mix(ro,.22,k);}
- s.col=c;s.h=sat(h);s.rough=ro;s.ao=1.-.3*max(cr*.6,pr);
+ s.col=c;s.h=sat(h);s.rough=ro;s.ao=1.-.3*max(cr*.6,pr);s.spec=.6;
 }

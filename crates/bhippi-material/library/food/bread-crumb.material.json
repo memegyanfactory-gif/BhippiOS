@@ -11,20 +11,20 @@
    "surface": "porous",
    "set": {
     "big": 10,
-    "many": 0.85,
-    "fine_": 0.42,
+    "many": 0.72,
+    "fine_": 0.28,
     "stretch": 0.35,
-    "ragged": 0.5
+    "ragged": 0.4
    },
    "colors": {
-    "main": "#d8c9aa",
-    "deep": "#c4ae86",
+    "main": "#d9cbad",
+    "deep": "#cfbd98",
     "light": "#e6dabf"
    },
    "size": 0.1,
-   "deep": 0.0024,
+   "deep": 0.0017,
    "look": {
-    "scatter": 0.35,
+    "scatter": 0.5,
     "scatter_color": "#ffd9a8"
    }
   }

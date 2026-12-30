@@ -22,10 +22,10 @@
    "colors": {
     "main": "#c9c0b0",
     "second": "#aca190",
-    "dark": "#776c5b"
+    "dark": "#998e7b"
    },
    "size": 0.13,
-   "deep": 0.0045
+   "deep": 0.0042
   }
  ],
  "show": {
