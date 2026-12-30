@@ -8,12 +8,8 @@
  "layers": [
   {
    "surface": "metal_hammered",
+   "metal": "copper",
    "colors": {
-    "main": [
-     0.955,
-     0.638,
-     0.538
-    ],
     "deep": "#5a2c1a"
    },
    "set": {

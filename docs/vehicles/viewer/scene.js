@@ -906,7 +906,7 @@
 
     // Materials of the library that lie on some of its parts (matlook.js).
     looksNow(car, values, fs) {
-      this.looked = null; if (!car.looks || !BV.Look) return; const g = this.g, all = new Set(car.looks.values()); for (const l of all) { if (!l.ready()) return; l.refresh(l.quick); }
+      this.looked = null; this.own = car.sort === 'materials' ? -0.6 : 0; if (!car.looks || !BV.Look) return; const g = this.g, all = new Set(car.looks.values()); for (const l of all) { if (!l.ready()) return; l.refresh(l.quick); }
       BV.FRAMES.into(car); this.looked = g.use(g.program(S.lookV, fs, {}), values);
     }
 
@@ -1074,7 +1074,7 @@
       }
       gl.bindFramebuffer(gl.FRAMEBUFFER, target); gl.viewport(x, y, w, h);
       g.bind('tA', from); g.bind('tB', this.blooms[0].t); g.bind('tC', also);
-      g.use(g.program(S.fill, S.postF), { uUv: uv, uUvB: uv, uPx: [1 / W, 1 / H], uExp: this.exp * Math.pow(2, this.ev || 0), uAlso, uLamp: place.p.lamp || [0.8, 0.3], uFlat: this.flat ? 1 : 0, uSharp: this.n > 6 ? 0.11 : 0, uSat: place.p.sat, uTone: BV.tone === undefined ? place.p.tone || 0 : BV.tone, uAspect: [Math.min(1.6, w / h), 1] }); g.fill();
+      g.use(g.program(S.fill, S.postF), { uUv: uv, uUvB: uv, uPx: [1 / W, 1 / H], uExp: this.exp * Math.pow(2, (this.ev || 0) + (this.own || 0)), uAlso, uLamp: place.p.lamp || [0.8, 0.3], uFlat: this.flat ? 1 : 0, uSharp: this.n > 6 ? 0.11 : 0, uSat: place.p.sat, uTone: BV.tone === undefined ? place.p.tone || 0 : BV.tone, uAspect: [Math.min(1.6, w / h), 1] }); g.fill();
     }
 
     // What lies under a place on the screen (-1 to 1): in the car's space.

@@ -220,7 +220,7 @@
       name = App.viewFor(car, name); if (car.rooted && name !== 'cabin') {
         const H = car.hi[1] - car.base, W = Math.max(car.size[0], car.size[2]), eye = Math.max(Math.min(1.65, 0.6 * H), Math.min(9, 0.42 * H)), lens = 25 * RAD, flat = H < W / 6, above = (y, p) => { const at = this.centre(car), yaw = y * RAD, pitch = p * RAD; return { yaw, pitch, at, fov: lens, dist: this.distance(car, yaw, pitch, lens, at, 0.88) }; };
         // Furniture as one stands before it; what hangs is seen from below.
-        if (car.sort === 'furniture' || car.sort === 'materials') { const high = car.lo[1] > 1.3, L = LENS, to = { front34: [35, 15], side: [90, 9], front: [0, 9], rear34: [145, 15], rear: [180, 9], high34: [38, 34], air: [32, 55] }[name]; if (name !== 'wall') { const [y, p] = to || [35, 15], at = this.centre(car), yaw = y * RAD, pitch = (high ? -0.8 * p : p) * RAD; return { yaw, pitch, at, fov: L, dist: this.distance(car, yaw, pitch, L, at, 0.86) }; } }
+        if (car.sort === 'furniture' || car.sort === 'materials') { const high = car.lo[1] > 1.3, L = LENS, to = { front34: [35, 15], side: [90, 9], front: [0, 9], rear34: [145, 15], rear: [180, 9], high34: [38, 34], air: [32, 55] }[name]; if (name !== 'wall') { const [y, p] = to || [35, 15], at = this.centre(car), yaw = y * RAD, pitch = (high ? -0.8 * p : p) * RAD; return { yaw, pitch, at, fov: L, dist: this.distance(car, yaw, pitch, L, at, car.sort === 'materials' ? 1.26 : 0.86) }; } }
         // Something flat, a road or a square, is seen from above.
         if (flat && ['front34', 'side', 'front', 'rear34', 'rear'].includes(name)) return above({ front34: 37, side: 90, front: 0, rear34: 145, rear: 180 }[name], 30);
         switch (name) {

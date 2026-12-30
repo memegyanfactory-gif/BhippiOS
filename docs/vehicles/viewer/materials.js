@@ -23,6 +23,19 @@
     if (ROUND[shape] && shape !== 'cloth' && look.size) { const turns = (Math.PI * size) / look.size; car.real *= Math.max(1, Math.round(turns)) / turns; }
     look.refresh(false); BV.lookTold(car); const free = car.free.bind(car); car.free = () => { look.free(); free(); };
   };
+  // Many of them in one picture, by one page: `grid=gold,oak&cols=4&cell=480`,
+  // and what else a picture by script can be told.
+  BV.sheet = async (q) => {
+    const app = BV.app, ids = q.get('grid').split(','), cols = Number(q.get('cols')) || 4, cell = Number(q.get('cell')) || 480, c = document.createElement('canvas'), x = c.getContext('2d'), st = document.getElementById('stage'), took = [];
+    c.width = cols * cell; c.height = Math.ceil(ids.length / cols) * cell; Object.assign(st.style, { position: 'fixed', left: 0, top: 0, right: 'auto', bottom: 'auto', width: cell + 'px', height: cell + 'px' }); window.dispatchEvent(new Event('resize')); await wait(60);
+    for (let i = 0; i < ids.length; i++) {
+      const [id, more = ''] = ids[i].split('!'), p = new URLSearchParams(q); for (const k of ['grid', 'cols', 'cell']) p.delete(k); for (const w of more.split(';')) if (w) p.set(w.split(':')[0], w.split(':').slice(1).join(':')); p.set('id', id); const t = performance.now(); let u = null;
+      app.sheeting = () => {}; try { await BV.go('?' + p); if (document.title === 'busy') { await Promise.race([new Promise((ok) => { app.sheeting = ok; }), wait(40000)]); u = app.picture(); } } catch (e) { console.error(e); }
+      if (u) { const im = new Image(); im.src = u; await im.decode(); x.drawImage(im, (i % cols) * cell, Math.floor(i / cols) * cell, cell, cell); } else { x.fillStyle = '#400'; x.fillRect((i % cols) * cell, Math.floor(i / cols) * cell, cell, cell); console.error(id + ': ' + document.title); }
+      x.fillStyle = '#fff9'; if (q.get('names') !== '0') { x.font = '13px system-ui'; x.fillText(ids[i], (i % cols) * cell + 10, Math.floor(i / cols) * cell + cell - 10); } { const car = app.slots[0].car, m = car && car.look && car.look.mean(), f = (v) => Math.round(255 * BV.toShown(v)); took.push(`${id} ${((performance.now() - t) / 1000).toFixed(1)} s${m ? ` rgb ${m.col.map(f).join('/')} rough ${m.rough.toFixed(2)} metal ${m.metal.toFixed(2)}` : ''}`); } document.title = 'busy';
+    }
+    c.style.cssText = 'position:fixed;left:0;top:0;z-index:99999'; document.body.append(c); console.error('took\n' + took.join('\n')); app.sheeting = () => {}; await wait(60); document.title = 'ready';
+  };
   // The light it throws round it is that of its mean colour.
   BV.lookTold = (car) => { const m = car.look && car.look.mean(); if (!m) return; for (const [i, l] of car.looks) if (l === car.look) { const u = car.mats[i].u; u.set([...m.col, 1], 0); u[4] = m.metal; u[5] = m.rough; } };
 })();

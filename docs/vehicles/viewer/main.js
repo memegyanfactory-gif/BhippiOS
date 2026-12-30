@@ -9,8 +9,8 @@
     if (!window.VEHICLES.length) { fail('Nothing is packed yet (docs/vehicles/data/index.js is missing or empty).'); return; }
     if (bare) document.body.classList.add('shot');
     const app = (BV.app = new BV.App(document.getElementById('stage')));
-    app.tools = new BV.Tools(app); app.drive = new BV.Drive(app); app.listen('rest', () => { if (app.shotMode && !app.setting) document.title = 'ready'; });
-    if (bare) { await BV.go(location.search); return; }
+    app.tools = new BV.Tools(app); app.drive = new BV.Drive(app); app.listen('rest', () => { if (app.shotMode && !app.setting) { if (app.sheeting) app.sheeting(); else document.title = 'ready'; } });
+    if (q.has('grid')) { await BV.sheet(q); return; } if (bare) { await BV.go(location.search); return; }
     app.hands = new BV.Hands(app, app.canvas); app.notes = new BV.Notes(app.list); app.ui = new BV.Ui(app, app.notes); BV.ui = app.ui;
     document.addEventListener('visibilitychange', () => { if (!document.hidden) app.redraw(); });
     if (q.get('env') in BV.PLACES) app.look.place = q.get('env'); if (q.get('mode') in BV.MODES) app.look.mode = q.get('mode'); if (q.get('view')) app.viewName = q.get('view'); Object.assign(app.lamps, BV.lampsFrom(q)); app.braking.hand = app.lamps.brake; if (q.has('phase')) app.lamps.hold = Number(q.get('phase')) || 0;

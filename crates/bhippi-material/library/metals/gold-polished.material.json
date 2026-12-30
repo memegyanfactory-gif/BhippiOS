@@ -8,25 +8,12 @@
  "layers": [
   {
    "surface": "metal_plain",
-   "colors": {
-    "main": [
-     1.0,
-     0.782,
-     0.344
-    ]
-   },
+   "metal": "gold",
    "set": {
     "polish": 0.82,
     "hairlines": 0.3,
     "smears": 0.25,
     "waves": 0.12
-   },
-   "look": {
-    "f82": [
-     1.0,
-     0.98,
-     0.9
-    ]
    }
   }
  ]

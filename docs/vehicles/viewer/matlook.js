@@ -13,14 +13,18 @@
 uniform highp sampler2DArray tMatB;uniform vec4 uL[${ROWS * MOST}];uniform int uN;uniform vec4 uReal;
 // The three sides a place is looked at from, and how much each of them counts.
 vec3 sides(vec3 n){vec3 w=abs(n);w*=w;w*=w*w;w/=w.x+w.y+w.z;w=max(w-.02,0.);return w/(w.x+w.y+w.z);}
-vec2 flat_(int k,vec3 p){return k==0?p.zy:k==1?p.xz:p.xy;}
+// Seen from outside, so nothing is a mirror of itself, and each side starts at
+// another place; rows go on round the corner.
+vec2 flat_(int k,vec3 p,vec3 m){return k==0?vec2(m.x<0.?p.z:-p.z,p.y):k==1?vec2(p.x,m.y<0.?p.z:-p.z):vec2(m.z<0.?-p.x:p.x,p.y);}
+vec2 start(int k,vec3 m){return k==0?vec2(m.x<0.?.62:.37,0):k==1?vec2(m.y<0.?.71:.23,m.y<0.?.12:.58):vec2(m.z<0.?.81:0.,0);}
+vec3 back_(int k,vec2 l,vec3 m){return k==0?vec3(0,l.y,m.x<0.?l.x:-l.x):k==1?vec3(l.x,0,m.y<0.?l.y:-l.y):vec3(m.z<0.?-l.x:l.x,l.y,0);}
 `;
   S.lookV = S.carV.replace('void main(){\n vec3 q=aP;', TURN + LAY + `
 layout(location=3)in vec4 aT;layout(location=4)in vec4 aF;out vec3 vT;flat out vec4 vF;
 // Fine meshes are really raised by the height of what lies on them.
 float raised(){float h=0.;vec3 n=aN.xyz;for(int i=0;i<uN&&i<4;i++){vec4 k=uL[i*${ROWS}],m=uL[i*${ROWS}+3];if(i>0&&m.x<.5)continue;int way=int(k.w);float a=0.;
   if(way==2)a=textureLod(tMatB,vec3(mat2(k.y,k.z,-k.z,k.y)*(aU.zw*uReal.x)*k.x,float(i)),uReal.z).z;
-  else{vec3 p=(way==1?aT.xyz:aP)*uReal.x,w=sides(way==1?turnBy(aF,n):n);for(int s=0;s<3;s++)if(w[s]>0.)a+=w[s]*textureLod(tMatB,vec3(mat2(k.y,k.z,-k.z,k.y)*flat_(s,p)*k.x,float(i)),uReal.z).z;}
+  else{vec3 p=(way==1?aT.xyz:aP)*uReal.x,m=way==1?turnBy(aF,n):n,w=sides(m);mat2 R=mat2(k.y,k.z,-k.z,k.y);for(int s=0;s<3;s++)if(w[s]>0.)a+=w[s]*textureLod(tMatB,vec3(R*(flat_(s,p,m)*k.x+start(s,m)),float(i)),uReal.z).z;}
   float d=uL[i*${ROWS}+6].x;h=i==0?a*d:max(h,h+(a-.5)*d);}
  return h/uReal.x;}
 void main(){
@@ -32,6 +36,7 @@ uniform vec4 uM[13],uBody[4];uniform sampler2D tGuide,tMatN;uniform highp sample
 
 vec3 Px,Py,Tx,Ty;vec2 Ux,Uy;
 struct Lay{vec3 col;float ao;vec3 g;float h;float r;float metal;float alpha;float glow;float spec;};
+vec4 noiseAt(vec3 n,float size,float tall){vec3 w=sides(n),q=vec3(1,tall,1)/size;vec3 p=vP*uReal.x*q,dx=Px*q,dy=Py*q;vec4 a=vec4(0);for(int s=0;s<3;s++)if(w[s]>.01)a+=w[s]*textureGrad(tMatN,flat_(s,p,n)+start(s,n),flat_(s,dx,n),flat_(s,dy,n));return a;}
 // One layer at this place.
 Lay lay(int i,vec3 n){
  Lay t;vec4 k=uL[i*${ROWS}];int way=int(k.w);mat2 R=mat2(k.y,k.z,-k.z,k.y);float at=float(i);vec4 a=vec4(0),b=vec4(0),c=vec4(0);vec3 g=vec3(0);
@@ -40,13 +45,12 @@ Lay lay(int i,vec3 n){
   vec3 px=dFdx(vP)*uReal.x,py=dFdy(vP)*uReal.x,r1_=cross(py,n),r2_=cross(n,px);float det=dot(px,r1_);vec2 s=b.xy*R;vec2 e=vec2(dot(s,Ux),dot(s,Uy));g=(e.x*r1_+e.y*r2_)*sign(det)/max(abs(det),1e-12);}
  else{bool own=way==1;vec3 p=(own?vT:vP)*uReal.x,m=own?turnBy(vF,n):n,w=sides(m),dpx=own?Tx:Px,dpy=own?Ty:Py;vec4 B[3];float sum=0.;
   // Where two sides meet the higher one wins: stones stay whole.
-  for(int s=0;s<3;s++)if(w[s]>0.){B[s]=textureGrad(tMatB,vec3(R*flat_(s,p)*k.x,at),R*flat_(s,dpx)*k.x,R*flat_(s,dpy)*k.x);float z=B[s].z+.15;w[s]*=z*z*z;sum+=w[s];}
+  for(int s=0;s<3;s++)if(w[s]>0.){B[s]=textureGrad(tMatB,vec3(R*(flat_(s,p,m)*k.x+start(s,m)),at),R*flat_(s,dpx,m)*k.x,R*flat_(s,dpy,m)*k.x);float z=B[s].z+.15;w[s]*=z*z*z;sum+=w[s];}
   w/=max(sum,1e-6);
-  for(int s=0;s<3;s++)if(w[s]>.004){vec3 q=vec3(R*flat_(s,p)*k.x,at);vec2 dx=R*flat_(s,dpx)*k.x,dy=R*flat_(s,dpy)*k.x;a+=w[s]*textureGrad(tMatA,q,dx,dy);b+=w[s]*B[s];c+=w[s]*textureGrad(tMatC,q,dx,dy);vec2 l=B[s].xy*R;g+=w[s]*(s==0?vec3(0,l.y,l.x):s==1?vec3(l.x,0,l.y):vec3(l,0));}
+  for(int s=0;s<3;s++)if(w[s]>.004){vec3 q=vec3(R*(flat_(s,p,m)*k.x+start(s,m)),at);vec2 dx=R*flat_(s,dpx,m)*k.x,dy=R*flat_(s,dpy,m)*k.x;a+=w[s]*textureGrad(tMatA,q,dx,dy);b+=w[s]*B[s];c+=w[s]*textureGrad(tMatC,q,dx,dy);g+=w[s]*back_(s,B[s].xy*R,m);}
   if(own)g=turnBy(vec4(-vF.xyz,vF.w),g);}
  vec4 u=uL[i*${ROWS}+1],r=uL[i*${ROWS}+2];
- t.col=a.rgb*u.rgb;t.ao=a.a;t.g=g*u.a;t.h=b.z;t.r=clamp(b.w*r.y+r.x,.02,1.);t.metal=c.r;t.alpha=c.g;t.glow=c.b*uL[i*${ROWS}+6].w;t.spec=c.a*2.;return t;}
-vec4 noiseAt(vec3 n,float size,float tall){vec3 w=sides(n),q=vec3(1,tall,1)/size;vec3 p=vP*uReal.x*q,dx=Px*q,dy=Py*q;vec4 a=vec4(0);for(int s=0;s<3;s++)if(w[s]>.01)a+=w[s]*textureGrad(tMatN,flat_(s,p)+float(s)*.37,flat_(s,dx),flat_(s,dy));return a;}
+ t.col=a.rgb*u.rgb;if(r.w>0.){vec4 v=noiseAt(n,2.6/k.x,1.);t.col*=1.+r.w*((v.r-.5)*vec3(.9,.95,1.05)+(v.b-.5)*.25);}t.ao=a.a;t.g=g*u.a;t.h=b.z;t.r=clamp(b.w*r.y+r.x,.02,1.);t.metal=c.r;t.alpha=c.g;t.glow=c.b*uL[i*${ROWS}+6].w;t.spec=c.a*2.;return t;}
 // A thin clear film on something: light mirrored above and below it adds up or
 // goes out, each colour at another thickness (Airy's sum).
 vec3 film(vec3 f0,float c,float nm){const float n=1.38;float s=sqrt(max(1.-(1.-c*c)/(n*n),0.)),a=(1.-n)/(1.+n),ra=mix(a,-1.,pow(1.-c,5.));vec3 rb=-sqrt(f0),ph=12.566371*n*nm*s/vec3(612.,549.,465.),co=cos(ph)*exp(-ph*ph*.0006);vec3 x=2.*ra*rb*co;return clamp((ra*ra+rb*rb+x)/(1.+ra*ra*rb*rb+x),0.,1.);}
@@ -99,7 +103,7 @@ void main(){
  float so=in_?1.:openTo(nv,oc,r),so2=in_?1.:openTo(ncv,oc,cr);vec3 lobe=vec3(0),X=vec3(1,0,0);
  #define ROOM(q,rr) (in_?mix(uInner.rgb,Eo/PI,.7):around(vW,q,rr))
  if(aniso>.05&&uCheap<.5){vec4 k=uL[0];int way=int(k.w);vec3 l=vec3(k.y,-k.z,0);if(way==2){vec3 px=dFdx(vP),py=dFdy(vP);float d=Ux.x*Uy.y-Ux.y*Uy.x;l=normalize(px*Uy.y-py*Ux.y)*sign(d);X=normalize(turn*l);}
-  else{vec3 m=way==1?turnBy(vF,n0):n0,w=abs(m);l=w.x>w.y&&w.x>w.z?vec3(0,l.y,l.x):w.y>w.z?vec3(l.x,0,l.y):vec3(l.xy,0);if(way==1)l=turnBy(vec4(-vF.xyz,vF.w),l);X=normalize(turn*l);}
+  else{vec3 m=way==1?turnBy(vF,n0):n0,w=abs(m);l=back_(w.x>w.y&&w.x>w.z?0:w.y>w.z?1:2,l.xy,m);if(way==1)l=turnBy(vec4(-vF.xyz,vF.w),l);X=normalize(turn*l);}
   vec3 ac=normalize(cross(N,X)+1e-5);float j=fract(ign(gl_FragCoord.xy)+uSeed*.61803399),wide=mix(r,min(r*2.1,.55),aniso)*.62;for(int i=0;i<6;i++){float u=((float(i)+j)/6.*2.-1.)*.97,e=wide*u/sqrt(1.-u*u);vec3 q=reflect(-V,normalize(N+ac*e));q=dot(q,N)<.02?normalize(q+N*(.02-dot(q,N))):q;lobe+=ROOM(q,r*mix(1.,.45,aniso));}lobe/=6.;}
  else lobe=ROOM(normalize(mix(R,N,r*r*.5)),r);
  vec3 out_=lit+lobe*fr*so*(1.+F*(1./max(ab.x+ab.y,.2)-1.)*.6);vec3 H=normalize(L+V);float nh=max(dot(N,H),0.),vh=max(dot(V,H),0.);
@@ -147,7 +151,7 @@ void main(){vec2 u=gl_FragCoord.xy*uPx;float a=fb(bend(u,ivec2(3),3,.6,3),ivec2(
       const u = this.u; u.fill(0); const list = this.layers(), lib = Look.lib();
       list.forEach((l, i) => {
         const s = lib.surfaces[l.surface], b = i * ROWS * 4, k = { ...s.look, ...l.look }, m = l.mask || {}, d = l.blend || {}, size = num(l.size, s.size), deep = num(l.deep, s.deep) * (size / s.size), t = num(l.turn, 0) * Math.PI / 180, tint = three(l.tint, [1, 1, 1]), way = { any: 0, grain: 1, own: 2, up: 0 }[l.lay || (this.own && (s.lay === 'up' || s.lay === 'grain' || s.lay === 'own') ? 'own' : s.lay) || 'any'] ?? 0;
-        u.set([1 / size, Math.cos(t), Math.sin(t), way], b); u.set([...tint, num(l.bump, 1)], b + 4); const rough = l.rough === undefined ? [0, 1] : Array.isArray(l.rough) ? l.rough : [Number(l.rough), 1]; u.set([rough[0], rough[1], k.f0 !== undefined ? num(k.f0) : F0(num(k.ior, 1.5)), 0], b + 8);
+        u.set([1 / size, Math.cos(t), Math.sin(t), way], b); u.set([...tint, num(l.bump, 1)], b + 4); const rough = l.rough === undefined ? [0, 1] : Array.isArray(l.rough) ? l.rough : [Number(l.rough), 1]; u.set([rough[0], rough[1], k.f0 !== undefined ? num(k.f0) : F0(num(k.ior, 1.5)), num(l.vary, 0)], b + 8);
         u.set([i === 0 ? 1 : num(m.amount, 1), num(m.edges, 0), num(m.hollows, 0), num(m.up, 0)], b + 12); u.set([num(m.under, 0), num(m.foot, 0), i === 0 ? 0 : num(m.noise, 0), num(m.noise_size, 0.6)], b + 16);
         u.set([num(m.contrast, 0.35), num(m.streaks, 0), num(d.fill, 0), num(d.own, 0)], b + 20); u.set([deep * num(l.bump, 1), num(k.coat, 0), num(k.coat_rough, 0.04), num(k.glow, 0) * 6], b + 24);
         const sheen = three(k.sheen_color, [1, 1, 1]).map((x) => x * num(k.sheen, 0)), sc = three(k.scatter_color, [1, 0.6, 0.4]).map((x) => x * num(k.scatter, 0)); u.set([...sheen, num(d.lift, 0) / 1000], b + 28); u.set([...three(k.f82, [1, 1, 1]), num(k.aniso, 0)], b + 32); u.set([...sc, num(k.film, 0)], b + 36);

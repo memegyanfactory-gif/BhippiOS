@@ -106,7 +106,7 @@ def turn(places=int(os.environ.get('BHIPPI_BROWSERS', 2))):
         time.sleep(0.2)
 
 
-def shots(jobs, w=1600, h=900, angle='d3d11' if os.name == 'nt' else 'default', wait=60, before=None):
+def shots(jobs, w=1600, h=900, angle='d3d11' if os.name == 'nt' else 'default', wait=float(os.environ.get('BHIPPI_WAIT', 60)), before=None):
     exe = next((b for b in BROWSERS if os.path.exists(b)), None)
     if not exe:
         raise SystemExit('No Edge or Chrome was found.')

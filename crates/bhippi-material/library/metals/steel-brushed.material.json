@@ -8,13 +8,7 @@
  "layers": [
   {
    "surface": "metal_brushed",
-   "colors": {
-    "main": [
-     0.562,
-     0.565,
-     0.578
-    ]
-   }
+   "metal": "stainless"
   }
  ]
 }
