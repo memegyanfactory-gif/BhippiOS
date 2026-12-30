@@ -51,6 +51,11 @@ impl FixedClock {
         steps
     }
 
+    /// Real time until the next step is due.
+    pub fn until_next(&self) -> Duration {
+        self.step.saturating_sub(self.carry)
+    }
+
     /// How far into the next step real time is (0 to 1), for smooth drawing.
     pub fn blend(&self) -> f32 {
         self.carry.as_secs_f32() / self.step.as_secs_f32()

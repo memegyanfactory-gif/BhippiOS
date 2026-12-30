@@ -163,6 +163,29 @@ impl Look {
     }
 }
 
+/// Draws the workspace's sidebar when the workspace changed (see
+/// [`Workspace::sidebar_element`]).
+pub(super) struct SidebarView {
+    workspace: gpui::WeakEntity<Workspace>,
+    _changed: gpui::Subscription,
+}
+
+impl SidebarView {
+    fn new(workspace: &gpui::Entity<Workspace>, cx: &mut Context<Self>) -> Self {
+        let _changed = cx.observe(workspace, |_, _, cx| cx.notify());
+        Self { workspace: workspace.downgrade(), _changed }
+    }
+}
+
+impl gpui::Render for SidebarView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = bhippi_ui::theme::active_theme(window, cx);
+        self.workspace
+            .update(cx, |w, cx| w.render_sidebar(&theme, window, cx).into_any_element())
+            .unwrap_or_else(|_| gpui::Empty.into_any_element())
+    }
+}
+
 /// The popovers of the machine button and of a tree's view button.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BottomMenu {
@@ -388,6 +411,21 @@ impl Workspace {
         cx.notify();
     }
 
+    /// The sidebar in the window: a view of its own, kept as it was drawn
+    /// until the workspace says that something changed. A chat's spinner or
+    /// words on their way draw the workspace again, but not the sidebar.
+    pub(super) fn sidebar_element(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let width = Look::at(self.sidebar_openness(Instant::now()), self.docked_width()).width;
+        self.panels.side.set(width);
+        let workspace = cx.entity();
+        let view = self
+            .sidebar_view
+            .get_or_insert_with(|| cx.new(|cx| SidebarView::new(&workspace, cx)))
+            .clone();
+        let place = gpui::StyleRefinement::default().flex_none().w(px(width)).h_full();
+        gpui::AnyView::from(view).cached(place).into_any_element()
+    }
+
     /// The sidebar: the labelled column, the bar, or (on its way from one to
     /// the other) the one fading out and then the other fading in, clipped to
     /// the width of that moment.
@@ -399,7 +437,6 @@ impl Workspace {
     ) -> impl IntoElement {
         bhippi_ui::render_stats::count("sidebar");
         let look = Look::at(self.sidebar_openness(Instant::now()), self.docked_width());
-        self.panels.side.set(look.width);
         let moving = look.moving();
         // Each look is laid out at its own full size with its own foot, so
         // nothing in it moves or wraps while the frame round it changes.
@@ -473,14 +510,20 @@ impl Workspace {
     /// Notes which chats on screen have background tasks running after
     /// their turn ended (a build, subagents): they count as working, so
     /// the project's line, ring and dots keep moving.
-    pub(super) fn note_background_work(&mut self, cx: &gpui::App) {
+    pub(super) fn note_background_work(&mut self, cx: &mut gpui::App) {
         let working: std::collections::HashSet<String> = self
             .panes
             .iter()
             .filter(|pane| pane.view.read(cx).background_working())
             .map(|pane| pane.chat_id.clone())
             .collect();
-        self.background_working = working;
+        if self.background_working != working {
+            self.background_working = working;
+            // Only the chat said so; the sidebar listens to the workspace.
+            if let Some(view) = &self.sidebar_view {
+                view.update(cx, |_, cx| cx.notify());
+            }
+        }
     }
 
     /// The floating bar (the rail): Bhippi's mark (the app menu) in the

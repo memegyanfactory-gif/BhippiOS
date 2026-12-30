@@ -28,6 +28,7 @@
 //! - [`pose`] `pose_guide`: a posed figure, frame by frame
 //! - [`depth`] `depth_map`: how near each place is, and lens blur, haze, layers
 //!   and camera moves made with it; [`guess`] the network that sees it
+//! - [`fonts`] `font_find`: the font library, shown and put into the project
 //! - [`field`] brightness, edges, blur of a picture
 //! - [`figure`] a jointed body, its angles and the camera
 //!
@@ -66,6 +67,7 @@ pub mod film;
 pub mod flicker;
 pub mod flow;
 pub mod follow;
+pub mod fonts;
 pub mod geo;
 pub mod guess;
 pub mod guide;
@@ -164,6 +166,7 @@ pub const TOOLS: &[Tool] = &[
     motion::TOOL,
     choose::TOOL,
     depth::TOOL,
+    fonts::TOOL,
     roto::TOOL,
     track::TOOL,
     camera::TOOL,

@@ -206,9 +206,9 @@ pub fn phase_check(
     let report = validate_project(root, &bhippi_engine::registry(), &Migrations::new());
     items.push(Item {
         check: "validator clean".into(),
-        ok: report.is_clean(),
+        ok: report.broken().is_empty(),
         problems: report
-            .errors
+            .broken()
             .iter()
             .map(|e| format!("{} at {}: {}", e.code, e.location, e.message))
             .collect(),

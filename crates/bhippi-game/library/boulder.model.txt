@@ -1,4 +1,0 @@
-bhippi-commands 1
-box position=[0, 0, 0.432] size=[1.5, 1.2, 1]
-knife point=[0.45, 0.3, 0.632] normal=[1, 0.8, 0.9]
-subdivide levels=3

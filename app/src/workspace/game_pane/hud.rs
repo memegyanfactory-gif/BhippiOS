@@ -76,13 +76,14 @@ fn dragged(from: [f32; 4], edge: [i8; 2], by: [f32; 2], free: bool) -> [f32; 4] 
 /// The file's values for a widget at `rect`. A size of 0 (fit the content)
 /// stays 0 on an axis that was not resized.
 fn changes(w: &Widget, edge: [i8; 2], rect: [f32; 4]) -> Vec<Change> {
+    let [rect, parent] = [rect, w.parent].map(|r| r.map(|v| v / w.scale));
     let mut size = w.size;
     for axis in 0..2 {
         if edge[axis] != 0 {
             size[axis] = rect[axis + 2];
         }
     }
-    let (offset, size) = reanchor(w.anchor, rect, size, w.parent);
+    let (offset, size) = reanchor(w.anchor, rect, size, parent);
     let value = |v: [f32; 2]| json!(v.map(|n| (f64::from(n) * 100.).round() / 100.));
     let mut out = vec![Change { path: "/offset".into(), value: Some(value(offset)) }];
     if edge != [0, 0] || w.anchor == Anchor::Stretch {
@@ -534,6 +535,7 @@ mod tests {
             offset: [0.; 2],
             size,
             text: None,
+            scale: 1.,
         }
     }
 

@@ -67,7 +67,10 @@ fn record_the_built_in_pack() {
     let mut bad = Vec::new();
     for item in &mut pack.items {
         let (model, paint) = match item.kind {
-            ItemKind::Model => (text(&built, &item.files[0]), text(&built, &item.files[1])),
+            ItemKind::Model if item.files.len() == 2 => {
+                (text(&built, &item.files[0]), text(&built, &item.files[1]))
+            }
+            ItemKind::Model => Default::default(),
             // A material is shown on a ball on a foot.
             _ => (
                 "bhippi-commands 1\nsphere position=[0, 0, 0.56] radius=0.45 segments=48 rings=24\n\
@@ -80,7 +83,12 @@ fn record_the_built_in_pack() {
             ),
         };
         let name = format!("{}.png", item.id);
-        match asset_tools::picture_of(&item.id, model, paint, THUMBNAIL) {
+        let drawn = if item.files[0].ends_with(".glb") {
+            asset_tools::thumbnail(&dir.join(&item.files[0]), THUMBNAIL)
+        } else {
+            asset_tools::picture_of(&item.id, model, paint, THUMBNAIL)
+        };
+        match drawn {
             Ok(p) => p.save(dir.join(&name)).unwrap(),
             Err(e) => {
                 bad.push(format!("{}: {e:?}", item.id));
@@ -688,4 +696,75 @@ fn a_vehicle_is_made_when_added() {
     assert!(credited(&d.0, pack, item, "formula") && !credited(&d.0, pack, item, "form"));
     std::fs::write(d.0.join("docs/credits.md"), "- formula: \"Milk\" from Kitchen\n").unwrap();
     assert!(!credited(&d.0, pack, item, "formula"));
+}
+
+/// U61.2: an agent sees a vehicle from all sides and its seats, with what
+/// moves, its lamps and what can be changed; a changed one looks changed.
+#[test]
+fn a_vehicle_is_seen_and_changed_before_it_is_taken() {
+    let d = Dir::new("vehicle-look");
+    let run = |tool: &str, args: Value| call(None, &d.0, tool, &args);
+    let picture = |out: &ToolOutput| -> RgbaImage {
+        use base64::Engine as _;
+        let data = out.content.iter().find_map(|c| c["data"].as_str()).unwrap();
+        let data = base64::engine::general_purpose::STANDARD.decode(data).unwrap();
+        image::load_from_memory(&data).unwrap().to_rgba8()
+    };
+    let item = "vehicles/formula";
+    let out = run("library_look", json!({ "item": item })).unwrap();
+    let (facts, before) = (said(&out), picture(&out));
+    assert!(facts["triangles"].as_u64().unwrap() > 50_000, "{facts}");
+    assert!(before.height() >= 560 && before.width() == 1320, "{:?}", before.dimensions());
+    let can = &facts["can_change"];
+    assert!(can["paint"]["color"].as_str().unwrap().starts_with('#'), "{can}");
+    assert!(can["how"].is_string() && !can["parts"].as_array().unwrap().is_empty(), "{can}");
+    assert!(!d.0.join("assets").exists(), "looking writes nothing");
+
+    // Green all over: the picture says so, and so does the file.
+    let green = json!({ "paint": { "color": "#0fae2c" }, "livery": [], "wear": { "level": 0 } });
+    let out = run("library_look", json!({ "item": item, "changes": green })).unwrap();
+    assert_eq!(said(&out)["can_change"]["paint"]["color"], "#0fae2c");
+    let greens = |p: &RgbaImage| {
+        let is = |c: &Rgba<u8>| c[1] > 60 && c[1] > c[0].saturating_mul(2) && c[1] > c[2];
+        p.pixels().filter(|c| is(c)).count()
+    };
+    let (was, is) = (greens(&before), greens(&picture(&out)));
+    assert!(is > was + 5_000, "{was} green points before, {is} after");
+
+    let mine = json!({ "item": item, "name": "racer", "pictures": 256, "changes": green });
+    let files = said(&run("library_add", mine).unwrap())["files"].clone();
+    let own = "assets/models/racer.vehicle.json";
+    assert_eq!(files, json!(["assets/models/racer.glb", own]));
+    let kept: Value =
+        serde_json::from_str(&std::fs::read_to_string(d.0.join(own)).unwrap()).unwrap();
+    assert_eq!((&kept["from"], &kept["livery"]), (&json!("formula"), &json!([])));
+    let glb = |name: &str| std::fs::read(d.0.join(format!("assets/models/{name}.glb"))).unwrap();
+    let first = glb("racer");
+    // Once more under the same name: that one changes, with one credit.
+    let blue = json!({ "paint": { "color": "#1030c0" } });
+    let again = json!({ "item": item, "name": "racer", "pictures": 256, "changes": blue });
+    run("library_add", again).unwrap();
+    assert!(glb("racer") != first);
+    let credits = std::fs::read_to_string(d.0.join("docs/credits.md")).unwrap();
+    assert_eq!(credits.matches("- racer:").count(), 1, "{credits}");
+}
+
+/// U61.2: what cannot be is told in words that help, and nothing is made.
+#[test]
+fn changes_that_cannot_be_are_told() {
+    let d = Dir::new("vehicle-wrong");
+    let wrong = |changes: Value| {
+        let args = json!({ "item": "vehicles/formula", "changes": changes });
+        call(None, &d.0, "library_add", &args).unwrap_err()
+    };
+    assert_eq!(wrong(json!("red")).code, "bad_argument");
+    assert_eq!(wrong(json!({ "from": "sedan-sport" })).code, "bad_argument");
+    assert_eq!(wrong(json!({ "quad": 0.0001 })).code, "bad_argument");
+    let e = wrong(json!({ "colour": "red" }));
+    assert!(e.code == "bad_changes" && e.message.contains("colour"), "{e:?}");
+    let e = wrong(json!({ "parts-": ["no such part"] }));
+    assert!(e.message.contains("no such part") && e.fix.contains("library_look"), "{e:?}");
+    let raw = json!({ "item": "starter/raw-wood" });
+    assert_eq!(call(None, &d.0, "library_look", &raw).unwrap_err().code, "not_made");
+    assert!(!d.0.join("assets").exists() && !d.0.join("docs").exists());
 }

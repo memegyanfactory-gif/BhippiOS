@@ -26,7 +26,7 @@ rapier2d = { version = "0.36", features = ["enhanced-determinism"] }
 # Audio output (G2.11): kira 0.12 on cpal, decoding by symphonia (MPL, unmodified).
 kira = { version = "0.12", default-features = false, features = ["cpal", "ogg", "vorbis", "wav", "mp3", "flac", "pcm"] }
 # Script host (G2.8), MIT: QuickJS-NG, as measured in G0.5.
-rquickjs = "0.15"
+rquickjs = { version = "0.15", features = ["loader"] }
 # Sprite, tile and HUD images (G2.15).
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 # HUD text (G2.12): shaping and glyph rasterising, MIT/Apache-2.0 (parley's own
@@ -51,6 +51,7 @@ half = { version = "2.7", features = ["bytemuck"] }
 gpu-test-turns = []
 
 [dev-dependencies]
+tempfile = "3"
 # This crate's own integration tests take GPU turns too.
 bhippi-engine = { path = ".", features = ["gpu-test-turns"] }
 # Golden images: perceptual comparison (G1.15).

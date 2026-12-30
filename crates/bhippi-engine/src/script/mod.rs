@@ -5,6 +5,7 @@
 //!   JavaScript by G2.9) that may export `onStart(state)` and
 //!   `onUpdate(state, dt)`. Each script gets one `state` object that lives
 //!   as long as the game, so a hot reload swaps the code and keeps it.
+//!   They import each other, `.js` libraries and `.json` data (see [`modules`]).
 //! - **The `engine` global** is the API (`engine.d.ts`, see [`dts`]):
 //!   components by name as JSON values, spawning, input, time, logging,
 //!   and `engine.ui` for the HUD (text, visibility, clicks; see [`UiCommand`]).
@@ -19,6 +20,7 @@
 pub mod dts;
 mod lamps;
 mod land;
+mod modules;
 mod moves;
 mod places;
 pub mod transpile;
@@ -31,15 +33,22 @@ use std::time::{Duration, Instant};
 
 use rquickjs::{Context, Ctx, Function, Module, Object, Runtime, Value};
 
+use modules::Modules;
+pub use modules::{Reader, project_reader};
+use transpile::Js;
+
 use crate::sim::Rng;
 use crate::world::{EngineError, Entity, Registry, StableId, World};
 
 /// Memory scripts may use (bytes).
-pub const MEMORY_LIMIT: usize = 64 << 20;
+pub const MEMORY_LIMIT: usize = 512 << 20;
 /// Stack scripts may use (bytes).
 pub const STACK_LIMIT: usize = 1 << 20;
-/// Longest one script call may run.
-pub const CALL_BUDGET: Duration = Duration::from_millis(100);
+/// Longest one call may run in a step. It only has to catch endless loops: a
+/// slow frame is the game's own affair.
+pub const CALL_BUDGET: Duration = Duration::from_secs(2);
+/// Longest a script may take to load or to start: worlds are built there.
+pub const START_BUDGET: Duration = Duration::from_secs(8);
 
 /// Runs before any script: seeded randomness, game-time clocks and timers.
 const PRELUDE: &str = r#"
@@ -142,11 +151,6 @@ const UI_API: &str = r#"
 })();
 "#;
 
-/// A loaded script.
-struct Loaded {
-    version: u32,
-}
-
 /// The scripts of one game.
 pub struct ScriptHost {
     _runtime: Runtime,
@@ -156,8 +160,9 @@ pub struct ScriptHost {
     /// Game time in milliseconds.
     now_ms: Rc<Cell<f64>>,
     frame_no: Rc<Cell<u64>>,
-    started: Rc<Cell<Option<Instant>>>,
-    scripts: HashMap<String, Loaded>,
+    /// When the call in progress has to be done, and how long it had.
+    until: Rc<Cell<Option<(Instant, Duration)>>>,
+    modules: Modules,
     order: Vec<String>,
     ui: Rc<RefCell<UiState>>,
 }
@@ -186,11 +191,21 @@ fn place_of(stack: &str, fallback: &str) -> String {
     fallback.to_string()
 }
 
-fn script_error(ctx: &Ctx<'_>, err: rquickjs::Error, file: &str) -> EngineError {
+fn script_error(
+    ctx: &Ctx<'_>,
+    err: rquickjs::Error,
+    file: &str,
+    modules: &Modules,
+    budget: Duration,
+) -> EngineError {
     if !matches!(err, rquickjs::Error::Exception) {
         return EngineError::new("script_error", file, err.to_string());
     }
     let exception: Value = ctx.catch();
+    // What could not be imported says more than the exception made of it.
+    if let Some(e) = modules.take_error() {
+        return e;
+    }
     let (message, stack) = match exception.as_object() {
         Some(o) => (
             o.get::<_, String>("message").unwrap_or_else(|_| "an error was thrown".into()),
@@ -198,13 +213,13 @@ fn script_error(ctx: &Ctx<'_>, err: rquickjs::Error, file: &str) -> EngineError 
         ),
         None => (format!("{exception:?}"), String::new()),
     };
-    let location = place_of(&stack, file);
+    let location = modules.place(&place_of(&stack, file));
     let interrupted = message.contains("interrupted");
     let (message, fix) = if interrupted {
         (
             format!(
-                "The script ran longer than {} ms in one call (an endless loop?).",
-                CALL_BUDGET.as_millis()
+                "The script ran longer than {} seconds in one call (an endless loop?).",
+                budget.as_secs()
             ),
             "Make sure every loop ends; spread long work over several frames.".to_string(),
         )
@@ -226,11 +241,13 @@ impl ScriptHost {
         let runtime = Runtime::new().map_err(fail)?;
         runtime.set_memory_limit(MEMORY_LIMIT);
         runtime.set_max_stack_size(STACK_LIMIT);
-        let started: Rc<Cell<Option<Instant>>> = Rc::new(Cell::new(None));
+        let until: Rc<Cell<Option<(Instant, Duration)>>> = Rc::new(Cell::new(None));
+        let modules = Modules::default();
+        runtime.set_loader(modules.clone(), modules.clone());
         {
-            let started = started.clone();
+            let until = until.clone();
             runtime.set_interrupt_handler(Some(Box::new(move || {
-                started.get().is_some_and(|t| t.elapsed() > CALL_BUDGET)
+                until.get().is_some_and(|(end, _)| Instant::now() > end)
             })));
         }
         let context = Context::full(&runtime).map_err(fail)?;
@@ -241,8 +258,8 @@ impl ScriptHost {
             rng: Rc::new(RefCell::new(Rng::new(seed))),
             now_ms: Rc::new(Cell::new(0.0)),
             frame_no: Rc::new(Cell::new(0)),
-            started,
-            scripts: HashMap::new(),
+            until,
+            modules,
             order: Vec::new(),
             ui: Rc::new(RefCell::new(UiState::default())),
         };
@@ -335,6 +352,11 @@ impl ScriptHost {
             engine.set("log", Function::new(ctx.clone(), move |text: String| f.borrow_mut().logs.push(text))?)?;
             let n = now.clone();
             engine.set("time", Function::new(ctx.clone(), move || n.get() / 1000.0)?)?;
+            let born = Instant::now();
+            engine.set(
+                "clock",
+                Function::new(ctx.clone(), move || born.elapsed().as_secs_f64() * 1e3)?,
+            )?;
             let fr = frame_no.clone();
             engine.set("frame", Function::new(ctx.clone(), move || fr.get() as f64)?)?;
             ctx.globals().set("engine", engine)?;
@@ -382,41 +404,68 @@ impl ScriptHost {
         })
     }
 
+    /// Where imported files come from; without it scripts import only each other.
+    pub fn read_with(&mut self, reader: Reader) {
+        self.modules.set_reader(reader);
+    }
+
+    /// Runs `f` within a time budget; what goes wrong is told by its place.
+    fn call<R>(
+        &self,
+        budget: Duration,
+        file: &str,
+        f: impl for<'js> FnOnce(&Ctx<'js>) -> rquickjs::Result<R>,
+    ) -> Result<R, EngineError> {
+        self.until.set(Some((Instant::now() + budget, budget)));
+        let r = self.context.with(|ctx| {
+            f(&ctx).map_err(|e| {
+                let budget = self.until.take().map_or(budget, |(_, b)| b);
+                script_error(&ctx, e, file, &self.modules, budget)
+            })
+        });
+        self.until.set(None);
+        r
+    }
+
     /// Loads (or reloads) a script from its JavaScript text. A reload
     /// replaces the code and keeps the script's `state`.
     pub fn load(&mut self, file: &str, source: &str) -> Result<(), EngineError> {
-        let version = self.scripts.get(file).map_or(1, |s| s.version + 1);
-        let module = format!("{file}?v={version}");
-        self.started.set(Some(Instant::now()));
-        let result = self.context.with(|ctx| -> Result<(), EngineError> {
-            let run = || -> rquickjs::Result<()> {
-                let declared = Module::declare(ctx.clone(), module.clone(), source)?;
-                let (evaluated, promise) = declared.eval()?;
-                promise.finish::<()>()?;
-                let ns = evaluated.namespace()?;
-                let scripts: Object = ctx.globals().get("__scripts")?;
-                let entry: Object = match scripts.get::<_, Option<Object>>(file)? {
-                    Some(e) => e,
-                    None => {
-                        let e = Object::new(ctx.clone())?;
-                        e.set("state", Object::new(ctx.clone())?)?;
-                        e.set("started", false)?;
-                        e
-                    }
-                };
-                entry.set("exports", ns)?;
-                scripts.set(file, entry)?;
-                Ok(())
-            };
-            run().map_err(|e| script_error(&ctx, e, file))
-        });
-        self.started.set(None);
-        result?;
-        if !self.scripts.contains_key(file) {
+        self.load_js(file, Js::plain(source))
+    }
+
+    /// Loads (or reloads) a script; those that import it run again with it.
+    pub fn load_js(&mut self, file: &str, js: Js) -> Result<(), EngineError> {
+        let again = self.order.iter().any(|f| f == file);
+        let (_, users) = self.modules.put(file, js, again);
+        self.run_module(file)?;
+        if !again {
             self.order.push(file.to_string());
         }
-        self.scripts.insert(file.to_string(), Loaded { version });
+        for user in self.order.clone() {
+            if users.contains(&user) {
+                self.run_module(&user)?;
+            }
+        }
         Ok(())
+    }
+
+    fn run_module(&self, file: &str) -> Result<(), EngineError> {
+        let Some(module) = self.modules.name(file) else { return Ok(()) };
+        self.call(START_BUDGET, file, |ctx| {
+            let ns: Object = Module::import(ctx, module)?.finish()?;
+            let scripts: Object = ctx.globals().get("__scripts")?;
+            let entry: Object = match scripts.get::<_, Option<Object>>(file)? {
+                Some(e) => e,
+                None => {
+                    let e = Object::new(ctx.clone())?;
+                    e.set("state", Object::new(ctx.clone())?)?;
+                    e.set("started", false)?;
+                    e
+                }
+            };
+            entry.set("exports", ns)?;
+            scripts.set(file, entry)
+        })
     }
 
     /// One fixed step: runs due timers, `onStart` for scripts that have not
@@ -461,41 +510,32 @@ impl ScriptHost {
     }
 
     fn call_global(&self, name: &str, arg: f64, file: &str) -> Result<(), EngineError> {
-        self.started.set(Some(Instant::now()));
-        let r = self.context.with(|ctx| {
-            let run = || -> rquickjs::Result<()> {
-                let f: Function = ctx.globals().get(name)?;
-                f.call::<_, ()>((arg,))
-            };
-            run().map_err(|e| script_error(&ctx, e, file))
-        });
-        self.started.set(None);
-        r
+        self.call(CALL_BUDGET, file, |ctx| {
+            let f: Function = ctx.globals().get(name)?;
+            f.call::<_, ()>((arg,))
+        })
     }
 
     fn call_script(&self, file: &str, dt: f32) -> Result<(), EngineError> {
-        self.started.set(Some(Instant::now()));
-        let r = self.context.with(|ctx| {
-            let run = || -> rquickjs::Result<()> {
-                let scripts: Object = ctx.globals().get("__scripts")?;
-                let entry: Object = scripts.get(file)?;
-                let exports: Object = entry.get("exports")?;
-                let state: Object = entry.get("state")?;
-                if !entry.get::<_, bool>("started")? {
-                    entry.set("started", true)?;
-                    if let Some(start) = exports.get::<_, Option<Function>>("onStart")? {
-                        start.call::<_, ()>((state.clone(),))?;
-                    }
+        let until = self.until.clone();
+        self.call(CALL_BUDGET, file, |ctx| {
+            let scripts: Object = ctx.globals().get("__scripts")?;
+            let entry: Object = scripts.get(file)?;
+            let exports: Object = entry.get("exports")?;
+            let state: Object = entry.get("state")?;
+            if !entry.get::<_, bool>("started")? {
+                entry.set("started", true)?;
+                if let Some(start) = exports.get::<_, Option<Function>>("onStart")? {
+                    until.set(Some((Instant::now() + START_BUDGET, START_BUDGET)));
+                    start.call::<_, ()>((state.clone(),))?;
+                    until.set(Some((Instant::now() + CALL_BUDGET, CALL_BUDGET)));
                 }
-                if let Some(update) = exports.get::<_, Option<Function>>("onUpdate")? {
-                    update.call::<_, ()>((state, f64::from(dt)))?;
-                }
-                Ok(())
-            };
-            run().map_err(|e| script_error(&ctx, e, file))
-        });
-        self.started.set(None);
-        r
+            }
+            if let Some(update) = exports.get::<_, Option<Function>>("onUpdate")? {
+                update.call::<_, ()>((state, f64::from(dt)))?;
+            }
+            Ok(())
+        })
     }
 
     /// Where the project's files are: `engine.land` reads its world there.
@@ -530,7 +570,7 @@ impl ScriptHost {
 
     fn call_handler(&self, target: &str) -> Result<(), EngineError> {
         let (file, name) = target.split_once('#').unwrap_or((target, ""));
-        if !self.scripts.contains_key(file) {
+        if !self.order.iter().any(|f| f == file) {
             let near = crate::world::did_you_mean(file, self.order.iter().map(String::as_str));
             let fix = match near.first() {
                 Some(n) => format!("Did you mean {n}#{name}?"),
@@ -543,20 +583,15 @@ impl ScriptHost {
             )
             .fix(fix));
         }
-        self.started.set(Some(Instant::now()));
-        let r = self.context.with(|ctx| {
-            let run = || -> rquickjs::Result<bool> {
-                let scripts: Object = ctx.globals().get("__scripts")?;
-                let entry: Object = scripts.get(file)?;
-                let exports: Object = entry.get("exports")?;
-                let state: Object = entry.get("state")?;
-                let Some(f) = exports.get::<_, Option<Function>>(name)? else { return Ok(false) };
-                f.call::<_, ()>((state,))?;
-                Ok(true)
-            };
-            run().map_err(|e| script_error(&ctx, e, file))
+        let r = self.call(CALL_BUDGET, file, |ctx| {
+            let scripts: Object = ctx.globals().get("__scripts")?;
+            let entry: Object = scripts.get(file)?;
+            let exports: Object = entry.get("exports")?;
+            let state: Object = entry.get("state")?;
+            let Some(f) = exports.get::<_, Option<Function>>(name)? else { return Ok(false) };
+            f.call::<_, ()>((state,))?;
+            Ok(true)
         });
-        self.started.set(None);
         if !r? {
             return Err(EngineError::new(
                 "ui_handler",
@@ -589,25 +624,20 @@ impl ScriptHost {
             f.registry = Some(registry as *const Registry);
             f.logs.clear();
         }
-        self.started.set(Some(Instant::now()));
-        let r = self.context.with(|ctx| {
-            let run = || -> rquickjs::Result<Option<String>> {
-                let scripts: Object = ctx.globals().get("__scripts")?;
-                let Some(entry) = scripts.get::<_, Option<Object>>(file)? else { return Ok(None) };
-                let exports: Object = entry.get("exports")?;
-                let value: Value = exports.get(name)?;
-                if value.is_undefined() {
-                    return Ok(None);
-                }
-                let value = match value.as_function() {
-                    Some(f) => f.call::<_, Value>(())?,
-                    None => value,
-                };
-                ctx.json_stringify(value)?.map(|s| s.to_string()).transpose()
+        let r = self.call(START_BUDGET, file, |ctx| {
+            let scripts: Object = ctx.globals().get("__scripts")?;
+            let Some(entry) = scripts.get::<_, Option<Object>>(file)? else { return Ok(None) };
+            let exports: Object = entry.get("exports")?;
+            let value: Value = exports.get(name)?;
+            if value.is_undefined() {
+                return Ok(None);
+            }
+            let value = match value.as_function() {
+                Some(f) => f.call::<_, Value>(())?,
+                None => value,
             };
-            run().map_err(|e| script_error(&ctx, e, file))
+            ctx.json_stringify(value)?.map(|s| s.to_string()).transpose()
         });
-        self.started.set(None);
         {
             let mut f = self.frame.borrow_mut();
             f.world = None;

@@ -35,9 +35,29 @@ struct Selection {
     head: Point,
     /// The mouse is still down.
     dragging: bool,
+    /// Where the mouse was last, and how far the nearest piece is from it.
+    near: Option<(gpui::Point<Pixels>, f32)>,
+}
+
+/// How far a place is from a piece. Rows come first: beside a line is nearer
+/// than above it.
+fn away(at: gpui::Point<Pixels>, b: &Bounds<Pixels>) -> f32 {
+    let out = |v: Pixels, lo: Pixels, hi: Pixels| f32::from((lo - v).max(v - hi)).max(0.0);
+    out(at.y, b.top(), b.bottom()) * 1000.0 + out(at.x, b.left(), b.right())
 }
 
 impl Selection {
+    /// Every piece on screen is asked about each move of the mouse; the
+    /// nearest so far takes it.
+    fn is_nearest(&mut self, at: gpui::Point<Pixels>, piece: &Bounds<Pixels>) -> bool {
+        let far = away(at, piece);
+        if self.near.is_some_and(|(before, best)| before == at && best <= far) {
+            return false;
+        }
+        self.near = Some((at, far));
+        true
+    }
+
     /// The anchor and head in document order.
     fn ordered(&self) -> (&Point, &Point) {
         let ahead = order(&self.root, &self.anchor.id, &self.head.id)
@@ -187,6 +207,7 @@ pub(crate) fn open_menu(
                 anchor: point(w.start),
                 head: point(w.end),
                 dragging: false,
+                near: None,
             });
         });
     }
@@ -220,6 +241,7 @@ pub(crate) fn select_all(root: &str) {
             anchor: Point { id: first.0.clone(), offset: 0 },
             head: Point { id: last.0.clone(), offset: last.1 },
             dragging: false,
+            near: None,
         });
     });
 }
@@ -339,6 +361,7 @@ pub(crate) fn listen(
                     anchor,
                     head: point(head),
                     dragging: true,
+                    near: None,
                 });
             });
             window.refresh();
@@ -347,11 +370,11 @@ pub(crate) fn listen(
     if !in_root {
         return;
     }
-    // While a drag runs in this message, each of its pieces on screen moves
-    // the head when the pointer is over it.
+    // While a drag runs in this message, the piece nearest to the pointer
+    // moves the head: between two paragraphs or beside them it goes on.
     let move_id = id.clone();
     window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, _| {
-        if phase != DispatchPhase::Bubble || !bounds.contains(&event.position) {
+        if phase != DispatchPhase::Capture {
             return;
         }
         let changed = SELECTION.with_borrow_mut(|sel| {
@@ -360,6 +383,9 @@ pub(crate) fn listen(
             };
             if event.pressed_button != Some(MouseButton::Left) {
                 sel.dragging = false;
+                return false;
+            }
+            if !sel.is_nearest(event.position, &bounds) {
                 return false;
             }
             let head = Point { id: move_id.clone(), offset: index(event.position) };
@@ -395,8 +421,37 @@ mod tests {
                 anchor: Point { id: anchor.0.to_string().into(), offset: anchor.1 },
                 head: Point { id: head.0.to_string().into(), offset: head.1 },
                 dragging: false,
+                near: None,
             })
         });
+    }
+
+    #[test]
+    fn a_drag_goes_on_between_and_beside_paragraphs() {
+        use gpui::{point, px, size};
+        // Three paragraphs with gaps between them, the second one short.
+        let pieces =
+            [(0., 20., 300.), (40., 60., 80.), (80., 100., 300.)].map(|(top, bottom, wide)| {
+                Bounds { origin: point(px(10.), px(top)), size: size(px(wide), px(bottom - top)) }
+            });
+        let mut sel = Selection {
+            root: "m".into(),
+            anchor: Point { id: "a".into(), offset: 0 },
+            head: Point { id: "a".into(), offset: 0 },
+            dragging: true,
+            near: None,
+        };
+        let mut takes = |x: f32, y: f32| {
+            let at = point(px(x), px(y));
+            (0..3).filter(|i| sel.is_nearest(at, &pieces[*i])).last()
+        };
+        assert_eq!(takes(50., 10.), Some(0), "on the first");
+        assert_eq!(takes(50., 25.), Some(0), "in the gap, nearer to the first");
+        assert_eq!(takes(50., 36.), Some(1), "in the gap, nearer to the second");
+        assert_eq!(takes(250., 50.), Some(1), "right of the short one");
+        assert_eq!(takes(0., 90.), Some(2), "left of the third");
+        assert_eq!(takes(50., 500.), Some(2), "far below them all");
+        assert_eq!(takes(50., -30.), Some(0), "above them all");
     }
 
     #[test]

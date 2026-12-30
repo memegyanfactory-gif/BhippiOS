@@ -15,6 +15,7 @@
 //! costs nothing.
 
 mod bench;
+mod folders;
 mod gizmo;
 mod hud;
 mod inspector;
@@ -238,6 +239,8 @@ pub struct GamePane {
     name: String,
     game_frame: u64,
     shown_frames: u64,
+    /// When the last picture was shown.
+    last_shown: Option<Instant>,
     fps: f32,
     fps_mark: (Instant, u64),
     /// How the player holds its drawing back: pictures a second, the drawn
@@ -320,6 +323,7 @@ impl GamePane {
             name: String::new(),
             game_frame: 0,
             shown_frames: 0,
+            last_shown: None,
             fps: 0.0,
             fps_mark: (Instant::now(), 0),
             held: None,
@@ -806,9 +810,10 @@ impl GamePane {
         }
         self.ticking = true;
         cx.spawn(async move |this, cx| {
-            loop {
-                let cap = crate::prefs::engine_frame_cap().max(1);
-                cx.background_executor().timer(Duration::from_secs_f32(1.0 / cap as f32)).await;
+            // Twice as often as pictures are shown: the player has a beat of
+            // its own, and a picture just missed waits for half as long.
+            let beats = crate::beat::beats(|| crate::prefs::engine_frame_cap() as f32 * 2.0);
+            while beats.recv().await.is_ok() {
                 if !this.update(cx, |this, cx| this.tick(cx)).unwrap_or(false) {
                     break;
                 }
@@ -931,7 +936,10 @@ impl GamePane {
             }
         }
         self.send_size();
-        if let Some(f) = self.reader.as_mut().and_then(FrameReader::read)
+        // Never more pictures than the settings allow.
+        let least = Duration::from_secs_f32(0.8 / crate::prefs::engine_frame_cap().max(1) as f32);
+        let due = self.last_shown.is_none_or(|t| t.elapsed() >= least);
+        if let Some(f) = self.reader.as_mut().filter(|_| due).and_then(FrameReader::read)
             && let Some(buf) = image::RgbaImage::from_raw(f.width, f.height, f.bgra)
         {
             if self.sent_size == Some((f.width, f.height)) {
@@ -949,6 +957,7 @@ impl GamePane {
                 content.update(cx, |c, cx| c.level_seen(file, picture, cx));
             }
             self.shown_frames += 1;
+            self.last_shown = Some(Instant::now());
             changed = true;
             self.inspector_demo(cx);
             self.hud_shown(cx);
@@ -1222,6 +1231,7 @@ impl GamePane {
         let studio = self.studio.as_ref().map(|s| s.read(cx).smoke_facts());
         serde_json::json!({
             "picture": self.frame.is_some() && self.run != Run::Starting,
+            "shown": self.shown_frames,
             "run": format!("{:?}", self.run),
             "game": self.game_root(),
             "blank": self.is_blank(),
@@ -1238,6 +1248,25 @@ impl GamePane {
         })
     }
 
+    fn demo_library(&mut self, what: &str, cx: &mut Context<Self>) {
+        self.side = Some(Side::Library);
+        self.open_library(cx);
+        let place = match what {
+            "library-shelf" => "vehicles",
+            "library-cars" => "vehicles/cars",
+            _ => "",
+        };
+        if let Some(p) = &self.library {
+            p.update(cx, |p, cx| {
+                p.go_to(place, cx);
+                if what == "library-item" {
+                    p.choose("starter/chair", cx);
+                }
+            });
+        }
+        cx.notify();
+    }
+
     pub fn demo(&mut self, what: &str, cx: &mut Context<Self>) {
         match what {
             "model-block" | "paint-clay" => {
@@ -1249,6 +1278,7 @@ impl GamePane {
                 }
             }
             "content" => self.content_wanted = Some(true),
+            "just-play" => self.play(cx),
             "editor" => self.demo_bench(cx),
             "menu-create" | "menu-views" | "menu-object" => {
                 let what = what.to_string();
@@ -1289,12 +1319,14 @@ impl GamePane {
                 self.side = Some(Side::Plan);
                 self.reload_plan();
             }
-            "library" | "library-item" => {
-                self.side = Some(Side::Library);
-                self.open_library(cx);
-                if let Some(p) = self.library.as_ref().filter(|_| what == "library-item") {
-                    p.update(cx, |p, cx| p.choose("starter/chair", cx));
-                }
+            "library" | "library-item" | "library-shelf" | "library-cars" => {
+                let what = what.to_string();
+                // The pane closes its panels when it turns to the chat's folder.
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(Duration::from_secs(4)).await;
+                    this.update(cx, |this, cx| this.demo_library(&what, cx)).ok();
+                })
+                .detach();
             }
             "held" => {
                 self.demo("playing", cx);
@@ -1744,24 +1776,49 @@ impl GamePane {
             room = self.tree_height().min(most).min(room);
         }
         let wide = if side == Side::Library { 324. } else { 300. };
-        let (title, glyph) = match side {
-            Side::Scene => ("Scene", Icon::SceneTree),
-            Side::Inspector => ("Inspector", Icon::InspectFields),
-            Side::Plan => ("Plan", Icon::ListTodo),
-            Side::Library => ("Library", Icon::AssetShelf),
-            Side::Console => ("Console", Icon::Terminal),
-            Side::Stats => ("Stats", Icon::Gauge),
-        };
+        // One click from any of them to any other; the open one has its name.
+        let views = [
+            (Side::Scene, "Scene", Icon::SceneTree),
+            (Side::Inspector, "Inspector", Icon::InspectFields),
+            (Side::Library, "Library", Icon::AssetShelf),
+            (Side::Plan, "Plan", Icon::ListTodo),
+            (Side::Console, "Console", Icon::Terminal),
+            (Side::Stats, "Stats", Icon::Gauge),
+        ];
+        let tabs = views.into_iter().map(|(view, name, glyph)| {
+            if view == side {
+                return div()
+                    .flex()
+                    .items_center()
+                    .gap(px(SPACE_XS))
+                    .h(px(24.))
+                    .px(px(SPACE_SM))
+                    .rounded(px(6.))
+                    .bg(theme.bg_active)
+                    .text_size(px(TEXT_UI))
+                    .text_color(theme.text)
+                    .child(icon(glyph).size(px(GLYPH)).text_color(theme.text))
+                    .child(name)
+                    .into_any_element();
+            }
+            button(gpui::SharedString::from(format!("game-side-{name}")), glyph, false, theme)
+                .tooltip(bhippi_ui::kit::tooltip(name))
+                .on_click(cx.listener(move |this, _, _, cx| this.toggle_panel(view, cx)))
+                .into_any_element()
+        });
+        let tabs: Vec<_> = tabs.collect();
+        let folds = (side == Side::Scene).then(|| self.folds_button(theme, cx)).flatten();
         let header = div()
             .flex()
             .items_center()
-            .gap(px(SPACE_SM))
-            .px(px(SPACE_SM))
+            .gap(px(1.))
+            .px(px(SPACE_XS))
             .py(px(SPACE_XS))
             .border_b_1()
             .border_color(theme.border)
-            .child(icon(glyph).size(px(GLYPH)).text_color(theme.text_muted))
-            .child(div().flex_1().text_size(px(TEXT_UI)).text_color(theme.text).child(title))
+            .children(tabs)
+            .child(div().flex_1())
+            .children(folds)
             .child(
                 button("game-side-close", Icon::Close, false, theme)
                     .tooltip(bhippi_ui::kit::tooltip("Close"))

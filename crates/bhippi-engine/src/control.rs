@@ -241,6 +241,13 @@ pub struct Widget {
     /// As the file has it: 0 fits the content.
     pub size: [f32; 2],
     pub text: Option<String>,
+    /// Pixels to a point of the file.
+    #[serde(default = "one")]
+    pub scale: f32,
+}
+
+fn one() -> f32 {
+    1.0
 }
 
 /// A prefab open for editing inside the scene.
@@ -271,10 +278,6 @@ pub enum PrefabStep {
     /// Save what changed, for every instance.
     Apply,
     Cancel,
-}
-
-fn one() -> f32 {
-    1.0
 }
 
 /// What the host asks the player to do.

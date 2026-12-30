@@ -102,7 +102,7 @@ pub const IMAGE_MAKERS: [&str; 1] = ["codex"];
 /// Starts a reviewer: (parent chat id, brief) → the reviewer's chat id.
 pub type Reviewer = Arc<dyn Fn(&str, String) -> Result<String, String> + Send + Sync>;
 
-const NAMES: [&str; 46] = [
+const NAMES: [&str; 47] = [
     "character_make",
     "game_status",
     "engine_docs",
@@ -144,6 +144,7 @@ const NAMES: [&str; 46] = [
     "asset_render",
     "draw_run",
     "library_search",
+    "library_look",
     "library_add",
     "library_save",
     "library_fetch",
@@ -747,7 +748,7 @@ impl GameTools {
             ),
             tool(
                 "game_validate",
-                "Checks the whole project: structure, names, schemas, references, unused assets. Fix every error before running.",
+                "Checks the whole project. `errors` keep the game from running; `tidy` (names, folders, spare files) does not.",
                 json!({}),
                 &[],
             ),
@@ -885,7 +886,7 @@ impl GameTools {
             ),
             tool(
                 "game_export",
-                "Exports the game for Windows: a folder with <name>.exe and the game's files (no tests, plans or docs) that runs without Bhippi. Default place: Documents\\Bhippi games. The project must validate.",
+                "Exports the game for Windows: a folder with <name>.exe and the game's files (no tests, plans or docs) that runs without Bhippi. Default place: Documents\\Bhippi games.",
                 json!({ "out": s("Another folder to export into (optional)") }),
                 &[],
             ),
@@ -1158,7 +1159,7 @@ impl GameTools {
                 let report =
                     validate_project(&root, &bhippi_engine::registry(), &Migrations::new());
                 Ok(ok(
-                    json!({ "clean": report.is_clean(), "files": report.files, "errors": report.errors }),
+                    json!({ "clean": report.broken().is_empty(), "files": report.files, "errors": report.broken(), "tidy": tidy(&report) }),
                 ))
             }
             "asset_review" => {
@@ -1645,6 +1646,17 @@ impl GameTools {
     }
 }
 
+/// What is only untidy, a line for each kind: hundreds of spare files are
+/// one remark, not hundreds.
+fn tidy(report: &bhippi_engine::files::Report) -> Vec<Value> {
+    let mut kinds: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+    for e in report.untidy() {
+        kinds.entry(e.code.to_string()).or_default().push(e.location.clone());
+    }
+    let line = |(code, files): (String, Vec<String>)| json!({ "code": code, "count": files.len(), "such_as": &files[..files.len().min(5)] });
+    kinds.into_iter().map(line).collect()
+}
+
 /// `game_status`: what is there and what to do next.
 fn status(root: &Path) -> Value {
     let has_game = root.join("game.json").is_file();
@@ -1656,7 +1668,7 @@ fn status(root: &Path) -> Value {
     let (passed, total) = plan.as_ref().map_or((0, 0), |l| crate::plan::progress(&l.plan));
     let next = if plan.is_none() {
         "Write the plan with game_plan_write before building."
-    } else if !report.errors.is_empty() {
+    } else if !report.broken().is_empty() {
         "Fix the validator errors (game_validate)."
     } else if plan.as_ref().is_some_and(|l| {
         !l.plan.approved && l.plan.size != bhippi_engine::files::kinds::PlanSize::S
@@ -1670,7 +1682,7 @@ fn status(root: &Path) -> Value {
         "plan": plan.is_some(),
         "requirements_passed": passed,
         "requirements": total,
-        "validator_errors": report.errors.len(),
+        "validator_errors": report.broken().len(),
         "next": next,
     })
 }

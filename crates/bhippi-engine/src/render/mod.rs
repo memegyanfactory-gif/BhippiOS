@@ -14,6 +14,7 @@
 //!
 //! Missing files are reported once each in [`GameRenderer::errors`].
 
+mod ahead;
 pub mod components;
 mod editor;
 pub mod film;
@@ -1282,7 +1283,7 @@ impl GameRenderer {
             outliner: None,
             glarer: None,
             screens: None,
-            text: TextEngine::default(),
+            text: TextEngine::of_project(project),
             atlas: GlyphAtlas::new(ATLAS_SIZE),
             atlas_group: None,
             stages: Default::default(),
@@ -1393,7 +1394,13 @@ impl GameRenderer {
         if self.models.contains_key(file) {
             return;
         }
-        let model = match self.maker.model(&self.project.join(file)) {
+        let model = self.maker.model(&self.project.join(file));
+        self.take_model(file, model);
+    }
+
+    /// Keeps a model that was made, or tells what is wrong with its file.
+    fn take_model(&mut self, file: &str, model: Result<GpuModel, String>) {
+        let model = match model {
             Ok(model) => Some(model),
             Err(e) => {
                 self.report(format!("model {file}: {e}"));
@@ -2187,7 +2194,7 @@ impl GameRenderer {
             .iter()
             .map(|p| match (p.kind, p.text.as_deref()) {
                 (UiKind::Text | UiKind::Button, Some(t)) if !t.is_empty() => {
-                    Some(self.text.lay_out(t, p.font_size))
+                    Some(self.text.lay_out_in(p.face(), t, p.font_size))
                 }
                 _ => None,
             })
@@ -2195,8 +2202,9 @@ impl GameRenderer {
         for attempt in 0..2 {
             let mut full = false;
             for (p, l) in hud.iter().zip(&laid) {
-                for g in l.iter().flat_map(|l| &l.glyphs) {
-                    full |= self.atlas.get(&self.text, g.glyph, p.font_size).is_err();
+                let Some(l) = l else { continue };
+                for g in &l.glyphs {
+                    full |= self.atlas.get(&self.text, l.cut, g.glyph, p.font_size).is_err();
                 }
             }
             if !full || attempt == 1 {
@@ -2263,7 +2271,7 @@ impl GameRenderer {
             let first = quads.len() as u32;
             let inv = 1.0 / self.atlas.size() as f32;
             for g in &laid.glyphs {
-                let Ok(Some(a)) = self.atlas.get(&self.text, g.glyph, p.font_size) else {
+                let Ok(Some(a)) = self.atlas.get(&self.text, laid.cut, g.glyph, p.font_size) else {
                     continue;
                 };
                 let [ax, ay, aw, ah] = a.rect.map(|v| v as f32);

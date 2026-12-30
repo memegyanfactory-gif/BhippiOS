@@ -1,0 +1,24 @@
+[package]
+name = "bhippi-fonts"
+description = "The font library (U55): a compressed pack of open fonts, found by words, shown in pictures, taken out with their licence. No UI, no network."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+# Unpacking (MIT), as `bhippi-formats` uses it.
+ruzstd = "0.9"
+# Letters in their line and their outlines (MIT), as `bhippi-film` uses it.
+rustybuzz = "0.20"
+# The reader inside rustybuzz: fonts with many settings, such as Roboto Flex,
+# come out blank without room for them.
+ttf-parser = { version = "0.25", features = ["gvar-alloc"] }
+# Filling outlines (BSD-3-Clause), as `bhippi-draw` uses it.
+tiny-skia = "0.11"
+sha2 = "0.10"
+
+[dev-dependencies]
+tempfile = "3"

@@ -15,8 +15,11 @@ scenes/*.scene.json       entities in tree order: { id, name, parent?, component
 prefabs/*.prefab.json     reusable entity trees: one root, plain entities. A scene entity
                           { id, name, prefab: \"prefabs/x.prefab.json\" } is an instance; its components
                           hold only what differs on the root, overrides: { \"<id in the prefab>\": { … } } the rest
-scripts/*.ts              TypeScript behaviours: export onStart(state) / onUpdate(state, dt)
-ui/hud.ui.json            the HUD: anchored panels, text, images, buttons; scripts use engine.ui.setText(id, text),
+scripts/*.ts              TypeScript behaviours: export onStart(state) / onUpdate(state, dt). They import each other
+                          (import { lap } from \"./track\"), .js libraries and .json data; an imported file is shared
+ui/hud.ui.json            the HUD: anchored panels, text, images, buttons; with \"screen\": [1920, 1080] it is laid out
+                          for that size and fits every window; \"font\": \"assets/fonts/<family>\" and \"font_weight\" set
+                          a text's font (font_find finds one and puts it there); scripts use engine.ui.setText(id, text),
                           engine.ui.setVisible(id, bool), engine.ui.clicked(id); a button's on_click
                           \"scripts/<file>.ts#<fn>\" calls that export with the script's state
 materials/*.material.json surface looks
@@ -25,6 +28,8 @@ assets/                   pictures, models, sounds (lowercase-hyphenated names)
 tests/*.test.ts           acceptance tests (locked once the user approves them)
 docs/                     one page per system you touch
 
+Other folders at the root (tools/, build/, source art) are yours: they do not stop the game, and an
+export takes from them only what the game names.
 Names: lowercase, hyphenated, no spaces. Every file has a version and validates (game_validate).";
 
 /// Topic `tests`. Its example is checked by a test.
@@ -535,11 +540,14 @@ lines of <name>.model.txt, so read that file before you run more commands on the
 ";
 
 /// Topic `vehicles`. Its scene and its script are run by a test.
-const VEHICLES: &str = r#"# Vehicles that get muddy, wet, scratched and dented
+const VEHICLES: &str = r##"# Vehicles that get muddy, wet, scratched and dented
 
 library_search { category: "vehicles" } lists the shelves of those that come with Bhippi: vehicles/sports, jets,
-ships ... library_add makes the model then, which takes some ten seconds; its answer names what moves on it and
-the places to look from. pictures: 1024 makes them smaller, for traffic and weak PCs. Any .glb made the same way
+ships ... library_look shows one from all sides and from its seats, what moves on it, its lamps, and what can be
+changed: colours, wear, letters, parts away or added. { "item": "vehicles/van-police", "changes": { "paint":
+{ "color": "#f2f2f0" }, "livery~": [[{ "text": "POLICE" }, { "text": "RANGER" }]] } } shows that one, and library_add
+with the same item and changes puts it in the project; the same name again changes it again. Making one takes some
+ten seconds. pictures: 1024 makes them smaller, for traffic and weak PCs. Any .glb made the same way
 works as well: metres, the front towards +Z, the left side at +X, the tyres on y = 0, a boat's waterline too.
 - Parts go by name: body; wheel_fl, wheel_fr, wheel_rl, wheel_rr (more axles: wheel_ml, wheel_r2l, ...),
   each with its middle at the hub and the axle along X; hub_fl and so on steer with their wheel but do not
@@ -676,7 +684,7 @@ side it is on (left is +X) and what light it gives for what: { "dynamic": { "lam
 reverse, turn, flash and engine. For `turn` its U runs from the middle of the car outwards, 0 to 1; for `flash`
 it is the light's place in the round, 0 to 1: 0 and 0.5 take turns. The node `body` lists where the light leaves,
 for real lights: { "dynamic": { "lights": [{ "kind": "beam", "group": "beam", "p": [[0.7, 0.66, 2.05]],
-"r": 0.03, "dir": [0, 0, 1] }] } }; kind is beam, spot or strip, group what it is for."#;
+"r": 0.03, "dir": [0, 0, 1] }] } }; kind is beam, spot or strip, group what it is for."##;
 
 const INDEX: &str = "\
 engine_docs topics: editor (how the user looks, selects and moves things, with every key), components (every component), <component name> (its JSON schema), files,

@@ -250,6 +250,8 @@ pub fn run(window: WindowHandle<Shell>, store: SharedStore, data_dir: PathBuf, c
             bench_files(window, &data_dir, cx).await
         } else if what == "diff" {
             bench_diff(window, &data_dir, cx).await
+        } else if what == "game" {
+            bench_game(window, cx).await
         } else if what == "e2e" {
             bench_e2e(window, &data_dir, cx).await
         } else {
@@ -467,6 +469,84 @@ async fn bench_diff(
         "version": env!("CARGO_PKG_VERSION"),
         "listedMs": listed,
         "readyMs": ready,
+        "phases": report(),
+    })
+}
+
+/// `BHIPPI_PERF_WHAT=game`: the game of the folder `BHIPPI_PERF_DIR` beside a
+/// chat. What the window's frames cost while it opens, stands still and plays,
+/// each also while the mouse selects words in the message box.
+async fn bench_game(window: WindowHandle<Shell>, cx: &mut AsyncApp) -> serde_json::Value {
+    let executor = cx.background_executor().clone();
+    let timer = move |ms| executor.timer(Duration::from_millis(ms));
+    timer(400).await;
+    let dir = std::env::var("BHIPPI_PERF_DIR").unwrap_or_default();
+    let made = ws(window, cx, |w, window, cx| {
+        w.set_default_agent(DEMO_AGENT);
+        let project = w.add_project(&dir, window, cx)?;
+        let chat = w.create_chat(&project.id, OpenMode::Split, window, cx).map(|c| c.id)?;
+        let view = w.chat_view(&chat).cloned()?;
+        view.update(cx, |v, cx| {
+            v.insert_text(&"some words to select with the mouse ".repeat(12), cx)
+        });
+        Some(chat)
+    });
+    let Ok(Some(_)) = made else {
+        return serde_json::json!({ "error": "could not create the project and chat" });
+    };
+    let _ = window.update(cx, |_, window, _| window.on_next_frame(tick));
+    timer(1500).await;
+    let select = async |ms: u64, cx: &mut AsyncApp| {
+        let end = Instant::now() + Duration::from_millis(ms);
+        let mut n = 0u32;
+        while Instant::now() < end {
+            n += 1;
+            let _ = ws(window, cx, |w, window, cx| {
+                let Some(chat) = w.focused_chat_id().and_then(|id| w.chat_view(&id).cloned())
+                else {
+                    return;
+                };
+                chat.update(cx, |chat, cx| chat.perf_select((n as usize * 7) % 400, window, cx));
+            });
+            timer(16).await;
+        }
+    };
+    set_phase(Some("1 select, no game"));
+    select(2000, cx).await;
+    set_phase(Some("2 game opens"));
+    let _ =
+        ws(window, cx, |w, window, cx| w.show_panel(crate::workspace::PaneTab::Game, window, cx));
+    let from = Instant::now();
+    let facts =
+        |cx: &mut AsyncApp| ws(window, cx, |w, _, cx| w.smoke_game_facts(cx)).unwrap_or_default();
+    let mut opened = None;
+    while opened.is_none() && from.elapsed() < Duration::from_secs(40) {
+        timer(20).await;
+        if facts(cx)["picture"].as_bool() == Some(true) {
+            opened = Some(from.elapsed().as_millis() as u64);
+        }
+    }
+    timer(1500).await;
+    set_phase(Some("3 stands still"));
+    timer(3000).await;
+    set_phase(Some("4 select, still"));
+    select(3000, cx).await;
+    set_phase(None);
+    let _ = ws(window, cx, |w, _, cx| w.demo_game("just-play", cx));
+    timer(3000).await;
+    let before = facts(cx)["shown"].as_u64().unwrap_or(0);
+    set_phase(Some("5 plays"));
+    timer(5000).await;
+    let shown = facts(cx)["shown"].as_u64().unwrap_or(0) - before;
+    set_phase(Some("6 select, plays"));
+    select(3000, cx).await;
+    set_phase(None);
+    serde_json::json!({
+        "build": if cfg!(debug_assertions) { "debug" } else { "release" },
+        "version": env!("CARGO_PKG_VERSION"),
+        "firstPictureMs": opened,
+        "picturesASecond": shown as f32 / 5.0,
+        "facts": facts(cx),
         "phases": report(),
     })
 }

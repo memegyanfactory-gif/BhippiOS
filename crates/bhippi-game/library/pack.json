@@ -106,73 +106,80 @@
       "name": "Wooden crate",
       "kind": "model",
       "category": "containers/crates",
-      "style": "stylized",
+      "style": "realistic",
       "tags": [
         "container",
         "wood",
         "box",
         "storage",
-        "platformer"
+        "platformer",
+        "stencil",
+        "shipping"
       ],
       "files": [
-        "crate.model.txt",
-        "crate.paint.txt"
+        "crate.glb"
       ],
       "thumbnail": "crate.png",
-      "triangles": 238,
+      "triangles": 9594,
       "size_m": [
         0.8,
-        0.8,
-        0.8
-      ]
+        0.798,
+        0.803
+      ],
+      "open": true,
+      "shared_uvs": true
     },
     {
       "id": "oil-drum",
       "name": "Oil drum",
       "kind": "model",
       "category": "containers/barrels",
-      "style": "stylized",
+      "style": "realistic",
       "tags": [
         "container",
         "metal",
         "barrel",
-        "industrial"
+        "industrial",
+        "fuel"
       ],
       "files": [
-        "oil-drum.model.txt",
-        "oil-drum.paint.txt"
+        "oil-drum.glb"
       ],
       "thumbnail": "oil-drum.png",
-      "triangles": 1504,
+      "triangles": 5858,
       "size_m": [
-        0.596,
-        0.885,
-        0.596
-      ]
+        0.598,
+        0.886,
+        0.598
+      ],
+      "open": true
     },
     {
       "id": "barrel",
       "name": "Wooden barrel",
       "kind": "model",
       "category": "containers/barrels",
-      "style": "stylized",
+      "style": "realistic",
       "tags": [
         "container",
         "wood",
         "barrel",
-        "medieval"
+        "medieval",
+        "oak",
+        "wine"
       ],
       "files": [
-        "barrel.model.txt",
-        "barrel.paint.txt"
+        "barrel.glb"
       ],
       "thumbnail": "barrel.png",
-      "triangles": 1088,
+      "triangles": 6192,
       "size_m": [
-        0.616,
-        0.9,
-        0.616
-      ]
+        0.612,
+        0.901,
+        0.613
+      ],
+      "open": true,
+      "shared_uvs": true
     },
     {
       "id": "bench",
@@ -228,169 +235,186 @@
       "name": "Stone pillar",
       "kind": "model",
       "category": "architecture/columns",
-      "style": "stylized",
+      "style": "realistic",
       "tags": [
         "architecture",
         "stone",
         "column",
-        "temple"
+        "temple",
+        "doric",
+        "greek",
+        "marble"
       ],
       "files": [
-        "pillar.model.txt",
-        "pillar.paint.txt"
+        "pillar.glb"
       ],
       "thumbnail": "pillar.png",
-      "triangles": 604,
+      "triangles": 10296,
       "size_m": [
         0.8,
         2.88,
         0.8
-      ]
+      ],
+      "open": true,
+      "shared_uvs": true
     },
     {
       "id": "well",
       "name": "Stone well",
       "kind": "model",
       "category": "architecture/outdoor",
-      "style": "stylized",
+      "style": "realistic",
       "tags": [
         "architecture",
         "stone",
         "medieval",
-        "outdoor"
+        "outdoor",
+        "village",
+        "roof",
+        "bucket"
       ],
       "files": [
-        "well.model.txt",
-        "well.paint.txt"
+        "well.glb"
       ],
       "thumbnail": "well.png",
-      "triangles": 380,
+      "triangles": 54320,
       "size_m": [
-        1.52,
-        0.84,
-        1.52
-      ]
+        1.71,
+        2.578,
+        1.506
+      ],
+      "open": true,
+      "shared_uvs": true
     },
     {
       "id": "vase",
       "name": "Clay vase",
       "kind": "model",
       "category": "decor/vases",
-      "style": "stylized",
+      "style": "realistic",
       "tags": [
         "container",
         "clay",
         "pot",
         "indoor",
-        "breakable"
+        "breakable",
+        "amphora",
+        "greek"
       ],
       "files": [
-        "vase.model.txt",
-        "vase.paint.txt"
+        "vase.glb"
       ],
       "thumbnail": "vase.png",
-      "triangles": 3008,
+      "triangles": 16068,
       "size_m": [
-        0.263,
+        0.255,
         0.4,
-        0.263
-      ]
+        0.255
+      ],
+      "open": true
     },
     {
       "id": "traffic-cone",
       "name": "Traffic cone",
       "kind": "model",
       "category": "industrial/traffic",
-      "style": "stylized",
+      "style": "realistic",
       "tags": [
         "road",
         "city",
         "plastic",
-        "marker"
+        "marker",
+        "street"
       ],
       "files": [
-        "traffic-cone.model.txt",
-        "traffic-cone.paint.txt"
+        "traffic-cone.glb"
       ],
       "thumbnail": "traffic-cone.png",
-      "triangles": 270,
+      "triangles": 4580,
       "size_m": [
         0.36,
         0.7,
         0.36
-      ]
+      ],
+      "open": true
     },
     {
       "id": "anvil",
       "name": "Anvil",
       "kind": "model",
       "category": "tools/workshop",
-      "style": "stylized",
+      "style": "realistic",
       "tags": [
         "tool",
         "metal",
         "medieval",
-        "workshop"
+        "workshop",
+        "blacksmith"
       ],
       "files": [
-        "anvil.model.txt",
-        "anvil.paint.txt"
+        "anvil.glb"
       ],
       "thumbnail": "anvil.png",
-      "triangles": 148,
+      "triangles": 4124,
       "size_m": [
-        0.511,
-        0.31,
-        0.2
-      ]
+        0.652,
+        0.258,
+        0.182
+      ],
+      "open": true
     },
     {
       "id": "boulder",
       "name": "Boulder",
       "kind": "model",
       "category": "nature/rocks/boulders",
-      "style": "stylized",
+      "style": "realistic",
       "tags": [
         "rock",
         "stone",
         "nature",
-        "outdoor"
+        "outdoor",
+        "granite",
+        "lichen"
       ],
       "files": [
-        "boulder.model.txt",
-        "boulder.paint.txt"
+        "boulder.glb"
       ],
       "thumbnail": "boulder.png",
-      "triangles": 1152,
+      "triangles": 16112,
       "size_m": [
-        1.359,
-        0.901,
-        1.082
-      ]
+        1.406,
+        0.868,
+        1.063
+      ],
+      "open": true,
+      "shared_uvs": true
     },
     {
       "id": "sword",
       "name": "Short sword",
       "kind": "model",
       "category": "weapons/bladed",
-      "style": "stylized",
+      "style": "realistic",
       "tags": [
         "weapon",
         "metal",
         "medieval",
-        "prop"
+        "prop",
+        "blade",
+        "steel"
       ],
       "files": [
-        "sword.model.txt",
-        "sword.paint.txt"
+        "sword.glb"
       ],
       "thumbnail": "sword.png",
-      "triangles": 376,
+      "triangles": 12496,
       "size_m": [
-        0.2,
+        0.171,
         0.75,
-        0.044
-      ]
+        0.021
+      ],
+      "open": true
     },
     {
       "id": "painted-metal",

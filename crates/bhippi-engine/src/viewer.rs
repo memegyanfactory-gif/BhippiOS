@@ -920,7 +920,26 @@ impl Viewer {
         self.posed = vec![None; model.meshes.len()];
         self.bounds_cache.set(None);
         self.bone_worlds = pose::bone_worlds(model, None, 0.0);
-        self.model = Some(model.clone());
+        // All but its pictures: the card has those, and they are most of it.
+        self.model = Some(Model {
+            meshes: model.meshes.clone(),
+            materials: model.materials.clone(),
+            bones: model.bones.clone(),
+            clips: model.clips.clone(),
+            morph_channels: model.morph_channels.clone(),
+            lights: model.lights.clone(),
+            moves: model.moves.clone(),
+            aims: model.aims.clone(),
+            follows: model.follows.clone(),
+            belts: model.belts.clone(),
+            views: model.views.clone(),
+            root: model.root,
+            joint_count: model.joint_count,
+            source_faces: model.source_faces,
+            source_quads: model.source_quads,
+            stats: model.stats.clone(),
+            ..Model::default()
+        });
         // Blend shapes with a weight at rest are applied on the first draw.
         let rest_shapes = model.morph_channels.iter().any(|c| c.weight != 0.0);
         self.applied_pose = (!rest_shapes).then_some(None);

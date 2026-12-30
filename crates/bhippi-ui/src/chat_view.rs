@@ -2134,6 +2134,11 @@ impl ChatView {
         });
     }
 
+    /// The perf run: selects the message box's text up to there.
+    pub fn perf_select(&self, to: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.input.update(cx, |input, cx| input.perf_select(to, window, cx));
+    }
+
     pub fn focus_input(&self, window: &mut Window, cx: &App) {
         window.focus(&self.input.focus_handle(cx));
     }

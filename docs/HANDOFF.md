@@ -22,6 +22,8 @@ Written 2026-11-27, updated 2026-12-29. Read this first, then `PLAN.md` (§11 st
 - `/compact` with the models on this PC, and room made by itself in time (U51), found in the owner's Mistral 5 Nano run;
 - the faster git panel, the terminal switcher, Mission Control and the browser's new reading tools (U40 to U43);
 - more picture, film and sound tools (`docs/media-tools-plan.md`);
+- what held an AI back in the game engine: imports between scripts, time and memory, own folders, a ball over
+  headlights, a HUD that fits every window (U52; what is still missing is U53);
 - `scripts/model-report.py`: one page on what an open model did in a chat (`docs/model-runs/`), for the owner's videos.
 
 Not tried yet: U51 with a real model on the graphics card. Left out on purpose: `docs/new-readme` (waits for the owner's

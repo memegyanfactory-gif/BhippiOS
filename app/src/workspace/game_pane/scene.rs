@@ -6,8 +6,11 @@ use bhippi_engine::control::{EditorState, PrefabStep, TreeRow, WidgetRow};
 use bhippi_engine::files::kinds::UiKind;
 use bhippi_engine::files::prefab::split_id;
 use bhippi_engine::world::StableId;
+use bhippi_ui::{TextInput, TextInputEvent};
 use gpui::{ScrollStrategy, SharedString, UniformListScrollHandle, uniform_list};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+
+use super::folders::{self, Sorted};
 
 const ROW: f32 = 26.;
 
@@ -18,6 +21,7 @@ impl gpui::EventEmitter<Ask> for GamePane {}
 enum Line {
     Head(&'static str),
     Object { row: TreeRow, parent: bool },
+    Folder { path: String, name: String, depth: u32, count: usize, open: bool },
     Widget(WidgetRow),
 }
 
@@ -28,6 +32,12 @@ pub(super) struct Scene {
     /// What the tree shows: `rows` and `widgets` without what is folded.
     lines: Rc<Vec<Line>>,
     folded: HashSet<StableId>,
+    /// Folders opened and closed by hand; the others are as they come.
+    folders: HashMap<String, bool>,
+    sorted: Vec<Sorted>,
+    /// What is looked for: only things with these words, in open folders.
+    query: String,
+    search: Option<Entity<TextInput>>,
     list: UniformListScrollHandle,
     pub(super) state: EditorState,
     /// Assets the last edit left without a use.
@@ -85,19 +95,69 @@ impl Scene {
             lines.push(Line::Head("Objects"));
         }
         let mut hidden: Option<u32> = None;
-        for (i, row) in self.rows.iter().enumerate() {
-            if hidden.is_some_and(|depth| row.depth > depth) {
+        let words: Vec<String> = self.query.split_whitespace().map(str::to_lowercase).collect();
+        let looking = !words.is_empty();
+        let found = |name: &str| {
+            let name = name.to_lowercase();
+            words.iter().all(|w| name.contains(w))
+        };
+        self.sorted = folders::sort(&self.rows);
+        if looking {
+            folders::keep(&mut self.sorted, |at| found(&self.rows[at].name));
+        }
+        for line in &self.sorted {
+            let depth = match line {
+                Sorted::Folder { depth, .. } => *depth,
+                Sorted::Thing { at, deeper } => self.rows[*at].depth + deeper,
+            };
+            if hidden.is_some_and(|above| depth > above) {
                 continue;
             }
-            let parent = self.rows.get(i + 1).is_some_and(|n| n.depth > row.depth);
-            hidden = self.folded.contains(&row.id).then_some(row.depth);
-            lines.push(Line::Object { row: row.clone(), parent });
+            match line {
+                Sorted::Folder { path, name, count, .. } => {
+                    let open = looking || self.is_open(path);
+                    hidden = (!open).then_some(depth);
+                    let (path, name) = (path.clone(), name.clone());
+                    lines.push(Line::Folder { path, name, depth, count: *count, open });
+                }
+                Sorted::Thing { at, .. } => {
+                    let row = &self.rows[*at];
+                    let parent =
+                        !looking && self.rows.get(at + 1).is_some_and(|n| n.depth > row.depth);
+                    hidden = (!looking && self.folded.contains(&row.id)).then_some(depth);
+                    lines.push(Line::Object { row: TreeRow { depth, ..row.clone() }, parent });
+                }
+            }
         }
-        if !self.widgets.is_empty() {
+        let widgets: Vec<_> = self.widgets.iter().filter(|w| found(&w.id)).cloned().collect();
+        if !widgets.is_empty() {
             lines.push(Line::Head("HUD"));
-            lines.extend(self.widgets.iter().cloned().map(Line::Widget));
+            lines.extend(widgets.into_iter().map(Line::Widget));
         }
         self.lines = Rc::new(lines);
+    }
+
+    fn is_open(&self, path: &str) -> bool {
+        self.folders.get(path).copied().unwrap_or_else(|| folders::open_at_first(path))
+    }
+
+    /// Whether there are folders at all: a small scene is a plain list.
+    fn has_folders(&self) -> bool {
+        self.sorted.iter().any(|s| matches!(s, Sorted::Folder { .. }))
+    }
+
+    fn any_open(&self) -> bool {
+        self.lines.iter().any(|l| matches!(l, Line::Folder { open: true, .. }))
+    }
+
+    /// Opens or closes every folder.
+    fn set_all(&mut self, open: bool) {
+        let paths = self.sorted.iter().filter_map(|s| match s {
+            Sorted::Folder { path, .. } => Some((path.clone(), open)),
+            Sorted::Thing { .. } => None,
+        });
+        self.folders = paths.collect();
+        self.arrange();
     }
 
     /// Opens the folders above an object and scrolls to it.
@@ -108,6 +168,28 @@ impl Scene {
             if row.depth < depth {
                 depth = row.depth;
                 opened |= self.folded.remove(&row.id);
+            }
+        }
+        // The folders it lies in: each last one above it that is less deep.
+        let here = |s: &Sorted| matches!(s, Sorted::Thing { at: a, .. } if *a == at);
+        if let Some(place) = self.sorted.iter().position(here) {
+            let mut above = u32::MAX;
+            for line in self.sorted[..place].iter().rev() {
+                if let Sorted::Folder { path, depth, .. } = line
+                    && *depth < above
+                    && matches!(&self.sorted[place], Sorted::Thing { deeper, .. } if depth < deeper)
+                {
+                    above = *depth;
+                    if !self
+                        .folders
+                        .get(path)
+                        .copied()
+                        .unwrap_or_else(|| folders::open_at_first(path))
+                    {
+                        self.folders.insert(path.clone(), true);
+                        opened = true;
+                    }
+                }
             }
         }
         if opened {
@@ -137,6 +219,10 @@ impl GamePane {
         self.scene.file = game["start_scene"].as_str().unwrap_or_default().to_string();
         self.scene.flat = game["dimension"] == "2d";
         self.scene.demo = old.demo;
+        if self.scene.file == old.file {
+            (self.scene.folders, self.scene.folded) = (old.folders, old.folded);
+            (self.scene.query, self.scene.search) = (old.query, old.search);
+        }
         self.ask_tree(cx);
     }
 
@@ -166,9 +252,30 @@ impl GamePane {
         if let Some(s) = self.tools.selected {
             self.scene.reveal(s.id);
         }
+        if self.scene.has_folders() && self.scene.search.is_none() {
+            self.make_search(cx);
+        }
         self.scene_demo(cx);
         self.select_from_tree(cx);
         cx.notify();
+    }
+
+    fn make_search(&mut self, cx: &mut Context<Self>) {
+        let input = cx.new(|cx| {
+            let mut input = TextInput::new(cx);
+            input.set_placeholder("Search this scene", cx);
+            input.set_max_lines(1, cx);
+            input
+        });
+        cx.subscribe(&input, |this, input, event, cx| {
+            if let TextInputEvent::Changed = event {
+                this.scene.query = input.read(cx).text().to_string();
+                this.scene.arrange();
+                cx.notify();
+            }
+        })
+        .detach();
+        self.scene.search = Some(input);
     }
 
     /// The objects that stand on their own, not inside another.
@@ -436,7 +543,31 @@ impl GamePane {
     /// How tall the tree is with everything on screen.
     pub(super) fn tree_height(&self) -> f32 {
         // With the panel's header, and the space around the rows.
-        self.scene.lines.len().max(2) as f32 * ROW + 2. * SPACE_XS + 48.
+        let search = if self.scene.search.is_some() { 36. } else { 0. };
+        self.scene.lines.len().max(2) as f32 * ROW + 2. * SPACE_XS + 48. + search
+    }
+
+    /// Opens or closes every folder at once.
+    pub(super) fn folds_button(
+        &self,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        if !self.scene.has_folders() {
+            return None;
+        }
+        let open = self.scene.any_open();
+        let (glyph, says) = if open {
+            (Icon::CollapseEdge, "Close all folders")
+        } else {
+            (Icon::Expand, "Open all folders")
+        };
+        let press = cx.listener(move |this, _, _, cx| {
+            this.scene.set_all(!open);
+            cx.notify();
+        });
+        let b = button("game-folds", glyph, false, theme).tooltip(bhippi_ui::kit::tooltip(says));
+        Some(b.on_click(press).into_any_element())
     }
 
     pub(super) fn scene_body(
@@ -445,16 +576,40 @@ impl GamePane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
+        let search = self.scene.search.clone().map(|input| {
+            div()
+                .flex_none()
+                .h(px(28.))
+                .mx(px(SPACE_SM))
+                .mt(px(SPACE_SM))
+                .px(px(SPACE_SM))
+                .flex()
+                .items_center()
+                .gap(px(SPACE_XS))
+                .rounded(px(6.))
+                .border_1()
+                .border_color(theme.border)
+                .child(icon(Icon::Search).size(px(13.)).text_color(theme.text_muted))
+                .child(div().flex_1().min_w_0().text_size(px(TEXT_UI)).child(input))
+        });
         let lines = self.scene.lines.clone();
         if lines.is_empty() {
+            let looking = !self.scene.query.trim().is_empty();
             return div()
-                .p(px(SPACE_MD))
-                .text_size(px(TEXT_META))
-                .text_color(theme.text_muted)
-                .child(match self.frame {
-                    Some(_) => "The scene is empty. Drag a model in from the Library.",
-                    None => "Loading…",
-                })
+                .flex()
+                .flex_col()
+                .children(search)
+                .child(
+                    div()
+                        .p(px(SPACE_MD))
+                        .text_size(px(TEXT_META))
+                        .text_color(theme.text_muted)
+                        .child(match self.frame {
+                            _ if looking => "Nothing in this scene has that name.",
+                            Some(_) => "The scene is empty. Drag a model in from the Library.",
+                            None => "Loading…",
+                        }),
+                )
                 .into_any_element();
         }
         let running = self.run != Run::Stopped;
@@ -479,7 +634,9 @@ impl GamePane {
             window,
             cx,
         );
-        div().relative().flex_1().min_h_0().child(list).children(bar).into_any_element()
+        let list = div().relative().flex_1().min_h_0().child(list).children(bar);
+        let all = div().flex_1().min_h_0().flex().flex_col();
+        all.children(search).child(list).into_any_element()
     }
 
     fn line(
@@ -524,6 +681,35 @@ impl GamePane {
                 .text_color(theme.text_faint)
                 .child(*title)
                 .into_any_element(),
+            Line::Folder { path, name, depth, count, open } => {
+                let (path, open) = (path.clone(), *open);
+                let glyph = match folders::glyph(&path) {
+                    Icon::Folder if open => Icon::FolderOpen,
+                    glyph => glyph,
+                };
+                let fold = if open { Icon::ChevronDown } else { Icon::ChevronRight };
+                row(glyph, name.clone(), *depth, false, false)
+                    .relative()
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(SPACE_SM + 14. * *depth as f32 + 1.))
+                            .child(icon(fold).size(px(12.)).text_color(theme.text_muted)),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_size(px(TEXT_META))
+                            .text_color(theme.text_faint)
+                            .child(count.to_string()),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.scene.folders.insert(path.clone(), !open);
+                        this.scene.arrange();
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            }
             Line::Widget(w) => {
                 let on = self.scene.state.widget.as_ref().is_some_and(|s| s.id == w.id);
                 let id = w.id.clone();
@@ -656,6 +842,32 @@ mod tests {
         s.folded.insert(StableId(2));
         s.arrange();
         assert_eq!(shown(&s), [1, 2, 4, 5]);
+    }
+
+    #[test]
+    fn a_thing_picked_in_the_view_opens_its_folders_only() {
+        let mut rows: Vec<TreeRow> = (0..40).map(|i| row(i, 0)).collect();
+        for (i, r) in rows.iter_mut().enumerate() {
+            r.name = if i % 2 == 0 { format!("grass-{i}") } else { format!("bush-{i}") };
+        }
+        let mut s = Scene { rows, ..Default::default() };
+        s.arrange();
+        assert!(s.has_folders());
+        assert_eq!(s.lines.len(), 2, "World and Plants, closed");
+        s.reveal(StableId(6));
+        let shown = |s: &Scene, id| {
+            s.lines.iter().any(|l| matches!(l, Line::Object { row, .. } if row.id == StableId(id)))
+        };
+        assert!(shown(&s, 6) && !shown(&s, 7), "the bushes stay closed");
+        s.query = "GRASS 1".into();
+        s.arrange();
+        let things = s.lines.iter().filter(|l| matches!(l, Line::Object { .. })).count();
+        assert_eq!((things, s.lines.len()), (5, 5 + 3), "10 to 18, in open folders");
+        s.query.clear();
+        s.set_all(false);
+        assert_eq!(s.lines.len(), 1);
+        s.set_all(true);
+        assert_eq!(s.lines.len(), 40 + 4);
     }
 
     #[test]

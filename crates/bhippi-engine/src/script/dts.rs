@@ -144,6 +144,9 @@ declare const engine: {
   log(text: string): void;
   /** Game time in seconds (stops while paused). */
   time(): number;
+  /** Real milliseconds, to measure how long something takes (performance.now()
+   *  is game time). A game that decides by it does not play the same twice. */
+  clock(): number;
   /** Fixed steps run so far. */
   frame(): number;
   /** The HUD (`ui/hud.ui.json`), by widget id. An unknown id throws with

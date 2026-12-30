@@ -24,6 +24,7 @@ use crate::agent::{inside, need_str, ok};
 use crate::asset_gate::{Expect, check_asset};
 use crate::asset_tools;
 use crate::base_mesh::{self, BASE};
+use crate::library_made::{self, Maker};
 use crate::library_vehicles;
 
 const FORMAT: &str = "bhippi-pack";
@@ -388,14 +389,19 @@ impl Library {
     }
 
     /// The shelves right below this one, in the order of the packs, and how
-    /// many items stand on each: "vehicles/jets: 12".
-    fn shelves_below(&self, shelf: &str) -> Vec<String> {
+    /// many items stand on each: ("vehicles/jets", 12). An empty path is the
+    /// whole library.
+    pub fn shelves_below(&self, shelf: &str, fits: impl Fn(&Item) -> bool) -> Vec<(String, usize)> {
         let want = shelf.trim_matches('/').to_lowercase();
         let mut out: Vec<(&str, usize)> = Vec::new();
-        for (_, i) in self.items().filter(|(_, i)| i.on_shelf(shelf)) {
+        for (_, i) in self.items().filter(|(_, i)| i.on_shelf(shelf) && fits(i)) {
             // Where the wanted part begins in the path, and what is after it.
-            let at = format!("/{}/", i.category).find(&format!("/{want}/")).unwrap_or_default();
-            let end = at + want.len() + 1;
+            let end = if want.is_empty() {
+                0
+            } else {
+                let at = format!("/{}/", i.category).find(&format!("/{want}/")).unwrap_or_default();
+                at + want.len() + 1
+            };
             let Some(rest) = i.category.get(end..).filter(|r| !r.is_empty()) else { continue };
             let below = &i.category[..end + rest.find('/').unwrap_or(rest.len())];
             match out.iter_mut().find(|(s, _)| *s == below) {
@@ -403,7 +409,7 @@ impl Library {
                 None => out.push((below, 1)),
             }
         }
-        out.into_iter().map(|(s, n)| format!("{s}: {n}")).collect()
+        out.into_iter().map(|(s, n)| (s.to_string(), n)).collect()
     }
 
     /// The items that answer `query`, best first: every word must be in the
@@ -521,6 +527,17 @@ impl Loaded {
         }
     }
 
+    /// The item's picture as it is kept, a PNG or a JPEG.
+    pub fn picture(&self, item: &Item) -> Option<Vec<u8>> {
+        self.read(item.thumbnail.as_deref()?).ok()
+    }
+
+    /// Whether it is made from settings when it is added, which takes some
+    /// seconds.
+    pub fn is_made(&self, item: &Item) -> bool {
+        made(self, item).is_some()
+    }
+
     /// The item's picture as a PNG, when it has one.
     pub fn thumbnail(&self, item: &Item) -> Option<Vec<u8>> {
         let bytes = self.read(item.thumbnail.as_deref()?).ok()?;
@@ -533,11 +550,27 @@ impl Loaded {
     }
 }
 
-/// The settings a vehicle of the program is made from. They stay there: a
-/// project gets the model.
-fn vehicle<'a>(pack: &Loaded, item: &'a Item) -> Option<&'a str> {
-    let first = item.files.first().filter(|f| f.ends_with(library_vehicles::FILE))?;
-    pack.dir.is_none().then_some(first)
+/// The settings a thing of the program is made from, and who makes it. They
+/// stay there: a project gets the model.
+fn made<'a>(pack: &Loaded, item: &'a Item) -> Option<(&'a str, Maker)> {
+    let first = item.files.first()?;
+    let maker = Maker::of(first)?;
+    pack.dir.is_none().then_some((first.as_str(), maker))
+}
+
+/// How a thing is made that is made when it is added.
+#[derive(Clone, Copy)]
+struct Making<'a> {
+    /// Its largest pictures, pixels a side.
+    pictures: u32,
+    /// Its own settings, when an agent changed it.
+    own: Option<&'a str>,
+}
+
+impl Default for Making<'_> {
+    fn default() -> Self {
+        Self { pictures: *library_vehicles::PICTURES.end(), own: None }
+    }
 }
 
 /// Puts an item's files into a project as `name`; returns the paths written,
@@ -548,20 +581,20 @@ pub fn add(
     item: &Item,
     name: &str,
 ) -> Result<Vec<String>, EngineError> {
-    add_with(root, pack, item, name, *library_vehicles::PICTURES.end())
+    add_with(root, pack, item, name, Making::default())
 }
 
-/// The same, with the pictures of a vehicle at most so many pixels a side.
+/// The same for a thing that is made, in the way asked for.
 fn add_with(
     root: &Path,
     pack: &Loaded,
     item: &Item,
     name: &str,
-    pictures: u32,
+    making: Making<'_>,
 ) -> Result<Vec<String>, EngineError> {
     match downloaded(root, item)? {
-        Some((pack, item)) => import_item(root, &pack, &item, name, pictures, false),
-        None => import_item(root, pack, item, name, pictures, false),
+        Some((pack, item)) => import_item(root, &pack, &item, name, making, false),
+        None => import_item(root, pack, item, name, making, false),
     }
 }
 
@@ -594,7 +627,7 @@ fn import_item(
     pack: &Loaded,
     item: &Item,
     name: &str,
-    pictures: u32,
+    making: Making<'_>,
     preview: bool,
 ) -> Result<Vec<String>, EngineError> {
     if !good_id(name) {
@@ -608,10 +641,16 @@ fn import_item(
     let makes_glb = item.kind == ItemKind::Model
         && !files.iter().any(|(f, _)| *f == glb)
         && files.iter().any(|(f, _)| f.ends_with(asset_tools::MODEL));
-    let vehicle = vehicle(pack, item);
-    let made = (makes_glb || vehicle.is_some()).then_some(&glb);
-    let taken = files.iter().map(|(f, _)| f).chain(made);
-    for f in taken {
+    let made = made(pack, item);
+    // A changed one keeps its settings beside it, to be changed again.
+    if let (Some((_, maker)), Some(own)) = (made, making.own) {
+        files.push((format!("{folder}/{name}{}", maker.ending()), own.as_bytes().to_vec()));
+    }
+    // The same thing changed once more takes the place of the one before.
+    let again = making.own.is_some() && credited(root, pack, item, name);
+    let new = (makes_glb || made.is_some()).then_some(&glb);
+    let taken = files.iter().map(|(f, _)| f).chain(new);
+    for f in taken.filter(|_| !again) {
         if root.join(f).exists() {
             return Err(EngineError::new(
                 "file_exists",
@@ -635,9 +674,12 @@ fn import_item(
         )?;
         files.insert(0, (glb.clone(), bytes));
     }
-    if let Some(settings) = vehicle {
-        let bytes =
-            if preview { Vec::new() } else { library_vehicles::glb_of(settings, pictures)? };
+    if let Some((settings, _)) = made {
+        let bytes = if preview {
+            Vec::new()
+        } else {
+            library_made::glb_of(settings, making.own, making.pictures)?
+        };
         files.insert(0, (glb.clone(), bytes));
     }
     // A person given as settings only is made here.
@@ -666,7 +708,9 @@ fn import_item(
         }
         std::fs::write(&path, bytes).map_err(|e| failed(f, e.to_string()))?;
     }
-    credit(root, pack, item, name)?;
+    if !again {
+        credit(root, pack, item, name)?;
+    }
     Ok(files.into_iter().map(|(f, _)| f).collect())
 }
 
@@ -683,8 +727,7 @@ pub fn add_to_place(root: &Path, library: &Library, id: &str) -> Result<ToPlace,
     let here = downloaded(root, item)?;
     let (pack, item) = here.as_ref().map_or((pack, item), |(p, i)| (p, i));
     for n in 2..100 {
-        let most = *library_vehicles::PICTURES.end();
-        let files = match import_item(root, pack, item, &name, most, true) {
+        let files = match import_item(root, pack, item, &name, Making::default(), true) {
             Ok(_) => {
                 let credits = std::fs::read_to_string(root.join("docs/credits.md")).ok();
                 let files = add(root, pack, item, &name)?;
@@ -703,8 +746,11 @@ pub fn add_to_place(root: &Path, library: &Library, id: &str) -> Result<ToPlace,
             files.first().map(|(f, _)| f.clone())
         };
         let same = if files.is_empty() {
-            // Making a vehicle again takes too long to compare it.
-            credited(root, pack, item, &name)
+            // Making it again takes too long to compare it. One that was
+            // changed has its settings beside it.
+            let own = made(pack, item)
+                .map(|(_, m)| format!("{}/{name}{}", item.kind.folder(), m.ending()));
+            credited(root, pack, item, &name) && !own.is_some_and(|f| root.join(f).exists())
         } else {
             files.iter().all(|(f, b)| std::fs::read(root.join(f)).is_ok_and(|now| now == *b))
         };
@@ -716,8 +762,8 @@ pub fn add_to_place(root: &Path, library: &Library, id: &str) -> Result<ToPlace,
     Err(EngineError::new("file_exists", id, "The project has too many copies of this."))
 }
 
-/// Where an item's own files go for `name`, with their bytes; a vehicle has
-/// none.
+/// Where an item's own files go for `name`, with their bytes; one that is
+/// made has none.
 fn target_files(
     pack: &Loaded,
     item: &Item,
@@ -725,7 +771,7 @@ fn target_files(
 ) -> Result<Vec<(String, Vec<u8>)>, EngineError> {
     let folder = item.kind.folder();
     let mut files = Vec::new();
-    if vehicle(pack, item).is_some() {
+    if made(pack, item).is_some() {
         return Ok(files);
     }
     for f in &item.files {
@@ -1237,10 +1283,19 @@ pub(crate) fn definitions() -> Vec<Value> {
             &[],
         ),
         tool(
+            "library_look",
+            "Shows a library vehicle before you take it: pictures from all sides and from its seats, size, moving parts, lamps, and what can be changed. With `changes` it shows the changed one. Takes some seconds.",
+            json!({ "item": s("Its id from library_search"),
+                "changes": {"type":"object","description":"Only what differs; the answer says what there is and how"},
+                "pose": {"type":"object","description":"Moving parts elsewhere: { \"Turret\": 40 }"} }),
+            &["item"],
+        ),
+        tool(
             "library_add",
             "Copies a library item into the project and notes its licence in docs/credits.md. Models made with model_run stay editable.",
             json!({ "item": s("Its id from library_search"), "name": s("Its name in the project; default its own"),"dry_run":{"type":"boolean","description":"Preview paths, licence and conflicts without writing."},
-                "pictures":{"type":"integer","description":"Vehicles: pixels a side of the largest, 256 to 4096 (default); 1024 for traffic"} }),
+                "pictures":{"type":"integer","description":"Vehicles: pixels a side of the largest, 256 to 4096 (default); 1024 for traffic"},
+                "changes":{"type":"object","description":"Vehicles: what differs, as in library_look. With the name of one added before, that one changes."} }),
             &["item"],
         ),
         tool(
@@ -1311,6 +1366,57 @@ fn pictures_arg(args: &Value) -> Result<u32, EngineError> {
     })
 }
 
+/// The settings an agent's `changes` make, when it gave some.
+fn changes_arg(pack: &Loaded, item: &Item, args: &Value) -> Result<Option<String>, EngineError> {
+    let Some(changes) = args.get("changes").filter(|c| !c.is_null()) else { return Ok(None) };
+    let Some((settings, _)) = made(pack, item) else {
+        return Err(only_made("changes", pack, item));
+    };
+    library_made::changed(settings, changes).map(Some)
+}
+
+fn only_made(what: &str, pack: &Loaded, item: &Item) -> EngineError {
+    let message = format!("{} is ready as it is, not made from settings.", full_id(pack, item));
+    EngineError::new("not_made", what, message)
+        .fix("Add it, then use asset_inspect and asset_render, or model_run when it has its lists.")
+}
+
+/// `library_look`.
+fn look(library: &Library, args: &Value) -> Result<ToolOutput, EngineError> {
+    let (pack, item) = library.find(need_str(args, "item")?)?;
+    let Some((settings, maker)) = made(pack, item) else {
+        return Err(only_made("item", pack, item));
+    };
+    let own = changes_arg(pack, item, args)?;
+    let mut pose = Vec::new();
+    match args.get("pose") {
+        None | Some(Value::Null) => {}
+        Some(Value::Object(all)) => {
+            for (name, to) in all {
+                let to = to.as_f64().ok_or_else(|| {
+                    EngineError::new("bad_argument", "pose", format!("{name}: expected a number."))
+                })?;
+                pose.push((name.clone(), to));
+            }
+        }
+        _ => {
+            return Err(EngineError::new("bad_argument", "pose", "Expected an object.")
+                .fix("Such as { \"Turret\": 40 }."));
+        }
+    }
+    let seen = library_made::look(settings, own.as_deref(), &pose)?;
+    let mut facts = seen.facts;
+    facts["item"] = json!(full_id(pack, item));
+    facts["next"] = json!(format!(
+        "library_add with the same item and changes puts it in the project; engine_docs `{}` says how to use it.",
+        maker.topic()
+    ));
+    let mut out = ok(facts);
+    let caption = format!("From left to right, row by row: {}.", seen.views.join(", "));
+    asset_tools::show(&mut out, &seen.sheet, caption)?;
+    Ok(out)
+}
+
 /// What the asset gate must be told of an item in the plan's content.
 fn for_the_plan(item: &Item, files: &[String]) -> Option<Value> {
     let plain = Expect::default();
@@ -1341,6 +1447,7 @@ pub(crate) fn call(
             let library = Library::open(yours, Some(root));
             search(&library, args)
         }
+        "library_look" => look(&Library::open(yours, Some(root)), args),
         "library_add" => {
             let library = Library::open(yours, Some(root));
             let (pack, item) = library.find(need_str(args, "item")?)?;
@@ -1356,16 +1463,17 @@ pub(crate) fn call(
                     ));
                 }
             };
-            let pictures = pictures_arg(args)?;
+            let own = changes_arg(pack, item, args)?;
+            let making = Making { pictures: pictures_arg(args)?, own: own.as_deref() };
             if preview && item.online.is_some() {
                 return Ok(ok(
                     json!({"dry_run":true,"item":full_id(pack,item),"downloads_from":item.source,"credit_file":"docs/credits.md","licence":pack.licence(item)}),
                 ));
             }
             let files = if preview {
-                import_item(root, pack, item, name, pictures, true)?
+                import_item(root, pack, item, name, making, true)?
             } else {
-                add_with(root, pack, item, name, pictures)?
+                add_with(root, pack, item, name, making)?
             };
             let maps = (item.kind == ItemKind::Texture).then(|| texture_maps(&files));
             if preview {
@@ -1374,7 +1482,7 @@ pub(crate) fn call(
                 ));
             }
             let next = match item.kind {
-                ItemKind::Model if vehicle(pack, item).is_some() => {
+                ItemKind::Model if made(pack, item).is_some() => {
                     "Use it in a scene: mesh { model: file }, and beside it wear, lamps and moves, {} is enough. engine_docs `vehicles` has the rest."
                 }
                 ItemKind::Model => {
@@ -1469,7 +1577,12 @@ fn search(library: &Library, args: &Value) -> Result<ToolOutput, EngineError> {
     let all = query.trim().is_empty();
     let open = all && shelf.is_empty();
     // A shelf by itself says what is on it, narrower.
-    let below = if all && !open { library.shelves_below(shelf) } else { Vec::new() };
+    let below: Vec<String> = if all && !open {
+        let below = library.shelves_below(shelf, |_| true);
+        below.into_iter().map(|(s, n)| format!("{s}: {n}")).collect()
+    } else {
+        Vec::new()
+    };
     let mut out = ok(json!({
         "found": total, "categories": (open || total == 0).then_some(&shelves), "shelves": (!below.is_empty()).then_some(below),
         "items": items, "offset":offset,"next_offset":next_offset,
@@ -1478,6 +1591,8 @@ fn search(library: &Library, args: &Value) -> Result<ToolOutput, EngineError> {
             "End of results."
         }else if found.is_empty() {
             "Nothing fits. Try fewer words or one of the categories, or make it with model_run."
+        } else if found.iter().take(FOUND).any(|(p, i)| made(p, i).is_some()) {
+            "library_look shows a vehicle from all sides and what can be changed; library_add puts one in the project."
         } else {
             "Put one in the project with library_add."
         },

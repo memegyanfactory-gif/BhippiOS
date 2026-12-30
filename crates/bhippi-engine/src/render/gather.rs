@@ -120,6 +120,16 @@ impl GameRenderer {
             let mut meshes: Vec<(Entity, MeshRenderer)> =
                 world.query::<MeshRenderer>().map(|(e, m)| (e, m.clone())).collect();
             meshes.sort_by_key(|(e, _)| world.stable_id(*e));
+            // A world's pieces, and those with versions for farther off, come
+            // on threads of their own while pictures are drawn.
+            let mut new: Vec<String> = meshes
+                .iter()
+                .filter(|(e, m)| m.visible && !world.has::<Stands>(*e))
+                .filter_map(|(_, m)| m.model.clone())
+                .filter(|f| !self.models.contains_key(f))
+                .collect();
+            new.retain(|f| self.single(f));
+            self.load_models(new.iter().map(String::as_str));
             for (e, mr) in meshes {
                 if !mr.visible {
                     continue;

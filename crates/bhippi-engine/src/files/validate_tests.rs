@@ -159,6 +159,7 @@ fn layout_rules() {
     std::fs::remove_file(root.join("game.json")).unwrap();
     write(&root, "stuff/notes.txt", "x");
     write(&root, "assets/pictures/a.png", "x");
+    write(&root, "assets/loose.png", "x");
     write(
         &root,
         "ui/menu.ui.json",
@@ -242,9 +243,32 @@ fn documents_keep_their_names_and_untidy_ones_do_not_stop_a_game() {
     assert_eq!(bad.len(), 2, "{:#?}", r.errors);
     let (broken, untidy) = r.opening();
     assert!(broken.is_none(), "{broken:?}");
-    assert_eq!(untidy.len(), 3, "two names and a folder: {untidy:#?}");
+    assert_eq!(untidy.len(), 2, "two names; any folder will do: {untidy:#?}");
     // A scene that is not there still does.
     std::fs::remove_file(root.join("scenes/level-1.scene.json")).unwrap();
     assert_eq!(check(&root).opening().0.unwrap().code, "missing_file");
     std::fs::remove_dir_all(root).ok();
+}
+
+#[test]
+fn a_hud_font_is_a_file_or_the_folder_of_its_family() {
+    let root = project("fonts");
+    write(&root, "assets/fonts/fast-lane/fast-lane-wght.ttf", "font");
+    write(&root, "assets/fonts/fast-lane/ofl.txt", "licence");
+    let hud = |font: &str| {
+        let text = format!(
+            r#"{{ "version": 1, "root": {{ "id": "hud", "kind": "panel", "children": [
+                 {{ "id": "speed", "kind": "text", "text": "120", "font": "{font}", "font_weight": 700 }},
+                 {{ "id": "pause", "kind": "button", "image": "assets/sprites/pause.png" }} ] }} }}"#
+        );
+        write(&root, "ui/hud.ui.json", &text);
+        check(&root).errors
+    };
+    assert_eq!(hud("assets/fonts/fast-lane"), []);
+    assert_eq!(hud("assets/fonts/fast-lane/fast-lane-wght.ttf"), []);
+    let wrong = hud("assets/fonts/fast-line");
+    assert!(
+        wrong.iter().any(|e| e.code == "missing_file" && e.message.contains("font")),
+        "{wrong:?}"
+    );
 }

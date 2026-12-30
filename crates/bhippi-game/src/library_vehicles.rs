@@ -6,8 +6,6 @@
 
 use std::ops::RangeInclusive;
 
-use bhippi_engine::world::EngineError;
-
 use crate::library::{Loaded, Pack};
 use crate::packed::VEHICLES;
 
@@ -23,17 +21,20 @@ pub(crate) fn file(name: &str) -> Option<Vec<u8>> {
     VEHICLES.file(name)
 }
 
-/// The settings of a vehicle with all they build on: relatives and kits.
-pub(crate) fn read(settings: &str) -> Result<bhippi_vehicle::Spec, String> {
-    let text = |name: &str| VEHICLES.text(name);
-    bhippi_vehicle::read_with(&text(settings)?, &text)
+/// The text of a settings file or kit of the program.
+fn text(name: &str) -> Result<String, String> {
+    VEHICLES.text(name)
 }
 
-/// Makes the model, its pictures at most so many pixels a side.
-pub(crate) fn glb_of(settings: &str, pictures: u32) -> Result<Vec<u8>, EngineError> {
-    read(settings)
-        .and_then(|spec| bhippi_vehicle::make_at(&spec, pictures)?.glb())
-        .map_err(|e| EngineError::new("vehicle_failed", settings, e))
+/// The settings of a vehicle with all they build on: relatives and kits.
+pub(crate) fn read(settings: &str) -> Result<bhippi_vehicle::Spec, String> {
+    read_text(&text(settings)?)
+}
+
+/// The same for settings that are not in the program but build on some that
+/// are.
+pub(crate) fn read_text(own: &str) -> Result<bhippi_vehicle::Spec, String> {
+    bhippi_vehicle::read_with(own, &text)
 }
 
 pub(crate) fn pack() -> Loaded {

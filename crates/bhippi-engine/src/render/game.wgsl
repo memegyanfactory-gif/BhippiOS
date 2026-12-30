@@ -167,30 +167,70 @@ fn daylight_sky(dir: vec3<f32>) -> vec3<f32> {
     return mix(sky, frame.sky_ground.rgb, smoothstep(0.0, 0.34, -dir.y));
 }
 
-// Integrate the visible chord through the beam, clipped at the first surface.
+// The light a spot throws into the air, summed along the ray as far as the
+// first surface. The beam is a cone that starts a hand wide; the samples lie
+// closest where the ray passes the lamp, so none of it shows as a shape.
 fn shafts(ray: vec3<f32>, far_t: f32) -> vec3<f32> {
+    let start = 0.14;
     var result = vec3<f32>(0.0);
     for (var i = 0u; i < min(frame.light_count.x, MAX_LIGHTS); i++) {
         let li = frame.lights[i];
         if li.color.w < 0.5 || li.color.w > 3.5 { continue; }
         let axis = normalize(li.dir_outer.xyz);
         let offset = li.pos_range.xyz - frame.camera_pos.xyz;
+        let range = li.pos_range.w;
+        let cosine = max(0.01, li.dir_outer.w);
+        let slope = sqrt(max(0.0, 1.0 - cosine * cosine)) / cosine;
         let k = dot(ray, axis);
-        let sin2 = max(0.0001, 1.0 - k * k);
-        let t = (dot(offset, ray) - k * dot(offset, axis)) / sin2;
-        let delta = t * ray - offset;
-        let z = dot(delta, axis);
-        if z <= 0.0 || z >= li.pos_range.w || t <= 0.0 { continue; }
-        let cosine = li.dir_outer.w;
-        let width = 0.14 + z * sqrt(max(0.0,1.0-cosine*cosine)) / max(0.01,cosine);
-        let r = (delta - axis * z) / width;
-        let s = max(0.0, 1.0-dot(r,r));
-        let h = width * sqrt(s/sin2);
-        var chord = max(0.0, min(far_t,t+h)-max(0.0,t-h));
+        let along = dot(offset, axis);
+        // Between the lamp and the end of its reach: 0 <= k t - along <= range.
+        var t0 = 0.0;
+        var t1 = far_t;
+        if abs(k) > 1e-4 {
+            let a = along / k;
+            let b = (along + range) / k;
+            t0 = max(t0, min(a, b));
+            t1 = min(t1, max(a, b));
+        } else if along > 0.0 || along < -range {
+            continue;
+        }
+        // Inside the cone: qa t^2 + 2 qb t + qc <= 0.
+        let c0 = start - slope * along;
+        let near = dot(offset, ray);
+        let qa = 1.0 - k * k * (1.0 + slope * slope);
+        let qb = k * along - near - slope * k * c0;
+        let qc = dot(offset, offset) - along * along - c0 * c0;
+        let disc = qb * qb - qa * qc;
+        if qa > 1e-5 {
+            if disc <= 0.0 { continue; }
+            let root = sqrt(disc);
+            t0 = max(t0, (-qb - root) / qa);
+            t1 = min(t1, (-qb + root) / qa);
+        } else if qa < -1e-5 && disc > 0.0 {
+            // The ray enters the cone and stays in, or leaves it for good.
+            let root = sqrt(disc);
+            if k > 0.0 { t0 = max(t0, (-qb - root) / qa); } else { t1 = min(t1, (-qb + root) / qa); }
+        }
+        if t1 <= t0 { continue; }
+        let miss = max(0.3, sqrt(max(0.0, dot(offset, offset) - near * near)));
+        let from_a = atan((t0 - near) / miss);
+        let to_a = atan((t1 - near) / miss);
+        var sum = 0.0;
+        for (var n = 0; n < 8; n++) {
+            let u = tan(mix(from_a, to_a, (f32(n) + 0.5) / 8.0)) * miss;
+            let delta = (near + u) * ray - offset;
+            let z = clamp(dot(delta, axis), 0.0, range);
+            let width = start + z * slope;
+            let r = (delta - axis * z) / width;
+            let s = max(0.0, 1.0 - dot(r, r));
+            let fade = 1.0 - z / range;
+            sum += s * s * fade * fade / (1.0 + 0.35 * z * z) * (miss * miss + u * u);
+        }
+        // Air sends little light back to who looks along the beam.
+        let back = 1.0 - 0.7 * max(k, 0.0);
         // Headlamps are far brighter than the lights of a scene, for the road.
-        if li.color.w > 1.5 { chord *= 0.00015; }
-        let fade = 1.0-z/li.pos_range.w;
-        result += li.color.rgb * (0.055*chord*s*s*fade*fade/(1.0+0.35*z*z));
+        let lamp = select(1.0, 0.00015, li.color.w > 1.5);
+        result += li.color.rgb * (0.1 * back * lamp * sum * (to_a - from_a) / (8.0 * miss));
     }
     return result;
 }

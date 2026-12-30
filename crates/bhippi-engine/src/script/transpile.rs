@@ -7,7 +7,7 @@
 use std::path::Path;
 
 use oxc_allocator::Allocator;
-use oxc_codegen::Codegen;
+use oxc_codegen::{Codegen, CodegenOptions};
 use oxc_parser::Parser;
 use oxc_semantic::SemanticBuilder;
 use oxc_span::SourceType;
@@ -23,8 +23,37 @@ fn line_col(source: &str, offset: usize) -> (usize, usize) {
     (line, col)
 }
 
+/// JavaScript, and where each part of it stands in the file it was made from.
+#[derive(Debug, Default)]
+pub struct Js {
+    pub code: String,
+    /// (line, column) here and there, all from 0, in the code's order.
+    places: Vec<[u32; 4]>,
+}
+
+impl Js {
+    /// Code that runs as it was written.
+    pub fn plain(code: impl Into<String>) -> Self {
+        Self { code: code.into(), places: Vec::new() }
+    }
+
+    /// The line and column (from 1) in the written file.
+    pub fn written_at(&self, line: u32, col: u32) -> Option<(u32, u32)> {
+        let (line, col) = (line.checked_sub(1)?, col.saturating_sub(1));
+        let after = self.places.partition_point(|p| (p[0], p[1]) <= (line, col));
+        let before = after.checked_sub(1).map(|i| self.places[i]).filter(|p| p[0] == line);
+        let p = before.or_else(|| self.places.get(after).copied().filter(|p| p[0] == line))?;
+        Some((p[2] + 1, p[3] + 1))
+    }
+}
+
 /// The JavaScript of a TypeScript script. `file` names it in errors.
 pub fn transpile(file: &str, source: &str) -> Result<String, EngineError> {
+    transpile_mapped(file, source).map(|js| js.code)
+}
+
+/// The same, with the places errors are told by.
+pub fn transpile_mapped(file: &str, source: &str) -> Result<Js, EngineError> {
     let allocator = Allocator::default();
     let parsed = Parser::new(&allocator, source, SourceType::ts()).parse();
     if let Some(d) = parsed.diagnostics.iter().next() {
@@ -50,7 +79,15 @@ pub fn transpile(file: &str, source: &str) -> Result<String, EngineError> {
             d.message.to_string(),
         ));
     }
-    Ok(Codegen::new().build(&program).code)
+    let options = CodegenOptions { source_map_path: Some(file.into()), ..Default::default() };
+    let made = Codegen::new().with_options(options).build(&program);
+    let places = made.map.map_or_else(Vec::new, |map| {
+        map.get_tokens()
+            .filter(|t| t.get_source_id().is_some())
+            .map(|t| [t.get_dst_line(), t.get_dst_col(), t.get_src_line(), t.get_src_col()])
+            .collect()
+    });
+    Ok(Js { code: made.code, places })
 }
 
 #[cfg(test)]

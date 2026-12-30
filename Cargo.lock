@@ -944,6 +944,7 @@ dependencies = [
  "serde",
  "serde_json",
  "swash",
+ "tempfile",
  "wgpu",
 ]
 
@@ -959,6 +960,7 @@ dependencies = [
 name = "bhippi-film"
 version = "0.1.47"
 dependencies = [
+ "bhippi-fonts",
  "bhippi-formats",
  "bhippi-geom",
  "bhippi-governor",
@@ -980,6 +982,20 @@ dependencies = [
  "zeno",
  "zune-core 0.5.6",
  "zune-jpeg 0.5.19",
+]
+
+[[package]]
+name = "bhippi-fonts"
+version = "0.1.47"
+dependencies = [
+ "rustybuzz 0.20.1",
+ "ruzstd",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tiny-skia",
+ "ttf-parser 0.25.1",
 ]
 
 [[package]]
@@ -1162,6 +1178,7 @@ name = "bhippi-media"
 version = "0.1.47"
 dependencies = [
  "bhippi-draw",
+ "bhippi-fonts",
  "bhippi-geom",
  "image",
  "matrixmultiply",

@@ -445,6 +445,23 @@ impl GameRenderer {
         }
     }
 
+    /// The versions of a model for farther off; most have none.
+    fn versions_of(&mut self, file: &str) -> Option<[Arc<str>; VERSIONS]> {
+        if let Some(known) = self.versions.get(file) {
+            return known.clone();
+        }
+        let all = files(&self.project, file);
+        let more = all.iter().any(|f| **f != *file).then_some(all);
+        self.versions.insert(file.to_string(), more.clone());
+        more
+    }
+
+    /// Whether a model is all there is of it: it is drawn as it is from
+    /// everywhere, so it is needed whole and at once.
+    pub(super) fn single(&mut self, file: &str) -> bool {
+        self.versions_of(file).is_none()
+    }
+
     /// The file of a model that goes with how large it is on the picture, and
     /// whether that is the model itself: most have no other versions.
     pub(super) fn for_distance(
@@ -454,16 +471,7 @@ impl GameRenderer {
         (eye, height): (&Eye, u32),
         marked: bool,
     ) -> (Arc<str>, bool) {
-        let known = match self.versions.get(file) {
-            Some(known) => known.clone(),
-            None => {
-                let all = files(&self.project, file);
-                let more = all.iter().any(|f| **f != *file).then_some(all);
-                self.versions.insert(file.to_string(), more.clone());
-                more
-            }
-        };
-        let Some(files) = known else { return (file.into(), true) };
+        let Some(files) = self.versions_of(file) else { return (file.into(), true) };
         // The smallest one says how large it is.
         let last = files[VERSIONS - 1].clone();
         self.have(&last, true);

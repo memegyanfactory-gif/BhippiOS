@@ -548,6 +548,8 @@ impl Element for TextElement {
             }
         });
 
+        self.input.update(cx, |input, cx| input.follow_mouse(window, cx));
+
         let line_height = layout.line_height;
         let layout = std::mem::replace(
             &mut prepaint.layout,

@@ -1,7 +1,0 @@
-bhippi-commands 1
-box position=[0, 0, 0.04] size=[0.3, 0.2, 0.08]
-box position=[0, 0, 0.14] size=[0.15, 0.11, 0.16]
-box position=[0.02, 0, 0.26] size=[0.38, 0.14, 0.1]
-pipe path=[-0.15, 0, 0.265, -0.3, 0, 0.27] radius=0.04 segments=16
-union
-cut_box position=[0.17, 0, 0.31] size=[0.025, 0.025, 0.06]

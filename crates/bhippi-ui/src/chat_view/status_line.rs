@@ -38,7 +38,7 @@ pub struct StatusLine {
     epoch: Instant,
     /// Drawn since the last tick (on screen).
     drawn: bool,
-    ticker: Option<(bool, Task<()>)>,
+    ticker: Option<Task<()>>,
 }
 
 impl StatusLine {
@@ -90,15 +90,14 @@ impl StatusLine {
         self.live.as_ref().and(self.started_ms)
     }
 
-    /// Ticks while shown: fast for the animation, or once a second for the clock.
-    fn ensure_ticker(&mut self, motion: bool, cx: &mut Context<Self>) {
-        if self.ticker.as_ref().is_some_and(|(fast, _)| *fast == motion) {
+    /// Without motion the seconds still count: one tick a second while shown.
+    fn ensure_ticker(&mut self, cx: &mut Context<Self>) {
+        if self.ticker.is_some() {
             return;
         }
-        let every = if motion { status::TICK } else { Duration::from_secs(1) };
         let task = cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor().timer(every).await;
+                cx.background_executor().timer(Duration::from_secs(1)).await;
                 let keep = this.update(cx, |this, cx| {
                     let go = this.drawn && this.live.is_some();
                     this.drawn = false;
@@ -114,7 +113,7 @@ impl StatusLine {
                 }
             }
         });
-        self.ticker = Some((motion, task));
+        self.ticker = Some(task);
     }
 }
 
@@ -133,7 +132,14 @@ impl Render for StatusLine {
         let theme = active_theme(window, cx);
         let motion = status::motion(cx);
         self.drawn = true;
-        self.ensure_ticker(motion, cx);
+        if motion {
+            // On the clock all moving marks share: a clock for each chat drew
+            // the window again for each of them, 30 times a second.
+            self.ticker = None;
+            status::wake_on_tick(window, cx);
+        } else {
+            self.ensure_ticker(cx);
+        }
         let t = if motion { self.epoch.elapsed().as_secs_f32() } else { 0. };
         let seconds = self
             .started_ms

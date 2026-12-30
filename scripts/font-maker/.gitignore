@@ -1,0 +1,4 @@
+/lib/
+*.ttf
+samples.png
+__pycache__/

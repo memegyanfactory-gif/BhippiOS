@@ -20,8 +20,10 @@ pub const TOOL: Tool = Tool {
     run: guide,
 };
 
-const TOPICS: &[&str] =
-    &["pictures", "drawing", "poses", "motion", "depth", "cut_out", "tracking", "camera", "sound"];
+const TOPICS: &[&str] = &[
+    "pictures", "drawing", "poses", "motion", "depth", "fonts", "cut_out", "tracking", "camera",
+    "sound",
+];
 
 fn guide(args: &Args, _: &Place) -> Result<Answer, Problem> {
     let words = args
@@ -52,6 +54,8 @@ Draw
   frames or a film with its sound (engine_docs topics drawing and drawing_commands).
 - picture_trace: a rough line laid exactly onto the edge it runs along; or how far off a line is.
 - pose_guide: a jointed figure in any perspective, frame by frame, as the pose for a picture maker.
+- font_find: the font library, about 1,950 free families: found by what they are like, shown writing your
+  words, put into the project with their licence.
 Cut out and follow
 - roto: a thing cut out of a film: one rough outline, followed through the frames, with single hairs.
 - motion_track: a point, a flat surface or hundreds of points followed to a part of a pixel; hidden tips,
@@ -68,7 +72,7 @@ What helps with every one of them
 2. When a place matters, read it off the rulers, do it, then measure how far off it is.
 3. After a correction make the same check again. The number has to get better, not only the picture.
 
-Topics with examples: pictures, drawing, poses, motion, depth, cut_out, tracking, camera, sound.
+Topics with examples: pictures, drawing, poses, motion, depth, fonts, cut_out, tracking, camera, sound.
 "#;
 
 const TEXTS: &[(&str, &str)] = &[
@@ -132,6 +136,25 @@ Its numbers go into draw_run: morph layer=mouth to=mouth_open amounts=[…] step
 head jerks on the loudest syllables, a frame or two before the sound; hair follows by itself with `swing`.
 You cannot hear the finished film, but measure it: does the mouth open on every syllable, and when?
 motion_look {"files": ["mine.mp4"], "view": "lips", "area": [560, 340, 160, 110]}
+"#,
+    ),
+    (
+        "fonts",
+        r#"
+# A font that fits
+
+The default font makes a game or a title look unfinished; one that fits costs two calls. Say what it is like and
+see it write the very words you need, with figures when there are any:
+font_find {"words": "bold racing", "show": "318 KM/H  LAP 2/3"}
+Words that lead somewhere: racing, futuristic, techno, horror, distressed, medieval, western, stencil, pixel,
+comic, playful, brush, handwriting, elegant, vintage, art deco, rounded, condensed, wide, serif, monospace; also
+bold, thin, italic, and scripts such as greek, cyrillic, arabic, devanagari, japanese.
+Then put it into the project. Its licence comes along: keep the two together.
+font_find {"names": ["Orbitron"], "save": "assets/fonts"}
+
+Two families are enough: one with character for titles and large numbers, a plain one for small text. Numbers
+that change (speed, time) stand still in a font whose figures are equally wide. Read it at the size it will have
+on screen before you decide: thin and ornate fonts vanish below 20 pixels.
 "#,
     ),
     (

@@ -49,6 +49,23 @@ pub fn register(registry: &mut crate::world::Registry) {
 /// Measures text in points: (width, height) for `text` at `font_size`.
 pub trait TextMeasure {
     fn measure(&self, text: &str, font_size: f32) -> [f32; 2];
+    /// The same in a font of the project; without fonts, as if in the plain one.
+    fn measure_in(&self, _face: Face, text: &str, font_size: f32) -> [f32; 2] {
+        self.measure(text, font_size)
+    }
+}
+
+/// Which font a text is in: one of the project's or, without, the plain one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Face<'a> {
+    pub font: Option<&'a str>,
+    pub weight: u16,
+}
+
+pub const PLAIN_WEIGHT: u16 = 400;
+
+impl Face<'_> {
+    pub const PLAIN: Face<'static> = Face { font: None, weight: PLAIN_WEIGHT };
 }
 
 /// A stand-in measure without fonts: 0.55 em per character, 1.25 em lines.
@@ -76,12 +93,21 @@ pub struct Placed {
     pub text: Option<String>,
     pub image: Option<String>,
     pub font_size: f32,
+    #[serde(default)]
+    pub font: Option<String>,
+    pub font_weight: u16,
     pub color: [f32; 4],
     pub on_click: Option<String>,
     /// The pointer is over it (buttons show a hover state).
     pub hovered: bool,
     /// Held down (buttons show a pressed state).
     pub pressed: bool,
+}
+
+impl Placed {
+    pub fn face(&self) -> Face<'_> {
+        Face { font: self.font.as_deref(), weight: self.font_weight }
+    }
 }
 
 /// A loaded HUD and what scripts changed on it.
@@ -95,10 +121,12 @@ pub struct Hud {
 
 fn content_size(node: &UiNode, text: Option<&str>, measure: &dyn TextMeasure) -> [f32; 2] {
     let fs = node.font_size.unwrap_or(DEFAULT_FONT_SIZE);
+    let weight = node.font_weight.unwrap_or(PLAIN_WEIGHT);
+    let face = Face { font: node.font.as_deref(), weight };
     match (node.kind, text) {
-        (UiKind::Text, Some(t)) => measure.measure(t, fs),
+        (UiKind::Text, Some(t)) => measure.measure_in(face, t, fs),
         (UiKind::Button, Some(t)) => {
-            let [w, h] = measure.measure(t, fs);
+            let [w, h] = measure.measure_in(face, t, fs);
             [w + 2.0 * BUTTON_PADDING[0], h + 2.0 * BUTTON_PADDING[1]]
         }
         (UiKind::Button, None) => [2.0 * BUTTON_PADDING[0], 2.0 * BUTTON_PADDING[1]],
@@ -269,8 +297,23 @@ impl Hud {
     /// Lays out every visible widget on a screen of `size` points.
     pub fn layout(&self, size: [f32; 2], measure: &dyn TextMeasure) -> Vec<Placed> {
         let mut out = Vec::new();
-        self.walk(&self.file.root, [0.0, 0.0, size[0], size[1]], measure, &mut out);
+        let scale = self.scale(size);
+        self.walk(&self.file.root, [0.0, 0.0, size[0] / scale, size[1] / scale], measure, &mut out);
+        if scale != 1.0 {
+            for p in &mut out {
+                p.rect = p.rect.map(|v| v * scale);
+                p.font_size *= scale;
+            }
+        }
         out
+    }
+
+    /// Pixels to a point of the file on a screen of `size`.
+    pub fn scale(&self, size: [f32; 2]) -> f32 {
+        let Some([w, h]) = self.file.screen.filter(|s| s[0] >= 1.0 && s[1] >= 1.0) else {
+            return 1.0;
+        };
+        (size[0] / w).min(size[1] / h).max(0.01)
     }
 
     fn walk(
@@ -304,6 +347,8 @@ impl Hud {
             text,
             image: node.image.clone(),
             font_size: node.font_size.unwrap_or(DEFAULT_FONT_SIZE),
+            font: node.font.clone(),
+            font_weight: node.font_weight.unwrap_or(PLAIN_WEIGHT),
             color: node.color.unwrap_or(default_color),
             on_click: node.on_click.clone(),
             hovered,
@@ -442,6 +487,21 @@ mod tests {
         let h = hud();
         let p = h.layout([1920.0, 1080.0], &RoughMeasure);
         assert_eq!(rect(&p, "health"), [1710.0, 1050.0, 200.0, 20.0]);
+    }
+
+    /// A HUD made for a large screen keeps its look in a small window, and
+    /// buttons answer where they are seen.
+    #[test]
+    fn a_hud_made_for_a_screen_fits_every_window() {
+        let mut file = hud().file().clone();
+        file.screen = Some([1600.0, 1200.0]);
+        let mut h = Hud::new(file);
+        let size = [800.0, 600.0];
+        let p = h.layout(size, &RoughMeasure);
+        assert_eq!(rect(&p, "health"), [695.0, 585.0, 100.0, 10.0]);
+        assert_eq!(p.iter().find(|w| w.id == "score").unwrap().font_size, 10.0);
+        assert!(h.pointer_down([770.0, 14.0], size, &RoughMeasure), "landed on Pause");
+        assert_eq!(rect(&h.layout([3200.0, 1200.0], &RoughMeasure), "health")[0], 2990.0);
     }
 
     #[test]

@@ -560,6 +560,8 @@ fn particles_and_the_hud_draw_on_top() {
         text: None,
         image: None,
         font_size: 16.0,
+        font: None,
+        font_weight: 400,
         color: [1.0, 0.0, 0.0, 1.0],
         on_click: None,
         hovered: false,
@@ -755,6 +757,8 @@ fn widget(id: &str, kind: UiKind, rect: [f32; 4], text: Option<&str>, color: [f3
         text: text.map(str::to_string),
         image: None,
         font_size: 24.0,
+        font: None,
+        font_weight: 400,
         color,
         on_click: None,
         hovered: false,
@@ -958,6 +962,50 @@ fn selection_costs_little_per_frame() {
         "1920x1080, 201 boxes, median and 95th percentile in ms: play {play:.2?}, editor {off:.2?}, selected {on:.2?}"
     );
     assert!(on.0 < 16.6, "the editor holds 60 fps with a selection");
+}
+
+/// A chase camera looks along the headlights: their light in the air is a
+/// soft glow there, never a ball with an edge.
+#[test]
+fn a_beam_seen_from_behind_has_no_edge() {
+    let dir = project("beam");
+    let Some(mut r) = renderer(&dir) else { return };
+    let mut w = World::new();
+    let c = put(&mut w, "camera", Transform::default());
+    w.insert(c, Camera::default());
+    let sky = Sky { top: [0.; 3], horizon: [0.; 3], ground: [0.; 3], ambient: 0., sun_disc: false };
+    let s = put(&mut w, "sky", Transform::default());
+    w.insert(s, sky);
+    w.insert(s, Environment { atmosphere: true, haze_distance: 5000., ..Default::default() });
+    let at = Transform { translation: [0., -0.8, -5.], ..Default::default() };
+    let lamp = put(&mut w, "headlight", at);
+    let light = |intensity| Light {
+        kind: LightKind::Spot,
+        intensity,
+        range: 60.,
+        inner_angle: 12.,
+        outer_angle: 34.,
+        ..Default::default()
+    };
+    w.insert(lamp, light(0.));
+    let dark = r.render(&w, &[], &[], 192, 144).unwrap();
+    w.insert(lamp, light(3.2));
+    let lit = r.render(&w, &[], &[], 192, 144).unwrap();
+    // In linear light, where the beam is added: the clouds behind cancel out.
+    let linear = |f: &Frame, x: u32, y: u32| {
+        let c = f32::from(px(f, x, y)[1]) / 255.;
+        255. * if c < 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    };
+    let glow = |x: u32, y: u32| linear(&lit, x, y) - linear(&dark, x, y);
+    let mut most = 0f32;
+    for y in 1..144 {
+        for x in 1..192 {
+            most = most.max(glow(x, y));
+            let step = (glow(x, y) - glow(x - 1, y)).abs().max((glow(x, y) - glow(x, y - 1)).abs());
+            assert!(step < 8., "an edge of {step} at {x},{y}");
+        }
+    }
+    assert!(most > 4., "the beam still shows: {most}");
 }
 
 #[test]
