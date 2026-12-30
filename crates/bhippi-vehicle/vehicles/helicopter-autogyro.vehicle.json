@@ -74,7 +74,7 @@
       "i": "gear", "n": "gear_nose", "at": [0, 0.62, 1.5], "to": [0, 0.165, 1.58], "r": 0.02, "tyre": [0.165, 0.1, 0.065], "kind": "fork",
       "axis": [1, 0, 0], "range": [0, 0], "both": false, "m": "tone5"
     },
-    {"i": "light", "kind": "nav", "at": [1.035, 0.24, -0.42], "dir": [1, 0, 0], "size": [0.07, 0.032, 0.022], "both": true},
+    {"i": "light", "kind": "nav", "at": [1.05, 0.24, -0.42], "dir": [1, 0, 0], "size": [0.07, 0.032, 0.022], "both": true},
     {"i": "light", "kind": "tail", "at": [0, 1.1, -3.33], "dir": [0, 0.1, -1], "size": [0.05, 0.05, 0.03], "both": false},
     {"i": "light", "kind": "strobe", "at": [0, 1.555, -2.98], "dir": [0, 1, 0], "size": [0.06, 0.04, 0.03], "both": false},
     {"i": "light", "kind": "beacon", "at": [0, 1.735, -1.46], "dir": [0, 1, 0], "size": [0.075, 0.06, 0.045], "both": false},

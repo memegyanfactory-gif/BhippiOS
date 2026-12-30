@@ -132,7 +132,7 @@
     {"i": "aerial", "kind": "blade", "at": [0, 0.592, 0.6], "dir": [0, -1, 0], "size": 0.18, "m": "paint", "both": false},
     {"i": "aerial", "kind": "probe", "at": [0.5061, 1.22, 1.7], "size": 0.12, "both": true, "m": "steel"},
     {"i": "light", "kind": "nav", "at": [0.81, 2.6, -5.27], "dir": [1, 0, 0], "size": [0.12, 0.05, 0.035], "both": true},
-    {"i": "light", "kind": "tail", "at": [0, 1.72, -5.07], "dir": [0, 0.1, -1], "size": [0.07, 0.06, 0.04], "both": false},
+    {"i": "light", "kind": "tail", "at": [0, 1.72, -5.309], "dir": [0, 0.1, -1], "size": [0.07, 0.05, 0.042], "both": false},
     {"i": "light", "kind": "beacon", "at": [0, 2.208, -0.98], "dir": [0, 1, 0], "size": [0.12, 0.085, 0.065], "both": false},
     {"i": "light", "kind": "beacon", "at": [0, 0.6533, -0.55], "dir": [0, -1, 0], "size": [0.12, 0.085, 0.055], "both": false},
     {"i": "light", "kind": "land", "at": [0.16, 0.6198, 1.3], "dir": [0, -0.62, 0.78], "size": [0.15, 0.15, 0.055], "both": true},

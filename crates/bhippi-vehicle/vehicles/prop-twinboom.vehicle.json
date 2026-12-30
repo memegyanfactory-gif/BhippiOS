@@ -61,7 +61,7 @@
     {"i": "aerial", "kind": "blade", "at": [0, 2.428, -1.6], "dir": [0, 1, 0], "size": 0.3, "m": "tone5", "both": false},
     {"i": "aerial", "kind": "pitot", "at": [5.6, 2.1649, 0.7524], "dir": [0, 0, 1], "size": 0.34, "m": "steel", "both": false},
     {"i": "light", "kind": "land", "at": [3.9, 2.0607, 1.0024], "dir": [0, 0, 1], "size": [0.16, 0.07, 0.04], "both": true},
-    {"i": "light", "kind": "tail", "at": [2.42, 2.1, -6.245], "dir": [0, 0, -1], "size": [0.05, 0.05, 0.035], "both": true},
+    {"i": "light", "kind": "tail", "at": [2.42, 2.1, -6.466], "dir": [0, 0, -1], "size": [0.05, 0.05, 0.035], "both": true},
     {"i": "light", "kind": "beacon", "at": [0, 2.38, -1.9], "dir": [0, 1, 0], "size": [0.08, 0.06, 0.055], "both": false},
     {"i": "light", "kind": "beacon", "at": [0, 1.5875, -1.7], "dir": [0, -1, 0], "size": [0.08, 0.06, 0.055], "both": false}
   ],
