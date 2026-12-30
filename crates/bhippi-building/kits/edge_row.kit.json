@@ -1,0 +1,7 @@
+{
+ "about": "Edging stones in a straight row along +z from the origin",
+ "with": {"len": 4, "n": 2, "h": 0.12},
+ "parts": [
+  {"t": "repeat", "n": "=n", "as": "i", "parts": [{"t": "box", "at": [0, "=h-0.103+0.005*rnd(i+300)", "=(i+0.5)*len/n"], "size": [0.056, 0.21, "=len/n-0.010"], "r": 0.008, "m": "edge"}]}
+ ]
+}

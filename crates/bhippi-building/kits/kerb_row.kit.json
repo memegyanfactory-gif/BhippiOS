@@ -1,0 +1,7 @@
+{
+ "about": "Kerb stones in a straight row along +z from the origin; len and how many (n)",
+ "with": {"len": 5, "n": 5, "h": 0.12, "m": "kerb"},
+ "parts": [
+  {"t": "repeat", "n": "=n", "as": "i", "parts": [{"t": "box", "at": ["=0.003*(rnd(i+40)-0.5)", "=h-0.14+0.004*(rnd(i)-0.5)", "=(i+0.5)*len/n"], "size": [0.14, 0.28, "=len/n-0.006"], "r": 0.016, "m": "$m", "rot": ["=0.25*(rnd(i+90)-0.5)", 0, 0]}]}
+ ]
+}

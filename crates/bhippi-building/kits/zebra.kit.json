@@ -1,0 +1,7 @@
+{
+ "about": "White bars across a road that runs along z: w as wide as the road, d along it",
+ "with": {"w": 5.6, "d": 3, "bar": 0.5, "m": "line"},
+ "parts": [
+  {"t": "repeat", "n": "=floor(w/(bar*2)+0.5)", "as": "i", "parts": [{"t": "wall", "at": ["=-w/2+bar*0.5+i*bar*2", 0.003, "=d/2"], "rot": [-90, 0, 0], "w": "=bar", "h": "=d", "m": "$m"}]}
+ ]
+}

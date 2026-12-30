@@ -1,0 +1,7 @@
+{
+ "about": "Kerb stones along an arc round the origin; r: the middle of the stone, from, to: degrees from +x to +z, n stones",
+ "with": {"r": 3.93, "from": 0, "to": 90, "n": 8, "h": 0.12, "m": "kerb"},
+ "parts": [
+  {"t": "repeat", "n": "=n", "as": "i", "parts": [{"t": "mold", "p": [["=r*cos(from+(to-from)*(i+0.003)/n)", "=0.004*(rnd(i+0)-0.5)", "=r*sin(from+(to-from)*(i+0.003)/n)"], ["=r*cos(from+(to-from)*(i+0.34)/n)", "=0.004*(rnd(i+0)-0.5)", "=r*sin(from+(to-from)*(i+0.34)/n)"], ["=r*cos(from+(to-from)*(i+0.67)/n)", "=0.004*(rnd(i+0)-0.5)", "=r*sin(from+(to-from)*(i+0.67)/n)"], ["=r*cos(from+(to-from)*(i+0.997)/n)", "=0.004*(rnd(i+0)-0.5)", "=r*sin(from+(to-from)*(i+0.997)/n)"]], "s": [[0.07, -0.16], [0.07, "=h-0.016"], [0.054, "=h"], [-0.054, "=h"], [-0.07, "=h-0.016"], [-0.07, -0.16]], "m": "$m"}]}
+ ]
+}

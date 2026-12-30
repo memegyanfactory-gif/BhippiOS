@@ -6,8 +6,8 @@
  "category": "roads",
  "order": 30010,
  "about": "Twenty metres of a two-lane street: asphalt with a mended place and sealed cracks, granite kerbs, paved footways, gullies and a manhole. Its length, lanes and lines are values.",
- "mats": {"road": "asphalt #56565a/0.9 #3a3a3c", "road2": "asphalt #3f4043/0.88 #2a2a2c", "kerb": "granite #a39f98/0.8", "walk": "paving #a9a59b/0.88", "gutter": "concrete #8d8a82/0.88", "line": "#dcdad0/0.7", "iron": "#4a4744/0.55/0.7", "tar": "#1d1d1f/0.45", "dark": "#0c0c0c/0.95", "base": "gravel #7c766c/0.95", "under": "earth #5d4a37/0.95", "edge": "concrete #97948c/0.9", "leaf1": "#96602a/0.75", "leaf2": "#b5822f/0.75", "leaf3": "#5c4526/0.8", "yellow": "#d3a21f/0.7"},
- "wear": {"level": 1, "film": 0.35, "grime": 0.8, "streaks": 0, "rust": 0.5, "chips": 1, "fade": 0.5, "scuffs": 0.5, "soot": 0, "dirt": "#6f675b", "primer": "#59595c", "marks": [{"t": "skid", "p": [[1.7, 9.5], [1.6, -2]], "w": 0.2, "track": 1.5, "k": 0.5}, {"t": "oil", "at": [-1.6, 0, -4.5], "r": 0.35}]},
+ "mats": {"road": "asphalt #595855/0.9 #3b3a39", "road2": "asphalt #3f4043/0.88 #2a2a2c", "kerb": "granite #a39f98/0.8", "walk": "paving #a9a59b/0.88", "gutter": "concrete #8d8a82/0.88", "line": "#dcdad0/0.7", "iron": "#4a4744/0.55/0.7", "tar": "#1d1d1f/0.45", "dark": "#0c0c0c/0.95", "base": "gravel #7c766c/0.95", "under": "earth #5d4a37/0.95", "edge": "concrete #97948c/0.9", "leaf1": "#96602a/0.75", "leaf2": "#b5822f/0.75", "leaf3": "#5c4526/0.8", "yellow": "#d3a21f/0.7"},
+ "wear": {"level": 1, "film": 0.35, "grime": 0.8, "streaks": 0, "rust": 0.5, "chips": 1, "fade": 0.5, "scuffs": 0.5, "soot": 0, "dirt": "#6f675b", "primer": "#5b5a57", "marks": [{"t": "skid", "p": [[1.7, 9.5], [1.6, -2]], "w": 0.2, "track": 1.5, "k": 0.5}, {"t": "oil", "at": [-1.6, 0, -4.5], "r": 0.35}]},
  "knobs": [{"n": "Length", "key": "parts.0.with.len", "min": 10, "max": 60, "step": 10}, {"n": "Lanes", "key": "parts.0.with.lanes", "min": 2, "max": 6, "step": 2}],
  "views": [{"n": "Kerb", "at": [2.2, 1.5, 6.5], "to": [4, 0, 2.5]}, {"n": "On foot", "at": [4.6, 1.7, 9.5], "to": [1, 0.6, -6]}],
  "parts": [
