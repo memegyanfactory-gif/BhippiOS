@@ -286,6 +286,20 @@ fn tire(t: &Tire, rows: &[Row], kind: &str, text: &str, way: f64) -> Geo {
                 polar(t.side_x(rr) + 0.0011, rr, a)
             };
             if l.len() > 1 {
+                // In short pieces: a long straight one would sink into the
+                // side, which bulges between its ends.
+                let mut fine = vec![l[0]];
+                for w in l.windows(2) {
+                    let long = (0..2)
+                        .map(|k| (w[1][k][0] - w[0][k][0]).hypot(w[1][k][1] - w[0][k][1]))
+                        .fold(0.0, f64::max);
+                    let n = (long * high / 0.007).ceil().clamp(1.0, 12.0);
+                    fine.extend((1..=n as usize).map(|i| {
+                        let t = i as f64 / n;
+                        [0, 1].map(|k| [0, 1].map(|d| mix(w[0][k][d], w[1][k][d], t)))
+                    }));
+                }
+                let l = &fine;
                 let s = grid(l.len() - 1, 1, Mat::Letter, |i, j| put(l[i][j]));
                 let s = s.facing(X).laid(|p| {
                     let r = (p.y * p.y + p.z * p.z).sqrt();
