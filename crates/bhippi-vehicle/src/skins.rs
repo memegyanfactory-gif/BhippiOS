@@ -147,6 +147,15 @@ pub const NAMES: &[&str] = &[
     "hull_plate",
     "ice",
     "icing",
+    "rock_granite",
+    "rock_slate",
+    "rock_sand",
+    "rock_basalt",
+    "rock_lava",
+    "rock_lime",
+    "rock_chalk",
+    "pebble",
+    "moss",
 ];
 
 fn kind(name: &str) -> Option<Kind> {
@@ -259,6 +268,16 @@ fn kind(name: &str) -> Option<Kind> {
         "hull_plate" => metal(4.0, "#4a525c", hull_plate),
         "ice" => stone(2.4, "#8fc4dd", false, ice),
         "icing" => stone(1.2, "#e8dfd2", false, icing),
+        // Grown stone, without a joint.
+        "rock_granite" => stone(2.4, "#3b3937", true, rock_granite),
+        "rock_slate" => stone(2.4, "#7a5a3c", true, rock_slate),
+        "rock_sand" => stone(3.0, "#a5673f", true, rock_sand),
+        "rock_basalt" => stone(2.4, "#6b5a48", true, rock_basalt),
+        "rock_lava" => stone(1.2, "#5e3024", true, rock_lava),
+        "rock_lime" => stone(3.0, "#4d4b45", true, rock_lime),
+        "rock_chalk" => stone(3.0, "#c9b98f", true, rock_chalk),
+        "pebble" => stone(0.9, "#e4e0d6", true, pebble),
+        "moss" => stone(0.9, "#8c9a3c", true, moss),
         _ => return None,
     })
 }
@@ -815,6 +834,135 @@ fn granite(o: &On) -> Px {
     let joint = from(o.x, 0.60).min(from(o.y, 0.60));
     let on = smooth(0.0008, 0.0020, joint);
     px(on * 0.0016, mul(c, 0.4 + 0.6 * on), 0.16 + 0.5 * (1.0 - on))
+}
+
+/// Lichen on a stone: pale crusts with torn rims that keep together, and
+/// few yellow ones.
+fn lichen(o: &On, c: C, share: f64, seed: f64) -> (C, f64) {
+    let here = smooth(0.50, 0.66, o.n(0.60, 0.60, 2, seed + 3.0));
+    let grown = o.n(0.075, 0.075, 5, seed);
+    let on = smooth(0.0, 0.035, grown - (0.74 - 0.16 * share * here));
+    let gold = smooth(0.68, 0.72, o.n(0.30, 0.30, 2, seed + 7.0));
+    let crust = blend(blend(mul(c, 1.25), [0.42, 0.44, 0.36], 0.5), [0.40, 0.25, 0.05], 0.7 * gold);
+    (blend(c, mul(crust, 0.70 + 0.60 * o.g(0.004, seed + 2.0)), on * 0.70), on)
+}
+
+/// Where water runs down it: 0 to 1, in long streaks.
+fn wet(o: &On, thin: f64, seed: f64) -> f64 {
+    smooth(0.52, 0.80, o.n(thin, 1.2, 3, seed))
+}
+
+/// The same, moved up and down as beds of stone are bent.
+fn bent(o: &On, by: f64, seed: f64) -> On {
+    let y = o.y + (o.n(0.9, 0.6, 2, seed) - 0.5) * by;
+    On { y: y.rem_euclid(o.wide), ..*o }
+}
+
+fn rock_granite(o: &On) -> Px {
+    let (a, b) = (o.n(0.0060, 0.0060, 2, 1.0), o.n(0.0046, 0.0046, 2, 9.0));
+    let big = o.n(0.60, 0.60, 5, 3.0);
+    let mut c = mul(o.a, 0.70 + 0.54 * big);
+    c = blend(c, o.b, 0.80 * smooth(0.61, 0.71, a));
+    c = blend(c, blend(o.a, [0.80; 3], 0.5), 0.70 * smooth(0.60, 0.72, b));
+    // Damp and old dirt, and rust out of the stone.
+    c = blend(c, mul(c, 0.52), 0.55 * smooth(0.52, 0.74, o.n(0.24, 0.34, 5, 15.0)));
+    c = blend(c, warm(mul(o.a, 0.74), 1.5), 0.34 * smooth(0.56, 0.78, o.n(0.26, 0.30, 4, 19.0)));
+    let (c, crust) = lichen(o, c, 0.9, 31.0);
+    let face = o.n(0.20, 0.20, 5, 21.0) - 0.5;
+    let pit = smooth(0.66, 0.80, o.n(0.014, 0.014, 2, 27.0));
+    px(face * 0.046 + (a - 0.5) * 0.0022 - pit * 0.0024 + crust * 0.0008, c, 0.84 + 0.10 * big)
+}
+
+fn rock_slate(o: &On) -> Px {
+    let q = bent(o, 0.08, 5.0);
+    let (leaf, bed) = (q.n(0.70, 0.0090, 3, 13.0), q.n(1.2, 0.046, 2, 17.0));
+    let mut c = mul(o.a, 0.58 + 0.52 * leaf + 0.30 * bed);
+    c = blend(c, o.b, 0.42 * smooth(0.60, 0.80, q.n(0.30, 0.055, 4, 23.0)));
+    c = mul(c, 0.80 + 0.40 * o.n(0.16, 0.16, 4, 8.0));
+    let (c, _) = lichen(o, c, 0.6, 31.0);
+    let h = (leaf - 0.5) * 0.013 + (bed - 0.5) * 0.020 + (o.n(0.13, 0.13, 4, 3.0) - 0.5) * 0.018;
+    px(h, c, 0.60 + 0.26 * leaf)
+}
+
+fn rock_sand(o: &On) -> Px {
+    let q = bent(o, 0.22, 5.0);
+    let (band, thin) = (q.n(1.0, 0.17, 3, 13.0), q.n(0.30, 0.016, 3, 17.0));
+    let (big, grit) = (o.n(0.40, 0.34, 5, 23.0), o.g(0.0032, 7.0));
+    let mut c = blend(o.a, o.b, 0.62 * smooth(0.40, 0.70, band));
+    c = mul(c, 0.72 + 0.34 * big + 0.13 * thin + 0.12 * grit);
+    // Bleached here, and the dark film that rain leaves in the desert.
+    c = blend(c, blend(o.a, [0.62, 0.52, 0.40], 0.6), 0.40 * smooth(0.54, 0.78, o.n(0.42, 0.30, 4, 29.0)));
+    c = blend(c, mul(c, 0.50), 0.42 * wet(o, 0.17, 19.0) * smooth(0.35, 0.60, big));
+    // Holes that wind and salt have eaten, in families.
+    let here = smooth(0.54, 0.68, o.n(0.62, 0.34, 2, 43.0));
+    let hole = |g: f64, r: [f64; 2], seed: f64| smooth(0.0, 0.55, o.bits(g, 0.72, r, seed).0);
+    let hole = here * hole(0.115, [0.014, 0.046], 41.0).max(0.7 * hole(0.045, [0.006, 0.017], 47.0));
+    let h = (thin - 0.5) * 0.007 + (band - 0.5) * 0.022 + (o.n(0.15, 0.11, 5, 3.0) - 0.5) * 0.030;
+    px(h - hole * 0.020 + (grit - 0.5) * 0.0010, mul(c, 1.0 - 0.36 * hole), 0.94)
+}
+
+fn rock_basalt(o: &On) -> Px {
+    let big = o.n(0.45, 0.45, 5, 3.0);
+    let mut c = mul(o.a, 0.62 + 0.66 * big);
+    c = blend(c, o.b, 0.34 * smooth(0.52, 0.76, o.n(0.22, 0.34, 4, 9.0)));
+    let (pit, _) = o.bits(0.020, 0.45, [0.0015, 0.0045], 11.0);
+    let (c, crust) = lichen(o, c, 0.3, 31.0);
+    let h = (o.n(0.13, 0.13, 5, 21.0) - 0.5) * 0.022 + (o.g(0.004, 7.0) - 0.5) * 0.0009;
+    px(h - 0.0032 * pit.min(0.6) + crust * 0.0008, mul(c, 1.0 - 0.4 * pit.min(0.6)), 0.80 + 0.12 * big)
+}
+
+fn rock_lava(o: &On) -> Px {
+    let big = o.n(0.30, 0.30, 4, 3.0);
+    let bubble = |g: f64, share: f64, r: [f64; 2], seed: f64| smooth(0.0, 0.5, o.bits(g, share, r, seed).0);
+    let (a, b) = (bubble(0.052, 0.62, [0.007, 0.022], 5.0), bubble(0.017, 0.80, [0.002, 0.0065], 9.0));
+    let mut c = mul(o.a, 0.60 + 0.70 * big);
+    c = blend(c, o.b, 0.58 * smooth(0.52, 0.78, o.n(0.24, 0.24, 5, 13.0)));
+    c = mul(c, (1.0 - 0.50 * a) * (1.0 - 0.36 * b));
+    let h = (o.n(0.075, 0.075, 5, 21.0) - 0.5) * 0.024;
+    px(h - 0.011 * a - 0.0046 * b * (1.0 - a), c, 0.93)
+}
+
+fn rock_lime(o: &On) -> Px {
+    let (flute, big) = (o.n(0.075, 0.80, 4, 13.0), o.n(0.60, 0.60, 5, 3.0));
+    let mut c = mul(o.a, 0.68 + 0.50 * big);
+    c = blend(c, o.b, 0.50 * wet(o, 0.16, 17.0) * smooth(0.36, 0.60, o.n(0.50, 0.80, 3, 18.0)));
+    c = blend(c, warm(mul(o.a, 0.80), 1.4), 0.46 * smooth(0.56, 0.78, o.n(0.30, 0.42, 5, 23.0)));
+    let crack = (1.0 - ((o.n(0.42, 0.30, 4, 27.0) - 0.5).abs() / 0.010).min(1.0))
+        * smooth(0.56, 0.66, o.n(0.40, 0.40, 2, 33.0));
+    let (c, crust) = lichen(o, mul(c, 1.0 - 0.14 * crack), 0.7, 31.0);
+    let h = (flute - 0.5) * 0.016 + (o.n(0.19, 0.17, 5, 21.0) - 0.5) * 0.046;
+    px(h - 0.0025 * crack + crust * 0.0008, c, 0.92)
+}
+
+fn rock_chalk(o: &On) -> Px {
+    let q = bent(o, 0.06, 5.0);
+    let (thin, big) = (q.n(1.5, 0.050, 3, 13.0), o.n(0.70, 0.70, 4, 3.0));
+    let mut c = mul(o.a, 0.86 + 0.20 * big);
+    c = blend(c, o.b, 0.50 * smooth(0.56, 0.80, o.n(0.16, 0.80, 3, 17.0)));
+    let crack = (1.0 - ((o.n(0.30, 0.22, 4, 27.0) - 0.5).abs() / 0.012).min(1.0))
+        * smooth(0.54, 0.66, o.n(0.36, 0.36, 2, 33.0));
+    c = mul(c, 1.0 - 0.30 * crack);
+    let h = (thin - 0.5) * 0.016 + (o.n(0.11, 0.08, 5, 21.0) - 0.5) * 0.032;
+    px(h - 0.005 * crack, c, 0.95)
+}
+
+fn pebble(o: &On) -> Px {
+    let big = o.n(0.12, 0.12, 3, 3.0);
+    let mut c = mul(o.a, 0.80 + 0.40 * big);
+    c = mul(c, 0.86 + 0.28 * o.g(0.0024, 5.0));
+    let vein = 1.0 - ((o.n(0.16, 0.10, 2, 27.0) - 0.5).abs() / 0.014).min(1.0);
+    c = blend(c, o.b, 0.55 * vein * smooth(0.50, 0.60, o.n(0.30, 0.30, 1, 9.0)));
+    px((o.n(0.020, 0.020, 3, 21.0) - 0.5) * 0.0012, c, 0.46 + 0.14 * big)
+}
+
+/// Moss: cushions of short green hair.
+fn moss(o: &On) -> Px {
+    let (hair, tuft) = (o.n(0.0042, 0.0042, 2, 11.0), o.n(0.013, 0.013, 3, 13.0));
+    let (soft, big) = (o.n(0.052, 0.052, 3, 5.0), o.n(0.20, 0.20, 3, 3.0));
+    let high = 0.45 * soft + 0.33 * tuft + 0.22 * hair;
+    let mut c = mul(blend(o.a, o.b, 1.7 * (high - 0.38) + 0.4 * (big - 0.5)), 0.34 + 1.25 * high);
+    c = blend(c, [0.11, 0.068, 0.020], 0.55 * smooth(0.58, 0.76, o.n(0.09, 0.09, 4, 17.0)));
+    px(0.030 * (soft - 0.5) + 0.012 * tuft + 0.005 * hair, c, 0.97)
 }
 
 fn from(x: f64, step: f64) -> f64 {

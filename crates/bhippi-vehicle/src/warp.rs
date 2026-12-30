@@ -161,6 +161,7 @@ impl Warp<'_> {
             Part::Drape(w) => self.at(&mut w.at),
             Part::Wall(w) => self.at(&mut w.at),
             Part::Mold(w) => self.at(&mut w.at),
+            Part::Rock(w) => self.at(&mut w.at),
             Part::Rim(w) => self.at(&mut w.at),
             Part::Many { at, .. } => {
                 for a in at {

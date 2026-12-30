@@ -822,6 +822,7 @@ fn shape_of(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
         Part::Wall(w) => pair(parts::wall::wall(w, &m)?, w.both),
         Part::Mold(w) => pair(parts::wall::mold(w, &m)?, w.both),
         Part::Rim(w) => pair(parts::wall::rim(w, &m)?, w.both),
+        Part::Rock(w) => pair(parts::rock::rock(w, &m)?, w.both),
         Part::Many { parts, at, scale } => {
             let ways = |a: &[f64; 4]| [X, Y, Z].map(|w| turn(w, Y, a[3].to_radians()));
             let places: Vec<Stand> = at.iter().map(|a| (v(a[0], a[1], a[2]), ways(a))).collect();
@@ -2252,6 +2253,8 @@ fn pieces(spec: &Spec, count: bool) -> Result<(Shop, Vec<Piece>), String> {
         });
     }
     wheels_in_belts(&mut pieces);
+    let beam = |m: Mat| spec.skin.get(m.name()).is_some_and(|s| s.split(':').next() == Some("beam"));
+    pieces.iter_mut().for_each(|p| p.geo.grain(beam));
     Ok((shop, pieces))
 }
 

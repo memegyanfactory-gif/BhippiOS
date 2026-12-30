@@ -66,6 +66,24 @@ impl Geo {
         }
         self
     }
+    /// The grain of a beam runs along it: an island of such a material that is
+    /// higher than wide is turned a quarter in the unwrap.
+    pub fn grain(&mut self, grained: impl Fn(Mat) -> bool) {
+        let mut size: HashMap<u32, [f64; 4]> = HashMap::new();
+        for (q, _) in self.q.iter().zip(&self.m).filter(|(_, m)| grained(**m)) {
+            for i in q {
+                let (uv, i) = (self.uv[*i as usize], self.isl[*i as usize]);
+                let s = size.entry(i).or_insert([f64::MAX, f64::MIN, f64::MAX, f64::MIN]);
+                *s = [s[0].min(uv[0]), s[1].max(uv[0]), s[2].min(uv[1]), s[3].max(uv[1])];
+            }
+        }
+        size.retain(|_, s| s[3] - s[2] > s[1] - s[0]);
+        for (uv, i) in self.uv.iter_mut().zip(&self.isl) {
+            if size.contains_key(i) {
+                *uv = [uv[1], -uv[0]];
+            }
+        }
+    }
     /// Its places in the unwrap in metres, whatever measure they were drawn
     /// in: letters are drawn one high and put up as large as they are wanted.
     pub fn metred(mut self) -> Geo {

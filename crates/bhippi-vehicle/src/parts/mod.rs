@@ -10,6 +10,7 @@ pub(crate) mod deck;
 pub(crate) mod doors;
 pub(crate) mod house;
 pub(crate) mod lamp;
+pub(crate) mod rock;
 pub(crate) mod sea;
 pub(crate) mod seats;
 pub(crate) mod slab;

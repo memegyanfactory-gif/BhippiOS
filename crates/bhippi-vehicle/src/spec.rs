@@ -1479,6 +1479,9 @@ pub enum Part {
     Mold(crate::parts::wall::Mold),
     /// A frame round an opening, and what fills it: windows, panes, panels.
     Rim(crate::parts::wall::Rim),
+    /// Grown stone: boulders, blocks, beds, basalt, pebbles, cliffs, arches,
+    /// heaps.
+    Rock(crate::parts::rock::Rock),
     /// The same parts at many places, `[x, y, z, yaw]`. More than eight of
     /// them share their places in the pictures.
     Many {
