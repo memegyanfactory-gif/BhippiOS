@@ -12,7 +12,7 @@ stands in `FLEET.md`. 419 pieces now.
 | gt-coupe | Marlowe GT | Grand tourer coupe | 234,443 | 4.7 m |
 | race-gt | Torrent Cup | GT race car | 226,678 | 4.6 m |
 | formula | Monoposto One | Formula single-seater | 126,216 | 5.2 m |
-| muscle | Ironside V8 | Muscle car | 234,156 | 4.8 m |
+| muscle | Ironside V8 | Muscle car | 234,264 | 4.8 m |
 | hatch-rally | Pepper Rally | Rally hatchback | 243,068 | 4.2 m |
 | kart | Veloce KZ | Racing kart | 76,954 | 1.9 m |
 | dragster | Quarter Mile 1320 | Dragster | 150,401 | 9.8 m |
@@ -20,16 +20,16 @@ stands in `FLEET.md`. 419 pieces now.
 | racer-1930s | Silver Eight 1934 | Grand Prix racer | 119,707 | 4.0 m |
 | land-speed-car | Salt Arrow 763 | Land speed car | 121,960 | 15.1 m |
 | hot-rod | Ember 32 | Hot rod | 154,195 | 3.8 m |
-| roadster | Petrel S | Two-seat roadster | 199,340 | 4.0 m |
+| roadster | Petrel S | Two-seat roadster | 199,564 | 4.0 m |
 | kei-sports | Tansy Spark | Kei sports car | 171,707 | 3.4 m |
-| targa | Calder T | Targa sports car | 198,597 | 4.3 m |
+| targa | Calder T | Targa sports car | 198,997 | 4.3 m |
 | gt-1960s | Vellano 300 | Grand tourer of the 1960s | 209,315 | 4.5 m |
 | roadster-1960s | Halden Mk II | Roadster of the 1960s | 186,050 | 4.0 m |
 | wedge-1980s | Cuneo V12 | Wedge of the 1980s | 234,772 | 4.5 m |
-| muscle-open | Ironside Drop Top | Muscle convertible | 235,141 | 4.8 m |
+| muscle-open | Ironside Drop Top | Muscle convertible | 235,195 | 4.8 m |
 | stock-car | Thunder 44 | Oval stock car | 187,825 | 5.1 m |
 | drift-coupe | Sideways 24 | Drift coupe | 209,131 | 4.5 m |
-| wide-body | Marlowe Widebody | Wide-body coupe | 245,980 | 4.8 m |
+| wide-body | Marlowe Widebody | Wide-body coupe | 241,756 | 4.8 m |
 | time-attack | Hundredth TA | Time-attack car | 200,103 | 4.9 m |
 | touring-car | Nocturne Cup | Touring car | 204,561 | 4.8 m |
 | spider | Vyra Spider | Open supercar | 213,253 | 4.5 m |
@@ -57,20 +57,20 @@ stands in `FLEET.md`. 419 pieces now.
 | car-1970s | Meridian Brougham | Sedan of the 1970s | 298,922 | 5.8 m |
 | car-1980s | Kessler 190 | Sedan of the 1980s | 250,835 | 4.5 m |
 | lowrider | Velvet Avenue | Lowrider | 274,340 | 5.5 m |
-| estate | Fernway 2.0 | Family estate | 258,068 | 4.8 m |
-| estate-sport | Fernway RS | Fast estate | 265,578 | 4.8 m |
-| estate-shooting | Solenne S | Shooting brake | 246,732 | 4.8 m |
-| hearse | Evenfall | Hearse | 262,229 | 5.5 m |
-| limousine | Regent Longwheel | Limousine | 293,933 | 5.7 m |
+| estate | Fernway 2.0 | Family estate | 258,364 | 4.8 m |
+| estate-sport | Fernway RS | Fast estate | 265,874 | 4.8 m |
+| estate-shooting | Solenne S | Shooting brake | 246,996 | 4.8 m |
+| hearse | Evenfall | Hearse | 262,401 | 5.5 m |
+| limousine | Regent Longwheel | Limousine | 293,813 | 5.7 m |
 | limo-stretch | Regent Royale | Stretch limousine | 321,739 | 7.4 m |
 | coupe | Solenne C | Four-seat coupe | 245,172 | 4.9 m |
-| convertible | Solenne Cabrio | Four-seat convertible | 231,230 | 4.9 m |
+| convertible | Solenne Cabrio | Four-seat convertible | 231,676 | 4.9 m |
 | hatch-compact | Clover 5 | Compact hatchback | 231,600 | 4.0 m |
 | car-city | Pico | City car | 228,680 | 3.5 m |
-| car-kei | Tansy 660 | Kei car | 229,710 | 3.4 m |
+| car-kei | Tansy 660 | Kei car | 229,858 | 3.4 m |
 | hatch-delivery | Clover Cargo | Delivery hatchback | 221,139 | 4.0 m |
 | hatch-school | Clover Learner | Driving-school car | 245,438 | 4.0 m |
-| robotaxi | Errand One | Self-driving taxi | 255,928 | 4.7 m |
+| robotaxi | Errand One | Self-driving taxi | 256,176 | 4.7 m |
 
 ## SUVs and off-roaders (`offroad`): 19
 
@@ -80,7 +80,7 @@ stands in `FLEET.md`. 419 pieces now.
 | suv-box | Bastion | Boxy off-road SUV | 270,683 | 4.9 m |
 | offroad-4x4 | Burro 4x4 | Open 4x4 | 215,899 | 4.1 m |
 | suv-crossover | Tarn 4 | Compact crossover | 265,790 | 4.4 m |
-| suv-coupe | Altara C | Coupe SUV | 274,712 | 5.0 m |
+| suv-coupe | Altara C | Coupe SUV | 274,888 | 5.0 m |
 | suv-electric | Aeon X | Electric SUV | 270,315 | 4.8 m |
 | suv-police | Warden 9 Highway | Highway patrol SUV | 290,043 | 5.2 m |
 | offroad-1980s | Bastion 280 | Boxy 4x4 wagon of the 1980s | 266,873 | 4.9 m |
@@ -333,7 +333,7 @@ stands in `FLEET.md`. 419 pieces now.
 | satellite-nav | Plover G | Navigation satellite | 32,958 | 15.5 m |
 | telescope-space | Argus | Space telescope | 58,820 | 16.6 m |
 | telescope-mirror | Loom | Telescope with a folding mirror | 119,907 | 16.9 m |
-| probe-deep | Petrel 2 | Deep space probe | 30,602 | 11.8 m |
+| probe-deep | Petrel 2 | Deep space probe | 30,874 | 11.8 m |
 | rover-moon | Pebble | Open car for the moon | 40,237 | 3.4 m |
 | rover-mars | Sandpiper | Six-wheeled Mars rover | 37,692 | 4.0 m |
 | station | Perihelion | Space station | 415,674 | 43.5 m |

@@ -177,7 +177,7 @@ fittings, never only in colour. Counted with waves 1 and 2. A piece of this list
 | satellite-comms | Communications satellite | space | [x] Heron 3: 38,686 quads, looked at from all sides, from above and below, in the sun and at night; moves: solar wings turn and fold panel by panel, reflectors |
 | satellite-earth | Weather and earth observer | space | [x] Skua W: 31,134 quads, looked at from all sides, from above and below, in the sun; moves: sounder goes round, dish, telescope cover, solar wing turns and folds |
 | telescope-space | Space telescope | space | [x] Argus: 58,820 quads, 76.7 m of shut lines, 0 mm uneven, 0 folds; looked at from all sides, into the tube with its mirrors, the instrument bay, at night; moves: aperture door, bay door, solar wings turn and fold, dishes |
-| probe-deep | Deep space probe | space | [x] Petrel 2: 30,602 quads, looked at from all sides, from above and below, at night; moves: instrument platform turns, cameras look round |
+| probe-deep | Deep space probe | space | [x] Petrel 2: 30,874 quads, looked at from all sides, from above and below, at night; moves: instrument platform turns, cameras look round |
 | rover-moon | Open car for the moon | space | [x] Pebble: 40,237 quads, 0 folds; looked at from all sides, a wheel near, from both seats, sunny and at night with its lamps; moves: all four wheels steer and turn, camera, dish |
 | rover-mars | Six-wheeled Mars rover | space | [x] Sandpiper: 37,692 quads, 0 folds; looked at from all sides, near, sunny and at night; moves: corner wheels steer, wheels turn, head, dish, arm with three joints and its turret of tools |
 | lander-moon | Moon lander | space | [x] Moth 1: 60,736 quads, 14.5 m of shut lines, 0 mm uneven, 0 folds; looked at from all sides, the front near, three places inside by day and at night; moves: upper half lifts off, hatch, dish, radar |
@@ -209,7 +209,7 @@ fittings, never only in colour. Counted with waves 1 and 2. A piece of this list
 | air-taxi | Air taxi with eight rotors | flying | [x] Halcyon: 139,642 quads, 0 mm uneven, 0 folds; looked at from all sides, near, in the cockpit and cabin, sunny and at night; doors, tilting rotors and spinning seen |
 | hover-bike | Hover bike | flying | [x] Dragonfly: 30,963 quads, no shut lines; looked at from all sides, near, from the saddle, sunny and at night |
 | flying-quad | One-seat multicopter | flying | [x] Mayfly: 36,587 quads, no shut lines; arms seen out and folded; looked at from all sides, near, from the seat, sunny and at night |
-| jetpack | Jet pack with two fans | flying | [x] Grasshopper: 36,310 quads, no shut lines; looked at from all four sides, near, with the straps on, sunny (not at night) |
+| jetpack | Jet pack with two fans | flying | [x] Grasshopper: 36,310 quads, no shut lines; looked at from all four sides, near, with the straps on, sunny and at night |
 | flying-police | Flying police car | flying | [x] Kestrel 07: 125,648 quads, 94 mm uneven in 70 m (at the ends of four seams), 0 folds; looked at from all sides, near, from the driver's seat and from behind the mesh, sunny and at night |
 | flying-ambulance | Flying ambulance | flying | [x] Sister Ann: 131,673 quads, 23 mm uneven in 87 m, 0 folds; looked at from all sides, near, from the pilot's seat, beside the patient and on the stretcher, sunny and at night |
 | flying-van | Flying parcel van | flying | [x] Woodpecker 6: 114,961 quads, 23 mm uneven in 84 m, 0 folds; looked at from all sides, near, from below, from the driver's seat and in the hold from both ends, sunny and at night |
