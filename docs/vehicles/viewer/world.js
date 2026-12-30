@@ -38,11 +38,18 @@
       if (!this.raw.has(key)) this.raw.set(key, BV.fetchPiece({ id: 'tile.' + key, file: `data/tiles/${key}.js` }).then((text) => new Blob([Uint8Array.from(atob(text), (c) => c.charCodeAt(0))], { type: 'image/webp' })));
       return createImageBitmap(await this.raw.get(key), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
     }
+    // Water gathers in the low places of a relief: its height goes into the
+    // fourth channel, worked out from a small picture of it.
+    high(p) {
+      const N = 512, n = 256, draw = (s) => { const c = new OffscreenCanvas(s, s), x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(p, 0, 0, s, s); return x.getImageData(0, 0, s, s).data; }, low = BV.heightOf(draw(n), n), all = draw(N); p.close();
+      for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const u = (x >> 1) + ((x & 1) << 0), v = (y >> 1) + (y & 1), a = low[(y >> 1) * n + (x >> 1)], b = low[(y >> 1) * n + (u % n)], c = low[(v % n) * n + (x >> 1)], d = low[(v % n) * n + (u % n)]; all[(y * N + x) * 4 + 3] = (a + b + c + d) >> 2; } return new Uint8Array(all.buffer);
+    }
     // The number of the layer that holds these three.
     layer(keys) {
       const k = keys.join(); if (!this.of.has(k)) this.of.set(k, (async () => {
         const pics = await Promise.all(keys.map((x, i) => this.picture(x, i))); if (this.gone) return 0; const gl = this.g.gl; if (this.n === this.cap) this.grow(Math.min(200, Math.ceil(this.cap * 1.7))); const at = this.n++;
-        gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); pics.forEach((p, i) => { gl.activeTexture(this.g.spare); gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.tex[i]); gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, at, 512, 512, 1, gl.RGBA, gl.UNSIGNED_BYTE, p); p.close(); }); this.stale = true; return at;
+        if (keys[2]) pics[2] = this.high(pics[2]);
+        gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); pics.forEach((p, i) => { gl.activeTexture(this.g.spare); gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.tex[i]); gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, at, 512, 512, 1, gl.RGBA, gl.UNSIGNED_BYTE, p); if (p.close) p.close(); }); this.stale = true; return at;
       })()); return this.of.get(k);
     }
     fresh() { if (!this.stale) return; const gl = this.g.gl; for (const t of this.tex) { gl.activeTexture(this.g.spare); gl.bindTexture(gl.TEXTURE_2D_ARRAY, t); gl.generateMipmap(gl.TEXTURE_2D_ARRAY); } this.stale = false; }
@@ -74,7 +81,7 @@
 
   class World {
     constructor(app) {
-      Object.assign(this, { app, g: app.g, on: false, ready: false, cam: { at: [0, 4, 20], yaw: Math.PI, pitch: -0.1, fov: 55 * RAD }, walk: false, time: 10, rain: false, alive: true, clock: 0, n: 0, pieces: new Map(), keys: new Set(), speed: 14, asked: 0, busy: 0, raf: 0, last: 0, fps: 0, heard: {}, inset: { l: 0, r: 0 } });
+      Object.assign(this, { app, g: app.g, on: false, ready: false, cam: { at: [0, 4, 20], yaw: Math.PI, pitch: -0.1, fov: 55 * RAD }, walk: false, time: 10, rain: false, wet: 0, fall: 0, alive: true, clock: 0, n: 0, pieces: new Map(), keys: new Set(), speed: 14, asked: 0, busy: 0, raf: 0, last: 0, fps: 0, heard: {}, inset: { l: 0, r: 0 } });
       const gl = this.g.gl; this.clip = gl.getExtension('EXT_clip_control'); this.zero = !!this.clip;
     }
     tell(what, ...a) { for (const f of this.heard[what] || []) f(...a); } listen(what, f) { (this.heard[what] = this.heard[what] || []).push(f); }
@@ -167,6 +174,14 @@
       const t0 = performance.now(), p = heaven(this.time, this.rain), was = this.place; this.place = new BV.Place(this.g, 'world', '^', { p, shore: 9, size: quick ? 256 : 1024 }); this.rough = !!quick; if (was) was.free(); const q = this.place; this.night = p.night; this.lit = p.lamps; this.skyOld = false; this.shadeOld = true;
       const s = sunAt(this.time), moon = V.unit([0.45, 0.62, 0.50]); this.moon = moon; if (p.night) { this.sun = moon; this.sunC = [0.10, 0.135, 0.20].map((x) => x * (this.rain ? 0.2 : 1) * p.night); } else { this.sun = q.sun; this.sunC = q.sunC; } const E = q.floorE0.map((e, c) => e + this.sunC[c] * Math.max(0.12, this.sun[1])), lum = E[0] * 0.3 + E[1] * 0.6 + E[2] * 0.1; this.E = lum; this.exp = clamp(3.05 * Math.pow(lum, -0.80), 0.1, 4.6) ; this.cost = performance.now() - t0; void s;
     }
+    // Rain wets within some seconds; when it stops all dries slowly, the shine
+    // first. For a picture, or held still, it is at once as it will be.
+    weathers(dt) {
+      const to = this.rain ? 1 : 0, was = this.wet + this.fall * 2; if (this.shot || !this.alive) { this.fall = to; this.wet = this.wetAs ?? to; } else { this.fall = to > this.fall ? Math.min(to, this.fall + dt / 1.6) : Math.max(to, this.fall - dt / 1.6); if (to > this.wet) this.wet = Math.min(to, this.wet + dt / 8); else if (this.fall < 0.3) this.wet = Math.max(to, this.wet - dt / 70); }
+      return this.wet + this.fall * 2 !== was;
+    }
+    // The shaders of what is wet are made while the first drops fall.
+    get soaks() { if (!(this.wet > 0)) return false; if (!this.wetReady) this.wetReady = this.shot || [[S.manyV, S.manyF, { WET: 1 }], [S.manyV, S.manyF, { PLANT: 1, WET: 1 }], [S.landscapeV, S.landscapeF, { WET: 1 }]].map((p) => this.g.ready(...p)).every(Boolean); return this.wetReady; }
     // Pools of light under the street lamps, once for all; those of driving
     // vehicles and near ones again and again.
     pools(all) {
@@ -228,7 +243,7 @@
     get lively() { return this.alive && !this.shot && !document.hidden && !this.sleeping; }
     frame(now) {
       this.raf = 0; if (!this.on || !this.ready) return; const dt0 = this.last ? now - this.last : 16.7; if (this.last && dt0 < 15.2 && !this.shot) { this.wake(); return; } const dt = Math.min(0.05, dt0 / 1000); this.last = now;
-      if (this.hand && now - this.hand > 180000 && !this.sleeping && this.alive) { this.sleeping = true; this.tell('sleep'); } const lively = this.lively, moved = this.steer(dt); if (lively) { this.clock += dt; this.move(dt); } else if (!this.moved0) { this.move(0); } this.moved0 = true; if (moved || lively) this.n = 0; if (this.skyOld || !this.place) this.daylight(this.sliding && !!this.place); else if (this.rough && !this.sliding) { this.n = 0; this.daylight(); }
+      if (this.hand && now - this.hand > 180000 && !this.sleeping && this.alive) { this.sleeping = true; this.tell('sleep'); } const lively = this.lively, moved = this.steer(dt) || this.weathers(dt); if (lively) { this.clock += dt; this.move(dt); } else if (!this.moved0) { this.move(0); } this.moved0 = true; if (moved || lively) this.n = 0; if (this.skyOld || !this.place) this.daylight(this.sliding && !!this.place); else if (this.rough && !this.sliding) { this.n = 0; this.daylight(); }
       if ((this.feeds = (this.feeds || 0) + 1) % 12 === 1) this.feed();
       if (this.n < MOST) { if (!this.n) this.rested = false; this.draw(lively || moved); this.n++; }
       this.tick(dt0); if (lively || moved || this.n < MOST || this.casOld) this.wake(); else { this.last = 0; if (this.n >= MOST && !this.rested) { this.rested = true; this.tell('rest'); } }
@@ -292,22 +307,22 @@
       if (this.lit) this.pools(false); const list = this.cascades(), { draws, shade } = this.pick(vp, list); g.forget(); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE); g.bind('tVis', this.tVis); g.bind('tInst', this.tInst); g.bind('tParts', this.tParts); this.shades(list, shade);
       // Everything the shaders share.
       const pl = this.place, C = this.casc, casc = new Float32Array(64), ck = new Float32Array(16); C.forEach((q, i) => { casc.set(q.m, i * 16); ck.set([q.texel, (1.7 / HALF) * (i ? 1 : 1.6), 2 / HALF, (q.texel * 0.8) / (2 * q.deep)], i * 4); });
-      const all = { uVP: vp, uEye: c.at, uSun: this.sun, uSunC: this.sunC, uSH: pl.sh, uLods: pl.lods, uSeed: this.n % 64, uWet: this.rain ? 1 : 0, uTime: this.clock, uClock: this.clock, uLamp: this.lit ? 1 : 0, uCasc: casc, uCascK: ck, uPoolR: this.uPoolR || [0, 0, 1, 1], uNearR: this.uNearR || [0, 0, 1, 1], uHaze: [this.rain ? 0.0011 : this.night ? 0.00030 : 0.00022, 1 / 260, 0, 0], uWind: this.wind(), uHill: this.uHill, uHillN: this.uHillN, uPaintR: this.uPaintR, uWater: this.water ?? -1e4, uGround: 0 };
-      const lay = () => { g.bind('tEnv', pl.cube, true); g.bind('tShade', this.shade, false, g.shadow); g.bind('tPool', this.pool); g.bind('tNearPool', this.near); g.bind('tVis', this.tVis); g.bind('tInst', this.tInst); g.bind('tParts', this.tParts); g.bind('tMats', this.tMats); g.bind('tHill', this.tHill); g.bind('tPaint', this.tPaint); }; lay();
+      const all = { uVP: vp, uEye: c.at, uSun: this.sun, uSunC: this.sunC, uSH: pl.sh, uLods: pl.lods, uSeed: this.n % 64, uWet: this.wet, uRain: [this.wet, this.fall, this.clock, 1], uTime: this.clock, uClock: this.clock, uLamp: this.lit ? 1 : 0, uCasc: casc, uCascK: ck, uPoolR: this.uPoolR || [0, 0, 1, 1], uNearR: this.uNearR || [0, 0, 1, 1], uHaze: [this.rain ? 0.0011 : this.night ? 0.00030 : 0.00022, 1 / 260, 0, 0], uWind: this.wind(), uHill: this.uHill, uHillN: this.uHillN, uPaintR: this.uPaintR, uWater: this.water ?? -1e4, uGround: 0 };
+      const lay = () => { g.bind('tEnv', pl.cube, true); g.bind('tShade', this.shade, false, g.shadow); g.bind('tPool', this.pool); g.bind('tNearPool', this.near); g.bind('tVis', this.tVis); g.bind('tInst', this.tInst); g.bind('tParts', this.tParts); g.bind('tMats', this.tMats); g.bind('tHill', this.tHill); g.bind('tPaint', this.tPaint); if (damp.WET) { g.bind('tWetA', this.app.shared.detail); g.bind('tWetB', this.app.shared.slope); } }, damp = this.soaks ? { WET: 1 } : {}; lay();
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.ms); gl.viewport(0, 0, W, H); gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.clearDepth(this.zero ? 0 : 1); gl.depthFunc(this.zero ? gl.GEQUAL : gl.LEQUAL); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       // Pieces first: what they hide of the ground costs nothing.
       g.bind('tTileC', this.tiles.tex[0], 2); g.bind('tTileR', this.tiles.tex[1], 2); g.bind('tTileN', this.tiles.tex[2], 2); draws.sort((a, b) => a.p.way - b.p.way);
-      for (const plant of [0, 1]) { const pr = g.program(S.manyV, S.manyF, plant ? { PLANT: 1 } : {}); let first = true; for (const d of draws) { if (!!d.p.plant !== !!plant) continue; if (first) { g.use(pr, { ...all, uClear: 0 }); first = false; } this.one(pr, d, 0, d.i === 0 ? d.step.solid : d.step.count); } }
+      for (const plant of [0, 1]) { const pr = g.program(S.manyV, S.manyF, { ...(plant ? { PLANT: 1 } : {}), ...damp }); let first = true; for (const d of draws) { if (!!d.p.plant !== !!plant) continue; if (first) { g.use(pr, { ...all, uClear: 0 }); first = false; } this.one(pr, d, 0, d.i === 0 ? d.step.solid : d.step.count); } }
       // The ground gives way a little to what lies on it.
-      const road = this.app.shared.road; g.bind('tStones', road.stones); g.bind('tMacro', road.macro); g.bind('tTurf', this.app.shared.turf); lay(); g.bind('tPaint', this.tPaint); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(this.zero ? -1.5 : 1.5, this.zero ? -40 : 4); g.use(g.program(S.landscapeV, S.landscapeF), all); gl.bindVertexArray(g.empty); gl.drawArrays(gl.TRIANGLES, 0, 6 * (this.nx + 1) * (this.nz + 1)); gl.disable(gl.POLYGON_OFFSET_FILL);
+      const road = this.app.shared.road; g.bind('tStones', road.stones); g.bind('tMacro', road.macro); g.bind('tTurf', this.app.shared.turf); lay(); g.bind('tPaint', this.tPaint); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(this.zero ? -1.5 : 1.5, this.zero ? -40 : 4); g.use(g.program(S.landscapeV, S.landscapeF, damp), all); gl.bindVertexArray(g.empty); gl.drawArrays(gl.TRIANGLES, 0, 6 * (this.nx + 1) * (this.nz + 1)); gl.disable(gl.POLYGON_OFFSET_FILL);
       // Less sky right beside what stands there.
       gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.ZERO, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE); gl.depthMask(false); { const pr = g.use(g.program(S.footV, S.footF), { uVP: vp, uK: 0.42 }); gl.bindVertexArray(g.empty); for (const d of draws) { if (d.p.low > 0.5 || d.p.flat || d.i > 2) continue; g.put(pr, { uBase: d.from, uFoot: d.p.foot }); gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, d.n); } } gl.disable(gl.BLEND);
       // The sky where nothing stands before it.
       const right = V.unit(V.cross(dir, [0, 1, 0])), up = V.cross(right, dir); g.bind('tCube', pl.back, true); g.use(g.program(S.heavenV, S.heavenF, { ENV: 2, LAND: 1 }), { ...pl.values(), ...all, uRight: V.mul(right, t * aspect), uUp: V.mul(up, t), uDir: dir, uZ: this.zero ? 0 : 1, uSunC: this.night ? [0, 0, 0] : this.sunC, uShore: 400, uBig: 1, uOff: this.n, uOutW: [1, 1, 1], uStars: this.night && !this.rain ? this.night : 0, uMoon: this.moon }); g.fill();
       if (this.water !== null) { gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE); g.bind('tWaves', this.app.shared.waves); lay(); g.use(g.program(S.seaV, S.seaF), { ...all, uSeaR: [c.at[0], c.at[2], 6000, this.water], uRough: [this.rain ? 1.5 : 1, 0, 0, 0] }); gl.bindVertexArray(g.empty); gl.drawArrays(gl.TRIANGLES, 0, 6); }
       // Panes of what is near, over all the rest.
-      gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE); { const pr = g.program(S.manyV, S.manyF, {}); let first = true; for (let i = draws.length - 1; i >= 0; i--) { const d = draws[i]; if (d.i !== 0 || d.step.solid === d.step.count) continue; if (first) { g.bind('tTileC', this.tiles.tex[0], 2); g.bind('tTileR', this.tiles.tex[1], 2); g.bind('tTileN', this.tiles.tex[2], 2); lay(); g.use(pr, { ...all, uClear: 1 }); first = false; } this.one(pr, d, d.step.solid, d.step.count - d.step.solid); } }
-      if (this.rain) { g.use(g.program(S.rainV, S.rainF), { ...all, uSH0: [pl.sh[0], pl.sh[1], pl.sh[2]] }); gl.bindVertexArray(g.empty); gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, 9000); }
+      gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE); { const pr = g.program(S.manyV, S.manyF, damp); let first = true; for (let i = draws.length - 1; i >= 0; i--) { const d = draws[i]; if (d.i !== 0 || d.step.solid === d.step.count) continue; if (first) { g.bind('tTileC', this.tiles.tex[0], 2); g.bind('tTileR', this.tiles.tex[1], 2); g.bind('tTileN', this.tiles.tex[2], 2); lay(); g.use(pr, { ...all, uClear: 1 }); first = false; } this.one(pr, d, d.step.solid, d.step.count - d.step.solid); } }
+      if (this.fall > 0) { g.use(g.program(S.rainV, S.rainF), { ...all, uPix: this.pixel, uSH0: [pl.sh[0], pl.sh[1], pl.sh[2]] }); gl.bindVertexArray(g.empty); gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, 9000); }
       gl.disable(gl.BLEND); gl.depthMask(true); gl.depthFunc(gl.LEQUAL); gl.clearDepth(1); if (this.zero) this.clip.clipControlEXT(this.clip.LOWER_LEFT_EXT, this.clip.NEGATIVE_ONE_TO_ONE_EXT);
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.ms); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.fHdr); gl.blitFramebuffer(0, 0, W, H, 0, 0, W, H, gl.COLOR_BUFFER_BIT, gl.NEAREST); gl.disable(gl.DEPTH_TEST);
       // Standing still, picture after picture is laid over the last ones.
@@ -325,7 +340,7 @@
   // A picture by script: sec=world&view=2 (or a name, or at=..&to=..)&time=21&rain=1&lens=40
   BV.goWorld = async (q) => {
     const app = BV.app, w = (app.world = app.world || new World(app)); document.title = 'busy'; w.shot = true; w.alive = false; await w.open(); const nums = (k) => q.get(k).split(',').map(Number), n = q.get('view');
-    const v = n === null ? null : w.views.find((x, i) => String(i) === n || x.n === n); if (n !== null && !v) { document.title = 'error: no view called ' + n; return; } if (v) w.to(v, true); if (q.has('at')) w.to({ at: nums('at'), to: nums('to'), time: q.has('time') ? undefined : w.time, rain: w.rain }, true); if (q.has('time')) w.time = Number(q.get('time')); if (q.has('rain')) w.rain = q.get('rain') === '1'; if (q.has('lens')) w.cam.fov = Number(q.get('lens')) * RAD; w.clock = Number(q.get('clock')) || 3; for (const m of w.movers) m.s = (m.m.start || 0) + m.speed * w.clock; w.moved0 = false; w.skyOld = true; w.changed();
+    const v = n === null ? null : w.views.find((x, i) => String(i) === n || x.n === n); if (n !== null && !v) { document.title = 'error: no view called ' + n; return; } if (v) w.to(v, true); if (q.has('at')) w.to({ at: nums('at'), to: nums('to'), time: q.has('time') ? undefined : w.time, rain: w.rain }, true); if (q.has('time')) w.time = Number(q.get('time')); if (q.has('rain')) w.rain = Number(q.get('rain')) > 0; w.wetAs = q.has('wet') ? clamp(Number(q.get('wet')) || 0, 0, 1) : null; if (q.has('lens')) w.cam.fov = Number(q.get('lens')) * RAD; w.clock = Number(q.get('clock')) || 3; for (const m of w.movers) m.s = (m.m.start || 0) + m.speed * w.clock; w.moved0 = false; w.skyOld = true; w.changed();
     // Until all pieces are there and the picture has come to rest.
     await new Promise((ok) => { let calm = 0; const look = () => { const loads = w.busy || [...w.pieces.values()].some((p) => p.state === 'none' || p.state === 'loading' || p.near === 'loading'); w.feed(); calm = loads ? 0 : calm + 1; if (calm > 4 && w.n >= MOST) ok(); else { if (loads) w.n = 0; w.wake(); setTimeout(look, 40); } }; look(); }); document.title = 'ready';
   };

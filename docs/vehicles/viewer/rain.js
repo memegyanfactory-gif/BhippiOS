@@ -11,7 +11,7 @@
   // same as the first for the world. `uFall`: how far rain blurs under an edge,
   // the slack, and whether there are pictures from above.
   BV.RAIN = `
-uniform vec4 uRain,uFall;uniform mat4 uFallM[4];uniform sampler2DShadow tFall;
+uniform vec4 uFall;uniform mat4 uFallM[4];uniform sampler2DShadow tFall;
 // Rain drives a little to all sides. For each of four ways a picture from above
 // tells what lies under something else; a face gets it from those it looks to.
 float rained(vec3 P,vec3 n){
@@ -22,6 +22,8 @@ float rained(vec3 P,vec3 n){
   vec3 q=(uFallM[i]*vec4(P+n*uFall.y,1.)).xyz;if(any(lessThan(q,vec3(.002)))||any(greaterThan(q,vec3(.998)))){s+=k;continue;}
   float v=0.;for(int j=0;j<4;j++)v+=texture(tFall,vec3(clamp(q.xy+vogel(j,4.,a+float(i))*uFall.x,.001,.999)*.5+vec2(i&1,i>>1)*.5,q.z-.0012));s+=k*v*.25;}
  return w>0.?s/w:0.;}
+`;
+  BV.RINGS = `uniform vec4 uRain;
 // Rings that drops make in standing water: how its surface leans.
 vec2 ringed(vec2 p){
  vec2 s=vec2(0);if(uRain.y<=.01)return s;
@@ -30,7 +32,7 @@ vec2 ringed(vec2 p){
   vec2 d=q-c-.5-(e.xy-.5)*.44;float r=length(d),x=r-k*.27,w=(1.-k)*(1.-k)/(1.+pow(max(g.x,g.y)*46.,2.));
   s+=d/max(r,.001)*sin(x*105.)*exp(-x*x*330.)*w;}
  return s*.42;}
-`;
+`; BV.RAIN += BV.RINGS;
   // The same for pieces alone: they have the pictures of noise.
   BV.RUNS = `
 // Water that runs down an upright face in thin lines; x across and y up, in

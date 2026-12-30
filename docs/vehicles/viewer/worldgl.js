@@ -55,7 +55,14 @@ vec3 blown(vec3 P,vec3 at,float leaf){if(uWind.w<=0.)return P;float h=max(P.y-at
 `;
 
   S.manyV = NOISE + VN + ONE + `uniform mat4 uVP;uniform highp sampler2D tMats;uniform int uMat0;out vec3 vW,vN,vC;out vec2 vU;out float vA;flat out int vM;flat out vec4 vI;
-void main(){One o=one();vec3 p=aP.xyz*uBox.w+uBox.xyz,n=aN;part(p,n,o);int m=int(aC.w*255.+.5);vM=uMat0+m;vec3 P=o.at.xyz+turn(o.q,p*o.at.w);vN=turn(o.q,n);
+#ifdef WET
+out vec3 vP,vNo;flat out vec4 vQ;
+#endif
+void main(){One o=one();vec3 p=aP.xyz*uBox.w+uBox.xyz,n=aN;part(p,n,o);
+#ifdef WET
+ vP=p*o.at.w;vNo=n;vQ=o.q;
+#endif
+ int m=int(aC.w*255.+.5);vM=uMat0+m;vec3 P=o.at.xyz+turn(o.q,p*o.at.w);vN=turn(o.q,n);
 #ifdef PLANT
  P=blown(P,o.at.xyz,texelFetch(tMats,ivec2(3,vM),0).x);
 #endif
@@ -68,6 +75,13 @@ vec3 soilOf(vec2 p){ivec2 n=textureSize(tPaint,0),c=clamp(ivec2((p-uPaintR.xy)/u
 vec3 shine(vec3 P,vec3 R,float rough){vec3 c=mirror(vec3(R.x,max(R.y,-.02-rough*.3),R.z),rough);float w=smoothstep(.04+rough*.4,-.08-rough*.5,R.y);if(w<=0.)return c;float h=max(P.y-hill(P.xz).x,.02),t=min(h/max(-R.y,.02),60.);vec3 q=P+R*t;q.y=P.y-h;float near_=exp(-t*1.3);vec3 e=(skyE(vec3(0,1,0))*(1.-.72*near_)+uSunC*max(uSun.y,0.)*sunSeen(q,vec3(0,1,0)))+pool(q,vec3(0,1,0),1.);return mix(c,soilOf(q.xz)*e/PI,w);}
 `;
   S.manyF = NOISE + AIR + HILL + BELOW + `
+#ifdef WET
+uniform sampler2D tWetA,tWetB;
+#define tDetail tWetA
+#define tSlope tWetB
+` + BV.RINGS + BV.RUNS + `
+in vec3 vP,vNo;flat in vec4 vQ;vec3 turn(vec4 q,vec3 v){return v+2.*cross(q.xyz,cross(q.xyz,v)+q.w*v);}
+#endif
 in vec3 vW,vN,vC;in vec2 vU;in float vA;flat in int vM;flat in vec4 vI;out vec4 o;
 uniform highp sampler2D tMats;uniform sampler2DArray tTileC,tTileR,tTileN;uniform float uClear,uGround;uniform vec4 uCarLamps;
 void main(){
@@ -78,16 +92,41 @@ void main(){
   vec3 t=vec3(vU*m2.y,m2.x);vec4 c=texture(tTileC,t);if(m3.z>0.&&c.a<m3.z)discard;vec4 r=texture(tTileR,t);vec3 b=texture(tTileN,t).xyz*2.-1.;alb*=c.rgb;rough=clamp(rough*r.g,.04,1.);metal*=r.b;
   vec3 dp=dFdx(vW),dq=dFdy(vW);vec2 du=dFdx(vU),dv=dFdy(vU);vec3 a=cross(dq,N),e=cross(N,dp),T=a*du.x+e*dv.x,B=a*du.y+e*dv.y;float k=inversesqrt(max(max(dot(T,T),dot(B,B)),1e-20));b.xy*=m2.z;N=normalize(mat3(T*k,-B*k,N)*b);
  }
- // Rain lies on what looks up, and makes it dark and smooth.
- float up=clamp(G.y,0.,1.),wet=uWet*mix(.35,1.,up)*(leaf?.5:1.);if(glass<.5&&metal<.5)alb*=mix(1.,.62,wet*(1.-coat));rough=mix(rough,min(rough,.22),wet*.8);
- float sun=sunSeen(vW,G),nl=dot(N,uSun),nv=max(dot(N,v),1e-3),a=max(rough*rough,.002);a*=a;vec3 f0=mix(vec3(.04),alb,metal),dif=alb*(1.-metal)/PI,h=normalize(v+uSun),lamps=pool(vW,N,0.);
+ vec3 Nc=G;float cr=.03,dull=1.,film=0.,stands=0.;
+#ifdef WET
+ // Rain, as on a piece alone (rain.js): what is porous soaks it up and shines, on
+ // the rest it stands in drops and runs; where little sky is seen it stays dry.
+ float up=clamp(G.y,0.,1.);{
+  float open=smoothstep(.14,.40,vA),por=leaf?0.:smoothstep(.42,.66,rough)*(1.-metal)*(1.-coat)*(glass>.5?0.:1.),hi=.5;vec4 z_=texture(tDetail,(up>.5?vW.xz:abs(G.x)>abs(G.z)?vW.zy:vW.xy)*.23);float pat=.55*z_.r+.45*z_.g;
+  if(m2.x>=0.&&!leaf){hi=texture(tTileN,vec3(vU*m2.y,m2.x)).a;hi=hi>.996?.5:hi;}
+  float foot=up<.5?smoothstep(.44,.08,vW.y-hill(vW.xz).x+.24*(pat-.5))*smoothstep(.02,.15,vA):0.,got=uRain.x*max(open,foot),dry=.55*pat+.22*hi,soak=smoothstep(dry,dry+.26,got*mix(.84,1.06,smoothstep(.15,.6,up))),s=soak*por;
+  if(leaf){alb*=mix(1.,.82,got);rough=mix(rough,.36,got*.7);}
+  alb*=mix(vec3(1.),vec3(.44)/(1.-.56*min(alb,vec3(1.))),s);float level=smoothstep(.90,.99,up);rough=mix(rough,mix(.52,.35,level),s);film=s*smoothstep(.50,.90,got)*mix(.16,1.,smoothstep(.55,.98,up))*mix(smoothstep(-.02,.42,dot(G,v)),1.,level);
+  if(up>.93&&por>.01)stands=pooled(vW.xz,.17*hi-.30*(1.-vA),got)*smoothstep(.985,.998,up)*smoothstep(0.,.3,por);
+  float w=max(stands,film*.85);if(w>.002){vec3 e=normalize(mix(normalize(mix(N,G,.80)),G,stands));if(up>.9&&far_<34.)e=normalize(e+vec3(-1,0,-1)*ringed(vW.xz).xxy*max(stands,.30*film));
+   Nc=normalize(mix(Nc,e,w));coat=mix(coat,.55,w);cr=mix(cr,mix(.115,.022,stands),w);N=normalize(mix(N,G,stands*.6));dull=1.-.85*w;alb*=1.-.20*stands;}
+  float slick=leaf?0.:(1.-por)*smoothstep(.04,.45,got)*smoothstep(26.,11.,far_);
+  if(slick>.01){
+   vec3 ln=normalize(vNo),tw=ln*ln;tw*=tw;tw/=tw.x+tw.y+tw.z;vec3 q=vP*2.097;vec4 r=texture(tDetail,q.zy)*tw.x+texture(tDetail,q.xz)*tw.y+texture(tDetail,q.xy)*tw.z;float x=r.a-1.+slick*mix(.80,.62,smoothstep(.3,.8,up));
+   if(x>0.&&r.a>.05){vec2 a=texture(tSlope,q.zy).zw*2.-1.,b=texture(tSlope,q.xz).zw*2.-1.,e=texture(tSlope,q.xy).zw*2.-1.;vec3 g=vec3(0,a.y,a.x)*tw.x+vec3(b.x,0,b.y)*tw.y+vec3(e.x,e.y,0)*tw.z;float d2=dot(g,g),grow=clamp(x*7.,0.,1.),k=smoothstep(grow,grow*.80,d2);
+    if(k>0.){vec3 t=(g-ln*dot(g,ln))/sqrt(max(grow,.05));float z=dot(t,t);Nc=normalize(mix(Nc,turn(vQ,normalize(ln*sqrt(max(1.-z*.80,.04))+t*.92)),k));coat=mix(coat,1.,k);cr=mix(cr,.015,k);alb*=mix(1.,1.10-.42*smoothstep(.55,1.,z),k);}}
+   if(up<.5&&G.y>-.2&&far_<15.){vec3 A=abs(ln.x)>abs(ln.z)?vec3(0,0,1):vec3(1,0,0);vec2 z=streams(vec2(dot(vP,A),vP.y),slick*(.35+.65*uRain.y));if(z.y>0.){A=turn(vQ,normalize(A-ln*dot(A,ln)));Nc=normalize(Nc+A*z.x*.95);coat=mix(coat,1.,z.y);cr=mix(cr,.02,z.y);}}
+  }
+ }
+#endif
+ float sun=sunSeen(vW,G),nl=dot(N,uSun),nv=max(dot(N,v),1e-3),a=max(rough*rough,.002);a*=a;vec3 f0=mix(vec3(.04),alb,metal)*dull,dif=alb*(1.-metal)/PI,h=normalize(v+uSun),lamps=pool(vW,N,0.);
  if(glass>.5){dif*=.25;}
  float nl0=max(nl,0.),nh=max(dot(N,h),0.);vec3 fr=f0+(1.-f0)*pow(1.-max(dot(h,v),0.),5.);
  vec3 sky=skyE(N),c=dif*(uSunC*nl0*sun*(1.)+sky*ao+lamps*mix(.5,1.,ao));
  if(leaf){float back=max(dot(-N,uSun),0.);c+=alb/PI*vec3(1.25,1.35,.55)*(uSunC*back*sun*.75+skyE(-N)*ao*.35);}
  vec3 R=reflect(-v,N);R.y=mix(R.y,abs(R.y),.0);float so=clamp(pow(nv+ao,exp2(-16.*rough-1.))-1.+ao,0.,1.);vec2 g=dfg(nv,rough);vec3 env=rough<.6?shine(vW,R,rough):mirror(R,rough)*mix(1.,smoothstep(-.4,.15,R.y)*.75+.25,.6);
  vec3 spec=env*(f0*g.x+g.y)*so+uSunC*sun*nl0*min(ggx(nh,a)*smith(nv,max(nl0,1e-3),a),60.)*fr;
- if(coat>.01){float f=(.04+.96*pow(1.-nv,5.))*coat,b=.0009;vec3 R2=reflect(-v,G);c*=1.-f;spec*=1.-f;spec+=shine(vW,R2,.03)*f*so+uSunC*sun*max(dot(G,uSun),0.)*min(ggx(max(dot(G,h),0.),b)*.25/max(nv*nl0,.05),80.)*(.04+.96*pow(1.-max(dot(h,v),0.),5.))*coat;}
+ if(coat>.01){float nv2=max(dot(Nc,v),1e-3),f=(.04+.96*pow(1.-nv2,5.))*coat,b=max(.0009,cr*cr*cr*cr);vec3 R2=reflect(-v,Nc);c*=1.-f;spec*=1.-f;spec+=shine(vW,R2,cr)*f*so+uSunC*sun*max(dot(Nc,uSun),0.)*min(ggx(max(dot(Nc,h),0.),b)*.25/max(nv2*nl0,.05),80.)*(.04+.96*pow(1.-max(dot(h,v),0.),5.))*coat;
+#ifdef WET
+  // Lamps by the street are seen again in it.
+  if(uLamp>0.&&up>.9)spec+=pool(vW+vec3(R2.x,0.,R2.z)*2.,G,1.)*.60*max(film,stands)*f;
+#endif
+ }
  c+=spec;float own=0.;int fn=int(m1.w+.5);
  if(fn>0){float k=0.,seed=vI.x;
   if(fn==1)k=vI.y>1.5?uLamp:uLamp;else if(fn==9){vec3 r=rnd(ivec3(ivec2(floor(vW.xz*.31+vI.zw*.1)),int(floor(vW.y*.34))+int(seed*97.)));k=uLamp*step(r.x,.62)*(.35+.85*r.y);}
@@ -145,7 +184,7 @@ Soil soil(int k,vec2 p,vec4 m){
  s.n=normalize(vec3(a.x,1.,a.y));return s;}
 int kindAt(ivec2 c){ivec2 n=textureSize(tPaint,0);return int(texelFetch(tPaint,clamp(c,ivec2(0),n-1),0).r);}
 `;
-  S.landscapeF = NOISE + AIR + HILL + GROUND + `in vec3 vW;out vec4 o;uniform float uWater;
+  S.landscapeF = NOISE + AIR + HILL + '\n#ifdef WET\n' + BV.RINGS + '\n#endif\n' + GROUND + `in vec3 vW;out vec4 o;uniform float uWater;
 void main(){
  vec2 p=vW.xz;dx=dFdx(p);dy=dFdy(p);wide=length(dx)+length(dy);vec3 E=uEye-vW;dist=length(E);toEye=E/dist;vec4 hl=hill(p);vec3 up=normalize(vec3(-hl.y,1.,-hl.z));
  vec4 m=textureGrad(tMacro,p/26.,dx/26.,dy/26.);shift=textureGrad(tMacro,p/71.+vec2(.3,.1),dx/71.,dy/71.).b*7.;
@@ -159,7 +198,11 @@ void main(){
  // At the water's edge the ground is wet.
  float shore=uWater>-900.?smoothstep(.35,.0,vW.y-uWater):0.,wet=max(uWet,shore),pool_=smoothstep(.425+.03*uWet,.405+.03*uWet,s.low)*step(.01,uWet)*smoothstep(.985,.998,up.y),damp=max(pool_,wet*smoothstep(1.0,.44,s.low));damp=max(damp,shore);
  vec3 T=normalize(vec3(1.,-up.x/up.y,0.)),Bt=normalize(cross(T,up)),N=normalize(T*s.n.x+up*s.n.y-Bt*s.n.z),v=toEye;
- s.alb*=mix(1.,.44,damp);s.rough=mix(s.rough,.24,damp*.8);N=normalize(mix(N,up,max(pool_,damp*.35)));float pits=mix(s.pits,1.,pool_);
+ s.alb*=mix(1.,.44,damp);s.rough=mix(s.rough,.24,damp*.8);N=normalize(mix(N,up,max(pool_,damp*.35)));
+#ifdef WET
+ if(pool_>.05&&dist<34.)N=normalize(N+vec3(-1,0,-1)*ringed(p).xxy*pool_);
+#endif
+ float pits=mix(s.pits,1.,pool_);
  float sun=sunSeen(vW,up),nl=max(dot(N,uSun),0.),nv=max(dot(N,v),.02);vec3 c=s.alb/PI*(uSunC*nl*sun*mix(1.,pits,.55)+skyE(N)*pits+pool(vW,N,1.)*pits);
  vec3 R=reflect(-v,N);R.y=abs(R.y);float f0=.04,r=s.rough;vec2 g=dfg(nv,r);float gls=mix(.15,1.,damp);c+=mirror(R,r)*(f0*g.x+g.y)*gls*mix(pits,1.,.4);
  if(uLamp>0.&&damp>.05)c+=pool(vW+vec3(R.x,0.,R.z)*2.,N,1.)*.10*damp*(f0+(1.-f0)*pow(1.-nv,4.))*6.;
@@ -185,9 +228,9 @@ void main(){
  vec3 col=c0+body*al_+pool(vW,vec3(0,1,0),1.)*.02;col=mix(col,vec3(.75)/PI*(shE(vec3(0,1,0))+uSunC*max(uSun.y,0.)*sun),fo*.8);float A=max(clamp(F+al_*(1.-F),0.,1.),fo*.8);vec4 q=kept(hazed(col/max(A,1e-3),vW),0.);o=vec4(q.rgb*A,A);}`.replace('uSeaR_y(vW.y,h.x)', 'vW.y-h.x');
 
   // Rain as short strokes round the eye, all falling in one block that repeats.
-  S.rainV = NOISE + `uniform mat4 uVP;uniform vec3 uEye;uniform float uTime;out float vK;void main(){vec3 r=rnd(ivec3(gl_InstanceID,3,9)),B=vec3(22.,14.,22.);float v=8.5+2.5*r.y;vec3 p=vec3(r.x*B.x,r.y*B.y-uTime*v,r.z*B.z)+vec3(.10,0,.06)*uTime*v;p=mod(p-uEye+B*.5,B)-B*.5;
- vec3 d=normalize(vec3(.10,-1.,.06)),s=normalize(cross(d,p));float w=.0035+.0006*length(p);bool e=gl_VertexID==1||gl_VertexID==2||gl_VertexID==4,u=gl_VertexID==2||gl_VertexID==4||gl_VertexID==5;vec3 P=uEye+p+s*(e?w:-w)+d*(u?.34:0.);vK=smoothstep(11.,5.,length(p))*smoothstep(.4,1.2,length(p));gl_Position=uVP*vec4(P,1.);}`;
-  S.rainF = `in float vK;out vec4 o;uniform vec3 uSH0;void main(){vec3 c=uSH0*.55;float m=max(c.r,max(c.g,c.b));o=vec4(c/(1.+m),.17*vK);}`;
+  S.rainV = NOISE + `uniform mat4 uVP;uniform vec3 uEye;uniform float uTime,uPix;uniform vec4 uRain;out float vK;out vec2 vS;void main(){vec3 r=rnd(ivec3(gl_InstanceID,3,9)),B=vec3(22.,14.,22.);float v=8.5+2.5*r.y;vec3 p=vec3(r.x*B.x,r.y*B.y-uTime*v,r.z*B.z)+vec3(.10,0,.06)*uTime*v;p=mod(p-uEye+B*.5,B)-B*.5;
+ vec3 d=normalize(vec3(.10,-1.,.06)),s=normalize(cross(d,p));float w=max(.0007+.0005*r.x,.42*uPix*length(p));bool e=gl_VertexID==1||gl_VertexID==2||gl_VertexID==4,u=gl_VertexID==2||gl_VertexID==4||gl_VertexID==5;vec3 P=uEye+p+s*(e?w:-w)+d*(u?.30:0.);vS=vec2(e?1.:-1.,u?1.:-1.);vK=smoothstep(11.,5.,length(p))*smoothstep(.4,1.2,length(p))*pow(.0008/w,.62)*step(r.y,uRain.y+.001);gl_Position=uVP*vec4(P,1.);}`;
+  S.rainF = `in float vK;in vec2 vS;out vec4 o;uniform vec3 uSH0;void main(){vec2 q=max(1.-vS*vS,0.);vec3 c=uSH0*.62;float m=max(c.r,max(c.g,c.b));o=vec4(c/(1.+m),.50*vK*q.x*sqrt(q.y));}`;
 
   // The pools of light under lamps, seen from above.
   S.splatV = `uniform highp sampler2D tLamps;uniform vec4 uR;uniform int uFrom;out vec2 vL;flat out vec4 vC,vK;void main(){int i=gl_InstanceID+uFrom;vec4 a=texelFetch(tLamps,ivec2(0,i),0),c=texelFetch(tLamps,ivec2(1,i),0),k=texelFetch(tLamps,ivec2(2,i),0);vec2 q=vec2(gl_VertexID==1||gl_VertexID==2||gl_VertexID==4?1.:-1.,gl_VertexID==2||gl_VertexID==4||gl_VertexID==5?1.:-1.);

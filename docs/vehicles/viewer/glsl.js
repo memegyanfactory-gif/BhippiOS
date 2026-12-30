@@ -781,7 +781,7 @@ void main(){
   float got=uRain.x*ex,dry=.55*pat+.22*hi,soak=smoothstep(dry,dry+.26,got*mix(.84,1.06,smoothstep(.15,.6,up))),s=soak*por;
   diff*=mix(vec3(1.),vec3(.44)/(1.-.56*min(diff,vec3(1.))),s);rough=mix(rough,.35,s);F0=mix(F0,vec3(.024),s);
   if(near_){
-   float film=s*smoothstep(.50,.90,got)*mix(.18,1.,smoothstep(.25,.85,up)),pool=0.;
+   float film=s*smoothstep(.50,.90,got)*mix(.16,1.,smoothstep(.55,.98,up)),pool=0.;
    if(up>.93&&por>.01)pool=pooled(vW.xz,.17*hi-.55*(1.-guide.r)*step(.5,uM[5].w),got)*smoothstep(.985,.998,up)*smoothstep(0.,.3,por);
    float c=max(pool,film*.85);if(c>.002){
     vec3 w=normalize(mix(normalize(mix(n,n0,.80)),n0,pool));if(up>.9)w=normalize(w+vec3(-1,0,-1)*ringed(vW.xz).xxy*max(pool,.30*film));
