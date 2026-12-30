@@ -22,7 +22,7 @@
   // The same on all parts it lies on, a little changed.
   BV.layAgain = (car, look, d, quick) => { Object.assign(look.what, d); look.quick = !!quick; look.change(fitted(look.what)); if (!quick) heard(car, look); BV.app.redraw(); };
   // ---- a part by its name: what a maker calls `paint_2` is "Paint 2"
-  const called = (m) => { const t = String(m.name || 'part').replace(/[_\-.]+/g, ' ').replace(/\s+/g, ' ').trim(); return t[0].toUpperCase() + t.slice(1); }, partsOf = (car, i) => car.list.filter((q) => q.mat === i).length;
+  const called = (m) => { const t = String(m.name || 'part').replace(/^tone(\d+)(_in)?$/, (_, n, inside) => `part ${n - 18}${inside ? ', inside' : ''}`).replace(/[_\-.]+/g, ' ').replace(/\s+/g, ' ').trim(); return t[0].toUpperCase() + t.slice(1); }, partsOf = (car, i) => car.list.filter((q) => q.mat === i).length;
   const tie = (car, i) => i + ' ' + (car.mats[i].name || '');
   const keep = (car) => { const all = KEPT.read(), l = [...(car.looks || [])].filter(([, k]) => k.what).map(([i, k]) => { const lib = BV.app.entry(k.what.id), own = lib && JSON.stringify(lib.look) === JSON.stringify(k.what.spec); return { on: tie(car, i), id: k.what.id, name: k.what.name, scale: k.what.scale, turn: k.what.turn, ...(own ? {} : { spec: k.what.spec }) }; }); if (l.length) all.laid[car.entry.id] = l; else delete all.laid[car.entry.id]; KEPT.write(); };
   // What was laid on it before comes back with it.

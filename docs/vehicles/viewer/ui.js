@@ -133,7 +133,7 @@
     toast(icon, text, bad) { const t = this.elToast; t.innerHTML = svg(icon) + `<span></span>`; t.lastChild.textContent = text; t.classList.toggle('bad', !!bad); t.classList.add('on'); clearTimeout(this.tt); this.tt = setTimeout(() => t.classList.remove('on'), 2600); }
     pop(anchor, content, cls = '') {
       const same = this.popFor === anchor; this.closePop(); if (same) return null; const p = h('div', { class: 'card pop ' + cls }, content); this.root.append(p); this.popEl = p; this.popFor = anchor; press(anchor, true);
-      const b = anchor.getBoundingClientRect(), up = b.top > window.innerHeight / 2, W = p.offsetWidth; p.style.left = Math.max(10, Math.min(window.innerWidth - W - 10, b.left + b.width / 2 - W / 2)) + 'px'; if (up) { p.style.bottom = window.innerHeight - b.top + 12 + 'px'; p.style.maxHeight = b.top - 22 + 'px'; } else p.style.top = b.bottom + 12 + 'px'; return p;
+      const b = anchor.getBoundingClientRect(), up = b.top > window.innerHeight / 2, W = p.offsetWidth; p.style.left = Math.max(10, Math.min(window.innerWidth - W - 10, b.left + b.width / 2 - W / 2)) + 'px'; if (up) { p.style.bottom = window.innerHeight - b.top + 12 + 'px'; p.style.maxHeight = b.top - 22 + 'px'; } else { p.style.top = b.bottom + 12 + 'px'; p.style.maxHeight = window.innerHeight - b.bottom - 22 + 'px'; } return p;
     }
     // A long list stands beside the piece, not before it, where there is room.
     aside(p) { if (!p) return; const r = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--right')) || 0, l = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--left')) || 0, w = window.innerWidth; if (w - l - r > 900) p.style.left = w - r - p.offsetWidth - 10 + 'px'; }

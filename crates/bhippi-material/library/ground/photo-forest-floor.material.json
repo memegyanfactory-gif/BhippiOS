@@ -1,0 +1,19 @@
+{
+ "format": "layered-material",
+ "version": 2,
+ "name": "Floor of a beech wood",
+ "kind": "ground",
+ "family": "leaves",
+ "about": "Dry brown leaves that fell in autumn, dark earth between them.",
+ "order": 634,
+ "show": {
+  "shape": "sphere",
+  "size": 1.4,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "photo_forest_floor"
+  }
+ ]
+}

@@ -1,0 +1,19 @@
+{
+ "format": "layered-material",
+ "version": 2,
+ "name": "Lawn with daisies",
+ "kind": "ground",
+ "family": "grass",
+ "about": "Short grass that lies in all directions, small white flowers in it.",
+ "order": 644,
+ "show": {
+  "shape": "sphere",
+  "size": 1.0,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "photo_lawn"
+  }
+ ]
+}

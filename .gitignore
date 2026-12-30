@@ -21,3 +21,6 @@ assets/hdri/src/
 
 # Vehicles packed for the viewer (docs/vehicles/index.html): made from the settings files, big.
 /docs/vehicles/data/
+
+# What Python keeps beside its scripts
+__pycache__/

@@ -1,0 +1,19 @@
+{
+ "format": "layered-material",
+ "version": 2,
+ "name": "Star moss",
+ "kind": "ground",
+ "family": "moss",
+ "about": "A deep carpet of living moss, as it lies in a damp wood.",
+ "order": 651,
+ "show": {
+  "shape": "sphere",
+  "size": 0.5,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "photo_moss_cushion"
+  }
+ ]
+}
