@@ -1,0 +1,19 @@
+{
+ "format": "bhippi-building",
+ "version": 1,
+ "name": "Steel drums",
+ "kind": "Drums",
+ "category": "street",
+ "order": 33330,
+ "about": "Five drums of 200 litres, one of them on its side.",
+ "mats": {"drumb": "#1f4a78/0.45/0.1", "drumr": "#8c231b/0.45/0.1", "drumg": "#39453a/0.5/0.1", "steel_z": "#8f9498/0.42/1"},
+ "wear": {"level": 1, "film": 0.35, "grime": 0.8, "streaks": 1, "rust": 1, "chips": 1, "fade": 0.5, "scuffs": 1, "soot": 0, "dirt": "#6f675b", "primer": "#6b4a3a", "seed": 30},
+ "places": [{"n": "cover", "at": [-0.3, 0, -1.2]}],
+ "parts": [
+  {"t": "kit", "kit": "drum", "at": [-0.62, 0, 0.02], "rot": [0, 10, 0], "with": {"m": "drumb"}},
+  {"t": "kit", "kit": "drum", "at": [0, 0, -0.06], "rot": [0, 70, 0], "with": {"m": "drumr"}},
+  {"t": "kit", "kit": "drum", "at": [-0.3, 0, -0.56], "rot": [0, 200, 0], "with": {"m": "drumg"}},
+  {"t": "kit", "kit": "drum", "at": [-0.32, 0.88, -0.18], "rot": [0, 120, 0], "with": {"m": "drumb"}},
+  {"t": "group", "at": [0.52, 0.2975, 0.42], "parts": [{"t": "kit", "kit": "drum", "at": [0, 0, 0], "rot": [0, 0, 0], "with": {"m": "drumr"}}], "rot": [90, 28, 0]}
+ ]
+}

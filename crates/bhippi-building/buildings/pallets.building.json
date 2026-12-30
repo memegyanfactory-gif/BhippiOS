@@ -1,0 +1,21 @@
+{
+ "format": "bhippi-building",
+ "version": 1,
+ "name": "Pallets",
+ "kind": "Pallets",
+ "category": "street",
+ "order": 33340,
+ "about": "Seven pallets on a pile and one that leans on it.",
+ "mats": {"pallw": "beam #a48a63/0.9"},
+ "wear": {"level": 1, "film": 0.45, "grime": 1, "streaks": 0.6, "rust": 0, "chips": 0.6, "fade": 0.5, "scuffs": 0.6, "soot": 0, "dirt": "#6f675b", "seed": 31},
+ "parts": [
+  {"t": "kit", "kit": "pallet", "at": [-0.0155, 0, -0.0043], "rot": [0, -0.7292, 0], "with": {"seed": 1}},
+  {"t": "kit", "kit": "pallet", "at": [0.0142, 0.144, -0.0138], "rot": [0, 1.5412, 0], "with": {"seed": 8}},
+  {"t": "kit", "kit": "pallet", "at": [-0.0072, 0.288, -0.0115], "rot": [0, -0.0329, 0], "with": {"seed": 15}},
+  {"t": "kit", "kit": "pallet", "at": [0.0154, 0.432, 0.0029], "rot": [0, -1.2819, 0], "with": {"seed": 22}},
+  {"t": "kit", "kit": "pallet", "at": [0.0175, 0.576, -0.0121], "rot": [0, 1.2175, 0], "with": {"seed": 29}},
+  {"t": "kit", "kit": "pallet", "at": [0.01, 0.72, 0.018], "rot": [0, 1.8197, 0], "with": {"seed": 36}},
+  {"t": "kit", "kit": "pallet", "at": [0.0058, 0.864, 0.0069], "rot": [0, 1.2844, 0], "with": {"seed": 43}},
+  {"t": "group", "at": [0.66, 0.385, 0.05], "parts": [{"t": "kit", "kit": "pallet", "at": [0, 0, 0], "with": {"seed": 90}}], "rot": [0, 3, 102]}
+ ]
+}

@@ -1,0 +1,16 @@
+{
+ "format": "bhippi-building",
+ "version": 1,
+ "name": "Traffic cones",
+ "kind": "Cones",
+ "category": "street",
+ "order": 33130,
+ "about": "Three cones with bands that shine back; one has been knocked over.",
+ "mats": {"rubb": "#151515/0.8", "conep": "#d9480f/0.5", "refl": "#e9e8e2/0.35"},
+ "wear": {"level": 1, "film": 0.6, "grime": 1, "streaks": 0.6, "rust": 0, "chips": 0.2, "fade": 0.5, "scuffs": 1, "soot": 0, "dirt": "#6f675b", "seed": 26},
+ "parts": [
+  {"t": "kit", "kit": "cone", "at": [-0.42, 0, 0.1], "rot": [0, 14, 0]},
+  {"t": "kit", "kit": "cone", "at": [0.22, 0, -0.22], "rot": [0, -32, 0]},
+  {"t": "kit", "kit": "cone", "at": [0.6, 0.197, 0.42], "rot": [0, 35, 83]}
+ ]
+}
