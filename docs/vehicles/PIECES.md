@@ -117,12 +117,12 @@ stands in `FLEET.md`. 419 pieces now.
 | truck-ladder | Redwing Reach 32 | Turntable ladder | 346,807 | 10.0 m |
 | truck-fridge | Meridian Frost | Refrigerated truck | 465,982 | 10.4 m |
 | truck-tanker | Meridian Lumena | Fuel tanker | 335,691 | 10.2 m |
-| truck-mixer | Meridian Site 32 | Concrete mixer | 362,457 | 10.2 m |
+| truck-mixer | Meridian Site 32 | Concrete mixer | 363,049 | 10.2 m |
 | truck-dump | Meridian Site 41 | Dump truck | 477,499 | 8.8 m |
 | truck-crane | Meridian Site 26 | Crane truck | 361,156 | 9.9 m |
-| truck-skip | Meridian Skip 18 | Skip loader | 438,557 | 7.8 m |
-| truck-tow | Dunmore Recovery | Tow truck | 327,145 | 7.8 m |
-| truck-snow | Dunmore Winter 26 | Snow plough | 307,615 | 10.7 m |
+| truck-skip | Meridian Skip 18 | Skip loader | 328,417 | 7.8 m |
+| truck-tow | Dunmore Recovery | Tow truck | 328,329 | 7.8 m |
+| truck-snow | Dunmore Winter 26 | Snow plough | 308,399 | 10.7 m |
 | truck-carrier | Dunmore Autohaul | Car carrier | 572,135 | 10.2 m |
 | trailer-box | Longway 53 | Box trailer | 311,973 | 14.8 m |
 | trailer-curtain | Linea 136 Curtain | Curtain trailer | 249,987 | 13.8 m |
@@ -334,13 +334,13 @@ stands in `FLEET.md`. 419 pieces now.
 | telescope-space | Argus | Space telescope | 58,820 | 16.6 m |
 | telescope-mirror | Loom | Telescope with a folding mirror | 119,907 | 16.9 m |
 | probe-deep | Petrel 2 | Deep space probe | 30,874 | 11.8 m |
-| rover-moon | Pebble | Open car for the moon | 40,237 | 3.4 m |
+| rover-moon | Pebble | Open car for the moon | 40,285 | 3.4 m |
 | rover-mars | Sandpiper | Six-wheeled Mars rover | 37,692 | 4.0 m |
 | station | Perihelion | Space station | 415,674 | 43.5 m |
-| starfreighter | Drayman K-90 | Star freighter with a hold and a ramp | 272,539 | 33.0 m |
+| starfreighter | Drayman K-90 | Star freighter with a hold and a ramp | 243,095 | 33.0 m |
 | gunship | Hammer 21 | Gunship | 188,008 | 18.6 m |
 | racer-space | Firefinch 88 | Racing ship | 119,034 | 14.5 m |
-| dropship | Anvil 04 | Dropship | 279,801 | 16.5 m |
+| dropship | Anvil 04 | Dropship | 270,781 | 16.5 m |
 | shuttle-space | Swiftline 11 | Passenger shuttle | 155,443 | 14.9 m |
 | bomber-space | Night Heron | Space bomber | 143,979 | 26.7 m |
 | interceptor | Hoop 3 | Interceptor | 68,248 | 12.3 m |
@@ -371,7 +371,7 @@ stands in `FLEET.md`. 419 pieces now.
 | flying-ambulance | Sister Ann | Flying ambulance | 131,673 | 8.5 m |
 | flying-sport | Nightjar S | Flying sports car | 83,533 | 4.9 m |
 | flying-retro | Cloudette 58 | Flying car of the 1950s | 82,500 | 6.5 m |
-| flying-van | Woodpecker 6 | Flying parcel van | 114,961 | 6.2 m |
+| flying-van | Woodpecker 6 | Flying parcel van | 116,053 | 6.2 m |
 | racing-pod | Whiplash 8 | Flying race pod | 64,766 | 6.9 m |
 | hover-bike | Dragonfly | Hover bike | 30,963 | 4.0 m |
 | hover-board | Skimmer | Hover board | 51,250 | 1.2 m |
