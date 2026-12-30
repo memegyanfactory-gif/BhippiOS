@@ -13,7 +13,8 @@
  "layers": [
   {
    "surface": "marble",
-   "size": 0.7,
+   "size": 0.95,
+   "turn": 205,
    "vary": 0.15,
    "set": {
     "veins": 0.45,

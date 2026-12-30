@@ -13,7 +13,8 @@
  "layers": [
   {
    "surface": "marble",
-   "size": 0.7,
+   "size": 0.85,
+   "turn": 68,
    "vary": 0.15,
    "set": {
     "gold": 0.8,

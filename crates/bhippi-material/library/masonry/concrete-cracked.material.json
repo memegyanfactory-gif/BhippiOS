@@ -14,6 +14,7 @@
  "layers": [
   {
    "surface": "concrete",
+   "size": 2.4,
    "vary": 0.35,
    "set": {
     "cracks_": 0.85,
