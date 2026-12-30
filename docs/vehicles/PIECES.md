@@ -328,9 +328,9 @@ stands in `FLEET.md`. 419 pieces now.
 | rocket-moon | Tarn 5 | Three-stage moon rocket | 335,059 | 124.9 m |
 | capsule | Kestrel C2 | Crew capsule with service part | 101,756 | 13.1 m |
 | lander-moon | Moth 1 | Moon lander | 60,736 | 9.0 m |
-| satellite-comms | Heron 3 | Communications satellite | 38,262 | 24.2 m |
-| satellite-earth | Skua W | Weather and earth observer | 31,042 | 11.0 m |
-| satellite-nav | Plover G | Navigation satellite | 32,674 | 15.5 m |
+| satellite-comms | Heron 3 | Communications satellite | 38,686 | 24.2 m |
+| satellite-earth | Skua W | Weather and earth observer | 31,134 | 11.0 m |
+| satellite-nav | Plover G | Navigation satellite | 32,958 | 15.5 m |
 | telescope-space | Argus | Space telescope | 58,820 | 16.6 m |
 | telescope-mirror | Loom | Telescope with a folding mirror | 119,907 | 16.9 m |
 | probe-deep | Petrel 2 | Deep space probe | 30,602 | 11.8 m |
@@ -341,7 +341,7 @@ stands in `FLEET.md`. 419 pieces now.
 | gunship | Hammer 21 | Gunship | 188,008 | 18.6 m |
 | racer-space | Firefinch 88 | Racing ship | 119,034 | 14.5 m |
 | dropship | Anvil 04 | Dropship | 279,801 | 16.5 m |
-| shuttle-space | Swiftline 11 | Passenger shuttle | 159,607 | 14.9 m |
+| shuttle-space | Swiftline 11 | Passenger shuttle | 155,443 | 14.9 m |
 | bomber-space | Night Heron | Space bomber | 143,979 | 26.7 m |
 | interceptor | Hoop 3 | Interceptor | 68,248 | 12.3 m |
 | corvette | Lancet F 217 | Corvette | 238,030 | 57.2 m |
@@ -351,8 +351,8 @@ stands in `FLEET.md`. 419 pieces now.
 | explorer | Far Look | Exploration ship | 203,487 | 62.8 m |
 | pod-work | Bobbin 05 | Work pod | 53,231 | 4.2 m |
 | pod-escape | Lifeboat 9 | Escape pod | 65,122 | 5.8 m |
-| yacht-space | Soprano | Space yacht | 123,940 | 26.5 m |
-| space-plane | Tern 3 | Space plane | 160,205 | 26.8 m |
+| yacht-space | Soprano | Space yacht | 124,116 | 26.5 m |
+| space-plane | Tern 3 | Space plane | 161,702 | 26.8 m |
 | alien-mothership | Seven Leaves | Alien mothership | 324,001 | 56.1 m |
 | ufo-saucer | Visitor 47 | Flying saucer with a round room | 151,834 | 12.2 m |
 | alien-cigar | Long Night | Alien cigar ship | 241,244 | 44.9 m |
@@ -454,7 +454,7 @@ stands in `FLEET.md`. 419 pieces now.
 | icebreaker | Polar Vigil | Icebreaker | 227,435 | 127.6 m |
 | ship-research | Tethys Explorer | Research ship | 174,535 | 92.9 m |
 | ship-hospital | Haven | Hospital ship | 330,909 | 219.6 m |
-| ship-liner | Empress Aurelia | Ocean liner of 1912 | 536,276 | 271.0 m |
+| ship-liner | Empress Aurelia | Ocean liner of 1912 | 536,635 | 271.0 m |
 | paddle-steamer | Magnolia Belle | Paddle steamer | 285,164 | 80.2 m |
 | tall-ship | Windhover | Full-rigged tall ship | 165,845 | 94.6 m |
 | cruise-ship | Aurora Serenade | Cruise ship | 1,066,199 | 334.5 m |
