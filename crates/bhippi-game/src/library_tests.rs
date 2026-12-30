@@ -67,7 +67,10 @@ fn record_the_built_in_pack() {
     let mut bad = Vec::new();
     for item in &mut pack.items {
         let (model, paint) = match item.kind {
-            ItemKind::Model => (text(&built, &item.files[0]), text(&built, &item.files[1])),
+            ItemKind::Model if item.files.len() == 2 => {
+                (text(&built, &item.files[0]), text(&built, &item.files[1]))
+            }
+            ItemKind::Model => Default::default(),
             // A material is shown on a ball on a foot.
             _ => (
                 "bhippi-commands 1\nsphere position=[0, 0, 0.56] radius=0.45 segments=48 rings=24\n\
@@ -80,7 +83,12 @@ fn record_the_built_in_pack() {
             ),
         };
         let name = format!("{}.png", item.id);
-        match asset_tools::picture_of(&item.id, model, paint, THUMBNAIL) {
+        let drawn = if item.files[0].ends_with(".glb") {
+            asset_tools::thumbnail(&dir.join(&item.files[0]), THUMBNAIL)
+        } else {
+            asset_tools::picture_of(&item.id, model, paint, THUMBNAIL)
+        };
+        match drawn {
             Ok(p) => p.save(dir.join(&name)).unwrap(),
             Err(e) => {
                 bad.push(format!("{}: {e:?}", item.id));
