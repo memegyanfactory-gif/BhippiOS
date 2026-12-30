@@ -1,0 +1,32 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Sandstone",
+ "kind": "stones",
+ "family": "layered stone",
+ "order": 422,
+ "about": "Sandstone in ochre and rust, beds crossing in waves.",
+ "show": {
+  "shape": "sphere",
+  "size": 1.1,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "sediment",
+   "vary": 0.25,
+   "set": {
+    "layers": 0.75,
+    "count": 0.55,
+    "wavy": 0.55,
+    "grains": 1,
+    "seams": 0.4
+   },
+   "colors": {
+    "main": "#9b8970",
+    "dark": "#7a6350",
+    "light": "#b3a48a"
+   }
+  }
+ ]
+}

@@ -1,0 +1,29 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Metro tiles",
+ "kind": "ceramics",
+ "family": "tiles",
+ "order": 541,
+ "about": "Long white tiles with slanting edges, laid in a bond.",
+ "show": {
+  "shape": "sphere",
+  "size": 0.9,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "tiles",
+   "vary": 0.08,
+   "set": {
+    "form": 0.5,
+    "shift": 1,
+    "count": 0.4,
+    "bevel": 1,
+    "wave": 0.35,
+    "tones": 0.12,
+    "joint": 0.25
+   }
+  }
+ ]
+}

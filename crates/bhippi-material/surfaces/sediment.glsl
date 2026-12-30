@@ -22,7 +22,7 @@ void surface(vec2 u,inout Surf s){
  float t=.5+.52*l.x+.30*m.x+.20*f.x+.12*b.z;vec3 col=mix(c_main,ramp3(c_dark,c_main,c_light,t),layers);col*=mix(vec3(1),vec3(1.10,1.,.86),layers*sat(.5+.7*l.y+.3*m.y)*.8);col*=1.+.07*b.w+.09*a.y+grains*(.10*c.x+.30*(sat(c.z-.3)-sat(-c.z-.3)));
  float seam=seams*smoothstep(.06,.0,abs(l.z+.35*m.z+.05*b.x))*smoothstep(-.3,.5,a.z+.3*b.y);col=over(col,c_dark*.55,.7*seam);
  float hole=0.;if(holes>.01){vec2 w=q+vec2(.004,.0016)*b.xy;float some=smoothstep(-.15,.45,m.y+.5*l.w);hole=max(smoothstep(.10,.45,spots(w,ivec2(13,44),.75*holes,.18,19))*some,.85*smoothstep(.10,.5,spots(w+.4,ivec2(38,95),.60*holes,.2,23))*smoothstep(-.4,.3,m.w+.3*l.w));}
- float bit=0.;if(shells>.01){bit=shells*smoothstep(.0,.3,spots(u+.004*b.xy,ivec2(46,60),.22,.2,29));col=over(col,c_light*1.12,.6*bit);}
+ float bit=0.;if(shells>.01){bit=shells*smoothstep(.0,.3,spots(u+.007*b.xy,ivec2(70,90),.16,.15,29));col=over(col,c_light*1.12,.6*bit);}
  col=over(col,c_dark*.42,.62*hole);
  s.col=col;s.h=.60+(1.-polish)*(.09*(t-.5)*layers+.045*b.x+.045*c.x*grains-.07*seam+.03*bit)-.42*hole;s.rough=mix(.89+.05*c.y*grains,.16+.05*b.x+.05*(t-.5),polish)+.45*polish*hole;s.ao=1.-.5*hole;
 }

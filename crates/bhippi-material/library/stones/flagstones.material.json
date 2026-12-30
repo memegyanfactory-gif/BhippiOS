@@ -1,0 +1,23 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Flagstones",
+ "kind": "stones",
+ "family": "laid stone",
+ "order": 480,
+ "about": "Broad flat stones of any shape, earth and a little green between them.",
+ "show": {
+  "shape": "sphere",
+  "size": 2.2,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "flagstones",
+   "vary": 0.25,
+   "set": {
+    "grass": 0.35
+   }
+  }
+ ]
+}

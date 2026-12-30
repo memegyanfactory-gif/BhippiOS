@@ -1,0 +1,42 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Mossy cobbles",
+ "kind": "stones",
+ "family": "laid stone",
+ "order": 482,
+ "about": "Old setts, damp, with moss in every joint.",
+ "show": {
+  "shape": "sphere",
+  "size": 1.2,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "cobbles",
+   "vary": 0.3,
+   "set": {
+    "moss": 0.9,
+    "worn": 0.3,
+    "round_": 0.65,
+    "gap": 0.42
+   }
+  },
+  {
+   "surface": "moss",
+   "size": 0.35,
+   "mask": {
+    "amount": -0.1,
+    "up": 0.35,
+    "hollows": 0.8,
+    "noise": 0.9,
+    "noise_size": 1.0,
+    "contrast": 0.2
+   },
+   "blend": {
+    "fill": 0.9,
+    "lift": 3
+   }
+  }
+ ]
+}

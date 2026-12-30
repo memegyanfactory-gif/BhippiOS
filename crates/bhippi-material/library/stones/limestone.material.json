@@ -1,0 +1,42 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Limestone",
+ "kind": "stones",
+ "family": "layered stone",
+ "order": 421,
+ "about": "Pale limestone with bits of shell and faint beds.",
+ "show": {
+  "shape": "sphere",
+  "size": 1.1,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "sediment",
+   "vary": 0.25,
+   "set": {
+    "layers": 0.22,
+    "count": 0.3,
+    "grains": 0.5,
+    "holes": 0.22,
+    "shells": 0.35,
+    "seams": 0.25
+   },
+   "colors": {
+    "main": "#b3aa97",
+    "dark": "#948970",
+    "light": "#c9c2b2"
+   }
+  },
+  {
+   "surface": "stains",
+   "mask": {
+    "amount": 0.3,
+    "noise": 0.6,
+    "noise_size": 1.4,
+    "contrast": 0.6
+   }
+  }
+ ]
+}

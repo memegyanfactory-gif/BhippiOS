@@ -1,0 +1,27 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Field stone paving",
+ "kind": "stones",
+ "family": "laid stone",
+ "order": 483,
+ "about": "Round stones as they came from the field.",
+ "show": {
+  "shape": "sphere",
+  "size": 1.2,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "cobbles",
+   "vary": 0.25,
+   "set": {
+    "rows": 0,
+    "moss": 0.2,
+    "worn": 0.6,
+    "round_": 0.95,
+    "gap": 0.3
+   }
+  }
+ ]
+}

@@ -1,0 +1,31 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Marble with golden veins",
+ "kind": "stones",
+ "family": "marble",
+ "order": 401,
+ "about": "Warm white marble, grey veins with a golden stain.",
+ "show": {
+  "shape": "ball",
+  "size": 0.7
+ },
+ "layers": [
+  {
+   "surface": "marble",
+   "size": 0.7,
+   "vary": 0.15,
+   "set": {
+    "gold": 0.8,
+    "veins": 0.6,
+    "thin": 0.35
+   },
+   "colors": {
+    "main": "#e6e1d6",
+    "cloud": "#d3cbbd",
+    "vein": "#77706a",
+    "gold": "#a07c46"
+   }
+  }
+ ]
+}

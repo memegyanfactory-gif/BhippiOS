@@ -1,0 +1,33 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Black marble",
+ "kind": "stones",
+ "family": "marble",
+ "order": 402,
+ "about": "Black marble, white veins sharp as lightning.",
+ "show": {
+  "shape": "ball",
+  "size": 0.7
+ },
+ "layers": [
+  {
+   "surface": "marble",
+   "size": 0.7,
+   "vary": 0.15,
+   "set": {
+    "veins": 0.3,
+    "thin": 0.95,
+    "clouds": 0.35
+   },
+   "colors": {
+    "main": "#17171a",
+    "cloud": "#29292c",
+    "vein": "#cfccc6"
+   },
+   "look": {
+    "scatter": 0.05
+   }
+  }
+ ]
+}

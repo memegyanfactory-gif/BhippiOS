@@ -1,0 +1,30 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Black granite",
+ "kind": "stones",
+ "family": "granite",
+ "order": 411,
+ "about": "Nearly black, with a few grey crystals, polished to a mirror.",
+ "show": {
+  "shape": "ball",
+  "size": 0.42
+ },
+ "layers": [
+  {
+   "surface": "granite",
+   "vary": 0.12,
+   "set": {
+    "coloured": 0.0,
+    "black": 1,
+    "polish": 1,
+    "grain": 0.25
+   },
+   "colors": {
+    "main": "#56585b",
+    "quartz": "#3c3e42",
+    "mica": "#121214"
+   }
+  }
+ ]
+}

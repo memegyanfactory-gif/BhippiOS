@@ -1,0 +1,31 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Rough granite",
+ "kind": "stones",
+ "family": "granite",
+ "order": 413,
+ "about": "Split grey granite, dull, a little rusty.",
+ "show": {
+  "shape": "sphere",
+  "size": 0.42,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "granite",
+   "deep": 0.0022,
+   "vary": 0.12,
+   "set": {
+    "coloured": 0.15,
+    "black": 0.35,
+    "polish": 0,
+    "grain": 0.5
+   },
+   "colors": {
+    "main": "#a9a49b",
+    "second": "#94796a"
+   }
+  }
+ ]
+}

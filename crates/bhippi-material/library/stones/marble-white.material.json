@@ -3,12 +3,18 @@
  "version": 2,
  "name": "White marble",
  "kind": "stones",
- "about": "White marble from the mountain: grey veins, soft clouds, polished.",
+ "family": "marble",
  "order": 400,
+ "about": "White marble from the mountain: grey veins, soft clouds, polished.",
+ "show": {
+  "shape": "ball",
+  "size": 0.7
+ },
  "layers": [
   {
    "surface": "marble",
-   "size": 0.6
+   "size": 0.7,
+   "vary": 0.15
   }
  ]
 }

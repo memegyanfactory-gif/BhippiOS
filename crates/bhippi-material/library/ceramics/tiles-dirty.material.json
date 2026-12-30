@@ -1,0 +1,44 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Old kitchen tiles",
+ "kind": "ceramics",
+ "family": "tiles",
+ "order": 547,
+ "about": "White tiles after many years: chipped, brown joints, a few cracks.",
+ "show": {
+  "shape": "sphere",
+  "size": 0.9,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "tiles",
+   "vary": 0.2,
+   "set": {
+    "count": 0.32,
+    "wave": 0.5,
+    "tones": 0.3,
+    "chips": 0.55,
+    "crackle": 0.35,
+    "dirt": 1
+   },
+   "colors": {
+    "main": "#d3cfc3",
+    "grout": "#7f776a"
+   }
+  },
+  {
+   "surface": "grime",
+   "size": 1.0,
+   "mask": {
+    "amount": 0.32,
+    "hollows": 0.6,
+    "noise": 0.9,
+    "noise_size": 0.6,
+    "streaks": 0.6,
+    "contrast": 0.7
+   }
+  }
+ ]
+}

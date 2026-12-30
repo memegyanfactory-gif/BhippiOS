@@ -1,0 +1,39 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Sawn sandstone",
+ "kind": "stones",
+ "family": "laid stone",
+ "order": 487,
+ "about": "Fine sawn blocks with thin joints, as on a town house.",
+ "show": {
+  "shape": "sphere",
+  "size": 2.4,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "blocks",
+   "vary": 0.25,
+   "set": {
+    "hewn": 0.05,
+    "worn": 0.15,
+    "gap": 0.15,
+    "mixed": 0.2
+   },
+   "colors": {
+    "main": "#ab9d86",
+    "second": "#968972"
+   }
+  },
+  {
+   "surface": "stains",
+   "mask": {
+    "amount": 0.5,
+    "noise": 0.6,
+    "noise_size": 1.4,
+    "contrast": 0.6
+   }
+  }
+ ]
+}

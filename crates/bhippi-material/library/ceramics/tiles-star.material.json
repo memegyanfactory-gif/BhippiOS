@@ -1,0 +1,20 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Patterned cement tiles",
+ "kind": "ceramics",
+ "family": "tiles",
+ "order": 550,
+ "about": "Stars and petals pressed into cement tiles, worn by feet.",
+ "show": {
+  "shape": "sphere",
+  "size": 0.9,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "tiles_pattern",
+   "vary": 0.15
+  }
+ ]
+}

@@ -1,0 +1,37 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Tiles with woven bands",
+ "kind": "ceramics",
+ "family": "tiles",
+ "order": 552,
+ "about": "Blue and ochre bands under glaze.",
+ "show": {
+  "shape": "sphere",
+  "size": 0.9,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "tiles_pattern",
+   "vary": 0.1,
+   "set": {
+    "design": 1,
+    "glazed": 1,
+    "worn": 0.1,
+    "tones": 0.3
+   },
+   "colors": {
+    "main": "#d2cdc0",
+    "second": "#34486a",
+    "third": "#9a7b45",
+    "fourth": "#8fa3b2"
+   },
+   "look": {
+    "coat": 1,
+    "coat_rough": 0.04,
+    "coat_bump": 0.6
+   }
+  }
+ ]
+}

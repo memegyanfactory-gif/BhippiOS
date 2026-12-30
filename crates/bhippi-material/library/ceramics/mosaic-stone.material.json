@@ -1,0 +1,39 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Stone mosaic",
+ "kind": "ceramics",
+ "family": "mosaic",
+ "order": 556,
+ "about": "Small stones in ochre, red, white and black, set by hand as in Rome.",
+ "show": {
+  "shape": "sphere",
+  "size": 0.45,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "mosaic",
+   "size": 0.4,
+   "rough": [
+    0.1,
+    1
+   ],
+   "vary": 0.12,
+   "set": {
+    "loose": 1,
+    "matt": 1,
+    "clouds": 0.75,
+    "joint": 0.5,
+    "dirt": 0.5
+   },
+   "colors": {
+    "main": "#a4937a",
+    "second": "#7d4f40",
+    "third": "#c4baa6",
+    "fourth": "#3d3b3a",
+    "grout": "#8f8778"
+   }
+  }
+ ]
+}

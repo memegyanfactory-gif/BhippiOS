@@ -1,0 +1,31 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Travertine",
+ "kind": "stones",
+ "family": "layered stone",
+ "order": 420,
+ "about": "Warm layered stone with the holes that springs left in it.",
+ "show": {
+  "shape": "sphere",
+  "size": 1.0,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "sediment",
+   "vary": 0.2,
+   "set": {
+    "holes": 0.8,
+    "count": 0.6,
+    "layers": 0.5,
+    "wavy": 0.3
+   },
+   "colors": {
+    "main": "#b5a58d",
+    "dark": "#93805f",
+    "light": "#cdc1ac"
+   }
+  }
+ ]
+}

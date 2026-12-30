@@ -1,0 +1,20 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Pool mosaic",
+ "kind": "ceramics",
+ "family": "mosaic",
+ "order": 555,
+ "about": "Small squares of glass in blue and green.",
+ "show": {
+  "shape": "sphere",
+  "size": 0.5,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "mosaic",
+   "vary": 0.1
+  }
+ ]
+}

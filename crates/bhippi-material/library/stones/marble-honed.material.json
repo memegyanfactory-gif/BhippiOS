@@ -1,0 +1,30 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Honed marble",
+ "kind": "stones",
+ "family": "marble",
+ "order": 405,
+ "about": "Grey marble, ground but not polished.",
+ "show": {
+  "shape": "ball",
+  "size": 0.7
+ },
+ "layers": [
+  {
+   "surface": "marble",
+   "size": 0.7,
+   "vary": 0.15,
+   "set": {
+    "polish": 0.35,
+    "veins": 0.5,
+    "clouds": 0.8
+   },
+   "colors": {
+    "main": "#b5b5b3",
+    "cloud": "#979896",
+    "vein": "#5e6063"
+   }
+  }
+ ]
+}

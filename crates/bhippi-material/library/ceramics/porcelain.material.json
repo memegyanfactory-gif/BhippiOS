@@ -1,0 +1,31 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Porcelain",
+ "kind": "ceramics",
+ "family": "pottery",
+ "order": 560,
+ "about": "White porcelain; light goes a little way into it.",
+ "show": {
+  "shape": "ball",
+  "size": 0.35
+ },
+ "layers": [
+  {
+   "surface": "pottery",
+   "set": {
+    "pool": 0.15,
+    "rings": 0.1
+   },
+   "colors": {
+    "main": "#e6e5e1",
+    "second": "#d9d8d6"
+   },
+   "look": {
+    "ior": 1.55,
+    "scatter": 0.3,
+    "scatter_color": "#dfe6ee"
+   }
+  }
+ ]
+}

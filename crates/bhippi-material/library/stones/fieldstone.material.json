@@ -1,0 +1,27 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Field stone wall",
+ "kind": "stones",
+ "family": "laid stone",
+ "order": 485,
+ "about": "Round stones of all colours in lime mortar.",
+ "show": {
+  "shape": "sphere",
+  "size": 1.8,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "drystone",
+   "vary": 0.25,
+   "set": {
+    "flat_": 0,
+    "round_": 0.8,
+    "mortar": 1,
+    "gap": 0.55,
+    "tones": 0.9
+   }
+  }
+ ]
+}

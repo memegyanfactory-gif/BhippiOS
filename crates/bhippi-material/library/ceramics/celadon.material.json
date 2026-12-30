@@ -1,0 +1,32 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Celadon",
+ "kind": "ceramics",
+ "family": "pottery",
+ "order": 561,
+ "about": "Pale green glaze, thick in the hollows, with fine cracks.",
+ "show": {
+  "shape": "ball",
+  "size": 0.35
+ },
+ "layers": [
+  {
+   "surface": "pottery",
+   "set": {
+    "pool": 1,
+    "rings": 0.45,
+    "crackle": 0.35
+   },
+   "colors": {
+    "main": "#93a596",
+    "second": "#b7bcab",
+    "dark": "#6c6f5c"
+   },
+   "look": {
+    "scatter": 0.25,
+    "scatter_color": "#bcd8c4"
+   }
+  }
+ ]
+}

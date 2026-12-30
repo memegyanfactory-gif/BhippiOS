@@ -1,0 +1,25 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Grey granite",
+ "kind": "stones",
+ "family": "granite",
+ "order": 410,
+ "about": "Grey granite, polished.",
+ "show": {
+  "shape": "ball",
+  "size": 0.42
+ },
+ "layers": [
+  {
+   "surface": "granite",
+   "vary": 0.12,
+   "set": {
+    "coloured": 0.05,
+    "black": 0.38,
+    "polish": 0.95,
+    "grain": 0.4
+   }
+  }
+ ]
+}

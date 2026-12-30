@@ -1,0 +1,37 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Dry stone wall",
+ "kind": "stones",
+ "family": "laid stone",
+ "order": 484,
+ "about": "Flat field stones laid on each other without mortar.",
+ "show": {
+  "shape": "sphere",
+  "size": 1.9,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "drystone",
+   "vary": 0.25,
+   "set": {
+    "gap": 0.25
+   }
+  },
+  {
+   "surface": "lichen",
+   "size": 0.8,
+   "set": {
+    "much": 0.35,
+    "mixed": 0.08
+   },
+   "mask": {
+    "amount": 0.42,
+    "noise": 0.9,
+    "noise_size": 1.1,
+    "contrast": 0.3
+   }
+  }
+ ]
+}

@@ -1,0 +1,37 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Zellige",
+ "kind": "ceramics",
+ "family": "tiles",
+ "order": 543,
+ "about": "Hand cut Moroccan tiles in sea green: crooked, chipped, no two alike.",
+ "show": {
+  "shape": "sphere",
+  "size": 0.7,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "tiles",
+   "vary": 0.08,
+   "set": {
+    "count": 0.38,
+    "wave": 1,
+    "tones": 0.85,
+    "chips": 0.8,
+    "joint": 0.08,
+    "dirt": 0.4
+   },
+   "colors": {
+    "main": "#3d5f58",
+    "grout": "#8d8779"
+   },
+   "look": {
+    "coat": 1,
+    "coat_rough": 0.04,
+    "coat_bump": 1
+   }
+  }
+ ]
+}

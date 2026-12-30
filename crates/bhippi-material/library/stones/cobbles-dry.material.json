@@ -1,0 +1,26 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Cobbles",
+ "kind": "stones",
+ "family": "laid stone",
+ "order": 481,
+ "about": "Setts of grey stone in rows, sand between them.",
+ "show": {
+  "shape": "sphere",
+  "size": 1.2,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "cobbles",
+   "vary": 0.25,
+   "set": {
+    "moss": 0.05,
+    "worn": 0.6,
+    "gap": 0.22,
+    "round_": 0.45
+   }
+  }
+ ]
+}

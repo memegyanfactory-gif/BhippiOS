@@ -1,0 +1,28 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Rock crystal",
+ "kind": "stones",
+ "family": "crystals",
+ "order": 471,
+ "about": "Points of clear quartz, milky at the root.",
+ "show": {
+  "shape": "sphere",
+  "size": 0.32,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "crystals",
+   "colors": {
+    "main": "#cdd2d4",
+    "root": "#e0ded9",
+    "deep": "#8b9396"
+   },
+   "look": {
+    "scatter": 0.6,
+    "scatter_color": "#d6e4ea"
+   }
+  }
+ ]
+}

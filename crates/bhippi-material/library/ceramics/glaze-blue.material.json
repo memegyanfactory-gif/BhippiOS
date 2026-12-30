@@ -1,0 +1,28 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Deep blue glaze",
+ "kind": "ceramics",
+ "family": "pottery",
+ "order": 564,
+ "about": "Dark blue glaze that breaks brown where it is thin.",
+ "show": {
+  "shape": "ball",
+  "size": 0.35
+ },
+ "layers": [
+  {
+   "surface": "pottery",
+   "set": {
+    "pool": 1,
+    "rings": 0.8,
+    "speckle": 0.3
+   },
+   "colors": {
+    "main": "#25344a",
+    "second": "#6b5644",
+    "dark": "#1b1a1d"
+   }
+  }
+ ]
+}

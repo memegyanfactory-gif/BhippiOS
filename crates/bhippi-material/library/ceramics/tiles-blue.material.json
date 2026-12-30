@@ -1,0 +1,29 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Cobalt blue tiles",
+ "kind": "ceramics",
+ "family": "tiles",
+ "order": 544,
+ "about": "Deep blue glazed tiles.",
+ "show": {
+  "shape": "sphere",
+  "size": 0.8,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "tiles",
+   "vary": 0.08,
+   "set": {
+    "count": 0.35,
+    "wave": 0.6,
+    "tones": 0.5
+   },
+   "colors": {
+    "main": "#27364f",
+    "grout": "#9a968d"
+   }
+  }
+ ]
+}

@@ -1,0 +1,35 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Castle wall",
+ "kind": "stones",
+ "family": "laid stone",
+ "order": 486,
+ "about": "Big rough hewn blocks, worn and stained.",
+ "show": {
+  "shape": "sphere",
+  "size": 2.4,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "blocks",
+   "vary": 0.3,
+   "set": {
+    "hewn": 0.9,
+    "worn": 0.8,
+    "gap": 0.5,
+    "tones": 0.6
+   }
+  },
+  {
+   "surface": "stains",
+   "mask": {
+    "amount": 0.6,
+    "noise": 0.6,
+    "noise_size": 1.4,
+    "contrast": 0.6
+   }
+  }
+ ]
+}

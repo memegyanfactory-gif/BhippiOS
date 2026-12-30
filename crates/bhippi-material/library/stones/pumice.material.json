@@ -1,0 +1,30 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Pumice",
+ "kind": "stones",
+ "family": "volcanic",
+ "order": 463,
+ "about": "Pale foam of stone, so light that it swims.",
+ "show": {
+  "shape": "sphere",
+  "size": 0.4,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "scoria",
+   "vary": 0.2,
+   "set": {
+    "red": 0.1,
+    "holes": 0.95,
+    "lumps": 0.7
+   },
+   "colors": {
+    "main": "#a39d92",
+    "second": "#94836e",
+    "light": "#bdb8ae"
+   }
+  }
+ ]
+}

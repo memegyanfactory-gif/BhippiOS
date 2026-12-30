@@ -1,0 +1,25 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Terrazzo",
+ "kind": "stones",
+ "family": "cut stone",
+ "order": 418,
+ "about": "Chips of marble in cement, ground and polished.",
+ "show": {
+  "shape": "ball",
+  "size": 0.6
+ },
+ "layers": [
+  {
+   "surface": "terrazzo",
+   "vary": 0.1,
+   "colors": {
+    "main": "#cdc8be",
+    "one": "#8f5a48",
+    "two": "#474f52",
+    "three": "#ddd7ca"
+   }
+  }
+ ]
+}

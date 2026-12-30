@@ -1,0 +1,25 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "White tiles",
+ "kind": "ceramics",
+ "family": "tiles",
+ "order": 540,
+ "about": "White glazed bathroom tiles, grey grout.",
+ "show": {
+  "shape": "sphere",
+  "size": 0.9,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "tiles",
+   "vary": 0.08,
+   "set": {
+    "count": 0.32,
+    "wave": 0.35,
+    "tones": 0.12
+   }
+  }
+ ]
+}

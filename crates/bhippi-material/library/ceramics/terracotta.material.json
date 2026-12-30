@@ -1,0 +1,33 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Terracotta",
+ "kind": "ceramics",
+ "family": "pottery",
+ "order": 565,
+ "about": "Bare fired clay with rings of the wheel.",
+ "show": {
+  "shape": "sphere",
+  "size": 0.4,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "pottery",
+   "deep": 0.0016,
+   "set": {
+    "glazed": 0,
+    "rings": 0.8,
+    "bloom": 0.15,
+    "pool": 0.5
+   },
+   "colors": {
+    "main": "#94664f",
+    "second": "#a57d63"
+   },
+   "look": {
+    "coat": 0
+   }
+  }
+ ]
+}

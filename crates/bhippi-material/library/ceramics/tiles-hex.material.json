@@ -1,0 +1,36 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Six-sided floor tiles",
+ "kind": "ceramics",
+ "family": "tiles",
+ "order": 546,
+ "about": "Small pale hexagons with dark ones between, as in old bathrooms.",
+ "show": {
+  "shape": "sphere",
+  "size": 0.6,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "tiles",
+   "size": 0.6,
+   "vary": 0.08,
+   "set": {
+    "form": 1,
+    "count": 0,
+    "checks": 1,
+    "matt": 0.45,
+    "tones": 0.2,
+    "wave": 0.15,
+    "dirt": 0.5,
+    "joint": 0.2
+   },
+   "colors": {
+    "main": "#c4c1b8",
+    "second": "#2e3236",
+    "grout": "#89847a"
+   }
+  }
+ ]
+}

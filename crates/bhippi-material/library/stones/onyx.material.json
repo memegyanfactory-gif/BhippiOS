@@ -1,0 +1,39 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Onyx",
+ "kind": "stones",
+ "family": "cut stone",
+ "order": 419,
+ "about": "Bands of honey and white that light goes into, polished.",
+ "show": {
+  "shape": "ball",
+  "size": 0.5
+ },
+ "layers": [
+  {
+   "surface": "sediment",
+   "size": 0.7,
+   "lay": "any",
+   "set": {
+    "layers": 1,
+    "count": 0.55,
+    "wavy": 1,
+    "grains": 0,
+    "seams": 0.7,
+    "polish": 1
+   },
+   "colors": {
+    "main": "#a98c63",
+    "dark": "#75563b",
+    "light": "#d8ceb8"
+   },
+   "look": {
+    "scatter": 0.7,
+    "scatter_color": "#f0bd82",
+    "coat": 0.8,
+    "coat_rough": 0.03
+   }
+  }
+ ]
+}

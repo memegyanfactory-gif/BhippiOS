@@ -1,0 +1,24 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Snowflake obsidian",
+ "kind": "stones",
+ "family": "volcanic",
+ "order": 461,
+ "about": "Black glass with grey flowers of crystals in it.",
+ "show": {
+  "shape": "sphere",
+  "size": 0.5,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "flint",
+   "set": {
+    "flakes": 0.85,
+    "shells": 0.8,
+    "ribs": 0.2
+   }
+  }
+ ]
+}

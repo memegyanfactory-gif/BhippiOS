@@ -1,0 +1,20 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Lava stone",
+ "kind": "stones",
+ "family": "volcanic",
+ "order": 462,
+ "about": "Dark stone full of bubbles, red where it rusted.",
+ "show": {
+  "shape": "sphere",
+  "size": 0.55,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "scoria",
+   "vary": 0.2
+  }
+ ]
+}

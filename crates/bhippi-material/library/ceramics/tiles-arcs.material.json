@@ -1,0 +1,30 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Cement tiles with arcs",
+ "kind": "ceramics",
+ "family": "tiles",
+ "order": 551,
+ "about": "Bands that wander from tile to tile.",
+ "show": {
+  "shape": "sphere",
+  "size": 0.9,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "tiles_pattern",
+   "vary": 0.15,
+   "set": {
+    "design": 0.5,
+    "worn": 0.35
+   },
+   "colors": {
+    "main": "#bdb7a8",
+    "second": "#3e4a4a",
+    "third": "#6f7f77",
+    "fourth": "#948c78"
+   }
+  }
+ ]
+}

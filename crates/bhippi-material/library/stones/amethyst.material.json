@@ -1,0 +1,19 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Amethyst",
+ "kind": "stones",
+ "family": "crystals",
+ "order": 470,
+ "about": "A crust of violet quartz points.",
+ "show": {
+  "shape": "sphere",
+  "size": 0.32,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "crystals"
+  }
+ ]
+}

@@ -1,0 +1,40 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Gold mosaic",
+ "kind": "ceramics",
+ "family": "mosaic",
+ "order": 557,
+ "about": "Gold leaf under glass, set a little crooked so that it glitters.",
+ "show": {
+  "shape": "sphere",
+  "size": 0.4,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "mosaic",
+   "size": 0.35,
+   "vary": 0.12,
+   "set": {
+    "loose": 1,
+    "clouds": 0.2,
+    "joint": 0.3,
+    "tones": 0.5
+   },
+   "colors": {
+    "main": "#a07a3a",
+    "second": "#7f5d2a",
+    "third": "#b8954f",
+    "fourth": "#8a6530",
+    "grout": "#6f675b"
+   },
+   "look": {
+    "f0": 0.45,
+    "coat": 1,
+    "coat_rough": 0.05,
+    "coat_bump": 1
+   }
+  }
+ ]
+}

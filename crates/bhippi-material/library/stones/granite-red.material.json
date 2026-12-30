@@ -1,0 +1,29 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Red granite",
+ "kind": "stones",
+ "family": "granite",
+ "order": 412,
+ "about": "Red feldspar, grey quartz, black mica.",
+ "show": {
+  "shape": "ball",
+  "size": 0.42
+ },
+ "layers": [
+  {
+   "surface": "granite",
+   "vary": 0.12,
+   "set": {
+    "coloured": 0.85,
+    "black": 0.35,
+    "polish": 0.95,
+    "grain": 0.6
+   },
+   "colors": {
+    "second": "#8a5748",
+    "main": "#a88a7c"
+   }
+  }
+ ]
+}

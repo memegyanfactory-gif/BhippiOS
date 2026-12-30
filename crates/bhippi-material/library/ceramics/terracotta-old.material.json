@@ -1,0 +1,52 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Old flower pot",
+ "kind": "ceramics",
+ "family": "pottery",
+ "order": 566,
+ "about": "Terracotta with white lime and green from years in the garden.",
+ "show": {
+  "shape": "sphere",
+  "size": 0.4,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "pottery",
+   "deep": 0.0016,
+   "vary": 0.2,
+   "set": {
+    "glazed": 0,
+    "rings": 0.7,
+    "bloom": 0.85,
+    "pool": 0.6
+   },
+   "colors": {
+    "main": "#875f4b",
+    "second": "#9a7862"
+   },
+   "look": {
+    "coat": 0
+   }
+  },
+  {
+   "surface": "stains",
+   "size": 0.6,
+   "set": {
+    "runs": 0.4,
+    "clouds": 0.9,
+    "bloom": 0.3
+   },
+   "colors": {
+    "main": "#454a2e"
+   },
+   "mask": {
+    "amount": 0.5,
+    "noise": 0.8,
+    "noise_size": 0.25,
+    "contrast": 0.6
+   }
+  }
+ ]
+}

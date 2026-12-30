@@ -1,0 +1,19 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Obsidian",
+ "kind": "stones",
+ "family": "volcanic",
+ "order": 460,
+ "about": "Black glass of a volcano, broken in shells.",
+ "show": {
+  "shape": "sphere",
+  "size": 0.55,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "flint"
+  }
+ ]
+}

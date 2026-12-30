@@ -1,0 +1,28 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Crackle glaze",
+ "kind": "ceramics",
+ "family": "pottery",
+ "order": 562,
+ "about": "Milky glaze with a wide and a fine net of cracks, tea in them.",
+ "show": {
+  "shape": "ball",
+  "size": 0.35
+ },
+ "layers": [
+  {
+   "surface": "pottery",
+   "set": {
+    "crackle": 1,
+    "pool": 0.55,
+    "rings": 0.2
+   },
+   "colors": {
+    "main": "#cfc9ba",
+    "second": "#b3a78f",
+    "dark": "#4a3a2b"
+   }
+  }
+ ]
+}

@@ -1,0 +1,31 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Crackle glazed tiles",
+ "kind": "ceramics",
+ "family": "tiles",
+ "order": 545,
+ "about": "Cream tiles, their glaze in a fine net of cracks.",
+ "show": {
+  "shape": "sphere",
+  "size": 0.7,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "tiles",
+   "vary": 0.08,
+   "set": {
+    "count": 0.3,
+    "wave": 0.6,
+    "tones": 0.3,
+    "crackle": 1,
+    "dirt": 0.45
+   },
+   "colors": {
+    "main": "#c9c0aa",
+    "grout": "#8a8274"
+   }
+  }
+ ]
+}
