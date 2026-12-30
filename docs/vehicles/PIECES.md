@@ -100,29 +100,29 @@ stands in `FLEET.md`. 419 pieces now.
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
-| pickup | Boulder HD | Lifted pickup truck | 294,215 | 6.2 m |
-| pickup-single | Boulder Work | Single-cab pickup | 341,792 | 6.1 m |
-| pickup-lifted | Boulder Summit | Lifted show pickup | 259,604 | 5.8 m |
-| pickup-utility | Boulder Service | Utility truck | 211,162 | 6.3 m |
-| pickup-crew | Drover 4500 | Heavy double-cab pickup | 318,858 | 6.7 m |
+| pickup | Boulder HD | Lifted pickup truck | 300,473 | 6.2 m |
+| pickup-single | Boulder Work | Single-cab pickup | 341,796 | 6.1 m |
+| pickup-lifted | Boulder Summit | Lifted show pickup | 263,305 | 5.8 m |
+| pickup-utility | Boulder Service | Utility truck | 210,648 | 6.3 m |
+| pickup-crew | Drover 4500 | Heavy double-cab pickup | 317,776 | 6.7 m |
 | semi | Longhaul 18 | Semi tractor | 402,401 | 8.0 m |
-| tractor-cabover | Meridian 500 | Cab-over tractor | 311,545 | 6.4 m |
-| tractor-electric | Meridian E6 | Electric tractor | 266,063 | 6.4 m |
+| tractor-cabover | Meridian 500 | Cab-over tractor | 314,987 | 6.4 m |
+| tractor-electric | Meridian E6 | Electric tractor | 269,505 | 6.4 m |
 | truck-6x6 | Mastodon 6x6 | Expedition truck | 463,242 | 9.1 m |
-| garbage-truck | Magpie 26 | Garbage truck | 390,325 | 10.5 m |
-| truck-fire | Redwing 18 | Fire engine | 475,562 | 8.1 m |
-| garbage-side | Magpie Reach 22 | Garbage truck, side loader | 335,999 | 8.7 m |
-| street-sweeper | Brushtail 15 | Street sweeper | 318,302 | 7.3 m |
-| truck-ladder | Redwing Reach 32 | Turntable ladder | 346,807 | 10.0 m |
-| truck-fridge | Meridian Frost | Refrigerated truck | 459,336 | 10.4 m |
-| truck-tanker | Meridian Lumena | Fuel tanker | 335,691 | 10.2 m |
-| truck-mixer | Meridian Site 32 | Concrete mixer | 363,049 | 10.2 m |
-| truck-dump | Meridian Site 41 | Dump truck | 477,499 | 8.8 m |
-| truck-crane | Meridian Site 26 | Crane truck | 361,156 | 9.9 m |
-| truck-skip | Meridian Skip 18 | Skip loader | 328,417 | 7.8 m |
-| truck-tow | Dunmore Recovery | Tow truck | 328,329 | 7.8 m |
-| truck-snow | Dunmore Winter 26 | Snow plough | 308,399 | 10.7 m |
-| truck-carrier | Dunmore Autohaul | Car carrier | 572,135 | 10.2 m |
+| garbage-truck | Magpie 26 | Garbage truck | 393,553 | 10.5 m |
+| truck-fire | Redwing 18 | Fire engine | 482,313 | 8.1 m |
+| garbage-side | Magpie Reach 22 | Garbage truck, side loader | 346,021 | 8.7 m |
+| street-sweeper | Brushtail 15 | Street sweeper | 326,632 | 7.3 m |
+| truck-ladder | Redwing Reach 32 | Turntable ladder | 348,676 | 10.0 m |
+| truck-fridge | Meridian Frost | Refrigerated truck | 464,430 | 10.4 m |
+| truck-tanker | Meridian Lumena | Fuel tanker | 340,785 | 10.2 m |
+| truck-mixer | Meridian Site 32 | Concrete mixer | 369,331 | 10.2 m |
+| truck-dump | Meridian Site 41 | Dump truck | 484,383 | 8.8 m |
+| truck-crane | Meridian Site 26 | Crane truck | 366,250 | 9.9 m |
+| truck-skip | Meridian Skip 18 | Skip loader | 331,267 | 7.8 m |
+| truck-tow | Dunmore Recovery | Tow truck | 333,689 | 7.8 m |
+| truck-snow | Dunmore Winter 26 | Snow plough | 314,147 | 10.7 m |
+| truck-carrier | Dunmore Autohaul | Car carrier | 585,347 | 10.2 m |
 | trailer-box | Longway 53 | Box trailer | 311,973 | 14.8 m |
 | trailer-curtain | Linea 136 Curtain | Curtain trailer | 249,987 | 13.8 m |
 | trailer-tanker | Lattea 30 | Milk tank trailer | 152,486 | 13.5 m |
@@ -130,25 +130,25 @@ stands in `FLEET.md`. 419 pieces now.
 | trailer-container | Selkirk Box 40 | Container trailer | 175,973 | 12.5 m |
 | trailer-lowboy | Oxbow Low 60 | Low loader | 314,159 | 14.0 m |
 | minivan | Homeward 8 | Minivan, three rows | 299,865 | 5.2 m |
-| van-cargo | Carta 35 | Panel van | 301,221 | 6.0 m |
-| van-service | Carta 35 Workshop | Service van | 335,867 | 6.6 m |
-| ambulance | Carta Medic | Ambulance | 348,710 | 6.3 m |
-| van-police | Carta Patrol | Police van | 339,455 | 6.0 m |
-| van-camper | Carta Driftwood | Camper van | 326,938 | 6.9 m |
-| van-ice-cream | Carta Gelato | Ice-cream van | 363,338 | 6.0 m |
-| van-cash | Carta Vault | Cash van | 319,684 | 6.1 m |
-| van-box | Carta Box | Box van | 295,224 | 7.1 m |
-| van-tipper | Carta Tipper | Builder's tipper | 255,939 | 6.1 m |
-| motorhome | Carta Wanderly | Motorhome | 350,750 | 7.4 m |
-| van-parcel | Parcelway 70 | Parcel van | 260,465 | 6.5 m |
-| food-truck | Hungry Road | Food truck | 341,849 | 7.0 m |
-| minibus | Carta 17 | Minibus | 330,805 | 6.5 m |
-| bus-city | Cityline 12 | City bus | 384,720 | 12.1 m |
-| bus-bendy | Cityline Long | Articulated bus | 588,253 | 18.1 m |
-| bus-double | Cityline Two | Double-decker bus | 444,628 | 11.0 m |
-| bus-school | Schoolmaster 72 | School bus | 332,358 | 11.4 m |
-| bus-coach | Horizon 13 | Touring coach | 446,982 | 13.1 m |
-| bus-sleeper | Nightliner | Sleeper bus | 422,508 | 12.1 m |
+| van-cargo | Carta 35 | Panel van | 313,510 | 6.0 m |
+| van-service | Carta 35 Workshop | Service van | 348,238 | 6.6 m |
+| ambulance | Carta Medic | Ambulance | 361,093 | 6.3 m |
+| van-police | Carta Patrol | Police van | 351,744 | 6.0 m |
+| van-camper | Carta Driftwood | Camper van | 339,759 | 6.9 m |
+| van-ice-cream | Carta Gelato | Ice-cream van | 375,011 | 6.0 m |
+| van-cash | Carta Vault | Cash van | 333,313 | 6.1 m |
+| van-box | Carta Box | Box van | 299,991 | 7.1 m |
+| van-tipper | Carta Tipper | Builder's tipper | 260,226 | 6.1 m |
+| motorhome | Carta Wanderly | Motorhome | 356,021 | 7.4 m |
+| van-parcel | Parcelway 70 | Parcel van | 263,197 | 6.5 m |
+| food-truck | Hungry Road | Food truck | 346,089 | 7.0 m |
+| minibus | Carta 17 | Minibus | 342,372 | 6.5 m |
+| bus-city | Cityline 12 | City bus | 387,914 | 12.1 m |
+| bus-bendy | Cityline Long | Articulated bus | 594,655 | 18.1 m |
+| bus-double | Cityline Two | Double-decker bus | 447,828 | 11.0 m |
+| bus-school | Schoolmaster 72 | School bus | 341,004 | 11.4 m |
+| bus-coach | Horizon 13 | Touring coach | 452,925 | 13.1 m |
+| bus-sleeper | Nightliner | Sleeper bus | 426,629 | 12.1 m |
 
 ## Bikes and scooters (`bikes`): 40
 
