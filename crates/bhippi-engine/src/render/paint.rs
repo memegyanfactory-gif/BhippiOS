@@ -10,11 +10,55 @@ use super::studio::Layouts;
 use super::views::Bounds;
 use super::{COLOR, DEPTH, SAMPLES, SkinVertex, V3, Vertex, math, screen};
 
+/// How a mesh is drawn: moved by its bones, and with tiles that lie by UVs
+/// of their own (`bhippi_formats::Material::tiled`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct Kind {
+    pub skinned: bool,
+    pub tiled: bool,
+}
+
+impl Kind {
+    pub const ALL: [Self; 4] = [
+        Self { skinned: false, tiled: false },
+        Self { skinned: true, tiled: false },
+        Self { skinned: false, tiled: true },
+        Self { skinned: true, tiled: true },
+    ];
+
+    pub fn number(self) -> usize {
+        usize::from(self.skinned) + 2 * usize::from(self.tiled)
+    }
+
+    /// The entry point for its vertices.
+    pub fn entry(self) -> &'static str {
+        ["vs_mesh", "vs_skinned", "vs_tiled", "vs_tiled_skinned"][self.number()]
+    }
+
+    /// The buffers those come from: its vertices, their bones, its tiles.
+    pub fn buffers(self) -> Vec<Option<wgpu::VertexBufferLayout<'static>>> {
+        const MESH: [wgpu::VertexAttribute; 3] =
+            wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2];
+        const SKIN: [wgpu::VertexAttribute; 2] =
+            wgpu::vertex_attr_array![3 => Uint16x4, 4 => Float32x4];
+        const TILE: [wgpu::VertexAttribute; 1] = wgpu::vertex_attr_array![5 => Float32x2];
+        let from = |size: usize, attributes| {
+            let step_mode = wgpu::VertexStepMode::Vertex;
+            Some(wgpu::VertexBufferLayout { array_stride: size as u64, step_mode, attributes })
+        };
+        let mut all = vec![from(size_of::<Vertex>(), &MESH[..])];
+        all.extend(self.skinned.then(|| from(size_of::<SkinVertex>(), &SKIN)));
+        all.extend(self.tiled.then(|| from(size_of::<[f32; 2]>(), &TILE)));
+        all
+    }
+}
+
 /// The game's shader with what follows it.
-pub(super) fn game_source(painted: bool, more: &str) -> String {
+pub(super) fn game_source(painted: bool, tiled: bool, more: &str) -> String {
     let paint = if painted { include_str!("paint.wgsl") } else { include_str!("plain.wgsl") };
+    let tiles = if tiled { include_str!("tiled.wgsl") } else { include_str!("untiled.wgsl") };
     let game = include_str!("game.wgsl");
-    [game, include_str!("dents.wgsl"), screen::UNCURVE, paint, more].concat()
+    [game, tiles, include_str!("dents.wgsl"), screen::UNCURVE, paint, more].concat()
 }
 
 /// The shader of shadows.
@@ -27,6 +71,7 @@ pub(super) const HAS_MAP: u32 = 1;
 pub(super) const HAS_DENTS: u32 = 2;
 pub(super) const TURNS: u32 = 4;
 const HAS_GUIDE: u32 = 8;
+pub(super) const IS_COPY: u32 = 16;
 
 /// `ObjectU::lamp[3]`, read by `shining` in paint.wgsl: of what is no lamp,
 /// of a lamp of which nothing flashes, and before the round of one that does.
@@ -53,10 +98,11 @@ pub(super) struct Finish {
 }
 
 impl Finish {
-    /// None for a plain material: it is drawn as ever.
+    /// None for a plain material: it is drawn as ever. Tiles only lie right
+    /// in the pipelines here, so one with them never is.
     pub fn of(m: &bhippi_formats::Material) -> Option<Self> {
         let plain = m.clearcoat <= 0.0 && m.flakes <= 0.0 && m.surface == Surface::None;
-        if plain && m.lamp.is_none() {
+        if plain && m.lamp.is_none() && !m.tiled {
             return None;
         }
         let ior = m.ior.max(1.0);
@@ -184,52 +230,41 @@ pub(super) struct PaintPipelines {
     pub dented: wgpu::RenderPipeline,
 }
 
-/// For still meshes and for those that bones bend, each made when the first
-/// of its kind shows.
+/// For each kind of mesh, made when the first of it shows.
 #[derive(Default)]
-pub(super) struct Painted([Option<PaintPipelines>; 2]);
+pub(super) struct Painted([Option<PaintPipelines>; 4]);
 
 impl Painted {
-    pub fn ready(&mut self, device: &wgpu::Device, layouts: &Layouts, skinned: bool) {
-        self.0[usize::from(skinned)]
-            .get_or_insert_with(|| PaintPipelines::new(device, layouts, skinned));
+    pub fn ready(&mut self, device: &wgpu::Device, layouts: &Layouts, kind: Kind) {
+        self.0[kind.number()].get_or_insert_with(|| PaintPipelines::new(device, layouts, kind));
     }
 
-    pub fn of(&self, skinned: bool) -> Option<&PaintPipelines> {
-        self.0[usize::from(skinned)].as_ref()
+    pub fn of(&self, kind: Kind) -> Option<&PaintPipelines> {
+        self.0[kind.number()].as_ref()
     }
 }
 
 impl PaintPipelines {
-    fn new(device: &wgpu::Device, layouts: &Layouts, skinned: bool) -> Self {
+    fn new(device: &wgpu::Device, layouts: &Layouts, kind: Kind) -> Self {
         let shader = |label, src: String| {
             device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some(label),
                 source: wgpu::ShaderSource::Wgsl(src.into()),
             })
         };
-        let game = shader("painted", game_source(true, ""));
+        let game = shader("painted", game_source(true, kind.tiled, ""));
         let depth = shader("dented depth", depth_source());
-        let vertex = |array_stride, attributes| {
-            let step_mode = wgpu::VertexStepMode::Vertex;
-            Some(wgpu::VertexBufferLayout { array_stride, step_mode, attributes })
-        };
-        let mesh_attributes =
-            wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2];
-        let skin_attributes = wgpu::vertex_attr_array![3 => Uint16x4, 4 => Float32x4];
-        let both = [
-            vertex(size_of::<Vertex>() as u64, &mesh_attributes),
-            vertex(size_of::<SkinVertex>() as u64, &skin_attributes),
-        ];
-        let buffers = if skinned { &both[..] } else { &both[..1] };
+        let buffers = kind.buffers();
+        // Dents lie by the first UVs, as all wear does.
+        let untiled = Kind { tiled: false, ..kind };
         let picture = |fs: &str, cull_mode, write, blend| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("painted mesh"),
                 layout: Some(&layouts.mesh),
                 vertex: wgpu::VertexState {
                     module: &game,
-                    entry_point: Some(if skinned { "vs_skinned" } else { "vs_mesh" }),
-                    buffers,
+                    entry_point: Some(kind.entry()),
+                    buffers: &buffers,
                     compilation_options: Default::default(),
                 },
                 fragment: Some(wgpu::FragmentState {
@@ -264,8 +299,8 @@ impl PaintPipelines {
                 layout: Some(&layouts.cut),
                 vertex: wgpu::VertexState {
                     module: &depth,
-                    entry_point: Some(if skinned { "vs_dented_skinned" } else { "vs_dented" }),
-                    buffers,
+                    entry_point: Some(if kind.skinned { "vs_dented_skinned" } else { "vs_dented" }),
+                    buffers: &untiled.buffers(),
                     compilation_options: Default::default(),
                 },
                 fragment: None,

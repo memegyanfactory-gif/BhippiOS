@@ -3,6 +3,7 @@
 //! pipelines are made when first needed; a playing game never pays for them.
 use std::collections::HashMap;
 
+use super::paint::{Kind, game_source};
 use super::views::Eye;
 use super::{COLOR, DEPTH, LightKind, M4, QuadVertex, SAMPLES, V3, math};
 use math::{add, scale};
@@ -29,6 +30,9 @@ pub(super) struct Surfaces {
 pub(super) struct Studio {
     pub still: Surfaces,
     pub skinned: Surfaces,
+    /// With their pictures, whole and see-through, for still and for skinned
+    /// ones whose tiles lie by UVs of their own; once there are any.
+    tiled: Option<[[wgpu::RenderPipeline; 2]; 2]>,
     pub backdrop: wgpu::RenderPipeline,
     pub grid_behind: wgpu::RenderPipeline,
     pub grid: wgpu::RenderPipeline,
@@ -44,103 +48,145 @@ pub(super) struct Layouts {
     pub cut: wgpu::PipelineLayout,
 }
 
+fn shader(device: &wgpu::Device, label: &str, src: String) -> wgpu::ShaderModule {
+    device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some(label),
+        source: wgpu::ShaderSource::Wgsl(src.into()),
+    })
+}
+
+/// What a pipeline here draws from.
+struct Make<'a> {
+    device: &'a wgpu::Device,
+    layout: &'a wgpu::PipelineLayout,
+    module: &'a wgpu::ShaderModule,
+    vs: &'a str,
+    buffers: &'a [Option<wgpu::VertexBufferLayout<'a>>],
+}
+
+impl Make<'_> {
+    fn pipeline(
+        &self,
+        fs: &str,
+        lines: bool,
+        cull_mode: Option<wgpu::Face>,
+        write: bool,
+        depth: wgpu::CompareFunction,
+        blend: bool,
+    ) -> wgpu::RenderPipeline {
+        let from = self;
+        let pick = fs == "fs_edge_pick";
+        let topology = if lines {
+            wgpu::PrimitiveTopology::LineList
+        } else {
+            wgpu::PrimitiveTopology::TriangleList
+        };
+        from.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(fs),
+            layout: Some(from.layout),
+            vertex: wgpu::VertexState {
+                module: from.module,
+                entry_point: Some(from.vs),
+                buffers: from.buffers,
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: from.module,
+                entry_point: Some(fs),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: if pick { wgpu::TextureFormat::R32Uint } else { COLOR },
+                    blend: blend.then_some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState { cull_mode, topology, ..Default::default() },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH,
+                depth_write_enabled: Some(write),
+                depth_compare: Some(depth),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: wgpu::MultisampleState {
+                count: if pick { 1 } else { SAMPLES },
+                ..Default::default()
+            },
+            multiview_mask: None,
+            cache: None,
+        })
+    }
+
+    /// Its pictures in the studio's light, whole and see-through.
+    fn textured(&self) -> [wgpu::RenderPipeline; 2] {
+        use wgpu::CompareFunction::Less;
+        let back = Some(wgpu::Face::Back);
+        [
+            self.pipeline("fs_textured", false, back, true, Less, false),
+            self.pipeline("fs_textured", false, None, false, Less, true),
+        ]
+    }
+}
+
 impl Studio {
     pub fn new(device: &wgpu::Device, layouts: &Layouts) -> Self {
-        let shader = |label, src: String| {
-            device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some(label),
-                source: wgpu::ShaderSource::Wgsl(src.into()),
-            })
-        };
-        let studio =
-            shader("studio", super::paint::game_source(false, include_str!("studio.wgsl")));
-        let quad = shader("studio marks", include_str!("quad.wgsl").into());
-        let vertex = |array_stride, attributes| {
-            let step_mode = wgpu::VertexStepMode::Vertex;
-            Some(wgpu::VertexBufferLayout { array_stride, step_mode, attributes })
-        };
-        let mesh_attributes =
-            wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2];
-        let skin_attributes = wgpu::vertex_attr_array![3 => Uint16x4, 4 => Float32x4];
+        let source = game_source(false, false, include_str!("studio.wgsl"));
+        let studio = shader(device, "studio", source);
+        let quad = shader(device, "studio marks", include_str!("quad.wgsl").into());
         let quad_attributes =
             wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2, 2 => Float32x4];
-        let mesh = || vertex(size_of::<super::Vertex>() as u64, &mesh_attributes);
-        let skin = || vertex(size_of::<super::SkinVertex>() as u64, &skin_attributes);
-        let quads = [vertex(size_of::<QuadVertex>() as u64, &quad_attributes)];
-
-        struct Make<'a> {
-            layout: &'a wgpu::PipelineLayout,
-            module: &'a wgpu::ShaderModule,
-            vs: &'a str,
-            buffers: &'a [Option<wgpu::VertexBufferLayout<'a>>],
-        }
-        let pipeline = |from: &Make, fs: &str, lines, cull_mode, write, depth, blend: bool| {
-            let pick = fs == "fs_edge_pick";
-            let topology = if lines {
-                wgpu::PrimitiveTopology::LineList
-            } else {
-                wgpu::PrimitiveTopology::TriangleList
-            };
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(fs),
-                layout: Some(from.layout),
-                vertex: wgpu::VertexState {
-                    module: from.module,
-                    entry_point: Some(from.vs),
-                    buffers: from.buffers,
-                    compilation_options: Default::default(),
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: from.module,
-                    entry_point: Some(fs),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: if pick { wgpu::TextureFormat::R32Uint } else { COLOR },
-                        blend: blend.then_some(wgpu::BlendState::ALPHA_BLENDING),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                    compilation_options: Default::default(),
-                }),
-                primitive: wgpu::PrimitiveState { cull_mode, topology, ..Default::default() },
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: DEPTH,
-                    depth_write_enabled: Some(write),
-                    depth_compare: Some(depth),
-                    stencil: Default::default(),
-                    bias: Default::default(),
-                }),
-                multisample: wgpu::MultisampleState {
-                    count: if pick { 1 } else { SAMPLES },
-                    ..Default::default()
-                },
-                multiview_mask: None,
-                cache: None,
-            })
-        };
+        let quads = [Some(wgpu::VertexBufferLayout {
+            array_stride: size_of::<QuadVertex>() as u64,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &quad_attributes,
+        })];
         use wgpu::CompareFunction::{Always, Less, LessEqual};
         let back = Some(wgpu::Face::Back);
-        let surfaces = |vs, vs_edge, buffers: &[Option<wgpu::VertexBufferLayout>]| {
-            let from = Make { layout: &layouts.mesh, module: &studio, vs, buffers };
+        let surfaces = |kind: Kind, vs_edge| {
+            let (vs, buffers) = (kind.entry(), &kind.buffers()[..]);
+            let from = Make { device, layout: &layouts.mesh, module: &studio, vs, buffers };
             let edge = Make { vs: vs_edge, ..from };
+            let [textured, textured_blend] = from.textured();
             Surfaces {
-                solid: pipeline(&from, "fs_solid", false, back, true, Less, false),
-                textured: pipeline(&from, "fs_textured", false, back, true, Less, false),
-                textured_blend: pipeline(&from, "fs_textured", false, None, false, Less, true),
-                xray: pipeline(&from, "fs_xray", false, back, false, Always, true),
-                edges: pipeline(&edge, "fs_edge", true, None, false, LessEqual, true),
-                edges_through: pipeline(&edge, "fs_edge", true, None, false, Always, true),
-                edges_pick: pipeline(&edge, "fs_edge_pick", true, None, false, Always, false),
+                solid: from.pipeline("fs_solid", false, back, true, Less, false),
+                textured,
+                textured_blend,
+                xray: from.pipeline("fs_xray", false, back, false, Always, true),
+                edges: edge.pipeline("fs_edge", true, None, false, LessEqual, true),
+                edges_through: edge.pipeline("fs_edge", true, None, false, Always, true),
+                edges_pick: edge.pipeline("fs_edge_pick", true, None, false, Always, false),
             }
         };
-        let whole = Make { layout: &layouts.sky, module: &studio, vs: "vs_sky", buffers: &[] };
-        let marks = Make { layout: &layouts.quad, module: &quad, vs: "vs_quad", buffers: &quads };
+        let sky = &layouts.sky;
+        let whole = Make { device, layout: sky, module: &studio, vs: "vs_sky", buffers: &[] };
+        let marks =
+            Make { layout: &layouts.quad, module: &quad, vs: "vs_quad", buffers: &quads, ..whole };
         Self {
-            still: surfaces("vs_mesh", "vs_edge", &[mesh()]),
-            skinned: surfaces("vs_skinned", "vs_edge_skinned", &[mesh(), skin()]),
-            backdrop: pipeline(&whole, "fs_backdrop", false, None, false, Always, false),
-            grid_behind: pipeline(&whole, "fs_grid", false, None, false, Always, true),
-            grid: pipeline(&whole, "fs_grid", false, None, false, LessEqual, true),
-            marks: pipeline(&marks, "fs_quad", true, None, false, Always, true),
+            still: surfaces(Kind::ALL[0], "vs_edge"),
+            skinned: surfaces(Kind::ALL[1], "vs_edge_skinned"),
+            tiled: None,
+            backdrop: whole.pipeline("fs_backdrop", false, None, false, Always, false),
+            grid_behind: whole.pipeline("fs_grid", false, None, false, Always, true),
+            grid: whole.pipeline("fs_grid", false, None, false, LessEqual, true),
+            marks: marks.pipeline("fs_quad", true, None, false, Always, true),
         }
+    }
+
+    /// Makes what meshes with tiles need, once.
+    pub fn ready_tiled(&mut self, device: &wgpu::Device, layouts: &Layouts) {
+        self.tiled.get_or_insert_with(|| {
+            let source = game_source(false, true, include_str!("studio.wgsl"));
+            let module = shader(device, "studio tiles", source);
+            [Kind::ALL[2], Kind::ALL[3]].map(|kind| {
+                let (vs, buffers) = (kind.entry(), &kind.buffers()[..]);
+                Make { device, layout: &layouts.mesh, module: &module, vs, buffers }.textured()
+            })
+        });
+    }
+
+    /// Those pipelines, whole and see-through.
+    pub fn tiled(&self, skinned: bool) -> Option<[&wgpu::RenderPipeline; 2]> {
+        self.tiled.as_ref().map(|all| all[usize::from(skinned)].each_ref())
     }
 }
 

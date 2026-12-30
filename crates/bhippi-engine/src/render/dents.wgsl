@@ -6,6 +6,7 @@ const HAS_MAP: u32 = 1u;    // marks were made on it: it has a wear map
 const HAS_DENTS: u32 = 2u;  // and dents in that
 const TURNS: u32 = 4u;      // it may turn on its own, as a wheel does
 const HAS_GUIDE: u32 = 8u;  // its occlusion map also says where wear goes first
+const IS_COPY: u32 = 16u;   // an earlier mesh of its model once more: `bones` has where
 
 // How deep the deepest dent is, in the model's metres.
 const DENT: f32 = 0.06;

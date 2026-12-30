@@ -263,6 +263,8 @@ struct Vertex {
     pos: [f32; 3],
     normal: [f32; 3],
     uv: [f32; 2],
+    /// Where its tiles lie: the same, but for `Material::tiled`.
+    tile: [f32; 2],
 }
 
 #[repr(C)]
@@ -399,6 +401,7 @@ impl Viewer {
                 texture(4),
                 texture(5),
                 texture(6),
+                texture(7),
             ],
         });
         let line_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -440,7 +443,7 @@ impl Viewer {
                 buffers: &[Some(wgpu::VertexBufferLayout {
                     array_stride: std::mem::size_of::<Vertex>() as u64,
                     step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2],
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Float32x2],
                 })],
                 compilation_options: Default::default(),
             },
@@ -585,7 +588,7 @@ impl Viewer {
                 buffers: &[Some(wgpu::VertexBufferLayout {
                     array_stride: std::mem::size_of::<Vertex>() as u64,
                     step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2],
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Float32x2],
                 })],
                 compilation_options: Default::default(),
             },
@@ -799,6 +802,7 @@ impl Viewer {
                 (m.metal_rough_texture, false),
                 (m.occlusion_texture, false),
                 (m.normal_texture, false),
+                (m.stain_texture, true),
             ] {
                 if let Some(i) = slot
                     && let Some(t) = model.textures.get(i)
@@ -837,7 +841,12 @@ impl Viewer {
                     ],
                     emissive: [m.emissive[0], m.emissive[1], m.emissive[2], m.strands],
                     soft: [m.soft[0], m.soft[1], m.soft[2], m.cutoff],
-                    maps: [m.metal_rough_uv, 0.0, 0.0, 0.0],
+                    maps: [
+                        m.metal_rough_uv,
+                        f32::from(u8::from(m.glow_tiled)),
+                        m.stain_texture.map_or(1.0, |_| 1.0 / bhippi_formats::CLEAN_STAIN),
+                        0.0,
+                    ],
                 };
                 let buf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("material"),
@@ -870,6 +879,7 @@ impl Viewer {
                             binding: 6,
                             resource: map(m.emissive_texture, true),
                         },
+                        wgpu::BindGroupEntry { binding: 7, resource: map(m.stain_texture, true) },
                     ],
                 })
             })
@@ -1423,6 +1433,7 @@ fn vertices_of(
             pos: positions[i],
             normal: normals.get(i).copied().unwrap_or([0.0, 1.0, 0.0]),
             uv: m.uvs.get(i).copied().unwrap_or([0.0, 0.0]),
+            tile: m.uvs2.get(i).or(m.uvs.get(i)).copied().unwrap_or([0.0, 0.0]),
         })
         .collect()
 }

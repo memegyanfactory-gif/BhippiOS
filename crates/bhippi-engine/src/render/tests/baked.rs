@@ -14,7 +14,7 @@ use crate::render::probes::ReferenceCamera;
 const WIDE: u32 = 200;
 const FILM: u32 = 48;
 
-fn square(size: u32, dot: impl Fn(u32, u32) -> [u8; 3]) -> SceneTexture {
+pub(super) fn square(size: u32, dot: impl Fn(u32, u32) -> [u8; 3]) -> SceneTexture {
     let mut png = std::io::Cursor::new(Vec::new());
     image::RgbImage::from_fn(size, size, |x, y| image::Rgb(dot(x, y)))
         .write_to(&mut png, image::ImageFormat::Png)
@@ -24,7 +24,7 @@ fn square(size: u32, dot: impl Fn(u32, u32) -> [u8; 3]) -> SceneTexture {
 
 /// A board two metres high that stands on y = 0 and faces +Z; all of them
 /// from x = -1 to 1 make one with the whole picture on it.
-fn board([from, to]: [f32; 2], material: usize) -> SceneMesh {
+pub(super) fn board([from, to]: [f32; 2], material: usize) -> SceneMesh {
     let mut m = SceneMesh { material, ..Default::default() };
     for [x, y] in [[from, 0.], [to, 0.], [to, 2.], [from, 2.]] {
         m.positions.push([x, y, 0.]);
@@ -53,7 +53,12 @@ fn save(
 }
 
 /// What the game shows of a file, and what the path tracer does.
-fn seen(r: &mut GameRenderer, dir: &Path, file: &str, paint: Option<V3>) -> (Frame, Vec<V3>) {
+pub(super) fn seen(
+    r: &mut GameRenderer,
+    dir: &Path,
+    file: &str,
+    paint: Option<V3>,
+) -> (Frame, Vec<V3>) {
     let mut w = World::new();
     let _ = level_camera(&mut w, [0., 1., 2.4], 50., (WIDE, WIDE));
     daylight(&mut w);
@@ -80,7 +85,7 @@ fn columns([from, to]: [f32; 2], wide: u32) -> std::ops::Range<usize> {
 
 /// How much two pictures differ there on average: the game's (0 to 255) and
 /// the path tracer's.
-fn differ(a: &(Frame, Vec<V3>), b: &(Frame, Vec<V3>), there: [f32; 2]) -> [f32; 2] {
+pub(super) fn differ(a: &(Frame, Vec<V3>), b: &(Frame, Vec<V3>), there: [f32; 2]) -> [f32; 2] {
     let rows = |wide: u32| (wide / 4) as usize..(wide * 3 / 4) as usize;
     let (mut game, mut film) = (vec![], vec![]);
     for y in rows(WIDE) {

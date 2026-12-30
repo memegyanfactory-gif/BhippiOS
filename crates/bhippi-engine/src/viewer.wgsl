@@ -21,7 +21,7 @@ struct Material {
     params: vec4<f32>,      // x metallic, y roughness, z how often the colour picture is laid down (0: there is none), w strength of the normal map
     emissive: vec4<f32>,    // rgb glow, w how far the shine runs along V, as on hair
     soft: vec4<f32>,        // rgb how far light bleeds through, as in skin; w where a cut-out ends
-    maps: vec4<f32>,        // x how often the picture of metal and roughness is laid down
+    maps: vec4<f32>,        // x how often the picture of metal and roughness is laid down, y the glow lies with the tiles (1/0), z one over what a clean place in the stain picture is
 };
 
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -36,11 +36,13 @@ struct Material {
 @group(1) @binding(4) var occlusion_tex: texture_2d<f32>;
 @group(1) @binding(5) var normal_tex: texture_2d<f32>;
 @group(1) @binding(6) var emissive_tex: texture_2d<f32>;
+@group(1) @binding(7) var stain_tex: texture_2d<f32>;
 
 struct VsIn {
     @location(0) pos: vec3<f32>,
     @location(1) normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
+    @location(3) tile: vec2<f32>,
 };
 
 struct VsOut {
@@ -48,6 +50,9 @@ struct VsOut {
     @location(0) world: vec3<f32>,
     @location(1) normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
+    // Where colour, roughness and relief lie: tiles of true size have UVs of
+    // their own.
+    @location(3) tile: vec2<f32>,
 };
 
 @vertex
@@ -58,6 +63,7 @@ fn vs_main(v: VsIn) -> VsOut {
     o.world = world;
     o.normal = (frame.model * vec4<f32>(v.normal, 0.0)).xyz;
     o.uv = v.uv;
+    o.tile = v.tile;
     return o;
 }
 
@@ -170,8 +176,9 @@ fn fs_main(i: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f3
 fn surface(i: VsOut, front: bool) -> vec4<f32> {
     var albedo = material.base_color.rgb;
     if (material.params.z > 0.0) {
-        albedo *= textureSample(base_tex, base_smp, i.uv * material.params.z).rgb;
+        albedo *= textureSample(base_tex, base_smp, i.tile * material.params.z).rgb;
     }
+    albedo *= textureSample(stain_tex, base_smp, i.uv).rgb * material.maps.z;
     let checker = frame.flags.x > 0.5;
     if (checker) {
         // UV checker: 8 squares per unit, with a tint that shows direction.
@@ -184,12 +191,12 @@ fn surface(i: VsOut, front: bool) -> vec4<f32> {
     // Hair is lit as one body, whichever side of a card is seen.
     let strands = material.emissive.w;
     if (!front && strands == 0.0) { n = -n; }
-    let mr = textureSample(metal_rough_tex, base_smp, i.uv * material.maps.x);
+    let mr = textureSample(metal_rough_tex, base_smp, i.tile * material.maps.x);
     let occlusion = textureSample(occlusion_tex, base_smp, i.uv).r;
-    let glow = textureSample(emissive_tex, base_smp, i.uv).rgb * material.emissive.rgb;
+    let glow = textureSample(emissive_tex, base_smp, select(i.uv, i.tile, material.maps.y > 0.5)).rgb * material.emissive.rgb;
     let smooth_n = n;
     if (material.params.w > 0.0 && (frame.params.z < 0.5 || frame.flags.y > 0.5) && !checker) {
-        n = bumped(n, i.world, i.uv, textureSample(normal_tex, base_smp, i.uv).xyz, material.params.w);
+        n = bumped(n, i.world, i.tile, textureSample(normal_tex, base_smp, i.tile).xyz, material.params.w);
     }
     if (frame.flags.y > 0.5) {
         // Seen from the camera: its right and up are rows of the projection.
@@ -231,7 +238,7 @@ fn surface(i: VsOut, front: bool) -> vec4<f32> {
         if (strands > 0.0) {
             // A round hair mirrors light all round itself: only the slope
             // along it moves the shine.
-            let t = down_uv(smooth_n, i.world, i.uv);
+            let t = down_uv(smooth_n, i.world, i.tile);
             mirror = normalize(mix(n, normalize(v - t * dot(t, v) + n * 0.02), strands * 0.7));
         }
         let r = reflect(-v, mirror);
@@ -240,7 +247,7 @@ fn surface(i: VsOut, front: bool) -> vec4<f32> {
         if (strands > 0.0) {
             // The key light's two shines: one its own colour at the surface,
             // one tinted, from inside the hair.
-            let t = down_uv(smooth_n, i.world, i.uv);
+            let t = down_uv(smooth_n, i.world, i.tile);
             let h = normalize(frame.key.xyz + v);
             let facing = clamp(dot(smooth_n, frame.key.xyz) * 0.75 + 0.25, 0.0, 1.0);
             let first = along_strand(normalize(t + n * 0.08), h, 90.0) * 0.05;
@@ -276,7 +283,7 @@ struct CutOut {
 
 @fragment
 fn fs_cut(i: VsOut, @builtin(front_facing) front: bool) -> CutOut {
-    let at = i.uv * material.params.z;
+    let at = i.tile * material.params.z;
     let alpha = textureSample(base_tex, base_smp, at).a * material.base_color.a;
     let mask = samples(covered(alpha, at, material.soft.w));
     let color = surface(i, front);
@@ -290,7 +297,7 @@ struct CutDepth {
 }
 
 @vertex
-fn vs_depth_cut(@location(0) pos: vec3<f32>, @location(1) normal: vec3<f32>, @location(2) uv: vec2<f32>) -> CutDepth {
+fn vs_depth_cut(@location(0) pos: vec3<f32>, @location(3) uv: vec2<f32>) -> CutDepth {
     return CutDepth(line_frame.view_proj * (line_frame.model * vec4<f32>(pos, 1.0)), uv);
 }
 

@@ -212,18 +212,6 @@ struct MeshIn {
     @location(2) uv: vec2<f32>,
 }
 
-struct MeshOut {
-    @location(3) @interpolate(flat) id: u32,
-    @builtin(position) pos: vec4<f32>,
-    @location(0) world: vec3<f32>,
-    @location(1) normal: vec3<f32>,
-    @location(2) uv: vec2<f32>,
-    // Its place in the model in metres and its normal there, before bones
-    // move it: what lies on a surface goes with it.
-    @location(4) own: vec3<f32>,
-    @location(5) own_n: vec3<f32>,
-}
-
 @vertex
 fn vs_mesh(v: MeshIn, @builtin(instance_index) id: u32) -> MeshOut {
     return placed(v, order[id]);
@@ -237,7 +225,10 @@ fn vs_skinned(
     @location(4) weights: vec4<f32>,
     @builtin(instance_index) id: u32,
 ) -> MeshOut {
-    let entry = order[id];
+    return bent(v, joints, weights, order[id]);
+}
+
+fn bent(v: MeshIn, joints: vec4<u32>, weights: vec4<f32>, entry: u32) -> MeshOut {
     let b = objects[entry & OBJECT].skin.x;
     let skin = bones[b + joints.x] * weights.x + bones[b + joints.y] * weights.y
         + bones[b + joints.z] * weights.z + bones[b + joints.w] * weights.w;
@@ -255,8 +246,13 @@ fn placed(v: MeshIn, entry: u32) -> MeshOut {
 fn moved(v: MeshIn, rest: MeshIn, entry: u32) -> MeshOut {
     let id = entry & OBJECT;
     var world = objects[id].model * vec4<f32>(v.pos, 1.0);
-    if (u32(objects[id].worn.z) & HAS_DENTS) != 0u {
+    let has = u32(objects[id].worn.z);
+    if (has & HAS_DENTS) != 0u {
         world += vec4<f32>(pushed_in(v.pos, v.uv, id), 0.0);
+    }
+    var own = vec4<f32>(rest.pos, 1.0);
+    if (has & IS_COPY) != 0u {
+        own = bones[objects[id].skin.x] * own;
     }
     var o: MeshOut;
     o.id = entry;
@@ -266,7 +262,7 @@ fn moved(v: MeshIn, rest: MeshIn, entry: u32) -> MeshOut {
     o.uv = v.uv;
     let m = objects[id].model;
     let size = vec3<f32>(length(m[0].xyz), length(m[1].xyz), length(m[2].xyz));
-    o.own = rest.pos * size;
+    o.own = own.xyz * size;
     o.own_n = rest.normal / max(size, vec3<f32>(1e-6));
     return o;
 }
@@ -613,12 +609,14 @@ fn point_at(in: MeshOut, front: bool) -> Place {
     s.on = Facing(s.n, grain(in.pos.xy) * 2.0 * PI);
     s.v = normalize(frame.camera_pos.xyz - in.world);
     s.base = object.color;
-    let mr = textureSample(metal_rough_tex, base_sampler, in.uv * object.maps.x);
+    let tile = tiles(in);
+    let mr = textureSample(metal_rough_tex, base_sampler, tile * object.maps.x);
     s.left = select(1.0, mr.r, object.maps.y > 0.5);
     if object.material.z > 0.0 {
-        let seen = textureSample(base_tex, base_sampler, in.uv * object.material.z);
+        let seen = textureSample(base_tex, base_sampler, tile * object.material.z);
         s.base = coloured(s.base, seen, object.clean, select(-1.0, 1.0 - mr.r, object.maps.y > 0.5));
     }
+    s.base = stained(s.base, in.uv, object.maps.w);
     s.albedo = s.base.rgb;
     if object.emissive.w > 0.5 {
         let minor = grid_line(in.world.xz);
@@ -629,12 +627,12 @@ fn point_at(in: MeshOut, front: bool) -> Place {
     s.occlusion = textureSample(occlusion_tex, base_sampler, in.uv).r;
     s.soft = object.soft.rgb;
     s.reached = pow(vec3<f32>(s.occlusion), 1.0 / (1.0 + s.soft * 1.4));
-    s.glow = shining(object.emissive.rgb, object.lamp, in.uv) * textureSample(emissive_tex, base_sampler, in.uv).rgb;
+    s.glow = shining(object.emissive.rgb, object.lamp, in.uv) * textureSample(emissive_tex, base_sampler, select(in.uv, tile, object.maps.z > 0.5)).rgb;
     s.metallic = object.material.x * mr.b;
     s.rough = clamp(object.material.y * mr.g, 0.04, 1.0);
-    s.along = down_uv(s.n, in.world, in.uv);
+    s.along = down_uv(s.n, in.world, tile);
     if object.material.w > 0.0 {
-        s.n = bumped(s.n, in.world, in.uv, textureSample(normal_tex, base_sampler, in.uv).xyz, object.material.w);
+        s.n = bumped(s.n, in.world, tile, textureSample(normal_tex, base_sampler, tile).xyz, object.material.w);
     }
     return finished(in, s);
 }
@@ -791,7 +789,7 @@ struct CutOut {
 fn fs_cut(in: MeshOut, @builtin(front_facing) front: bool) -> CutOut {
     let s = point_at(in, front);
     let object = objects[in.id & OBJECT];
-    let mask = samples(covered(s.base.a, in.uv * object.material.z, object.soft.w));
+    let mask = samples(covered(s.base.a, tiles(in) * object.material.z, object.soft.w));
     let c = lacquered(s, in.world, body(s, in.world), lacquer_sky(s, in.world)) + direct(s, in.world) + s.glow;
     if mask == 0u { discard; }
     return CutOut(vec4<f32>(developed(c, in.world, s.v), 1.0), mask);

@@ -242,6 +242,20 @@ struct Part {
     numbers: Option<geometry::Numbers>,
     /// Its edges as lines, and how many indices, once a view showed them.
     edges: Option<(wgpu::Buffer, u32)>,
+    /// Where its tiles lie, when its material's do by UVs of their own.
+    tiles: Option<Tiles>,
+    /// It is an earlier part of the model once more: which, and what takes
+    /// the points of that one to its own. The buffers are that one's.
+    copy: Option<(usize, M4)>,
+}
+
+/// The second UVs of a part.
+#[derive(Clone)]
+struct Tiles {
+    uvs: wgpu::Buffer,
+    /// Its vertices with these in place of the first ones, for shadows and
+    /// picking, which only read what a picture cuts out.
+    cut: Option<wgpu::Buffer>,
 }
 
 impl Part {
@@ -249,6 +263,29 @@ impl Part {
     fn hangs(&self) -> bool {
         self.moving.as_ref().is_some_and(|m| m.skinned.is_some())
     }
+
+    /// The same once more for `mesh`, whose points are this one's through
+    /// `place`; this is the part `at`.
+    fn again(&self, at: usize, place: M4, mesh: &bhippi_formats::Mesh) -> Self {
+        Self {
+            moving: None,
+            node: None,
+            wheel: false,
+            vertices: self.vertices.clone(),
+            indices: self.indices.clone(),
+            count: self.count,
+            material: mesh.material,
+            bounds: around(&mesh.positions),
+            numbers: None,
+            edges: None,
+            tiles: self.tiles.clone(),
+            copy: Some((at, place)),
+        }
+    }
+}
+
+fn around(positions: &[V3]) -> views::Bounds {
+    positions.iter().fold(None, |b, p| views::join(b, [*p, *p])).unwrap_or_default()
 }
 
 struct GpuMaterial {
@@ -279,7 +316,7 @@ struct GpuMaterial {
     lamp: Option<bhippi_formats::Lamp>,
     /// The maps themselves, for a material that wears: an entity's wear map
     /// goes with them.
-    views: Option<[wgpu::TextureView; 5]>,
+    views: Option<[wgpu::TextureView; 6]>,
 }
 
 /// The bind group of a baked grid: its four volumes, and those on their own.
@@ -327,12 +364,12 @@ fn grid_group(
 }
 
 /// The bind group of a material's maps: colour, metal and roughness,
-/// occlusion, normal, glow; then the wear map and the detail picture.
+/// occlusion, normal, glow, stain; then the wear map and the detail picture.
 fn maps_group(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
     sampler: &wgpu::Sampler,
-    maps: &[wgpu::TextureView; 5],
+    maps: &[wgpu::TextureView; 6],
     [wear, detail]: [&wgpu::TextureView; 2],
 ) -> wgpu::BindGroup {
     let entry = |binding, view| wgpu::BindGroupEntry {
@@ -352,6 +389,7 @@ fn maps_group(
             map(5, 4),
             entry(6, wear),
             entry(7, detail),
+            map(8, 5),
         ],
     })
 }
@@ -671,7 +709,7 @@ impl GameRenderer {
                 source: wgpu::ShaderSource::Wgsl(src.into()),
             })
         };
-        let game = shader("game", &paint::game_source(false, ""));
+        let game = shader("game", &paint::game_source(false, false, ""));
         let depth_shader = shader("game depth", &paint::depth_source());
         let quad = shader("game quads", include_str!("quad.wgsl"));
 
@@ -763,7 +801,7 @@ impl GameRenderer {
             let wear = wgpu::BindGroupLayoutEntry { visibility: vf, ..map(6) };
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("material maps"),
-                entries: &[map(0), sampler, map(2), map(3), map(4), map(5), wear, map(7)],
+                entries: &[map(0), sampler, map(2), map(3), map(4), map(5), wear, map(7), map(8)],
             })
         };
         let tex_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -1277,8 +1315,7 @@ impl GameRenderer {
             contents: bytemuck::cast_slice(indices),
             usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_SRC,
         });
-        let bounds = positions.iter().fold(None, |b, p| views::join(b, [*p, *p]));
-        let bounds = bounds.unwrap_or_default();
+        let bounds = around(positions);
         let count = indices.len() as u32;
         Part {
             moving: None,
@@ -1291,7 +1328,23 @@ impl GameRenderer {
             bounds,
             numbers: None,
             edges: None,
+            tiles: None,
+            copy: None,
         }
+    }
+
+    /// Where the tiles of a mesh lie; none when they lie as all else does.
+    /// `cut`: its picture cuts it out.
+    fn tiles(&self, mesh: &bhippi_formats::Mesh, cut: bool) -> Option<Tiles> {
+        let uvs = Some(&mesh.uvs2).filter(|u| !u.is_empty() && u.len() == mesh.positions.len())?;
+        Some(Tiles {
+            uvs: self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("game tiles"),
+                contents: bytemuck::cast_slice(uvs),
+                usage: wgpu::BufferUsages::VERTEX,
+            }),
+            cut: cut.then(|| vertex_buffer(&self.device, &mesh.positions, &mesh.normals, uvs)),
+        })
     }
 
     /// What lets a mesh of a moving model move: its skin and blend shapes.
@@ -1413,6 +1466,7 @@ impl GameRenderer {
                         view(&self.device, &self.queue, mat.occlusion_texture, false),
                         view(&self.device, &self.queue, mat.normal_texture, false),
                         view(&self.device, &self.queue, mat.emissive_texture, true),
+                        view(&self.device, &self.queue, mat.stain_texture, true),
                     ];
                     let finish: Option<paint::Finish> = finish;
                     let detail = self.detail.as_ref().filter(|_| finish.is_some());
@@ -1422,7 +1476,12 @@ impl GameRenderer {
                         roughness: mat.roughness,
                         emissive: mat.emissive,
                         tiles: mat.base_color_texture.map_or(0.0, |_| mat.base_color_uv),
-                        rough: [mat.metal_rough_uv, f32::from(u8::from(mat.coat_in_red)), 0.0, 0.0],
+                        rough: [
+                            mat.metal_rough_uv,
+                            f32::from(u8::from(mat.coat_in_red)),
+                            f32::from(u8::from(mat.glow_tiled)),
+                            mat.stain_texture.map_or(1.0, |_| 1.0 / bhippi_formats::CLEAN_STAIN),
+                        ],
                         bump: mat.normal_texture.map_or(0.0, |_| mat.normal_scale),
                         transmission: mat.transmission,
                         ior: mat.ior,
@@ -1458,10 +1517,19 @@ impl GameRenderer {
                     .unwrap_or_default();
                 // It looks at the lamps' meshes, which go to the parts.
                 let (rays, flares) = (lamps::rays(&m, bounds), glare::flares(&m));
-                let parts: Vec<Part> = std::mem::take(&mut m.meshes)
-                    .into_iter()
-                    .filter(|mesh| !mesh.indices.is_empty())
-                    .map(|mesh| {
+                let mut parts: Vec<Part> = Vec::with_capacity(m.meshes.len());
+                // Which part each mesh became.
+                let mut became: Vec<Option<usize>> = Vec::with_capacity(m.meshes.len());
+                for mesh in std::mem::take(&mut m.meshes) {
+                    if mesh.indices.is_empty() {
+                        became.push(None);
+                        continue;
+                    }
+                    let like = mesh.like.and_then(|l| Some((*became.get(l.mesh)?, l.place)));
+                    became.push(Some(parts.len()));
+                    let mut part = if let Some((Some(first), place)) = like {
+                        parts[first].again(first, place, &mesh)
+                    } else {
                         let mut part = self.new_part(
                             &mesh.positions,
                             &mesh.normals,
@@ -1469,18 +1537,23 @@ impl GameRenderer {
                             &mesh.indices,
                             mesh.material,
                         );
-                        part.node = mesh.node;
-                        let on = mesh.node.zip(rig.as_ref()).map(|(n, rig)| rig.chain(n));
-                        // What goes round has no side that lies up for dust.
-                        let first = mesh.skin.as_ref().and_then(|s| s.bones.first());
-                        let runs = first
-                            .is_some_and(|bone| m.belts.iter().any(|b| b.links.contains(bone)));
-                        part.wheel =
-                            runs || on.is_some_and(|mut c| c.any(|b| moves::is_wheel(&b.name)));
-                        part.moving = self.moving(mesh);
+                        let of = mesh.material.and_then(|i| m.materials.get(i));
+                        part.tiles = of
+                            .filter(|mat| mat.tiled)
+                            .and_then(|mat| self.tiles(&mesh, mat.cutoff > 0.0));
                         part
-                    })
-                    .collect();
+                    };
+                    part.node = mesh.node;
+                    let on = mesh.node.zip(rig.as_ref()).map(|(n, rig)| rig.chain(n));
+                    // What goes round has no side that lies up for dust.
+                    let first = mesh.skin.as_ref().and_then(|s| s.bones.first());
+                    let runs =
+                        first.is_some_and(|bone| m.belts.iter().any(|b| b.links.contains(bone)));
+                    part.wheel =
+                        runs || on.is_some_and(|mut c| c.any(|b| moves::is_wheel(&b.name)));
+                    part.moving = self.moving(mesh);
+                    parts.push(part);
+                }
                 Some(GpuModel { rig, parts, materials, bounds, rays, flares })
             }
             Err(e) => {
@@ -2116,8 +2189,20 @@ impl GameRenderer {
         if look.editor && studio_on && two_d.is_none() && self.studio.is_none() {
             self.studio = Some(Studio::new(&self.device, &self.layouts));
         }
+        if look.editor
+            && shading == Shading::Textured
+            && draws.iter().any(|d| d.tiled)
+            && let Some(studio) = &mut self.studio
+        {
+            studio.ready_tiled(&self.device, &self.layouts);
+        }
         if wires {
-            let shown = groups.iter().map(|g| geometry::PartKey {
+            // A copy shows the edges of what it is like.
+            let own = groups.iter().filter(|g| {
+                let part = self.part_of(g.model.as_deref(), g.primitive, g.part);
+                part.is_some_and(|p| p.copy.is_none())
+            });
+            let shown = own.map(|g| geometry::PartKey {
                 model: g.model.clone(),
                 primitive: g.primitive,
                 part: g.part,
@@ -2485,7 +2570,8 @@ impl GameRenderer {
                             continue;
                         };
                         let with = self.pipelines(d.skinned);
-                        let dented = self.painted.of(d.skinned).filter(|_| d.dented);
+                        let still = paint::Kind { skinned: d.skinned, tiled: d.tiled };
+                        let dented = self.painted.of(still).filter(|_| d.dented);
                         if d.cut {
                             pass.set_pipeline(&with.cut_depth);
                             pass.set_bind_group(2, self.maps_of(d, g), &[]);
@@ -2495,7 +2581,7 @@ impl GameRenderer {
                         } else {
                             pass.set_pipeline(&with.depth);
                         }
-                        self.bind_vertices(&mut pass, part, d.skinned, d.morphed);
+                        self.bind_vertices(&mut pass, part, d, false);
                         pass.draw_indexed(0..part.count, 0, row);
                     }
                 }
@@ -2652,7 +2738,9 @@ impl GameRenderer {
                     };
                     let with = self.pipelines(d.skinned);
                     let shaded = studio.map(|s| if d.skinned { &s.skinned } else { &s.still });
-                    let coated = self.painted.of(d.skinned).filter(|_| d.painted);
+                    let kind = paint::Kind { skinned: d.skinned, tiled: d.tiled };
+                    let coated = self.painted.of(kind).filter(|_| d.painted);
+                    let tiled = studio.filter(|_| d.tiled).and_then(|s| s.tiled(d.skinned));
                     let first = row.start as usize;
                     let looks_in = glass[first] || !(d.blend || d.cut);
                     let into = into_picture.as_ref().filter(|_| looks_in);
@@ -2660,28 +2748,34 @@ impl GameRenderer {
                         looking = into.is_some();
                         pass.set_bind_group(3, into.map_or(grid_group, |(_, group)| group), &[]);
                     }
-                    let pipeline: &wgpu::RenderPipeline = match (pick.is_some(), shaded, shading) {
-                        (true, ..) if d.blend || d.cut => &with.pick_blend,
-                        (true, ..) => &with.pick,
-                        (_, Some(s), Shading::Solid) => &s.solid,
-                        (_, Some(s), Shading::Xray) => &s.xray,
-                        (_, Some(s), Shading::Textured) if d.blend => &s.textured_blend,
-                        (_, Some(s), Shading::Textured) => &s.textured,
-                        _ if let Some(p) = coated => {
-                            if d.blend {
-                                &p.blend
-                            } else if d.cut {
-                                &p.cut
-                            } else {
-                                &p.mesh
+                    // And whether it reads where the tiles lie.
+                    let (pipeline, by_tiles): (&wgpu::RenderPipeline, bool) =
+                        match (pick.is_some(), shaded, shading) {
+                            (true, ..) if d.blend || d.cut => (&with.pick_blend, false),
+                            (true, ..) => (&with.pick, false),
+                            (_, Some(s), Shading::Solid) => (&s.solid, false),
+                            (_, Some(s), Shading::Xray) => (&s.xray, false),
+                            (_, Some(s), Shading::Textured) => {
+                                let [whole, blend] =
+                                    tiled.unwrap_or([&s.textured, &s.textured_blend]);
+                                (if d.blend { blend } else { whole }, tiled.is_some())
                             }
-                        }
-                        _ if d.blend => &with.blend,
-                        _ if d.cut => &with.cut,
-                        _ => &with.mesh,
-                    };
-                    let pipeline = into.map_or(pipeline, |(with, _)| {
-                        with.pipeline(d.skinned, glass[first], d.painted)
+                            _ if let Some(p) = coated => {
+                                let with = if d.blend {
+                                    &p.blend
+                                } else if d.cut {
+                                    &p.cut
+                                } else {
+                                    &p.mesh
+                                };
+                                (with, d.tiled)
+                            }
+                            _ if d.blend => (&with.blend, false),
+                            _ if d.cut => (&with.cut, false),
+                            _ => (&with.mesh, false),
+                        };
+                    let (pipeline, by_tiles) = into.map_or((pipeline, by_tiles), |(with, _)| {
+                        (with.pipeline(kind, glass[first], d.painted), d.painted && d.tiled)
                     });
                     if piped.replace(pipeline) != Some(pipeline) {
                         pass.set_pipeline(pipeline);
@@ -2690,7 +2784,7 @@ impl GameRenderer {
                     if mapped.replace(maps) != Some(maps) {
                         pass.set_bind_group(2, maps, &[]);
                     }
-                    self.bind_vertices(&mut pass, part, d.skinned, d.morphed);
+                    self.bind_vertices(&mut pass, part, d, by_tiles);
                     pass.draw_indexed(0..part.count, 0, row);
                 }
                 if let Some(s) = ground.take() {
@@ -2722,7 +2816,7 @@ impl GameRenderer {
                             None if through => &with.edges_through,
                             None => &with.edges,
                         });
-                        self.bind_vertices(&mut pass, part, d.skinned, d.morphed);
+                        self.bind_vertices(&mut pass, part, d, false);
                         pass.set_index_buffer(lines.slice(..), wgpu::IndexFormat::Uint32);
                         pass.draw_indexed(0..*count, 0, row);
                     }
@@ -2887,22 +2981,21 @@ impl GameRenderer {
     }
 
     /// A part's vertices as they are drawn: its own, those its bones move,
-    /// or the entity's copy with its blend shapes.
-    fn bind_vertices(
-        &self,
-        pass: &mut wgpu::RenderPass<'_>,
-        part: &Part,
-        skinned: bool,
-        morphed: Option<(Entity, usize)>,
-    ) {
-        let mut vertices = &part.vertices;
-        let bound = part.moving.as_ref().and_then(|m| m.skinned.as_ref()).filter(|_| skinned);
+    /// or the entity's copy with its blend shapes. `tiled`: and where its
+    /// tiles lie.
+    fn bind_vertices(&self, pass: &mut wgpu::RenderPass<'_>, part: &Part, d: &Draw, tiled: bool) {
+        let cut = part.tiles.as_ref().filter(|_| !tiled).and_then(|t| t.cut.as_ref());
+        let mut vertices = cut.unwrap_or(&part.vertices);
+        let bound = part.moving.as_ref().and_then(|m| m.skinned.as_ref()).filter(|_| d.skinned);
         if let Some((bind, bones)) = bound {
             vertices = bind;
             pass.set_vertex_buffer(1, bones.slice(..));
         }
-        if let Some(m) = morphed.and_then(|key| self.morphed.get(&key)) {
+        if let Some(m) = d.morphed.and_then(|key| self.morphed.get(&key)) {
             vertices = &m.vertices;
+        }
+        if let Some(t) = part.tiles.as_ref().filter(|_| tiled) {
+            pass.set_vertex_buffer(1 + u32::from(d.skinned), t.uvs.slice(..));
         }
         pass.set_vertex_buffer(0, vertices.slice(..));
         pass.set_index_buffer(part.indices.slice(..), wgpu::IndexFormat::Uint32);

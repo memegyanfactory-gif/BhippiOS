@@ -91,11 +91,14 @@ impl GameRenderer {
             let read = |b: &wgpu::Buffer| b.get_mapped_range(..).map(|d| d.to_vec()).ok();
             let (Some(v), Some(i)) = (read(&vertices), read(&indices)) else { continue };
             let count = self.part(k).map_or(0, |p| p.count as usize);
+            // A copy has the numbers of the mesh it is like.
+            let place = self.part(k).and_then(|p| p.copy).map(|(_, place)| place);
             let positions = v
                 .as_chunks::<{ size_of::<Vertex>() }>()
                 .0
                 .iter()
-                .map(|v| bytemuck::pod_read_unaligned(&v[..12]));
+                .map(|v| bytemuck::pod_read_unaligned(&v[..12]))
+                .map(|p| place.map_or(p, |m| math::point(&m, p)));
             let indices =
                 i.as_chunks::<4>().0.iter().map(|n| bytemuck::pod_read_unaligned(n)).take(count);
             let numbers = Numbers { positions: positions.collect(), indices: indices.collect() };

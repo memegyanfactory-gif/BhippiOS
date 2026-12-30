@@ -5,9 +5,9 @@
 use std::collections::HashSet;
 
 use super::gather::Scene;
+use super::paint::Kind;
 use super::{
-    COLOR, DEPTH, GameRenderer, GpuGrid, M4, MeshRenderer, SAMPLES, SkinVertex, Targets, Vertex,
-    math, stages::Stages,
+    COLOR, DEPTH, GameRenderer, GpuGrid, M4, MeshRenderer, SAMPLES, Targets, math, stages::Stages,
 };
 use crate::render::views::{Bounds, Eye};
 use crate::world::World;
@@ -65,8 +65,8 @@ struct Pair {
 pub(super) struct Screens {
     /// For still meshes and for those that bones bend.
     pairs: [Pair; 2],
-    /// The same for painted and worn ones, each once there is one.
-    painted: [Option<Pair>; 2],
+    /// For each kind of painted and worn ones, once there is one.
+    painted: [Option<Pair>; 4],
     /// The groups its pipelines are made for.
     mesh_layout: wgpu::PipelineLayout,
     copy: wgpu::RenderPipeline,
@@ -115,27 +115,16 @@ impl Pair {
         device: &wgpu::Device,
         layout: &wgpu::PipelineLayout,
         surfaces: &wgpu::ShaderModule,
-        skinned: bool,
+        kind: Kind,
     ) -> Self {
-        let vertex = |array_stride, attributes| {
-            let step_mode = wgpu::VertexStepMode::Vertex;
-            Some(wgpu::VertexBufferLayout { array_stride, step_mode, attributes })
-        };
-        let mesh_attributes =
-            wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2];
-        let skin_attributes = wgpu::vertex_attr_array![3 => Uint16x4, 4 => Float32x4];
-        let both = [
-            vertex(size_of::<Vertex>() as u64, &mesh_attributes),
-            vertex(size_of::<SkinVertex>() as u64, &skin_attributes),
-        ];
         let surface = |glass: bool| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(if glass { "glass" } else { "shiny surfaces" }),
                 layout: Some(layout),
                 vertex: wgpu::VertexState {
                     module: surfaces,
-                    entry_point: Some(if skinned { "vs_skinned" } else { "vs_mesh" }),
-                    buffers: if skinned { &both } else { &both[..1] },
+                    entry_point: Some(kind.entry()),
+                    buffers: &kind.buffers(),
                     compilation_options: Default::default(),
                 },
                 fragment: Some(wgpu::FragmentState {
@@ -268,8 +257,8 @@ impl Screens {
         });
         Self {
             pairs: {
-                let plain = Self::surfaces(device, false);
-                [false, true].map(|skinned| Pair::new(device, &mesh_layout, &plain, skinned))
+                let plain = Self::surfaces(device, false, false);
+                [Kind::ALL[0], Kind::ALL[1]].map(|k| Pair::new(device, &mesh_layout, &plain, k))
             },
             painted: Default::default(),
             mesh_layout,
@@ -296,18 +285,18 @@ impl Screens {
     }
 
     /// The shader that looks into the picture. `painted`: with paint.wgsl.
-    fn surfaces(device: &wgpu::Device, painted: bool) -> wgpu::ShaderModule {
+    fn surfaces(device: &wgpu::Device, painted: bool, tiled: bool) -> wgpu::ShaderModule {
         device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("shiny surfaces"),
             source: wgpu::ShaderSource::Wgsl(
-                super::paint::game_source(painted, include_str!("screen.wgsl")).into(),
+                super::paint::game_source(painted, tiled, include_str!("screen.wgsl")).into(),
             ),
         })
     }
 
-    pub fn pipeline(&self, skinned: bool, glass: bool, painted: bool) -> &wgpu::RenderPipeline {
-        let i = usize::from(skinned);
-        let pair = self.painted[i].as_ref().filter(|_| painted).unwrap_or(&self.pairs[i]);
+    pub fn pipeline(&self, kind: Kind, glass: bool, painted: bool) -> &wgpu::RenderPipeline {
+        let plain = &self.pairs[usize::from(kind.skinned)];
+        let pair = self.painted[kind.number()].as_ref().filter(|_| painted).unwrap_or(plain);
         if glass { &pair.glass } else { &pair.mirror }
     }
 
@@ -464,11 +453,11 @@ impl GameRenderer {
         let screens = self.screens.get_or_insert_with(|| {
             Screens::new(&self.device, &self.frame_layout, &self.object_layout, &self.maps_layout)
         });
-        for skinned in [false, true] {
-            let pair = &mut screens.painted[usize::from(skinned)];
-            if self.painted.of(skinned).is_some() && pair.is_none() {
-                let surfaces = Screens::surfaces(&self.device, true);
-                *pair = Some(Pair::new(&self.device, &screens.mesh_layout, &surfaces, skinned));
+        for kind in Kind::ALL {
+            let pair = &mut screens.painted[kind.number()];
+            if self.painted.of(kind).is_some() && pair.is_none() {
+                let surfaces = Screens::surfaces(&self.device, true, kind.tiled);
+                *pair = Some(Pair::new(&self.device, &screens.mesh_layout, &surfaces, kind));
             }
         }
         if self.targets[target].screen.is_none() {

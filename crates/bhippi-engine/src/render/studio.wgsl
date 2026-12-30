@@ -41,8 +41,9 @@ fn fs_textured(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) 
     let object = objects[in.id & OBJECT];
     var base = object.color;
     if object.material.z > 0.0 {
-        base *= textureSample(base_tex, base_sampler, in.uv * object.material.z);
+        base *= textureSample(base_tex, base_sampler, tiles(in) * object.material.z);
     }
+    base = stained(base, in.uv, object.maps.w);
     if base.a < object.soft.w { discard; }
     let glow = min(object.emissive.rgb * textureSample(emissive_tex, base_sampler, in.uv).rgb, vec3<f32>(1.0));
     return vec4<f32>(studio(in, front, base.rgb) * 1.15 + glow * 0.6, base.a);

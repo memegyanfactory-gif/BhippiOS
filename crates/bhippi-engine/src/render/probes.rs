@@ -329,6 +329,22 @@ impl Interface {
     }
 }
 
+/// `bhippi_formats::Material::stain_texture`, which lies by other UVs than
+/// the rest: those of each vertex of its mesh, and of each corner of its
+/// triangles, the first of which is `first`.
+#[derive(Clone)]
+struct Stain {
+    picture: Picture,
+    uvs: Vec<[f32; 2]>,
+    first: usize,
+    corners: Vec<[[f32; 2]; 3]>,
+}
+
+/// Between a triangle's corners, as near to each as `w` says.
+fn between(at: &[[f32; 2]; 3], w: V3) -> [f32; 2] {
+    [0, 1].map(|k| at[0][k] * w[0] + at[1][k] * w[1] + at[2][k] * w[2])
+}
+
 #[derive(Clone)]
 struct Look {
     roughness: f32,
@@ -343,6 +359,8 @@ struct Look {
     /// Painted anew (`paint::anew`): what clean paint looks like in
     /// `color_map`, and whether the red of `rough_map` says how much lies on it.
     clean: Option<(V3, bool)>,
+    /// What weather left on tiles of true size.
+    stain: Option<Stain>,
     glow_map: Option<Picture>,
     /// A closed shape: its back is only seen from inside it.
     closed: bool,
@@ -368,6 +386,7 @@ impl Look {
             color_map: None,
             tiles: [1.; 2],
             clean: None,
+            stain: None,
             glow_map: None,
             closed: false,
             alpha: 1.,
@@ -789,6 +808,7 @@ impl Scene {
                         color_map: picture(mat.base_color_texture),
                         tiles: [mat.base_color_uv, mat.metal_rough_uv],
                         clean: anew.and(mat.paint).map(|clean| (clean, mat.coat_in_red)),
+                        stain: None,
                         glow_map: picture(mat.emissive_texture),
                         closed: false,
                         alpha: if film && mat.transmission > 0. {
@@ -814,8 +834,18 @@ impl Scene {
                     if look.skipped(film) {
                         continue;
                     }
-                    let look = Look { closed: closed(&mesh.positions, &mesh.indices), ..look };
-                    s.push(&m, &mesh.positions, &mesh.normals, &mesh.uvs, &mesh.indices, look);
+                    let mat = mesh.material.and_then(|i| model.materials.get(i));
+                    let tiled = mat.filter(|m| m.tiled && !mesh.uvs2.is_empty());
+                    let stain = tiled.and_then(|m| picture(m.stain_texture)).map(|picture| Stain {
+                        picture,
+                        uvs: mesh.uvs.clone(),
+                        first: 0,
+                        corners: Vec::new(),
+                    });
+                    let closed = closed(&mesh.positions, &mesh.indices);
+                    let look = Look { closed, stain, ..look };
+                    let uvs = if tiled.is_some() { &mesh.uvs2 } else { &mesh.uvs };
+                    s.push(&m, &mesh.positions, &mesh.normals, uvs, &mesh.indices, look);
                 }
             } else if let Some(p) = mr.primitive {
                 let color = math::linear4(mr.surface.color);
@@ -882,6 +912,9 @@ impl Scene {
     ) {
         let id = self.looks.len() as u32;
         self.looks.push(look);
+        if let Some(stain) = &mut self.looks[id as usize].stain {
+            stain.first = self.tris.len();
+        }
         let inv = math::invert(m);
         for t in indices.as_chunks::<3>().0 {
             let at = |i: u32| positions.get(i as usize).map(|p| math::point(m, *p));
@@ -901,7 +934,14 @@ impl Scene {
                 self.emitters.push((self.area() + 0.5 * dot(n, n).sqrt(), self.tris.len()));
             }
             self.tris.push(Triangle { v0: v3a(a), v1: v3a(b), v2: v3a(c) });
-            self.uvs.push([0, 1, 2].map(|k| uvs.get(t[k] as usize).copied().unwrap_or([0.0; 2])));
+            let corners = |uvs: &[[f32; 2]]| {
+                [0, 1, 2].map(|k| uvs.get(t[k] as usize).copied().unwrap_or([0.0; 2]))
+            };
+            self.uvs.push(corners(uvs));
+            if let Some(stain) = &mut self.looks[id as usize].stain {
+                let own = corners(&stain.uvs);
+                stain.corners.push(own);
+            }
             self.normals.push(t.map(|i| {
                 let Some(v) = normals.get(i as usize) else { return normalize(n) };
                 let q = [0, 1, 2].map(|j| inv[j][0] * v[0] + inv[j][1] * v[1] + inv[j][2] * v[2]);
@@ -1100,8 +1140,16 @@ impl Scene {
     }
 
     fn uv(&self, tri: usize, w: V3) -> [f32; 2] {
-        let u = &self.uvs[tri];
-        [0, 1].map(|k| u[0][k] * w[0] + u[1][k] * w[1] + u[2][k] * w[2])
+        between(&self.uvs[tri], w)
+    }
+
+    /// The colour of a triangle at `w` with what weather left there.
+    fn stained(&self, tri: usize, w: V3, colour: V3) -> V3 {
+        let stain = self.looks[self.look_of[tri] as usize].stain.as_ref();
+        let there = stain.and_then(|s| Some((s, s.corners.get(tri.checked_sub(s.first)?)?)));
+        let Some((stain, corners)) = there else { return colour };
+        let seen = stain.picture.at(between(corners, w));
+        [0, 1, 2].map(|c| colour[c] * seen[c] / bhippi_formats::CLEAN_STAIN)
     }
 
     /// The sun and lamps a camera path ran into by itself between `run` and
@@ -1265,7 +1313,7 @@ impl Scene {
                 }
             }
             let uv = self.uv(tri, place);
-            let colour = look.colour(uv);
+            let colour = self.stained(tri, place, look.colour(uv));
             let glow = look.glow_map.as_ref().map_or([1.0; 3], |m| m.at(uv));
             // Paths from a mapped receiver through a specular chain to an
             // emitter are already counted by the flux pass.
@@ -1303,6 +1351,7 @@ impl Scene {
             }
             if film {
                 let mut skin = look.skin(uv, exiting);
+                skin.color = self.stained(tri, place, skin.color).map(|c| c.clamp(0., 1.));
                 let glass = skin.transmission > 0.;
                 // Glass behind something matte stays fairly clear: the matte
                 // surface saw the lights through it, and very rough glass

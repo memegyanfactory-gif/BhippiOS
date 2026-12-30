@@ -2,6 +2,7 @@
 //! and kept while only cameras and the selection change.
 use std::collections::HashMap;
 
+use super::paint::Kind;
 use super::{
     GameRenderer, M4, MeshRenderer, Morphed, ObjectU, Primitive, V3, math, objects_buffer,
     objects_group, paint, palette_buffer, posing, round, screen, vertex_buffer,
@@ -36,6 +37,8 @@ pub(super) struct Draw {
     pub depth: f32,
     /// Bent by its bones.
     pub skinned: bool,
+    /// Its tiles lie by UVs of their own.
+    pub tiled: bool,
     /// Blend shapes show: the entity's own copy of the part.
     pub morphed: Option<(Entity, usize)>,
     /// Around it in the world: middle and radius. None where bones or
@@ -83,8 +86,8 @@ impl GameRenderer {
         let any_lamps = !two_d && world.query::<Lamps>().next().is_some();
         // The entities with marks on them, and their models.
         let mut worn: Vec<(Entity, String)> = Vec::new();
-        // Painted things that are still, and that bones bend.
-        let mut painted = [false; 2];
+        // The kinds of painted things there are.
+        let mut painted = [false; 4];
         let mut plain: Vec<String> = Vec::new();
         // Models that cannot show what their entity asks for.
         let mut dark: Vec<String> = Vec::new();
@@ -171,7 +174,17 @@ impl GameRenderer {
                             }
                             None => (m, normal),
                         };
+                        // One that is like an earlier part is drawn with
+                        // that one's vertices.
+                        let (seat, normal) = match &part.copy {
+                            Some((_, place)) => {
+                                let seat = math::mul(&m, place);
+                                (seat, math::transpose(&math::invert(&seat)))
+                            }
+                            None => (m, normal),
+                        };
                         let first = bones.len() as u32;
+                        bones.extend(part.copy.map(|(_, place)| place));
                         if let Some((p, skin)) = skin {
                             bones.extend(skin.bones.iter().zip(&skin.inverse_bind).map(
                                 |(&b, bind)| {
@@ -236,9 +249,14 @@ impl GameRenderer {
                         });
                         let none = if lamp.is_some() { paint::NO_SIGNAL } else { paint::NO_LAMP };
                         let ([r, g, b], lit) = flashes.unwrap_or(([0.0; 3], none));
-                        painted[usize::from(skin.is_some())] |= finish.is_some();
+                        let kind = Kind { skinned: skin.is_some(), tiled: part.tiles.is_some() };
+                        painted[kind.number()] |= finish.is_some();
                         let marked = marks.is_some() && finish.is_some_and(|f| f.wears());
                         let has = if part.wheel { has | paint::TURNS } else { has };
+                        let has = match part.copy {
+                            Some(_) => has & !paint::HAS_DENTS | paint::IS_COPY,
+                            None => has,
+                        };
                         ids.push(world.stable_id(e));
                         object_data.push(ObjectU {
                             lamp: [r, g, b, lit],
@@ -248,7 +266,7 @@ impl GameRenderer {
                             worn: finish
                                 .map_or([0.0; 4], |f| f.worn(if f.wears() { has } else { 0 })),
                             core: if finish.is_some() { core } else { [0; 4] },
-                            model: m,
+                            model: seat,
                             normal,
                             color,
                             material: [
@@ -264,7 +282,7 @@ impl GameRenderer {
                         });
                         draws.push(Draw {
                             entity: e,
-                            group: group + i,
+                            group: group + part.copy.map_or(i, |(first, _)| first),
                             object: object_data.len() as u32 - 1,
                             blend: color[3] < 0.999,
                             cut: mat.is_some_and(|m| m.cutoff > 0.0),
@@ -272,12 +290,13 @@ impl GameRenderer {
                             at,
                             depth: 0.0,
                             skinned: skin.is_some(),
+                            tiled: kind.tiled,
                             morphed: morphed.then_some((e, i)),
                             round: (skin.is_none() && !morphed).then(|| round(part.bounds, &m)),
                             seen: true,
                             painted: finish.is_some(),
                             marked,
-                            dented: marked && dents,
+                            dented: marked && dents && part.copy.is_none(),
                         });
                     }
                 } else if let Some(p) = mr.primitive {
@@ -326,6 +345,7 @@ impl GameRenderer {
                         at,
                         depth: 0.0,
                         skinned: false,
+                        tiled: false,
                         morphed: None,
                         round: self.shapes.get(&p).map(|s| round(s.parts[0].bounds, &world_m)),
                         seen: true,
@@ -338,9 +358,9 @@ impl GameRenderer {
         }
         self.morphed.retain(|_, m| m.frame == self.frames);
         self.paint_marks(world, worn);
-        for skinned in [false, true] {
-            if painted[usize::from(skinned)] {
-                self.painted.ready(&self.device, &self.layouts, skinned);
+        for kind in Kind::ALL {
+            if painted[kind.number()] {
+                self.painted.ready(&self.device, &self.layouts, kind);
             }
         }
         for file in plain {

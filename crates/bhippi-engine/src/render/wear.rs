@@ -398,7 +398,8 @@ fn paint(
         let how = How::of(new[start].1.kind);
         let end = start + new[start..].iter().take_while(|(_, m)| How::of(m.kind) == how).count();
         for aside in [false, true] {
-            for (i, part) in model.parts.iter().enumerate() {
+            // A copy shows what is on the mesh it is like.
+            for (i, part) in model.parts.iter().enumerate().filter(|(_, p)| p.copy.is_none()) {
                 let finish = part.material.and_then(|m| model.materials.get(m)?.finish);
                 let Some(finish) = finish.filter(|f| f.wears()) else { continue };
                 let first = jobs.len() as u32;
