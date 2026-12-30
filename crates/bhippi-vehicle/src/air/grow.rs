@@ -26,11 +26,19 @@ pub(crate) fn places(a: &mut Air, f: &mut dyn FnMut(Way<'_>)) {
                 return;
             }
             let side = l.v == "s";
-            if side { f(Way::Side(&mut l.at)) } else { f(Way::Top(&mut l.at)) }
+            if side {
+                f(Way::Side(&mut l.at))
+            } else {
+                f(Way::Top(&mut l.at))
+            }
             for p in &mut l.p {
                 if let [a, b, ..] = p.as_mut_slice() {
                     let mut q = [*a, *b];
-                    if side { f(Way::Side(&mut q)) } else { f(Way::Top(&mut q)) }
+                    if side {
+                        f(Way::Side(&mut q))
+                    } else {
+                        f(Way::Top(&mut q))
+                    }
                     [*a, *b] = q;
                 }
             }
@@ -40,11 +48,19 @@ pub(crate) fn places(a: &mut Air, f: &mut dyn FnMut(Way<'_>)) {
                 return;
             }
             let side = l.v == "s";
-            if side { f(Way::Side(&mut l.at)) } else { f(Way::Top(&mut l.at)) }
+            if side {
+                f(Way::Side(&mut l.at))
+            } else {
+                f(Way::Top(&mut l.at))
+            }
             for p in &mut l.p {
                 if let [a, b, ..] = p.as_mut_slice() {
                     let mut q = [*a, *b];
-                    if side { f(Way::Side(&mut q)) } else { f(Way::Top(&mut q)) }
+                    if side {
+                        f(Way::Side(&mut q))
+                    } else {
+                        f(Way::Top(&mut q))
+                    }
                     [*a, *b] = q;
                 }
             }
@@ -212,7 +228,8 @@ impl Tube {
     /// How far to the front (or to the rear) the skin reaches at x and y: the
     /// flat top of a saucer, seen along its axis.
     pub fn deep(&self, x: f64, y: f64, front: bool) -> f64 {
-        let (a, b) = if front { (self.ends[0], self.ends[1]) } else { (self.ends[1], self.ends[0]) };
+        let (a, b) =
+            if front { (self.ends[0], self.ends[1]) } else { (self.ends[1], self.ends[0]) };
         let out = |z: f64| {
             let r = self.round(z, 12);
             let low = r.iter().map(|p| p.y).fold(f64::MAX, f64::min);
@@ -310,8 +327,12 @@ fn held(s: &mut Spec) -> Result<(), String> {
     for (name, m) in &s.masters {
         let MasterSpec::Loft(l) = m else { continue };
         let Some(on) = &l.on else { continue };
-        let body = s.masters.get(on).ok_or_else(|| format!("{name} grows out of {on}, which is not there"))?;
-        let press: Vec<&Press> = s.press.iter().filter(|p| p.on == *on && p.only.is_none() && p.c.is_none()).collect();
+        let body = s
+            .masters
+            .get(on)
+            .ok_or_else(|| format!("{name} grows out of {on}, which is not there"))?;
+        let press: Vec<&Press> =
+            s.press.iter().filter(|p| p.on == *on && p.only.is_none() && p.c.is_none()).collect();
         let body = Master::new(body, &press, &[])?;
         let mut l = l.drawn();
         let hold = l.hold;
@@ -485,14 +506,13 @@ impl Grow {
                 names.extend(rows.iter().map(|r| format!("{hull}{i}{r}")));
             }
         }
-        let panels: Vec<Panel> =
-            (self.s.panels.iter())
-                .filter(|p| {
-                    let n = p.only.as_ref().and_then(|s| p.n.strip_suffix(&format!("_{s}")));
-                    names.iter().any(|w| w == n.unwrap_or(&p.n))
-                })
-                .cloned()
-                .collect();
+        let panels: Vec<Panel> = (self.s.panels.iter())
+            .filter(|p| {
+                let n = p.only.as_ref().and_then(|s| p.n.strip_suffix(&format!("_{s}")));
+                names.iter().any(|w| w == n.unwrap_or(&p.n))
+            })
+            .cloned()
+            .collect();
         if panels.is_empty() {
             return Ok(());
         }
@@ -511,7 +531,14 @@ impl Grow {
             let Some(p) = pane.filter(|p| seen.insert(p.c.clone())) else { continue };
             let k = frames.len();
             let shade = [shades[(k * 5 + 2) % shades.len()], shades[(k * 7 + 4) % shades.len()]];
-            frames.push(Part::Air(Air::Reveal(Reveal { c: p.c, on: p.on, back: p.back, deep, shade, m: m.into() })));
+            frames.push(Part::Air(Air::Reveal(Reveal {
+                c: p.c,
+                on: p.on,
+                back: p.back,
+                deep,
+                shade,
+                m: m.into(),
+            })));
         }
         let w = Walls { panels, m: m.into(), deep, q: h.q * 1.6, floor, ends };
         self.s.inside.push(Part::Air(Air::Walls(w)));
@@ -583,7 +610,8 @@ impl Grow {
                         name(format!("r{i}")),
                     ],
                     e: own.e.clone().unwrap_or_else(|| {
-                        let (a, b) = (if j == 0 { far } else { l }, if j + 1 == rows { far } else { l });
+                        let (a, b) =
+                            (if j == 0 { far } else { l }, if j + 1 == rows { far } else { l });
                         let at = |here: bool, k: usize| match (here, h.cap[k]) {
                             (true, true) => 'c',
                             (true, false) => ends[k],
@@ -714,7 +742,14 @@ impl Grow {
             let c = Curve { v: Some(Side::S), closed: true, ..curve(&on, p.to_vec()) };
             self.s.curves.insert(n.clone(), c);
             let frame = r.frame.clone();
-            self.part(Air::Pane(Pane { c: n, on, back: r.back, m: r.m.clone(), frame, both: true }));
+            self.part(Air::Pane(Pane {
+                c: n,
+                on,
+                back: r.back,
+                m: r.m.clone(),
+                frame,
+                both: true,
+            }));
         }
         Ok(())
     }
@@ -953,8 +988,7 @@ impl Grow {
         }
         // On the right side alone everything is turned over with it.
         let within = within.map(|p| if flip { flipped(p) } else { p });
-        let (at, part) =
-            if flip { (v(-at.x, at.y, at.z), flipped(part)) } else { (at, part) };
+        let (at, part) = if flip { (v(-at.x, at.y, at.z), flipped(part)) } else { (at, part) };
         let m = match l.slide {
             Some(s) => {
                 let s = V::of(s).unit();
@@ -1012,7 +1046,8 @@ impl Grow {
         let sections: Vec<LoftSection> = (0..=n)
             .map(|i| {
                 let s = f64::from(i) / f64::from(n);
-                let k = mix(0.004, 0.996, mix(s, (1.0 - (s * std::f64::consts::PI).cos()) / 2.0, 0.75));
+                let k =
+                    mix(0.004, 0.996, mix(s, (1.0 - (s * std::f64::consts::PI).cos()) / 2.0, 0.75));
                 let z = mix(z0, z1, k);
                 let x = wide(z).max(0.012);
                 let foot = t.high(x, z, true);
@@ -1125,10 +1160,22 @@ impl Grow {
             let span = [share(rings[k]), share(rings[k + 1])];
             to.push(strip(sill.clone(), span, c.wide, 0.0, -0.004));
             if k > 0 {
-                to.push(strip(format!("{}_r{k}", c.n), [0.0, 1.0], c.wide * 0.8, c.wide * 0.42, -0.003));
+                to.push(strip(
+                    format!("{}_r{k}", c.n),
+                    [0.0, 1.0],
+                    c.wide * 0.8,
+                    c.wide * 0.42,
+                    -0.003,
+                ));
             }
             if k + 1 < parts {
-                to.push(strip(format!("{}_r{}", c.n, k + 1), [0.0, 1.0], c.wide * 0.8, -c.wide * 0.42, -0.003));
+                to.push(strip(
+                    format!("{}_r{}", c.n, k + 1),
+                    [0.0, 1.0],
+                    c.wide * 0.8,
+                    -c.wide * 0.42,
+                    -0.003,
+                ));
             }
         }
         let glass = Tube::of(&self.s, &c.n)?;
@@ -1154,7 +1201,8 @@ impl Grow {
         // Hinged behind it opens upwards; in front of it as well.
         let middle = c.opens.iter().map(|k| (rings[*k] + rings[k + 1]) / 2.0).sum::<f64>()
             / c.opens.len() as f64;
-        let axis = if kind == "turn" && c.side == 0.0 && c.hinge[1] > middle { -axis } else { axis };
+        let axis =
+            if kind == "turn" && c.side == 0.0 && c.hinge[1] > middle { -axis } else { axis };
         let x = if c.side != 0.0 { c.side * wide(middle) } else { 0.0 };
         self.s.nodes.push(Node {
             n: c.n.clone(),
@@ -1265,7 +1313,12 @@ impl Grow {
                 of: g.n.clone(),
                 at: g.to,
                 both: g.both,
-                motion: Some(motion("turn", V::of(g.axis).unit(), [g.trim.min(0.0), g.trim.max(0.0)], &g.name)),
+                motion: Some(motion(
+                    "turn",
+                    V::of(g.axis).unit(),
+                    [g.trim.min(0.0), g.trim.max(0.0)],
+                    &g.name,
+                )),
                 follow: Some(Follow { node: g.n.clone(), table }),
                 parts: vec![Part::Air(Air::Leg(Leg { of: g.clone(), truck: Some(true) }))],
                 ..Node::default()
@@ -1287,7 +1340,8 @@ impl Grow {
                 })
                 .collect();
             // `wheel_`: a name that programs know, driven by the speed.
-            let n = if k == 0 { format!("wheel_{}", g.n) } else { format!("wheel_{}{}", g.n, k + 1) };
+            let n =
+                if k == 0 { format!("wheel_{}", g.n) } else { format!("wheel_{}{}", g.n, k + 1) };
             self.s.nodes.push(Node {
                 n,
                 of: of.clone(),
@@ -1340,13 +1394,21 @@ fn fittings(c: &Canopy, glass: &Tube, front: f64, rear: f64) -> Vec<Part> {
             let sides: &[f64] = if *s < 1.0 { &[1.0, -1.0] } else { &[1.0] };
             for k in sides {
                 let flip = |q: V| v(q.x * k, q.y, q.z);
-                let roll = if *s < 1.0 { -k * into.x.abs().atan2(into.y.abs()).to_degrees() } else { 0.0 };
+                let roll =
+                    if *s < 1.0 { -k * into.x.abs().atan2(into.y.abs()).to_degrees() } else { 0.0 };
                 let m = flip(p + into * 0.040);
                 let rot = [-14.0, 0.0, roll];
                 out.push(block(m, [0.120, 0.050, 0.016], 0.007, rot, "tone2"));
                 out.push(block(m - Z * 0.0072, [0.106, 0.037, 0.004], 0.003, rot, "mirror"));
                 let q = [p3(m + Z * 0.004), p3(flip(p + into * 0.006) + Z * 0.012)].to_vec();
-                out.push(Part::Tube { p: q, r: 0.0065, m: "satin".into(), n: 8, lin: true, both: false });
+                out.push(Part::Tube {
+                    p: q,
+                    r: 0.0065,
+                    m: "satin".into(),
+                    n: 8,
+                    lin: true,
+                    both: false,
+                });
             }
         }
     }
