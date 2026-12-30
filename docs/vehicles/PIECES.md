@@ -1,7 +1,7 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 405 pieces now.
+stands in `FLEET.md`. 408 pieces now.
 
 ## Race and sports cars (`sports`): 33
 
@@ -223,7 +223,7 @@ stands in `FLEET.md`. 405 pieces now.
 | army-command | Council | Command truck 6x6 | 270,276 | 9.0 m |
 | army-radar | Owl | Radar truck 8x8 | 269,955 | 10.5 m |
 
-## Planes (`planes`): 22
+## Planes (`planes`): 25
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -249,6 +249,9 @@ stands in `FLEET.md`. 405 pieces now.
 | prop-twinboom | Gemini P2 | Twin-boom fighter of the 1940s | 174,940 | 14.8 m |
 | prop-mail | Night Mail M7 | Mail plane of the 1930s | 110,301 | 12.5 m |
 | prop-ultralight | Breeze 2 | Ultralight | 90,199 | 9.7 m |
+| prop-twin | Duet 6 | Light twin | 220,780 | 11.4 m |
+| prop-liner30 | Meridian 3 | Three-engined airliner of the 1930s | 312,977 | 21.5 m |
+| prop-flyingboat | Coral 24 | Flying boat | 297,848 | 25.3 m |
 
 ## Fighter jets (`jets`): 22
 
@@ -415,13 +418,13 @@ stands in `FLEET.md`. 405 pieces now.
 | battleship-heavy | Sovereign | Heavy battleship | 393,049 | 271.5 m |
 | battleship-colossus | Colossus | Heaviest battleship | 560,310 | 323.2 m |
 | battleship-fast | Resolute | Fast battleship | 371,564 | 255.6 m |
-| battleship-1916 | Warden | Battleship of 1916 | 292,930 | 193.6 m |
+| battleship-1916 | Warden | Battleship of 1916 | 293,055 | 193.6 m |
 | battleship-missile | Leviathan | Missile battleship | 492,425 | 289.2 m |
-| carrier | Meridian | Aircraft carrier | 467,084 | 316.0 m |
-| destroyer | Halberd | Guided-missile destroyer | 258,564 | 157.2 m |
-| frigate | Kestrel | Frigate | 214,880 | 139.2 m |
-| cruiser-missile | Paladin | Missile cruiser | 285,331 | 177.2 m |
-| destroyer-stealth | Umbra | Stealth destroyer | 143,845 | 185.2 m |
+| carrier | Meridian | Aircraft carrier | 468,068 | 316.0 m |
+| destroyer | Halberd | Guided-missile destroyer | 259,088 | 157.2 m |
+| frigate | Kestrel | Frigate | 215,146 | 139.2 m |
+| cruiser-missile | Paladin | Missile cruiser | 286,032 | 177.2 m |
+| destroyer-stealth | Umbra | Stealth destroyer | 144,162 | 185.2 m |
 | corvette-sea | Skua | Corvette | 125,316 | 79.2 m |
 | patrol-cutter | Guardian | Coast guard cutter | 180,554 | 105.5 m |
 | minehunter | Dragonet | Minehunter | 120,870 | 57.2 m |
