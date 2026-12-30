@@ -201,3 +201,46 @@ wall.
 
 `extras.dynamic.paint` is the colour the tiles were drawn in: another colour for
 the material is `baseColorFactor` = the new one divided by this, as with paint.
+
+## World
+
+One scene of many pieces: a town with its streets, plants and traffic. The page
+shows it as its fourth section, the engine loads the same file. It is
+`docs/vehicles/data/world.js`: one call, `window.worldData({ ... });`, and what
+stands between the brackets is plain JSON. Metres and degrees; y is up, x east,
+z south; the middle of the ground is x 0, z 0; north is −z.
+
+```json
+{ "name": "Test town", "about": "one line",
+  "size": [800, 800], "water": 0.0,
+  "ground": { "step": 10, "heights": [2.6, 2.6], "cell": 0.5,
+    "paint": [ {"kind": "lawn"}, {"kind": "asphalt", "rect": [-240, -5.6, 240, 5.6]}, {"kind": "sand", "poly": [[-400, 150], [400, 150], [400, 400]]} ] },
+  "sets": [ {"id": "test-house", "at": [[-225, null, -19, 0], [31, 2.6, 12.5, 180, 1.05, "#7a1218"]]} ],
+  "moving": [ {"id": "taxi", "p": [[-160, 2.63, 0], [0, 2.63, 0]], "speed": 9, "loop": true, "start": 60} ],
+  "views": [ {"n": "Main street, morning", "at": [-60, 4.3, 1.9], "to": [40, 4.6, -1], "time": 8.2} ] }
+```
+
+| Field | What |
+|---|---|
+| `size` | width (x) and depth (z) of the ground |
+| `water` | height of the water, everywhere the ground lies lower; left out: none |
+| `ground.step` | metres between two heights |
+| `ground.heights` | `size[0]/step + 1` heights from west to east, then the next row to the south; the first is the north-west corner. Each square is two triangles, cut from its north-west corner to its south-east one; what "stands on the ground" stands on these |
+| `ground.paint` | shapes, one over the other, the later on top: a `kind` with `rect` [x0, z0, x1, z1], `poly` [[x, z], …], `circle` [x, z, radius] or `line` [[x, z], …] with `wide`; without a shape: everywhere. `cell` is how fine they are kept (0.5 m when left out) |
+| kinds | `lawn` (also `grass`), `meadow`, `field`, `forest`, `earth`, `sand`, `rock`, `gravel`, `paving`, `concrete`, `asphalt`; `none` is a hole, for a piece that brings its own ground |
+| `sets` | pieces that stand still: `id` from the library, `at` one entry each: [x, y, z, yaw, scale, colour]. y `null` puts it on the ground. Yaw turns about y: 0 leaves the front looking south (+z), 90 looks east (+x). Scale and colour (`"#rrggbb"`, for the main paint) may be left out |
+| `moving` | a way `p` through points, its corners rounded, a `speed` in metres a second, a `start` in metres along it. `loop` closes it. The piece looks along the way; its wheels turn and steer, aircraft lean into the bend, boats rock. Points [x, z] without a height follow the ground |
+| `views` | `n` name, `at` where the eye is, `to` what it looks at, `time` hour of the day (0 to 24), `rain` true, `lens` degrees from top to bottom (55 when left out). `at` with y `null` is a person's eye, 1.7 m above the ground |
+
+The sun rises in the east at 6, stands highest in the south at 13 and sets in the
+west at 20. Below that it is evening, then night: windows, street lamps and
+headlights are lit.
+
+**Order of what lies on the ground.** The ground gives way to a piece that lies on
+exactly its height: a road may lie at the height of the ground under it.
+
+**Light versions.** The page draws no full piece in the world. `viewer/far.py
+<id> …` (or `--world`) makes them beside the data: `data/light/<id>.js` with three
+steps and `data/light/<id>.near.js` with the finest one. The steps are off by at
+most 5 mm, 28 mm, 12 cm and 45 cm; which one is drawn follows from what that is
+in pixels (1.3 at most).
