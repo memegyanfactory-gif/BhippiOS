@@ -45,8 +45,13 @@ impl Packed {
         String::from_utf8(bytes).map_err(|e| format!("{name}: {e}"))
     }
 
+    /// The names that begin and end like this, without both.
+    pub fn names_in(&self, folder: &str, end: &str) -> Vec<String> {
+        let all = self.names(end).into_iter();
+        all.filter_map(|n| n.strip_prefix(folder).map(str::to_string)).collect()
+    }
+
     /// The names that end like this, without it.
-    #[cfg(test)]
     pub fn names(&self, end: &str) -> Vec<String> {
         let (mut rest, mut out) = (self.0, Vec::new());
         while let Some((&[a, b, size @ ..], after)) = rest.split_first_chunk::<6>() {

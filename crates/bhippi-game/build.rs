@@ -65,6 +65,7 @@ fn makers(out: &Path) {
     let [vehicles, buildings, plants] =
         ["bhippi-vehicle", "bhippi-building", "bhippi-plant"].map(|c| crates.join(c));
     let of = |folder: PathBuf, prefix, end| (folder, prefix, end);
+    let pictures = |folder| (crates.join("bhippi-game/library").join(folder), folder, ".jpg");
     let packs = [
         (
             "vehicles.bin",
@@ -80,6 +81,10 @@ fn makers(out: &Path) {
                 of(buildings.join("buildings"), "", ".building.json"),
                 of(buildings.join("styles"), "styles/", ".style.json"),
                 of(buildings.join("kits"), "kits/", ".kit.json"),
+                pictures("buildings/"),
+                pictures("street/"),
+                pictures("stones/"),
+                pictures("furniture/"),
             ],
         ),
         (
@@ -88,6 +93,7 @@ fn makers(out: &Path) {
                 of(plants.join("plants"), "plants/", ".plant.json"),
                 of(plants.join("leaves"), "leaves/", ".leaf.json"),
                 of(plants.join("barks"), "barks/", ".bark.json"),
+                pictures("plants/"),
             ],
         ),
     ];

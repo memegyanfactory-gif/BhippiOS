@@ -48,6 +48,10 @@ pub struct Studio {
     mats: Vec<Mat>,
     /// Colour pictures: width, height, three bytes a pixel.
     pics: Vec<(usize, usize, Vec<u8>)>,
+    /// How much is there at each of a picture's points, for those with holes.
+    holes: Vec<Vec<u8>>,
+    /// Whether anything has holes: all else needs not be asked.
+    holed: bool,
     size: V,
     mid: V,
     /// How far a ray goes, and how large the floor is, in car lengths.
@@ -62,6 +66,8 @@ struct Mat {
     f0: f64,
     alpha: f64,
     clear: bool,
+    /// Where its picture is below this there is nothing; 0: it has no holes.
+    cut: f64,
     glow: V,
     /// The picture of what it gives off, and how often it repeats.
     lit: Option<(usize, f64)>,
@@ -185,13 +191,19 @@ impl Studio {
             lo = v(lo.x.min(q.x), lo.y.min(q.y), lo.z.min(q.z));
             hi = v(hi.x.max(q.x), hi.y.max(q.y), hi.z.max(q.z));
         }
-        let mut pics = Vec::new();
+        let (mut pics, mut holes) = (Vec::new(), Vec::new());
         let mut known: Vec<(usize, Option<usize>)> = Vec::new();
         let mut picture = |i: usize| -> Option<usize> {
             if let Some(k) = known.iter().find(|k| k.0 == i) {
                 return k.1;
             }
             let made = image::load_from_memory(&scene.textures.get(i)?.bytes).ok().map(|p| {
+                let cut = p.color().has_alpha();
+                holes.push(if cut {
+                    p.to_rgba8().pixels().map(|c| c[3]).collect()
+                } else {
+                    Vec::new()
+                });
                 let p = p.to_rgb8();
                 pics.push((p.width() as usize, p.height() as usize, p.into_raw()));
                 pics.len() - 1
@@ -199,7 +211,7 @@ impl Studio {
             known.push((i, made));
             made
         };
-        let mats = scene
+        let mats: Vec<Mat> = scene
             .materials
             .iter()
             .map(|m| Mat {
@@ -210,6 +222,7 @@ impl Studio {
                 f0: (f64::from(m.ior - 1.0) / f64::from(m.ior + 1.0)).powi(2),
                 alpha: f64::from(m.base_color[3]),
                 clear: m.blend,
+                cut: f64::from(m.cutoff),
                 glow: rgb(m.emissive) * f64::from(m.emissive_strength),
                 pic: m
                     .base_color_texture
@@ -233,7 +246,8 @@ impl Studio {
             .collect();
         let (size, mid) = (hi - lo, (lo + hi) * 0.5);
         let wide = (size.len() / 5.5).max(1.0);
-        Studio { tree: Tree::new(p.clone()), tris, p, mats, pics, size, mid, wide }
+        let holed = mats.iter().any(|m| m.cut > 0.0);
+        Studio { tree: Tree::new(p.clone()), tris, p, mats, pics, holes, holed, size, mid, wide }
     }
 
     /// A view that shows all of it.
@@ -320,6 +334,18 @@ impl Studio {
         v(c.x * px[0], c.y * px[1], c.z * px[2])
     }
 
+    /// Whether there is something here: a leaf, not the gap beside it.
+    fn there(&self, tri: u32, w: [f64; 3]) -> bool {
+        let t = &self.tris[tri as usize];
+        let m = &self.mats[t.mat as usize];
+        let Some((pic, times)) = m.pic.filter(|_| m.cut > 0.0) else { return true };
+        let holes = &self.holes[pic];
+        let (wide, high, _) = &self.pics[pic];
+        holes
+            .get(self.point(t, w, times, m.tiled, *wide, *high))
+            .is_none_or(|a| f64::from(*a) >= m.cut * 255.0)
+    }
+
     /// What it gives off by itself: a screen shows its picture.
     fn glow(&self, t: &Tri, w: [f64; 3], m: &Mat) -> V {
         let Some((pic, times)) = m.lit else { return m.glow };
@@ -329,11 +355,24 @@ impl Studio {
 
     fn pixel(&self, pic: usize, t: &Tri, w: [f64; 3], times: f64, tile: bool) -> [f64; 3] {
         let (wide, high, px) = &self.pics[pic];
+        let i = self.point(t, w, times, tile, *wide, *high) * 3;
+        [px[i], px[i + 1], px[i + 2]].map(|b| f64::from(b) / 255.0)
+    }
+
+    /// Which point of a picture this large lies here.
+    fn point(
+        &self,
+        t: &Tri,
+        w: [f64; 3],
+        times: f64,
+        tile: bool,
+        wide: usize,
+        high: usize,
+    ) -> usize {
         let uv = if tile { &t.tile } else { &t.uv };
         let at = |k: usize| (0..3).map(|c| f64::from(uv[c][k]) * w[c]).sum::<f64>() * times;
         let place = |a: f64, n: usize| ((a.rem_euclid(1.0) * n as f64) as usize).min(n - 1);
-        let i = (place(at(1), *high) * wide + place(at(0), *wide)) * 3;
-        [px[i], px[i + 1], px[i + 2]].map(|b| f64::from(b) / 255.0)
+        place(at(1), high) * wide + place(at(0), wide)
     }
 
     /// The normal with the material's relief on it.
@@ -357,7 +396,12 @@ impl Studio {
     }
 
     fn trace(&self, o: V, d: V, style: Style, depth: usize, px: f64) -> V {
-        let hit = self.tree.ray(o, d, 60.0 * self.wide);
+        let far = 60.0 * self.wide;
+        let hit = if self.holed {
+            self.tree.ray_by(o, d, far, &|k, w| self.there(k, w))
+        } else {
+            self.tree.ray(o, d, far)
+        };
         let floor = if d.y < -1e-6 { -o.y / d.y } else { f64::MAX };
         let Some(hit) = hit.filter(|h| h.t < floor) else {
             if floor < 60.0 * self.wide {
@@ -477,7 +521,9 @@ impl Studio {
             let (r, b) = (a.sqrt(), i as f64 * 2.399_963 + turn);
             let d = u * (r * b.cos()) + w * (r * b.sin()) + n * (1.0 - a).sqrt();
             // Light comes in through glass and lenses.
-            let solid = |k: u32| !self.mats[self.tris[k as usize].mat as usize].clear;
+            let solid = |k: u32, w: [f64; 3]| {
+                !self.mats[self.tris[k as usize].mat as usize].clear && self.there(k, w)
+            };
             if !self.tree.blocked_by(p, d, 3.0, &solid) {
                 let c = soft(d, 0.6);
                 sum += c * if d.y < 0.0 { 0.6 } else { 1.0 };
@@ -497,7 +543,8 @@ impl Studio {
                 let a = (i as f64 + 0.5) / RAYS as f64;
                 let (r, b) = (a.sqrt() * 0.92, i as f64 * 2.399_963 + turn);
                 let d = v(r * b.cos(), (1.0 - r * r).sqrt(), r * b.sin());
-                if self.tree.blocked(p + Y * 0.001, d, 3.5 * self.wide) {
+                if self.tree.blocked_by(p + Y * 0.001, d, 3.5 * self.wide, &|k, w| self.there(k, w))
+                {
                     open -= 1.0 / RAYS as f64;
                 }
             }

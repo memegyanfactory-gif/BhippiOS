@@ -925,6 +925,17 @@ What is there: 16 props of our own with 148 to 3,008 triangles, one blurred colo
 - [ ] **U62.5** The six smart materials redrawn on a studio ball with real light, and a larger set (goes with U60).
 - [ ] **U62.6** On every shelf the best items stand first; the shelf's picture is one of them.
 
+## U63 Buildings, roads, furniture and plants are in the app, for people and every AI (owner, 2026-12-30, through the vehicle chat: "learn and add all the things that you added in library and improved so it can be inside the software … properly so AI can use them and if needed edit it or change it properly")
+
+The chat that made them joins their lists, pictures and materials; this is the rest. The originals never change; an AI changes its own copy.
+
+- [ ] **U63.1** `library_search`, `library_look` and `library_add` find, show from all sides, change and make buildings, roads, street things, stones, furniture and plants, as they do vehicles; plants also in a light version.
+- [ ] **U63.2** A collider of shape `model`: a placed house is solid as it is drawn, one walks in, its doors open; a thing with a body falls by its hull.
+- [ ] **U63.3** The Library panel shows their shelves with pictures.
+- [ ] **U63.4** The new chair, stool, table, bookcase, park bench and street lamp take the places of the old six; the old names still find them.
+- [ ] **U63.5** `engine_docs` topics `buildings` and `plants`, and short tips; their examples are run by tests.
+- [ ] **U63.6** Shown in a project: a house with one more floor, an autumn tree and a wider bed stand in a scene, and one walks into the house.
+
 ## U40 The git panel is slow and crooked (owner, 2026-12-27: "it took like 3 to 4 seconds to open … when I close the panel the full app runs smooth")
 
 Read from the code: every frame laid out every line of every changed file again and coloured it again, and opening ran one git process for each file. A spinner anywhere (a working chat, Background tasks) draws the whole window 30 times a second, so the panel's cost was paid 30 times a second.

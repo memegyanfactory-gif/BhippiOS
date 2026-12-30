@@ -13,7 +13,7 @@ use super::{Land, Landscape, solid};
 use crate::anim::{self, Rig, Rigs};
 use crate::lamps::Lamps;
 use crate::moves::{self, Moves};
-use crate::physics::{Character, Physics3d};
+use crate::physics::{Character, Collider, Physics3d, RigidBody, Shape};
 use crate::render::math::{self, M4, V3};
 use crate::render::{Camera, MeshRenderer};
 use crate::world::{Entity, Name, StableId, Transform, World};
@@ -38,6 +38,10 @@ pub struct Stands {
     pub seat: usize,
     pub(crate) body: Arc<Body>,
 }
+
+/// An entity that is solid as its model is drawn.
+#[derive(Clone, Debug)]
+struct Firm(Arc<Body>);
 
 /// What a kind of piece is made of, for who touches it.
 #[derive(Debug)]
@@ -82,10 +86,16 @@ fn moves_with(rig: &Rig, mut bone: Option<usize>) -> Option<usize> {
 impl Body {
     /// None for what has nothing one could open.
     fn of(model: &Model) -> Option<Self> {
+        let body = Self::whole(model);
+        body.opens().then_some(body)
+    }
+
+    fn opens(&self) -> bool {
+        self.rig.movers.iter().any(|m| m.opens())
+    }
+
+    fn whole(model: &Model) -> Self {
         let rig = Rig::of(model);
-        if !rig.movers.iter().any(|m| m.opens()) {
-            return None;
-        }
         let mut still: Vec<[V3; 3]> = Vec::new();
         let mut boxes: Vec<(usize, [V3; 2])> = Vec::new();
         for mesh in &model.meshes {
@@ -122,7 +132,7 @@ impl Body {
             .collect();
         let rooms = model.materials.iter().any(|m| m.lamp.is_some() && m.name.ends_with("_in"));
         let still = solid::shape(still.into_iter()).map(Hard);
-        Some(Self { rig: Arc::new(rig), rooms, still, leaves })
+        Self { rig: Arc::new(rig), rooms, still, leaves }
     }
 
     /// Where each of its leaves is by now, in its own coordinates.
@@ -147,6 +157,14 @@ fn read(path: &Path) -> Option<Body> {
         return None;
     }
     Body::of(&bhippi_formats::read_parts(path).ok()?)
+}
+
+/// The hull round a model, for what falls and rolls.
+fn hull(model: &Model, scale: V3) -> Option<SharedShape> {
+    let all = model.meshes.iter().flat_map(|m| &m.positions);
+    let points: Vec<Vector> =
+        all.map(|p| Vector::new(p[0] * scale[0], p[1] * scale[1], p[2] * scale[2])).collect();
+    SharedShape::convex_hull(&points)
 }
 
 type Read = (String, Option<Arc<Body>>);
@@ -197,6 +215,8 @@ struct Here {
     still: Option<ColliderHandle>,
     leaves: Vec<Option<ColliderHandle>>,
     at: Vec<M4>,
+    /// Where all of it stands.
+    stands: M4,
     /// Which leaves are on their way: nobody is caught by one.
     swings: Vec<bool>,
 }
@@ -208,6 +228,11 @@ pub struct Close {
     known: HashMap<String, Option<Arc<Body>>>,
     asked: HashSet<String>,
     here: HashMap<(usize, usize), Here>,
+    /// Entities that are solid as their models are, and which model that was.
+    firm: HashMap<Entity, (String, Here)>,
+    /// The hulls of those that have a body, by model and scale.
+    hulls: HashMap<(String, [u32; 3]), Option<SharedShape>>,
+    bodies: HashMap<String, Option<Arc<Body>>>,
     /// How doors were left.
     left: HashMap<(usize, usize), Moves>,
     steps: u64,
@@ -234,9 +259,63 @@ impl Close {
         self.steps += 1;
         if look {
             self.look(world, rigs, physics, patient);
+            self.firm(world, rigs, physics);
         }
         for here in self.here.values_mut() {
             here.follow(world, physics);
+        }
+        for (_, here) in self.firm.values_mut() {
+            here.moved(world, physics);
+            here.follow(world, physics);
+        }
+    }
+
+    /// Brings in the entities whose collider is their model.
+    fn firm(&mut self, world: &mut World, rigs: &mut Rigs, physics: &mut Physics3d) {
+        let mut is: Vec<(Entity, String, Collider, bool)> = Vec::new();
+        for (e, c) in world.query::<Collider>().filter(|(_, c)| c.shape == Shape::Model) {
+            if let Some(file) = world.get::<MeshRenderer>(e).and_then(|m| m.model.clone()) {
+                is.push((e, file, *c, world.has::<RigidBody>(e)));
+            }
+        }
+        let gone: Vec<Entity> = (self.firm.iter())
+            .filter(|(e, (file, _))| !is.iter().any(|(i, f, _, body)| i == *e && f == file && !body))
+            .map(|(e, _)| *e)
+            .collect();
+        for e in gone {
+            if let Some((_, here)) = self.firm.remove(&e) {
+                here.lift(physics);
+                world.remove::<Firm>(e);
+            }
+        }
+        for (e, file, own, body) in is {
+            if self.firm.contains_key(&e) {
+                continue;
+            }
+            let path = rigs.project().join(&file);
+            if body {
+                let scale = world.get::<Transform>(e).map_or([1.0; 3], |t| t.scale);
+                let hull = self
+                    .hulls
+                    .entry((file, scale.map(f32::to_bits)))
+                    .or_insert_with(|| hull(&bhippi_formats::read_parts(&path).ok()?, scale));
+                if let Some(hull) = hull {
+                    physics.fit(e, &own, hull);
+                }
+                continue;
+            }
+            let known = self.bodies.entry(file.clone()).or_insert_with(|| {
+                Some(Arc::new(Body::whole(&bhippi_formats::read_parts(&path).ok()?)))
+            });
+            let Some(known) = known.clone() else { continue };
+            // Its doors open when a script says so.
+            if known.opens() && !world.has::<Moves>(e) {
+                rigs.known(&file, known.rig.clone());
+                world.insert(e, Moves { auto: false, over: 0.8, ..Moves::default() });
+            }
+            world.insert(e, Firm(known.clone()));
+            let here = Here::of(world, physics, e, known, None, Some(&own));
+            self.firm.insert(e, (file, here));
         }
     }
 
@@ -351,7 +430,24 @@ impl Here {
         body: Arc<Body>,
         key: (usize, usize),
     ) -> Self {
+        let simple = physics.laid.seats.get(&key).copied();
+        Self::of(world, physics, entity, body, simple, None)
+    }
+
+    /// `own`: how the entity's own collider feels.
+    fn of(
+        world: &World,
+        physics: &mut Physics3d,
+        entity: Entity,
+        body: Arc<Body>,
+        simple: Option<ColliderHandle>,
+        own: Option<&Collider>,
+    ) -> Self {
         let m = world.world_matrix(entity);
+        let mut lay = |shape: SharedShape, at: Pose| match own {
+            Some(own) => physics.lay_own(entity, own, shape, at),
+            None => physics.lay(entity, shape, at),
+        };
         let by = size_of(&m);
         let still = body.still.as_ref().and_then(|s| {
             let shape = if (by - 1.0).abs() < 1e-3 {
@@ -360,7 +456,7 @@ impl Here {
                 let mesh = s.0.as_trimesh()?.clone().scaled(Vector::new(by, by, by));
                 SharedShape::new(mesh)
             };
-            Some(physics.lay(entity, shape, solid::pose(&m)))
+            Some(lay(shape, solid::pose(&m)))
         });
         let leaves: Vec<Option<ColliderHandle>> = body
             .leaves
@@ -370,10 +466,9 @@ impl Here {
                 // A leaf is as thin as it is, but not thinner than one feels.
                 let [x, y, z] = half.map(|v| v.max(0.01));
                 let large = half.iter().filter(|v| **v * 2.0 > STOPS).count() >= 2;
-                large.then(|| physics.lay(entity, SharedShape::cuboid(x, y, z), Pose::IDENTITY))
+                large.then(|| lay(SharedShape::cuboid(x, y, z), Pose::IDENTITY))
             })
             .collect();
-        let simple = physics.laid.seats.get(&key).copied();
         if let Some(simple) = simple {
             physics.stands(simple, false);
         }
@@ -384,7 +479,31 @@ impl Here {
             }
         }
         let swings = vec![false; at.len()];
-        Self { entity, body, simple, still, leaves, at, swings }
+        Self { entity, body, simple, still, leaves, at, stands: m, swings }
+    }
+
+    /// The entity was put somewhere else.
+    fn moved(&mut self, world: &World, physics: &mut Physics3d) {
+        let m = world.world_matrix(self.entity);
+        if m == self.stands {
+            return;
+        }
+        if let Some(still) = self.still {
+            physics.place(still, solid::pose(&m));
+        }
+        for (leaf, at) in self.leaves.iter().zip(&self.at) {
+            if let Some(leaf) = leaf {
+                physics.place(*leaf, solid::pose(&math::mul(&m, at)));
+            }
+        }
+        self.stands = m;
+    }
+
+    /// Nothing of it is in the way any more.
+    fn lift(&self, physics: &mut Physics3d) {
+        for c in self.still.iter().chain(self.leaves.iter().flatten()) {
+            physics.take(*c);
+        }
     }
 
     /// Its leaves stand where they are drawn.
@@ -406,9 +525,7 @@ impl Here {
     }
 
     fn leave(self, world: &mut World, physics: &mut Physics3d) {
-        for c in self.still.into_iter().chain(self.leaves.into_iter().flatten()) {
-            physics.take(c);
-        }
+        self.lift(physics);
         if let Some(simple) = self.simple {
             physics.stands(simple, true);
         }
@@ -435,9 +552,10 @@ pub struct Found {
 fn middles(world: &World, e: Entity) -> HashMap<usize, V3> {
     let m = world.world_matrix(e);
     let place = |own: &M4| math::point(&math::mul(&m, own), [0.0; 3]);
-    if let Some(stands) = world.get::<Stands>(e) {
-        let at = stands.body.places(world, e);
-        return stands.body.leaves.iter().zip(&at).map(|(l, at)| (l.bone, place(at))).collect();
+    let body = world.get::<Stands>(e).map(|s| &s.body);
+    if let Some(body) = body.or_else(|| world.get::<Firm>(e).map(|f| &f.0)) {
+        let at = body.places(world, e);
+        return body.leaves.iter().zip(&at).map(|(l, at)| (l.bone, place(at))).collect();
     }
     // Of another model only where it turns is known.
     let Some(rig) = moves::rig(world, e) else { return HashMap::new() };
@@ -471,7 +589,8 @@ pub fn near(world: &World, from: V3, reach: f32) -> Vec<Found> {
 pub fn at(world: &World, from: V3, way: V3, reach: f32) -> Option<Found> {
     let way = math::normalize(way);
     let mut best: Option<(f32, Option<Found>)> = None;
-    for (e, stands) in world.query::<Stands>() {
+    let pieces = world.query::<Stands>().map(|(e, s)| (e, &s.body));
+    for (e, body) in pieces.chain(world.query::<Firm>().map(|(e, f)| (e, &f.0))) {
         let m = world.world_matrix(e);
         let by = size_of(&m).max(1e-6);
         let ray = |to: &M4| {
@@ -486,11 +605,11 @@ pub fn at(world: &World, from: V3, way: V3, reach: f32) -> Option<Found> {
         };
         let own = ray(&m);
         if let Some(hit) =
-            stands.body.still.as_ref().and_then(|s| s.0.cast_local_ray(&own, reach / by, true))
+            body.still.as_ref().and_then(|s| s.0.cast_local_ray(&own, reach / by, true))
         {
             meets(hit * by, None);
         }
-        for (leaf, at) in stands.body.leaves.iter().zip(stands.body.places(world, e)) {
+        for (leaf, at) in body.leaves.iter().zip(body.places(world, e)) {
             let [x, y, z] = leaf.half.map(|v| v.max(0.01));
             let shape = SharedShape::cuboid(x, y, z);
             let Some(hit) = shape.cast_local_ray(&ray(&math::mul(&m, &at)), reach / by, true)
@@ -579,6 +698,66 @@ mod tests {
             ..Scene::default()
         })
         .unwrap()
+    }
+
+    /// A placed entity whose collider is its model: walls and a shut door
+    /// stop one, the open door does not; put away, nothing is left. With a
+    /// body it falls onto it by its hull.
+    #[test]
+    fn a_placed_house_is_solid_as_it_is_drawn() {
+        let dir = std::env::temp_dir().join(format!("bhippi-firm-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("house.glb"), house()).unwrap();
+        let mut world = World::default();
+        let own = Collider {
+            shape: Form::Model,
+            friction: 0.5,
+            restitution: 0.0,
+            density: 1.0,
+            sensor: false,
+        };
+        let model = |file: &str| MeshRenderer { model: Some(file.into()), ..Default::default() };
+        let house = world.spawn();
+        let stands = Transform { translation: [5.0, 0.0, 0.0], ..Transform::default() };
+        world.insert(house, stands);
+        world.insert(house, model("house.glb"));
+        world.insert(house, own);
+        let small = world.spawn();
+        let above = Transform { translation: [5.0, 6.0, -1.9], scale: [0.1; 3], ..stands };
+        world.insert(small, above);
+        world.insert(small, model("house.glb"));
+        world.insert(small, own);
+        world.insert(small, RigidBody::default());
+        let mut rigs = Rigs::new(&dir);
+        let (mut physics, mut close) = (Physics3d::default(), Close::default());
+        let mut run = |world: &mut World, steps: usize| -> Vec<Option<f32>> {
+            for _ in 0..steps {
+                close.step(world, &mut rigs, &mut physics, true);
+                physics.step(world, 1.0 / 60.0);
+                moves::step(world, &mut rigs, 1.0 / 60.0);
+            }
+            // At the wall, at the door, and at the wall where it was put later.
+            [(6.2, 0.0), (5.0, 0.0), (26.2, 0.0)]
+                .map(|(x, _)| physics.raycast([x, 1.4, 6.0], [0.0, 0.0, -1.0], 6.0))
+                .map(|hit| hit.map(|h| h.distance))
+                .into()
+        };
+        let hits = run(&mut world, 120);
+        assert!((hits[0].unwrap() - 4.0).abs() < 0.02 && hits[2].is_none(), "{hits:?}");
+        assert!((hits[1].unwrap() - 4.07).abs() < 0.02, "the door is shut: {hits:?}");
+        let [_, y, _] = world.get::<Transform>(small).unwrap().translation;
+        assert!((2.55..2.75).contains(&y), "it lies on the wall: {y}");
+        let door = at(&world, [5.0, 1.4, 3.0], [0.0, 0.0, -1.0], 2.5).unwrap();
+        assert_eq!(door.label, "Front door");
+        moves::set(&mut world, house, &door.part, Some(95.0), Some(0.3)).unwrap();
+        let hits = run(&mut world, 60);
+        assert!(hits[1].is_none_or(|d| d > 5.0), "the door is open: {hits:?}");
+        world.insert(house, Transform { translation: [25.0, 0.0, 0.0], ..stands });
+        let hits = run(&mut world, 10);
+        assert!(hits[0].is_none() && (hits[2].unwrap() - 4.0).abs() < 0.02, "{hits:?}");
+        world.remove::<Collider>(house);
+        assert_eq!(run(&mut world, 10), [None; 3]);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

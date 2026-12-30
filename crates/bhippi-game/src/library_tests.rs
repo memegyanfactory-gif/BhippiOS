@@ -160,7 +160,7 @@ fn search_ranks_by_name_then_tag() {
     let ids = |q: &str, k| -> Vec<String> {
         library.search(q, k, None).iter().map(|(_, i)| i.id.clone()).collect()
     };
-    assert_eq!(ids("chairs", None)[0], "chair");
+    assert!(ids("chairs", None)[0].contains("chair"));
     let barrels = ids("barrel", None);
     assert_eq!(barrels[0], "barrel", "the name counts more than the tag: {barrels:?}");
     assert!(barrels.contains(&"oil-drum".to_string()));
@@ -168,6 +168,16 @@ fn search_ranks_by_name_then_tag() {
     assert!(ids("wood", Some(ItemKind::Material)).iter().all(|i| i.ends_with("wood")));
     assert!(ids("spaceship", None).is_empty());
     assert_eq!(ids("", None).len(), library.items().count());
+}
+
+/// Models kept as command lists, as an own pack.
+fn recipes_to(own: &Path) {
+    let to = own.join("props");
+    std::fs::create_dir_all(&to).unwrap();
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/recipes/props");
+    for file in std::fs::read_dir(from).unwrap().map(|f| f.unwrap().path()) {
+        std::fs::copy(&file, to.join(file.file_name().unwrap())).unwrap();
+    }
 }
 
 /// The agent's way round: find, add, keep one's own, find it in another
@@ -178,23 +188,25 @@ fn an_agent_finds_adds_and_saves_assets() {
     let (yours, one, two) = (d.0.join("library"), d.0.join("one"), d.0.join("two"));
     std::fs::create_dir_all(&one).unwrap();
     std::fs::create_dir_all(&two).unwrap();
+    recipes_to(&yours);
     let run = |root: &Path, name: &str, args: Value| call(Some(&yours), root, name, &args);
 
-    let found = run(&one, "library_search", json!({ "query": "stool" })).unwrap();
-    assert_eq!(said(&found)["items"][0]["item"], "starter/stool");
+    let args = json!({ "query": "stool", "source": "yours" });
+    let found = run(&one, "library_search", args).unwrap();
+    assert_eq!(said(&found)["items"][0]["item"], "props/stool");
     assert_eq!(found.content[1]["type"], "image");
     let added =
-        run(&one, "library_add", json!({ "item": "starter/stool", "name": "bar-stool" })).unwrap();
+        run(&one, "library_add", json!({ "item": "props/stool", "name": "bar-stool" })).unwrap();
     assert_eq!(said(&added)["files"][0], "assets/models/bar-stool.glb");
     for end in [".glb", ".model.txt", ".paint.txt"] {
         assert!(one.join(format!("assets/models/bar-stool{end}")).is_file(), "{end}");
     }
     let credits = std::fs::read_to_string(one.join("docs/credits.md")).unwrap();
     assert!(credits.contains("bar-stool") && credits.contains("Free to use"), "{credits}");
-    let again = run(&one, "library_add", json!({ "item": "stool", "name": "bar-stool" }));
+    let again = run(&one, "library_add", json!({ "item": "props/stool", "name": "bar-stool" }));
     assert_eq!(again.unwrap_err().code, "file_exists");
     let wrong = run(&one, "library_add", json!({ "item": "stol" })).unwrap_err();
-    assert_eq!(wrong.did_you_mean[0], "stool");
+    assert!(wrong.did_you_mean[0].contains("stool"), "{:?}", wrong.did_you_mean);
 
     let mut save = json!({
         "file": "assets/models/bar-stool.glb", "name": "Bar stool, mine", "licence": "",
@@ -473,21 +485,23 @@ fn a_scan_is_lifted_onto_the_ground() {
 #[test]
 fn placing_twice_imports_once_and_never_replaces_an_edited_copy() {
     let d = Dir::new("place");
-    let library = Library::open(None, None);
+    let own = d.0.join("own");
+    recipes_to(&own);
+    let library = Library::open(Some(&own), None);
     let credits = || std::fs::read_to_string(d.0.join("docs/credits.md")).unwrap();
-    let (first, written) = add_to_place(&d.0, &library, "starter/chair").unwrap();
+    let (first, written) = add_to_place(&d.0, &library, "props/chair").unwrap();
     assert_eq!(first, "assets/models/chair.glb");
     assert_eq!(written.last().unwrap(), &("docs/credits.md".to_string(), None));
     let before = credits();
     assert_eq!(before.matches("- chair: ").count(), 1);
 
-    let (again, written) = add_to_place(&d.0, &library, "starter/chair").unwrap();
+    let (again, written) = add_to_place(&d.0, &library, "props/chair").unwrap();
     assert_eq!((again, written.len()), (first, 0));
     assert_eq!(credits(), before);
 
     let mine = d.0.join("assets/models/chair.model.txt");
     std::fs::write(&mine, "my own").unwrap();
-    let (next, written) = add_to_place(&d.0, &library, "starter/chair").unwrap();
+    let (next, written) = add_to_place(&d.0, &library, "props/chair").unwrap();
     assert_eq!(next, "assets/models/chair-2.glb");
     assert_eq!(written.last().unwrap().1.as_deref(), Some(before.as_str()));
     assert_eq!(std::fs::read_to_string(&mine).unwrap(), "my own");
@@ -516,8 +530,8 @@ fn items_are_found_by_category_and_style() {
     for i in chairs["items"].as_array().unwrap() {
         assert!(i["category"].as_str().unwrap().ends_with("/chairs"), "{i}");
     }
-    let made = run(json!({ "category": "furniture/seating", "style": "stylized" }));
-    assert_eq!(made["found"], 3, "{made}");
+    let beds = run(json!({ "category": "furniture/beds", "style": "realistic" }));
+    assert_eq!(beds["found"], 9, "{beds}");
     let wrong = call(None, &d.0, "library_search", &json!({ "style": "realistc" })).unwrap_err();
     assert_eq!(wrong.did_you_mean, ["realistic"]);
     // Looking first downloads nothing.
@@ -767,4 +781,110 @@ fn changes_that_cannot_be_are_told() {
     let raw = json!({ "item": "starter/raw-wood" });
     assert_eq!(call(None, &d.0, "library_look", &raw).unwrap_err().code, "not_made");
     assert!(!d.0.join("assets").exists() && !d.0.join("docs").exists());
+}
+
+fn png_of(out: &ToolOutput, name: &str) -> RgbaImage {
+    use base64::Engine as _;
+    let data = out.content.iter().find_map(|c| c["data"].as_str()).unwrap();
+    let data = base64::engine::general_purpose::STANDARD.decode(data).unwrap();
+    if let Ok(dir) = std::env::var("BHIPPI_SHOW") {
+        std::fs::write(format!("{dir}/{name}.png"), &data).unwrap();
+    }
+    image::load_from_memory(&data).unwrap().to_rgba8()
+}
+
+/// U63: buildings, roads, stones, furniture and plants are in the program
+/// with their settings and a picture; what they replace is still found by
+/// the old name.
+#[test]
+fn every_piece_on_the_lists_is_in_the_program() {
+    let mut all = 0;
+    for pack in library_pieces::packs() {
+        assert!(!pack.pack.items.is_empty(), "{} opens", pack.id);
+        for item in &pack.pack.items {
+            let of = library_made::Maker::of(&item.files[0]).unwrap();
+            assert!(of.has(&item.files[0]), "{}: {}", item.id, item.files[0]);
+            let picture = pack.thumbnail(item).unwrap_or_else(|| panic!("{}: no picture", item.id));
+            assert!(image::load_from_memory(&picture).is_ok(), "{}", item.id);
+            assert!(item.triangles.is_some() && item.size_m.is_some(), "{}", item.id);
+            all += 1;
+        }
+    }
+    assert!(all > 240, "{all}");
+    let library = Library::open(None, None);
+    for old in ["chair", "stool", "table", "shelf", "bench", "lamp-post"] {
+        for id in [old.to_string(), format!("starter/{old}")] {
+            let (_, item) = library.find(&id).unwrap();
+            assert!(item.style.is_some() && item.id != old, "{id}: {}", item.id);
+        }
+    }
+}
+
+/// U63: an agent finds a piece, looks at it, changes it, and takes it; what
+/// it added is as it asked for.
+#[test]
+fn pieces_are_seen_changed_and_taken() {
+    let d = Dir::new("pieces");
+    let run = |tool: &str, args: Value| call(None, &d.0, tool, &args);
+    let tall = |file: &str| {
+        let m = bhippi_formats::read(&d.0.join(file)).unwrap();
+        let all = m.meshes.iter().flat_map(|m| &m.positions);
+        let (lo, hi) = all.fold(([f32::MAX; 3], [f32::MIN; 3]), |(lo, hi), p| {
+            ([0, 1, 2].map(|k| lo[k].min(p[k])), [0, 1, 2].map(|k| hi[k].max(p[k])))
+        });
+        [0, 1, 2].map(|k| hi[k] - lo[k])
+    };
+    // A house with one more floor.
+    let found = said(&run("library_search", json!({ "query": "victorian house" })).unwrap());
+    assert_eq!(found["items"][0]["item"], "buildings/house-victorian", "{found}");
+    let house = "buildings/house-victorian";
+    let out = run("library_look", json!({ "item": house })).unwrap();
+    png_of(&out, "house");
+    let facts = said(&out);
+    assert_eq!(facts["can_change"]["blocks"][0]["floors"], json!([3.2, 3.0, 2.7]), "{facts}");
+    let more = json!({
+        "blocks.0.floors": [3.2, 3.0, 2.9, 2.7],
+        "rows": { "front.3": ["window", "window", "window"] },
+    });
+    png_of(
+        &run("library_look", json!({ "item": house, "changes": more })).unwrap(),
+        "house-one-more",
+    );
+    let add = |item: &str, name: &str, changes: Value| {
+        let args = json!({ "item": item, "name": name, "pictures": 256, "changes": changes });
+        said(&run("library_add", args).unwrap())["files"][0].as_str().unwrap().to_string()
+    };
+    let (was, is) = (tall(&add(house, "house", json!({}))), tall(&add(house, "tall", more)));
+    assert!((is[1] - was[1] - 2.9).abs() < 0.3, "{was:?} {is:?}");
+    assert!(d.0.join("assets/models/tall.building.json").is_file());
+
+    // A wider bed.
+    let bed = "furniture/furniture-bed-boards";
+    let was = tall(&add(bed, "bed", json!({})));
+    let wide = json!({ "parts.0.with.w": 1.8 });
+    png_of(&run("library_look", json!({ "item": bed, "changes": wide })).unwrap(), "bed-wide");
+    let is = tall(&add(bed, "wide-bed", wide));
+    assert!((is[0] - was[0] - 0.4).abs() < 0.08, "{was:?} {is:?}");
+
+    // What is not there is told, and nothing is made.
+    let e = run("library_add", json!({ "item": bed, "name": "x", "changes": { "parts.9.with.w": 2 } }))
+        .unwrap_err();
+    assert!(!e.message.is_empty() && !d.0.join("assets/models/x.glb").exists(), "{e:?}");
+}
+
+/// U63: another season, and a light one for a wood.
+#[test]
+fn a_plant_has_seasons_and_a_light_version() {
+    let d = Dir::new("plant");
+    let run = |tool: &str, args: Value| call(None, &d.0, tool, &args);
+    let birch = "plants/birch";
+    let green = png_of(&run("library_look", json!({ "item": birch })).unwrap(), "birch");
+    let autumn = json!({ "item": birch, "changes": { "season": "autumn" } });
+    let gold = png_of(&run("library_look", autumn).unwrap(), "birch-autumn");
+    let warm = |p: &RgbaImage| p.pixels().filter(|c| c[0] > 70 && c[0] > c[1].saturating_add(12)).count();
+    assert!(warm(&gold) > warm(&green) + 5_000, "{} {}", warm(&green), warm(&gold));
+    let args = json!({ "item": birch, "name": "far-birch", "light": true });
+    let out = said(&run("library_add", args).unwrap());
+    let light = bhippi_formats::read(&d.0.join(out["files"][0].as_str().unwrap())).unwrap();
+    assert!(light.stats.triangles <= 8_000, "{}", light.stats.triangles);
 }
