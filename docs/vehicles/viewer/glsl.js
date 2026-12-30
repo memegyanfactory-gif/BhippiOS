@@ -515,8 +515,10 @@ int domeAt(vec3 p,out vec3 c,out vec4 f){for(int i=0;i<4;i++)if(uBeam[i].w>0.){f
   // pictures show: as much as one sees of the clean paint takes the new
   // colour, what lies on it stays. How much lies there the lacquer's picture
   // tells, or else how much duller the place is than the clean paint.
+  // Walls have tiles of true size for their colour, and what weather left there
+  // is a picture of its own: it stands where others keep the one that glows.
   const SKIN = `
-uniform vec4 uM[11];uniform sampler2D tBase,tMR;
+uniform vec4 uM[11];uniform sampler2D tBase,tMR,tEmi;
 vec2 setOf(float k){return k>1.5?vU.zw:vU.xy;}
 vec3 repaint(vec3 p,vec3 now,float on){vec3 was=max(uM[9].rgb,vec3(.002)),k=p/was;float q=min(k.r,min(k.g,k.b)),s=min(q,on<0.?1.2:1.15*(1.-on));vec3 r=max(p-s*was,0.);
  if(on>=0.)return now*s+r*smoothstep(0.,.3,on);
@@ -527,7 +529,8 @@ void skin(out vec4 base,out float metal,out float rough,out float coat){
   if(uM[8].w>.5){coat*=t.r;on=1.-t.r;}
   if(other){vec2 q=t.gb*uM[10].zw;float far=q.x-uM[10].x;if(on<0.)on=smoothstep(.06,.42,far);rough=mix(clamp(rough+far,.02,1.),q.x,on);metal=mix(metal,q.y,on);}
   else{rough*=t.g;metal*=t.b;}}
- if(uM[5].x>.5){vec4 t=texture(tBase,setOf(uM[5].x)*uM[6].w);if(other)base.rgb=repaint(t.rgb,base.rgb,on);else base*=t;}}
+ if(uM[5].x>.5){vec4 t=texture(tBase,setOf(uM[5].x)*uM[6].w);if(other)base.rgb=repaint(t.rgb,base.rgb,on);else base*=t;}
+ if(uM[6].x<-.5)base.rgb*=texture(tEmi,setOf(-uM[6].x)*uM[8].z).rgb*1.25;}
 `;
   // How light it is in a room (room.js), at a place for a surface that faces n:
   // by day, and in the fourth from the lamps in it. The six sides lie one over
@@ -621,7 +624,7 @@ in vec3 vL;
 out vec4 o;
 #endif
 uniform mat4 uAnim;` + SKIN + `
-uniform sampler2D tNor,tGuide,tEmi,tWear,tDetail;
+uniform sampler2D tNor,tGuide,tWear,tDetail;
 #ifdef HALL
 #define tSlope tDetail
 #define tPeel tDetail

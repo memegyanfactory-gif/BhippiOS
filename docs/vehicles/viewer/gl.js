@@ -84,7 +84,7 @@
       if (!gl) throw new Error('This browser has no WebGL 2.');
       if (!gl.getExtension('EXT_color_buffer_float')) throw new Error('This graphics card cannot draw into floating point pictures.');
       gl.getExtension('OES_texture_float_linear'); this.adds = !!gl.getExtension('EXT_float_blend');
-      this.aniso = gl.getExtension('EXT_texture_filter_anisotropic');
+      this.aniso = gl.getExtension('EXT_texture_filter_anisotropic'); this.flattest = this.aniso ? gl.getParameter(this.aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT) : 1;
       this.programs = new Map(); this.started = new Map(); gl.getExtension('KHR_parallel_shader_compile');
       this.empty = gl.createVertexArray();
       this.units = [];
@@ -180,7 +180,8 @@
     // After anything that touches textures by itself.
     forget() { this.units.length = 0; }
 
-    texture({ w, h, data = null, format = 'RGBA8', mips = false, wrap = false, nearest = false, levels = 0 }) {
+    // `flat`: how sharp it stays where one looks along it, 1 to 16.
+    texture({ w, h, data = null, format = 'RGBA8', mips = false, wrap = false, nearest = false, levels = 0, flat = 8 }) {
       const gl = this.gl, t = gl.createTexture();
       const [inner, fmt, type] = {
         RGBA8: [gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE], SRGB: [gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE], R8: [gl.R8, gl.RED, gl.UNSIGNED_BYTE], RG8: [gl.RG8, gl.RG, gl.UNSIGNED_BYTE],
@@ -201,7 +202,7 @@
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, hard ? gl.NEAREST : n > 1 ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap ? gl.REPEAT : gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap ? gl.REPEAT : gl.CLAMP_TO_EDGE);
-      if (mips && this.aniso && !hard) gl.texParameterf(gl.TEXTURE_2D, this.aniso.TEXTURE_MAX_ANISOTROPY_EXT, 8);
+      if (mips && this.aniso && !hard) gl.texParameterf(gl.TEXTURE_2D, this.aniso.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(flat, this.flattest));
       t.w = w; t.h = h; t.levels = n;
       return t;
     }

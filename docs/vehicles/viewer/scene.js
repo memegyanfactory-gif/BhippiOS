@@ -222,7 +222,7 @@
       this.all = vao(glb.idx);
       // Pictures, each once for colours and once for plain numbers.
       const made = new Map();
-      const pic = (t, srgb) => { if (!t) return null; const k = t.image + (srgb ? 's' : ''); if (!made.has(k)) { const im = glb.images[t.image]; made.set(k, g.texture({ w: im.width, h: im.height, data: im, format: srgb ? 'SRGB' : 'RGBA8', mips: true, wrap: true })); } return made.get(k); };
+      const pic = (t, srgb) => { if (!t) return null; const k = t.image + (srgb ? 's' : ''); if (!made.has(k)) { const im = glb.images[t.image]; made.set(k, g.texture({ w: im.width, h: im.height, data: im, format: srgb ? 'SRGB' : 'RGBA8', mips: true, wrap: true, flat: t.set ? 16 : 8 })); } return made.get(k); };
       this.mats = glb.mats.map((m) => {
         const f0 = ((m.ior - 1) / (m.ior + 1)) ** 2, on = (t) => (t ? t.set + 1 : 0), lit = m.emit[0] + m.emit[1] + m.emit[2] > 0, name = m.name.toLowerCase();
         const amber = lit && m.emit[0] > m.emit[2] * 4 && m.emit[1] > m.emit[0] * 0.08 && m.emit[1] < m.emit[0] * 0.75, screen = /screen|lcd|display|gauge|readout/.test(name);
@@ -230,10 +230,10 @@
         u.set([...m.base], 0); u.set([m.metal, m.rough, m.coat, m.coatRough], 4); const beam = lit && !amber && !screen && /beam|projector|bulb/.test(name), most = Math.max(...m.emit), glow = beam ? Math.max(1, 3.5 / most) : 1;
         u.set([...m.emit.map((x) => x * glow), !lit ? 0 : amber ? 2 : screen ? 3 : beam ? 5 : 1], 8);
         u.set([m.surface, m.flakes, m.flake, m.wearUv], 12); u.set([f0, m.trans, m.normalScale, m.tGuide ? m.occ : 0], 16);
-        u.set([on(m.tBase), on(m.tMR), on(m.tNor), on(m.tGuide)], 20); u.set([on(m.tEmi), m.blend ? 1 : 0, 0, m.tBase ? m.tBase.scale : 1], 24);
+        u.set([on(m.tBase), on(m.tMR), on(m.tNor), on(m.tGuide)], 20); if (m.tEmi && m.tStain) console.warn(m.name + ': glows by a picture, so its stain is left out.'); const also = m.tEmi || m.tStain; u.set([m.tEmi || !also ? on(m.tEmi) : -on(also), m.blend ? 1 : 0, 0, m.tBase ? m.tBase.scale : 1], 24);
         // How often each picture lies on it, whether one of them holds the lacquer too, and the clean paint.
-        const size = (t) => (t ? t.scale : 1); u.set([size(m.tMR), size(m.tNor), size(m.tEmi), m.tCoat && m.tMR && m.tCoat.image === m.tMR.image ? 1 : 0, ...(m.paint || [0, 0, 0]), 0], 32);
-        return { turned: /disc|rotor/.test(name) && m.surface === SURFACE.metal, ...m, u, lit, red: lit && m.emit[0] > (m.emit[1] + m.emit[2]) * 2 && !amber, amber, screen, tex: { tBase: pic(m.tBase, true), tMR: pic(m.tMR), tNor: pic(m.tNor), tGuide: pic(m.tGuide), tEmi: pic(m.tEmi, true) } };
+        const size = (t) => (t ? t.scale : 1); u.set([size(m.tMR), size(m.tNor), size(also), m.tCoat && m.tMR && m.tCoat.image === m.tMR.image ? 1 : 0, ...(m.paint || [0, 0, 0]), 0], 32);
+        return { turned: /disc|rotor/.test(name) && m.surface === SURFACE.metal, ...m, u, lit, red: lit && m.emit[0] > (m.emit[1] + m.emit[2]) * 2 && !amber, amber, screen, tex: { tBase: pic(m.tBase, true), tMR: pic(m.tMR), tNor: pic(m.tNor), tGuide: pic(m.tGuide), tEmi: pic(also, true) } };
       });
       // Places and directions as pictures: the light is worked out point by point.
       this.rows = Math.ceil(glb.count / 1024); this.lay(glb.pos, glb.nor);
@@ -372,11 +372,19 @@
 
     // The colour its picture has at each point, and the number of its material;
     // and how rough and how much metal each material is where it is clean.
+    // Of tiles that is their mean, with what weather left at the place.
     tones(glb) {
-      const px = new Uint8Array(this.rows * 4096).fill(255), of = new Map();
+      const px = new Uint8Array(this.rows * 4096).fill(255), of = new Map(), lin = Float32Array.from({ length: 256 }, (_, i) => BV.toLinear(i / 255)), back = Uint8Array.from({ length: 1025 }, (_, i) => Math.round(BV.toShown(i / 1024) * 255)), means = new Map();
       const look = (t) => { if (!of.has(t.image)) { const c = new OffscreenCanvas(256, 256), x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(glb.images[t.image], 0, 0, 256, 256); of.set(t.image, x.getImageData(0, 0, 256, 256).data); } return of.get(t.image); };
+      const mean = (t) => { if (!means.has(t.image)) { const d = look(t), c = [0, 0, 0]; for (let i = 0; i < d.length; i += 4) for (let k = 0; k < 3; k++) c[k] += lin[d[i + k]]; means.set(t.image, c.map((x) => (x * 4) / d.length)); } return means.get(t.image); };
       for (const q of this.groups) for (const p of q.prims) {
-        const m = glb.mats[p.mat], d = m.tBase ? look(m.tBase) : null, k = m.tBase && m.tBase.set ? 2 : 0, z = d ? m.tBase.scale : 1;
+        const m = glb.mats[p.mat], tiles = m.tBase && m.tBase.set === 1, s = m.tEmi ? null : m.tStain;
+        if (tiles || s) {
+          const c = m.tBase ? mean(m.tBase) : [1, 1, 1], d = s ? look(s) : null, k = s && s.set ? 2 : 0;
+          for (let i = p.first; i < p.first + p.count; i++) { const o = glb.idx[i] * 4; let j = 0; if (d) { const a = glb.uv[o + k] * s.scale, b = glb.uv[o + k + 1] * s.scale; j = ((Math.floor((b - Math.floor(b)) * 256) & 255) * 256 + (Math.floor((a - Math.floor(a)) * 256) & 255)) * 4; } px[o + 3] = p.mat; for (let e = 0; e < 3; e++) px[o + e] = back[Math.round(Math.min(1, d ? c[e] * lin[d[j + e]] * 1.25 : c[e]) * 1024)]; }
+          continue;
+        }
+        const d = m.tBase ? look(m.tBase) : null, k = m.tBase && m.tBase.set ? 2 : 0, z = d ? m.tBase.scale : 1;
         for (let i = p.first; i < p.first + p.count; i++) { const v = glb.idx[i], o = v * 4; px[o + 3] = p.mat; if (d) { const a = glb.uv[o + k] * z, b = glb.uv[o + k + 1] * z, x = Math.floor((a - Math.floor(a)) * 256) & 255, y = Math.floor((b - Math.floor(b)) * 256) & 255, j = (y * 256 + x) * 4; px[o] = d[j]; px[o + 1] = d[j + 1]; px[o + 2] = d[j + 2]; } }
       }
       for (const m of this.mats) m.clean = { metal: m.metal, rough: m.rough };
@@ -412,7 +420,7 @@
     }
     table() {
       const t = this.tree, at = t.mats * 4;
-      this.mats.forEach((m, i) => { const u = m.u; const c = this.paint && this.coats.has(i) ? { metal: u[4], rough: u[5] } : m.clean; t.data.set([u[0], u[1], u[2], c.metal, u[8], u[9], u[10], u[11], ...Car.through(m), m.clear ? 1 : 0, c.rough, u[16], u[6], u[7]], at + i * 16); });
+      this.mats.forEach((m, i) => { const u = m.u; const c = this.paint && this.coats.has(i) && !this.tiled(m) ? { metal: u[4], rough: u[5] } : m.clean; t.data.set([u[0], u[1], u[2], c.metal, u[8], u[9], u[10], u[11], ...Car.through(m), m.clear ? 1 : 0, c.rough, u[16], u[6], u[7]], at + i * 16); });
       const area = [0, 0, 0, 0]; this.mats.forEach((m) => { if (m.clear && !/lens|lamp|optic|light/i.test(m.name)) { const c = Car.through(m); for (let k = 0; k < 3; k++) area[k] += c[k] * m.area; area[3] += m.area; } }); this.pane = area[3] ? area.slice(0, 3).map((c) => Math.pow(c / area[3], 1.5)) : [0.8, 0.82, 0.8];
     }
     static runs(glb) { const r = []; for (const q of glb.groups) for (const p of q.prims) r.push(p.first, p.count, p.mat, glb.mats[p.mat].clear ? 1 : 0); return new Uint32Array(r); }
@@ -522,23 +530,26 @@
       this.coats = new Set(m ? this.mats.map((q, i) => i).filter((i) => { const q = this.mats[i]; return i === best || (q.surface === SURFACE.paint && q.name === m.name && own(q).every((x, k) => Math.abs(x - own(m)[k]) < 2e-3)); }) : []);
       this.ownPaint = m ? { color: BV.hexOf(own(m)), flakes: m.flakes, flake: m.flake * 1000, rough: m.clean.rough, metal: m.clean.metal, coat: m.coat, coatRough: m.coatRough, pearl: 0 } : null;
     }
+    // Tiles are drawn in one colour and take another one wholly: they stay what
+    // they are, joints and all, and no finish of a car goes on them.
+    tiled(m) { return !!m.tBase && m.tBase.set === 1 && !!m.paint; }
     // The paint as chosen in the panel, or its own again (null).
     setPaint(p) {
       this.paint = p; if (!this.mats[this.main]) return; const bare = !!p && p.color !== this.ownPaint.color, c = p ? BV.hex(p.color) : null;
       for (const i of this.coats) {
-        const m = this.mats[i], u = m.u, dirt = !!p && !!m.paint && !!m.tBase; u[39] = dirt ? 1 : 0;
+        const m = this.mats[i], u = m.u; if (this.tiled(m)) { u.set(p ? [...c.map((x, k) => x / Math.max(m.paint[k], 0.002)), m.base[3]] : m.base, 0); continue; } const dirt = !!p && !!m.paint && !!m.tBase; u[39] = dirt ? 1 : 0;
         if (!p) { u.set(m.base, 0); u.set([m.metal, m.rough, m.coat, m.coatRough], 4); u[13] = m.flakes; u[14] = m.flake; u[20] = m.tBase ? m.tBase.set + 1 : 0; u[21] = m.tMR ? m.tMR.set + 1 : 0; continue; }
         u.set([...c, 1], 0); u.set([p.metal, p.rough, p.coat, p.coatRough], 4); u[13] = p.flakes; u[14] = p.flake / 1000; u[20] = (dirt || !bare) && m.tBase ? m.tBase.set + 1 : 0; u[21] = dirt && m.tMR ? m.tMR.set + 1 : 0;
       }
       const m = this.mats[this.main]; this.recoat(p && m.paint && m.tBase ? 2 : bare ? 1 : 0); if (!p) { this.pearl = [0, 0, 0, 0]; return; }
       // A pearl leans to the next colour round the wheel.
-      const [r, g, b] = c; this.pearl = [Math.min(1, b * 0.7 + 0.25 + r * 0.2), Math.min(1, r * 0.35 + 0.12 + g * 0.2), Math.min(1, g * 0.6 + 0.35 + b * 0.3), p.pearl || 0];
+      const [r, g, b] = c; this.pearl = [Math.min(1, b * 0.7 + 0.25 + r * 0.2), Math.min(1, r * 0.35 + 0.12 + g * 0.2), Math.min(1, g * 0.6 + 0.35 + b * 0.3), this.tiled(m) ? 0 : p.pearl || 0];
     }
 
     // Rays and the light that goes from part to part learn of new paint too.
     // `how`: 0 its own picture, 1 none, 2 the dirt of it over another paint.
     recoat(how) {
-      const g = this.g, gl = g.gl; if (how !== (this.how || 0)) { this.how = how; let px = this.tint; if (how) { px = px.slice(); const lin = Array.from({ length: 256 }, (_, i) => BV.toLinear(i / 255)), back = Uint8Array.from({ length: 1025 }, (_, i) => Math.round(BV.toShown(i / 1024) * 255)), was = this.mats.map((m) => (m.paint || [1, 1, 1]).map((x) => Math.max(x, 0.002))); for (let o = 0; o < px.length; o += 4) { const i = px[o + 3]; if (!this.coats.has(i)) continue; const w = was[i]; px[o] = px[o + 1] = px[o + 2] = how === 1 ? 255 : back[Math.round(Math.min(1, lin[px[o]] / w[0], lin[px[o + 1]] / w[1], lin[px[o + 2]] / w[2]) * 1024)]; } } gl.activeTexture(g.spare); gl.bindTexture(gl.TEXTURE_2D, this.tAlb); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 1024, this.rows, gl.RGBA, gl.UNSIGNED_BYTE, px); }
+      const g = this.g, gl = g.gl; if (how !== (this.how || 0)) { this.how = how; let px = this.tint; if (how) { px = px.slice(); const lin = Array.from({ length: 256 }, (_, i) => BV.toLinear(i / 255)), back = Uint8Array.from({ length: 1025 }, (_, i) => Math.round(BV.toShown(i / 1024) * 255)), was = this.mats.map((m) => (m.paint || [1, 1, 1]).map((x) => Math.max(x, 0.002))); for (let o = 0; o < px.length; o += 4) { const i = px[o + 3]; if (!this.coats.has(i)) continue; if (this.tiled(this.mats[i])) continue; const w = was[i]; px[o] = px[o + 1] = px[o + 2] = how === 1 ? 255 : back[Math.round(Math.min(1, lin[px[o]] / w[0], lin[px[o + 1]] / w[1], lin[px[o + 2]] / w[2]) * 1024)]; } } gl.activeTexture(g.spare); gl.bindTexture(gl.TEXTURE_2D, this.tAlb); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 1024, this.rows, gl.RGBA, gl.UNSIGNED_BYTE, px); }
       this.coatN++; if (!this.tTree) return; this.table(); const t = this.tree, at = t.mats * 4; gl.activeTexture(g.spare); gl.bindTexture(gl.TEXTURE_2D, this.tTree); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, t.mats / 2048, 2048, 1, gl.RGBA, gl.FLOAT, t.data.subarray(at, at + 8192)); this.stillOld = true;
     }
 

@@ -172,7 +172,7 @@
         trans, clear: blend || trans > 0, blend, twoSided: !!m.doubleSided,
         emit: (m.emissiveFactor || [0, 0, 0]).map((v) => v * strength), flakes: x.flakes || 0, flake: (x.flake_size_mm || 0.35) / 1000, wearUv: x.wear_uv === undefined ? 1 : x.wear_uv, lamp: x.lamp || null,
         normalScale: m.normalTexture && m.normalTexture.scale !== undefined ? m.normalTexture.scale : 1, occ: m.occlusionTexture && m.occlusionTexture.strength !== undefined ? m.occlusionTexture.strength : 1,
-        tBase: tex(p.baseColorTexture), tMR: tex(p.metallicRoughnessTexture), tNor: tex(m.normalTexture), tGuide: tex(m.occlusionTexture), tEmi: tex(m.emissiveTexture), tCoat: tex(c.clearcoatTexture),
+        tBase: tex(p.baseColorTexture), tMR: tex(p.metallicRoughnessTexture), tNor: tex(m.normalTexture), tGuide: tex(m.occlusionTexture), tEmi: tex(m.emissiveTexture), tCoat: tex(c.clearcoatTexture), tStain: tex(x.stain),
         // What its colour picture shows where the paint is clean; the rest of it is dirt.
         paint: Array.isArray(x.paint) && x.paint.length > 2 ? x.paint.slice(0, 3).map(Number) : null,
       };
