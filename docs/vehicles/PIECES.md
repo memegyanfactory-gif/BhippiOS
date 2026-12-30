@@ -212,22 +212,22 @@ stands in `FLEET.md`. 419 pieces now.
 | tank-heavy | Bastion 90 | Heavy tank, 1940s | 337,769 | 9.3 m |
 | tank-destroyer | Badger 75 | Tank destroyer, 1940s | 239,337 | 7.3 m |
 | tank-1917 | Old Rhino | Heavy tank, 1917 | 299,424 | 7.2 m |
-| gun-towed | Longbow 105 | Field howitzer, 1940s | 48,816 | 5.5 m |
+| gun-towed | Longbow 105 | Field howitzer, 1940s | 50,968 | 5.5 m |
 | apc-wheeled | Vanguard 8x8 | Wheeled carrier 8x8 | 268,169 | 6.9 m |
-| armoured-car | Kestrel 37 | Armoured car, 1940s | 183,002 | 4.7 m |
+| armoured-car | Kestrel 37 | Armoured car, 1940s | 187,218 | 4.7 m |
 | mrap | Citadel | Mine-proof truck | 204,096 | 6.4 m |
-| scout-car | Whippet | Scout car, 1940s | 130,206 | 5.7 m |
+| scout-car | Whippet | Scout car, 1940s | 135,174 | 5.7 m |
 | half-track | Teamster | Half-track carrier, 1940s | 197,410 | 6.1 m |
-| jeep-field | Wayfarer | Field car, 1940s | 112,516 | 3.6 m |
-| patrol-4x4 | Coyote | Patrol vehicle 4x4 | 160,987 | 5.7 m |
+| jeep-field | Wayfarer | Field car, 1940s | 119,330 | 3.6 m |
+| patrol-4x4 | Coyote | Patrol vehicle 4x4 | 170,652 | 5.7 m |
 | robot-scout | Beetle | Scout robot | 58,492 | 1.5 m |
-| army-truck | Porter 6x6 | Army truck 6x6 | 207,949 | 7.6 m |
+| army-truck | Porter 6x6 | Army truck 6x6 | 213,780 | 7.6 m |
 | army-ambulance | Samaritan | Field ambulance 4x4 | 160,995 | 6.7 m |
 | army-fuel | Dromedary | Army fuel truck 6x6 | 219,565 | 7.8 m |
 | army-rockets | Hailstorm | Rocket launcher truck | 203,106 | 7.6 m |
 | army-command | Council | Command truck 6x6 | 270,156 | 9.0 m |
-| army-radar | Owl | Radar truck 8x8 | 269,835 | 10.5 m |
-| army-missile | Obelisk | Missile truck 8x8 | 211,662 | 12.2 m |
+| army-radar | Owl | Radar truck 8x8 | 277,341 | 10.5 m |
+| army-missile | Obelisk | Missile truck 8x8 | 219,472 | 12.2 m |
 | army-transporter | Behemoth | Tank transporter | 384,692 | 16.7 m |
 | snow-carrier | Husky | Snow carrier on tracks | 261,859 | 7.2 m |
 
