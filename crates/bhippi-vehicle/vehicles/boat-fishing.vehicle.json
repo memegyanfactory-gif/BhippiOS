@@ -153,7 +153,7 @@
     {"t": "kit", "kit": "boat_cleat", "at": [1.5261, 1.096, 0.6], "rot": [0, -1.0896, 0], "both": true},
     {"t": "kit", "kit": "boat_cleat", "at": [1.474, 0.996, -4.9], "rot": [0, 2.2061, 0], "both": true},
     {"t": "kit", "kit": "boat_fender", "at": [1.6987, 1.2237, 1.7], "scale": 1, "both": true, "with": {"m": "tone2", "e": "tone2"}},
-    {"t": "kit", "kit": "boat_fender", "at": [1.7581, 1.0351, -2.2], "scale": 1, "both": true, "with": {"m": "tone2", "e": "tone2"}},
+    {"t": "kit", "kit": "boat_fender", "at": [1.764, 1.0351, -1.25], "scale": 1, "both": true, "with": {"m": "tone2", "e": "tone2"}},
     {"t": "kit", "kit": "boat_bowlight", "at": [0, 1.6162, 5.25], "scale": 1.2},
     {"t": "kit", "kit": "boat_anchor", "at": [0, 1.629, 5.35], "scale": 1.05, "with": {"m": "chrome"}},
     {"t": "kit", "kit": "boat_eye", "at": [0, 0.8, 5.549], "rot": [90, 0, 0], "scale": 1.4},
