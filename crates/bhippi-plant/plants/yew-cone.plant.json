@@ -1,0 +1,23 @@
+{
+  "format": "bhippi-plant",
+  "version": 1,
+  "name": "Cut cone of yew",
+  "kind": "Clipped bush",
+  "category": "hedges",
+  "order": 45050,
+  "about": "A tall clipped cone.",
+  "habit": "fill",
+  "seed": 6,
+  "age": 0.8,
+  "height": 2.2,
+  "crown": {"shape": "ball", "width": 1.1},
+  "trunk": {"r": 0.014, "stems": 1},
+  "branches": [
+    {}
+  ],
+  "bark": "bush",
+  "fill": {"ball": [0.55, 1.1, 0.55], "cone": true, "deep": 0.11, "rough": 0.018, "gap": 0.24},
+  "leaf": {"kind": "yew", "size": 0.024, "n": 480000, "per": 44, "shoot": 0.12, "twigs": 4, "way": "flat", "angle": 62, "droop": 0.0, "sky": 0.4, "fine": 0.012},
+  "season": "summer",
+  "wind": 0.35
+}

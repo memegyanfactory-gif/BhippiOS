@@ -1,0 +1,25 @@
+{
+  "format": "bhippi-plant",
+  "version": 1,
+  "name": "Hydrangea",
+  "kind": "Bush",
+  "category": "bushes",
+  "order": 44070,
+  "about": "Large soft leaves under round heads of blue flowers.",
+  "habit": "spread",
+  "seed": 9,
+  "age": 0.8,
+  "height": 1.25,
+  "crown": {"shape": "dome", "width": 1.5, "from": 0.05, "full": 0.85, "lumps": 0.6, "billows": 12, "shell": 0.5},
+  "trunk": {"r": 0.012, "taper": 0.6, "lean": 2, "bend": 10, "flare": 0.2, "roots": 0, "fork": 0.62, "stems": 9, "apart": 34},
+  "branches": [
+    {"n": 16, "angle": [22, 55], "length": 0.8, "up": 0.4, "gnarl": 0.3},
+    {"n": 3, "angle": [30, 55], "length": 0.8, "up": 0.4, "gnarl": 0.3},
+    {"up": 0.3, "gnarl": 0.3}
+  ],
+  "bark": "bush",
+  "leaf": {"kind": "lilac", "size": 0.135, "n": 1500, "per": 6, "shoot": 0.17, "twigs": 0, "way": "opposite", "angle": 66, "droop": 0.3, "sky": 0.7, "fine": 1.0},
+  "season": "summer",
+  "wind": 1.0,
+  "flower": {"kind": "hydrangea-floret", "size": 0.026, "n": 2860, "per": 110, "shoot": 0.035, "twigs": 0, "way": "bloom", "angle": 112, "droop": 0, "sky": 0.2, "fine": 1.0, "stand": 0.85, "inner": 0.0}
+}

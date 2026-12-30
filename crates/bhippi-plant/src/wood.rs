@@ -95,6 +95,7 @@ pub fn mesh(g: &Grown, s: &Spec, fit: &Fit, (relief, low): Ridges<'_>, to: &mut 
         }
         let r = b.r[b.r.len() / 4];
         let out = match () {
+            () if s.habit == "fronds" => &mut to.thin,
             () if b.r[0].max(r) < fit.thin && b.on.is_some() => &mut to.thin,
             () if b.r[0] >= fit.strong => &mut to.bark,
             () => &mut to.young,
@@ -119,8 +120,12 @@ fn tube(g: &Grown, i: usize, s: &Spec, fit: &Fit, out: &mut Mesh) {
     let mut start = 0.0;
     if let Some((p, k)) = parent {
         let along = tangent(p, k);
-        let away = first.across(along).len().max(0.35);
-        let leave = (p.r[k] / away).min(long * 0.45);
+        // Where it comes out of the parent's skin.
+        let mut leave = 0.0;
+        while leave < long * 0.45 && (way.get(leave).0 - p.p[k]).across(along).len() < p.r[k] * 0.97
+        {
+            leave += (p.r[k] * 0.06).max(long * 0.002);
+        }
         let r = way.get(leave).1;
         if r > p.r[k] * 0.42 {
             at.push(0.0);

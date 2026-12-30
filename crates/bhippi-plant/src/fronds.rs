@@ -3,9 +3,9 @@
 
 use std::f64::consts::{PI, TAU};
 
-use crate::dress::{Green, stem};
+use crate::dress::Green;
 use crate::grow::{Branch, Grown, swayed};
-use crate::leaf::{Blade, LOOKS, Stand, blade};
+use crate::leaf::{Blade, LOOKS, Stand, blade, width};
 use crate::math::*;
 use crate::mesh::{Mesh, Sway};
 use crate::spec::*;
@@ -64,16 +64,28 @@ pub fn grow(s: &Spec) -> Result<Grown, String> {
     Ok(g)
 }
 
-/// The leaflets, the old stubs on the stem. How many leaflets.
-pub fn dress(s: &Spec, l: &LeafSpec, g: &Grown, to: &mut Green, thin: &mut Mesh, far: bool) {
+/// The leaflets.
+pub fn dress(s: &Spec, l: &LeafSpec, g: &Grown, to: &mut Green, far: bool) {
     let Some(f) = &s.frond else { return };
+    let plain = LeafSpec {
+        half: Vec::new(),
+        whole: vec![{
+            let w = width(l) * 0.5;
+            [[-w * 0.8, 0.0], [w * 0.8, 0.0], [w * 0.5, 1.0], [-w * 0.5, 1.0]]
+        }],
+        parts: Vec::new(),
+        stalk: [0.0; 2],
+        ..l.clone()
+    };
+    let l = if far { &plain } else { l };
     let blades: Vec<Blade> = [(0.7, 0.5), (1.0, 1.0), (1.3, 1.3), (0.9, 1.6), (1.1, 0.8)]
         .iter()
         .map(|(fold, curl)| blade(l, l.fold * fold, l.curl * curl))
         .collect();
     let mut rng = Rng::part(s.seed, 2);
     let o = &s.leaf;
-    let pairs = if far { (f.pairs / 4).max(6) } else { f.pairs };
+    let fronds = g.branches.len().max(2) - 1;
+    let pairs = if far { (2900 / (fronds * 2)).clamp(3, f.pairs) } else { f.pairs };
     let wide = if far { (f.pairs as f64 / pairs as f64).sqrt() } else { 1.0 };
     for (i, b) in g.branches.iter().enumerate().skip(1) {
         let old = i > f.n;
@@ -139,30 +151,99 @@ pub fn dress(s: &Spec, l: &LeafSpec, g: &Grown, to: &mut Green, thin: &mut Mesh,
         let (p, along) = at(0.995);
         put(p, along, flat.cross(along).unit(), o.size * 0.35, 1.0, &mut rng);
     }
-    if far {
-        return;
-    }
-    // What is left of older ones, up the stem.
-    let stemline = &g.branches[0];
-    let n = stemline.p.len() - 1;
+}
+
+/// What is left of older leaves up the stem: broad stubs in a spiral, cut or
+/// broken off, worn shorter the lower they are.
+pub fn boots(s: &Spec, g: &Grown, to: &mut Mesh, tile: f64) {
+    let (Some(f), Some(b)) = (&s.frond, g.branches.first()) else { return };
+    // Round below and hollow above, as seen from its end.
+    const FORM: [P2; 8] = [
+        [-1.0, 0.10],
+        [-0.72, -0.62],
+        [0.0, -1.0],
+        [0.72, -0.62],
+        [1.0, 0.10],
+        [0.62, 0.34],
+        [0.0, 0.12],
+        [-0.62, 0.34],
+    ];
+    let n = b.p.len() - 1;
+    let mut rng = Rng::part(s.seed, 9);
     for i in 0..f.stubs {
-        let t = 1.0 - (i as f64 / f.stubs as f64) * f.stub_share;
-        let x = (t * n as f64).min(n as f64 - 1e-6);
+        let down = (i as f64 + 0.5) / f.stubs as f64;
+        let x = ((1.0 - down * f.stub_share) * n as f64).min(n as f64 - 1e-6);
         let k = x as usize;
-        let c = stemline.p[k].lerp(stemline.p[k + 1], x - k as f64);
-        let r = stemline.r[k];
-        let a = i as f64 * 2.399_963;
-        let out = v(a.cos(), 0.0, a.sin());
-        let long = r * rng.from(0.55, 1.1);
-        let way = (out * 0.75 + Y).unit();
-        stem(
-            thin,
-            c + out * (r * 0.72) - Y * (r * 0.2),
-            c + out * (r * 0.95) + way * long,
-            [r * 0.26, r * 0.15],
-            4,
-            [Sway::default(); 2],
-            0.3,
-        );
+        let c = b.p[k].lerp(b.p[k + 1], x - k as f64);
+        let r = mix(b.r[k], b.r[k + 1], x - k as f64);
+        let along = (b.p[k + 1] - b.p[k]).unit();
+        let a = i as f64 * 2.399_963 + rng.near() * 0.07;
+        let out = v(a.cos(), 0.0, a.sin()).across(along).unit();
+        let side = along.cross(out);
+        let worn = smooth(0.25, 1.0, down * f.stub_share / 0.95);
+        let long = f.stub[1] * rng.from(0.78, 1.18) * (1.0 - 0.55 * worn);
+        let wide = f.stub[0] * 0.5 * rng.from(0.92, 1.08);
+        let thick = f.stub[2] * 0.5 * (1.0 - 0.3 * worn);
+        let cut = rng.near() * 0.25;
+        let own = [rng.next(), rng.next()];
+        let mut rows: Vec<Vec<V>> = Vec::new();
+        for u in [0.0, 0.32, 0.68, 1.0] {
+            let lean = mix(0.10, 0.62, u) * (1.0 - 0.4 * worn);
+            let at = c
+                + out * (r * 0.95 + thick * 0.6 + long * u * lean * 0.62)
+                + along * (long * (u - 0.12));
+            let up = (along * (lean * -0.9) + out).unit();
+            let (w, h) = (wide * (1.0 - 0.52 * u), thick * (1.0 - 0.30 * u));
+            let row = FORM.iter().map(|[x, y]| {
+                let torn = if u == 1.0 { along * (x * cut * wide) } else { V::default() };
+                at + side * (x * w) - up * (y * h) + torn
+            });
+            rows.push(row.collect());
+        }
+        let m = FORM.len();
+        let mut round = vec![0.0];
+        for j in 1..=m {
+            round.push(round[j - 1] + (rows[1][j % m] - rows[1][j - 1]).len());
+        }
+        let mut ids: Vec<Vec<u32>> = Vec::new();
+        for (k, row) in rows.iter().enumerate() {
+            let mid = row.iter().fold(V::default(), |a, p| a + *p) * (1.0 / m as f64);
+            ids.push(
+                (0..=m)
+                    .map(|j| {
+                        let uv = [
+                            round[j] / tile + own[0],
+                            1.0 - own[1] - long * [0.0, 0.32, 0.68, 1.0][k] / tile,
+                        ];
+                        to.point(row[j % m], (row[j % m] - mid).unit(), uv, Sway::default())
+                    })
+                    .collect(),
+            );
+        }
+        for k in 0..rows.len() - 1 {
+            for j in 0..m {
+                to.q.push([ids[k][j], ids[k][j + 1], ids[k + 1][j + 1], ids[k + 1][j]]);
+            }
+        }
+        // Its end.
+        let row = &rows[rows.len() - 1];
+        let face = (row[0] - row[4]).cross(row[2] - row[6]).unit();
+        let face = if face.dot(along) < 0.0 { face * -1.0 } else { face };
+        let end: Vec<u32> = (0..m)
+            .map(|j| {
+                let uv = [own[0] + FORM[j][0] * wide / tile, own[1] + FORM[j][1] * thick / tile];
+                to.point(row[j], face, uv, Sway::default())
+            })
+            .collect();
+        for q in [[0, 1, 6, 7], [1, 2, 3, 6], [3, 4, 5, 6]] {
+            to.q.push(q.map(|j| end[j]));
+        }
+    }
+    // All of them look outwards.
+    for q in &mut to.q {
+        let [a, c, d, e] = q.map(|i| to.p[i as usize]);
+        if (d - a).cross(e - c).dot(to.n[q[0] as usize]) < 0.0 {
+            q.reverse();
+        }
     }
 }

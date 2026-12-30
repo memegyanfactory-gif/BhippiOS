@@ -100,7 +100,9 @@ fn color(c: [f64; 3]) -> [f32; 4] {
 /// Makes a plant; `far`: its light version for a world, under 8,000
 /// triangles.
 pub fn make(s: &Spec, far: bool, fetch: Fetch<'_>) -> Result<Plant, String> {
+    let s = &spec::aged(s);
     let bark: BarkSpec = spec::load(&s.bark, "bark", fetch)?;
+    let bark = bark.aged(s.age);
     let leaf: Option<LeafSpec> = match s.leaf.kind.as_str() {
         "" => None,
         kind => Some(spec::load(kind, "leaf", fetch)?),
@@ -150,12 +152,12 @@ pub fn make(s: &Spec, far: bool, fetch: Fetch<'_>) -> Result<Plant, String> {
         strong: s.trunk.r * 0.32,
         wide: small,
         thin: 0.022_f64.min(s.trunk.r * 0.25),
-        detail: if far { 0.3 } else { 1.0 },
+        detail: if far { 0.15 } else { 1.0 },
         turns,
         tall: tall as f64,
     };
     if far {
-        grow::thinned(&mut g, 90);
+        grow::thinned(&mut g, 46);
     }
     let mut woods = wood::Wood::default();
     let ridges = !far && bark.deep >= 0.004 && s.trunk.r >= 0.09 && s.trunk.belly < 0.2;
@@ -163,6 +165,9 @@ pub fn make(s: &Spec, far: bool, fetch: Fetch<'_>) -> Result<Plant, String> {
     let gap = if low.is_some() { [0.034, 0.15] } else { bark.gap };
     let both = (ridges.then_some((&shown.relief, gap)), low.as_ref().map(|b| &b.relief));
     wood::mesh(&g, s, &fit, both, &mut woods);
+    if !far {
+        fronds::boots(s, &g, &mut woods.young, small);
+    }
     let wood::Wood { mut foot, bark: mut wood, mut young, mut thin } = woods;
     let ask = green::Ask { far, twig };
     let mut kinds: Vec<(&Leaves, LeafSpec, Vec<grow::Shoot>)> = Vec::new();

@@ -1,0 +1,28 @@
+{
+  "format": "bhippi-leaf",
+  "name": "Lilac floret",
+  "half": [
+    [[0, 0], [0.14, 0.3], [0.17, 0.75], [0, 0.98]]
+  ],
+  "stalk": [0, 0],
+  "fold": 14,
+  "curl": 20,
+  "veins": "line",
+  "vein_n": 5,
+  "vein_angle": 30,
+  "spring": ["#b79ad6", "#9a78c4"],
+  "summer": ["#b79ad6", "#9a78c4"],
+  "autumn": ["#b79ad6", "#9a78c4"],
+  "late": ["#b79ad6", "#9a78c4"],
+  "vein": "#b79ad6",
+  "through": [0.34, 0.24, 0.44],
+  "under": 0.0,
+  "rough": 0.6,
+  "petal": true,
+  "parts": [
+    [0, 0, 0, 0.5],
+    [0, 0, 90, 0.5],
+    [0, 0, 180, 0.5],
+    [0, 0, 270, 0.5]
+  ]
+}

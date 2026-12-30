@@ -1,0 +1,23 @@
+{
+  "format": "bhippi-plant",
+  "version": 1,
+  "name": "Tall yew hedge",
+  "kind": "Hedge",
+  "category": "hedges",
+  "order": 45030,
+  "about": "Dark, dense and straight: a wall of yew.",
+  "habit": "fill",
+  "seed": 4,
+  "age": 0.8,
+  "height": 2.3,
+  "crown": {"shape": "ball", "width": 2.0},
+  "trunk": {"r": 0.012, "stems": 1},
+  "branches": [
+    {}
+  ],
+  "bark": "bush",
+  "fill": {"boxes": [[-1.0, 0, -0.45, 1.0, 2.3, 0.45]], "deep": 0.16, "rough": 0.04, "gap": 0.36},
+  "leaf": {"kind": "yew", "size": 0.024, "n": 900000, "per": 60, "shoot": 0.16, "twigs": 4, "way": "flat", "angle": 62, "droop": 0.0, "sky": 0.4, "fine": 0.012},
+  "season": "summer",
+  "wind": 0.35
+}

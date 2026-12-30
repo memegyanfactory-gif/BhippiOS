@@ -18,7 +18,7 @@
     {"up": 0.8, "gnarl": 0.2}
   ],
   "bark": "cypress",
-  "leaf": {"kind": "cypress", "size": 0.012, "n": 9000000, "per": 90, "shoot": 0.26, "twigs": 8, "way": "alternate", "angle": 24, "droop": -0.1, "sky": 0.1, "fine": 0.006, "fork": 28},
+  "leaf": {"kind": "cypress", "size": 0.012, "n": 9000000, "per": 90, "shoot": 0.26, "twigs": 8, "way": "alternate", "angle": 24, "droop": -0.1, "sky": 0.1, "fine": 0.0045, "fork": 28},
   "season": "summer",
   "wind": 0.5
 }

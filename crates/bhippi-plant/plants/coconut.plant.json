@@ -11,12 +11,12 @@
   "age": 0.8,
   "height": 12.5,
   "crown": {"shape": "ball", "width": 9.5},
-  "trunk": {"r": 0.15, "taper": 0.35, "lean": 17, "bend": 4, "flare": 0.9, "roots": 0, "fork": 0.72},
+  "trunk": {"r": 0.15, "taper": 0.35, "lean": 17, "bend": 4, "flare": 2.1, "roots": 0, "fork": 0.72},
   "branches": [
     {}
   ],
   "bark": "coconut",
-  "frond": {"n": 24, "long": 4.9, "up": [10, 118], "bow": 62, "bare": 0.2, "pairs": 64, "angle": [66, 30], "lift": -0.12, "r": 0.042, "dead": 2, "stubs": 14, "stub_share": 0.03},
+  "frond": {"n": 24, "long": 4.9, "up": [10, 118], "bow": 62, "bare": 0.2, "pairs": 64, "angle": [66, 30], "lift": -0.12, "r": 0.042, "dead": 2, "stubs": 12, "stub_share": 0.03, "stub": [0.11, 0.2, 0.02]},
   "leaf": {"kind": "coconut", "size": 0.92, "droop": 0.34},
   "fruit": {"kind": "ball", "n": 14, "size": 0.25, "color": "#6d7f35", "second": "#8a6a35", "long": 1.22, "rough": 0.45, "bunch": 5},
   "season": "summer",

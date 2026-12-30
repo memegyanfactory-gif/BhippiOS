@@ -1,0 +1,24 @@
+{
+  "format": "bhippi-plant",
+  "version": 1,
+  "name": "Juniper",
+  "kind": "Conifer bush",
+  "category": "bushes",
+  "order": 44050,
+  "about": "A low spreading conifer, blue-green and dense.",
+  "habit": "spread",
+  "seed": 7,
+  "age": 0.8,
+  "height": 1.1,
+  "crown": {"shape": "flat", "width": 2.6, "from": 0.04, "full": 0.9, "lumps": 0.8, "billows": 20, "shell": 0.7},
+  "trunk": {"r": 0.035, "taper": 0.6, "lean": 2, "bend": 10, "flare": 0.2, "roots": 0, "fork": 0.3, "stems": 5, "apart": 58},
+  "branches": [
+    {"n": 20, "angle": [50, 82], "length": 0.95, "up": 0.1, "gnarl": 0.5},
+    {"n": 7, "angle": [25, 50], "length": 0.8, "up": 0.15, "gnarl": 0.4},
+    {"up": 0.2, "gnarl": 0.4}
+  ],
+  "bark": "cypress",
+  "leaf": {"kind": "juniper", "size": 0.011, "n": 1300000, "per": 110, "shoot": 0.24, "twigs": 7, "way": "alternate", "angle": 26, "droop": -0.05, "sky": 0.35, "fine": 0.012, "fork": 34},
+  "season": "summer",
+  "wind": 0.4
+}

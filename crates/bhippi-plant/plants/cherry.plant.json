@@ -18,7 +18,7 @@
     {"up": 0.1, "gnarl": 0.4}
   ],
   "bark": "cherry",
-  "leaf": {"kind": "cherry-blossom", "size": 0.04, "n": 150000, "per": 30, "shoot": 0.26, "twigs": 3, "way": "alternate", "angle": 66, "droop": 0.05, "sky": 0.25, "fine": 0.022},
+  "leaf": {"kind": "cherry-blossom", "size": 0.042, "n": 170000, "per": 20, "shoot": 0.13, "twigs": 0, "way": "alternate", "angle": 74, "droop": 0.05, "sky": 0.25, "fine": 0.013},
   "season": "spring",
   "wind": 1.0
 }

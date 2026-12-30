@@ -1,0 +1,22 @@
+{
+  "format": "bhippi-leaf",
+  "name": "Yew needles",
+  "whole": [
+    [[-0.05, 0], [0.05, 0], [0.045, 0.8], [-0.045, 0.8]]
+  ],
+  "stalk": [0, 0],
+  "fold": 0,
+  "curl": 12,
+  "veins": "line",
+  "vein_n": 1,
+  "vein_angle": 30,
+  "late": ["#2f4a28", "#213820"],
+  "vein": "#6f8a52",
+  "through": [0.05, 0.08, 0.03],
+  "under": 0.5,
+  "rough": 0.4,
+  "spring": ["#38562c", "#263f22"],
+  "summer": ["#38562c", "#263f22"],
+  "autumn": ["#38562c", "#263f22"],
+  "evergreen": true
+}

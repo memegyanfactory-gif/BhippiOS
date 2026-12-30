@@ -13,7 +13,7 @@
   "second": "#7d7263",
   "inner": "#5c4d3e",
   "fresh": "#cbb994",
-  "patches": ["#c8bb9c", "#b6ab98", "#9b9d99", "#857867"],
+  "patches": ["#c8bb9c", "#b6ab98", "#a2a094", "#857867"],
   "motley": 0.35,
   "wear": 0.5,
   "rough": 0.68,

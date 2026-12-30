@@ -1,0 +1,25 @@
+{
+  "format": "bhippi-plant",
+  "version": 1,
+  "name": "Holly",
+  "kind": "Bush",
+  "category": "bushes",
+  "order": 44060,
+  "about": "A dark glossy evergreen with spiny leaves and red berries.",
+  "habit": "spread",
+  "seed": 8,
+  "age": 0.8,
+  "height": 3.6,
+  "crown": {"shape": "cone", "width": 2.3, "from": 0.03, "full": 0.9, "lumps": 0.7, "billows": 18, "shell": 0.5},
+  "trunk": {"r": 0.055, "taper": 0.8, "lean": 2, "bend": 6, "flare": 0.4, "roots": 6, "fork": 0.92},
+  "branches": [
+    {"n": 26, "angle": [48, 80], "length": 0.85, "up": 0.15, "gnarl": 0.4},
+    {"n": 5, "angle": [30, 55], "length": 0.8, "up": 0.15, "gnarl": 0.4},
+    {"up": 0.1, "gnarl": 0.3}
+  ],
+  "bark": "beech",
+  "leaf": {"kind": "holly", "size": 0.062, "n": 15000, "per": 9, "shoot": 0.2, "twigs": 1, "way": "alternate", "angle": 62, "droop": 0.1, "sky": 0.5, "fine": 0.1},
+  "season": "winter",
+  "wind": 1.0,
+  "fruit": {"kind": "ball", "n": 420, "size": 0.0095, "color": "#b5121b", "rough": 0.22, "bunch": 5}
+}

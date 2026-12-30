@@ -248,11 +248,17 @@ pub fn spread(s: &Spec) -> Result<Grown, String> {
                 own: i64| {
         let (mut p, mut last, mut far) = (n.p[at], at, 0.0);
         let mut line = Vec::new();
+        // It keeps its side of the tree, however crooked it is.
+        let home = v(d.x, 0.0, d.z) * (1.0 / v(d.x, 0.0, d.z).len().max(1e-6));
         for _ in 0..most {
             far += step;
             let w = wander(far / (wide * 0.055), own);
             let k = (step / (wide * 0.02)).min(1.5);
-            d = (d + w * (o.gnarl * 0.34 * k) + Y * (o.up * 0.075 * k)).unit();
+            d = (d + w * (o.gnarl * 0.34 * k) + Y * (o.up * 0.075 * k) + home * (0.05 * k)).unit();
+            let on = d.dot(home);
+            if on < 0.12 {
+                d = (d + home * (0.12 - on)).unit();
+            }
             if p.y < crown.low + 0.06 * (crown.high - crown.low)
                 && d.y < if s.crown.from < 0.35 { 0.5 } else { 0.05 }
             {
@@ -265,8 +271,10 @@ pub fn spread(s: &Spec) -> Result<Grown, String> {
             }
             p += d * step;
             let out = crown.out(p);
-            if p.y < 0.05 * s.height || (p.y > crown.low && out > reach) || p.y > crown.high * 0.97
-            {
+            let off = p - crown.axis(p.y);
+            let beyond = v(off.x, 0.0, off.z).len() > crown.r * reach;
+            let over = p.y > crown.high * 0.97 || p.y < 0.05 * s.height;
+            if over || beyond || (p.y > crown.low && out > reach) {
                 break;
             }
             last = n.add(p, last, limb);
@@ -624,15 +632,46 @@ pub fn wooden(s: &Spec, n: &Nodes, step: f64) -> Grown {
                 b.r[k] = was[k] * 0.5 + (was[k - 1] + was[k + 1]) * 0.25;
             }
         }
+        if let Some((parent, at)) = on {
+            // A limb begins at the skin on its own side, not in the middle, so
+            // that where a trunk parts the limbs go on from its outline.
+            let (par, r0) = (&out[parent], b.r[0]);
+            // As thick as the trunk is a little below.
+            let mut low = at;
+            while low > 0 && (par.p[at] - par.p[low]).len() < par.r[low] * 0.9 {
+                low -= 1;
+            }
+            let thick = par.r[low];
+            if par.on.is_none() && r0 > thick * 0.16 && at > 1 {
+                let along = (par.p[at] - par.p[at - 1]).unit();
+                let k =
+                    b.p.iter()
+                        .position(|p| (*p - b.p[0]).len() > thick * 2.2)
+                        .unwrap_or(b.p.len() - 1);
+                let side = (b.p[k] - b.p[0]).across(along).unit();
+                let far = (thick * 0.96 - r0).max(0.0);
+                let from = b.p[0];
+                for p in &mut b.p {
+                    let gone = (*p - from).len() / (thick * 2.4);
+                    *p += side * (far * smooth(1.0, 0.0, gone));
+                }
+                // It comes up out of the trunk along its skin.
+                let start = par.p[low] + side * (far * 0.92);
+                if (b.p[0] - start).dot(along) > thick * 0.15 {
+                    b.p.insert(0, start);
+                    b.r.insert(0, r0 * 0.96);
+                    b.on = Some((parent, low));
+                }
+            }
+        }
         // It gets thinner on the way even where nothing leaves it.
         let last = b.p.len() as f64 - 1.0;
         if on.is_none() && s.trunk.fork < 0.9 {
             // A trunk that parts gets thinner towards that place, soon where it
             // is thick.
             let low = s.height * s.trunk.fork;
-            let share = (s.trunk.r * 3.4 / low).clamp(0.0, 0.42);
             for (p, r) in b.p.iter().zip(&mut b.r) {
-                *r *= 1.0 - 0.78 * s.trunk.taper * smooth(1.0 - share, 1.06, p.y / low);
+                *r *= 1.0 - 0.30 * s.trunk.taper * smooth(0.25, 1.0, p.y / low);
             }
         }
         if on.is_some() || s.trunk.fork > 0.9 {

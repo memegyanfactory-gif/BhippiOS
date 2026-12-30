@@ -310,6 +310,8 @@ pub struct Frond {
     /// Stubs of older ones on the stem, and on which share of it.
     pub stubs: usize,
     pub stub_share: f64,
+    /// How wide, how long and how thick one is, in metres.
+    pub stub: [f64; 3],
 }
 
 impl Default for Frond {
@@ -329,6 +331,7 @@ impl Default for Frond {
             dead: 0,
             stubs: 0,
             stub_share: 0.4,
+            stub: [0.10, 0.14, 0.03],
         }
     }
 }
@@ -607,6 +610,23 @@ impl Default for BarkSpec {
 }
 
 impl BarkSpec {
+    /// On a young stem it is finer and hardly cracked, on an old one coarser.
+    pub fn aged(&self, age: f64) -> BarkSpec {
+        let k = size_at(age);
+        if (k - 1.0).abs() < 1e-9 {
+            return self.clone();
+        }
+        BarkSpec {
+            gap: self.gap.map(|g| g * k.powf(0.7).max(0.35)),
+            deep: self.deep * k.powf(1.3),
+            block: self.block * k.powf(0.7),
+            flake: self.flake * k.powf(0.7),
+            moss: self.moss * k.powi(2).min(1.3),
+            lichen: self.lichen * k.min(1.3),
+            ..self.clone()
+        }
+    }
+
     /// The same bark on wood that is still young: finer and not as deep.
     pub fn finer(&self) -> BarkSpec {
         BarkSpec {
@@ -622,6 +642,50 @@ impl BarkSpec {
             ..self.clone()
         }
     }
+}
+
+/// How large a plant is at an age, against its settings, which describe it
+/// grown up (age 0.8).
+fn size_at(age: f64) -> f64 {
+    let a = age.clamp(0.02, 1.0) / 0.8;
+    if a <= 1.0 { 0.10 + 0.90 * a.powf(0.85) } else { 1.0 + 0.45 * (a - 1.0) }
+}
+
+/// The plant at its age: a young one is slimmer, an old one thicker.
+pub fn aged(s: &Spec) -> Spec {
+    let k = size_at(s.age);
+    if (k - 1.0).abs() < 1e-9 || s.habit == "fill" || s.habit == "climb" {
+        return s.clone();
+    }
+    let mut o = s.clone();
+    o.height *= k;
+    o.crown.width *= k.powf(1.1);
+    o.trunk.r *= k.powf(1.35);
+    o.trunk.flare *= k.min(1.0);
+    o.trunk.flutes *= k.powi(2);
+    let area = k.powf(2.0);
+    o.leaf.n = (s.leaf.n as f64 * area) as usize;
+    o.leaf.hang *= k;
+    o.leaf.hangs = (s.leaf.hangs as f64 * area.min(1.2)) as usize;
+    if let Some(f) = &mut o.flower {
+        f.n = (f.n as f64 * area) as usize;
+    }
+    if let Some(f) = &mut o.fruit {
+        f.n = if k < 0.4 { 0 } else { (f.n as f64 * area) as usize };
+    }
+    for b in &mut o.branches {
+        b.step *= k;
+        b.n = ((b.n as f64 * k.powf(0.35)).round() as usize).max(b.n.min(2));
+    }
+    if k < 0.75 {
+        o.foot = None;
+        o.upper = None;
+    }
+    if let Some(f) = &mut o.frond {
+        f.long *= k.powf(0.5);
+        f.stubs = (f.stubs as f64 * k) as usize;
+    }
+    o
 }
 
 fn mix_up(join: f64) -> f64 {

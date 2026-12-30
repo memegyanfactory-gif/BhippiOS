@@ -1,0 +1,23 @@
+{
+  "format": "bhippi-plant",
+  "version": 1,
+  "name": "Hedge, straight piece",
+  "kind": "Hedge",
+  "category": "hedges",
+  "order": 45000,
+  "about": "Two metres of clipped privet; pieces join end to end.",
+  "habit": "fill",
+  "seed": 1,
+  "age": 0.8,
+  "height": 1.5,
+  "crown": {"shape": "ball", "width": 2.0},
+  "trunk": {"r": 0.012, "stems": 1},
+  "branches": [
+    {}
+  ],
+  "bark": "bush",
+  "fill": {"boxes": [[-1.0, 0, -0.35, 1.0, 1.5, 0.35]], "deep": 0.16, "rough": 0.045, "gap": 0.3},
+  "leaf": {"kind": "privet", "size": 0.04, "n": 60000, "per": 14, "shoot": 0.15, "twigs": 1, "way": "opposite", "angle": 55, "droop": 0.05, "sky": 0.35, "fine": 0.05},
+  "season": "summer",
+  "wind": 0.35
+}

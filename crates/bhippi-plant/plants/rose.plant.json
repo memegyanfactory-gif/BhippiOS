@@ -1,0 +1,25 @@
+{
+  "format": "bhippi-plant",
+  "version": 1,
+  "name": "Rose bush",
+  "kind": "Bush",
+  "category": "bushes",
+  "order": 44040,
+  "about": "Arching green canes, five leaflets to a leaf, full red blooms.",
+  "habit": "spread",
+  "seed": 6,
+  "age": 0.8,
+  "height": 1.35,
+  "crown": {"shape": "ball", "width": 1.4, "from": 0.1, "full": 0.6, "lumps": 0.7, "billows": 12, "shell": 0.6},
+  "trunk": {"r": 0.014, "taper": 0.6, "lean": 2, "bend": 10, "flare": 0.2, "roots": 0, "fork": 0.62, "stems": 7, "apart": 30},
+  "branches": [
+    {"n": 16, "angle": [22, 58], "length": 0.8, "up": 0.35, "gnarl": 0.6},
+    {"n": 4, "angle": [30, 60], "length": 0.8, "up": 0.35, "gnarl": 0.6},
+    {"up": 0.3, "gnarl": 0.5}
+  ],
+  "bark": "bush",
+  "leaf": {"kind": "rose", "size": 0.095, "n": 2100, "per": 6, "shoot": 0.22, "twigs": 0, "way": "alternate", "angle": 62, "droop": 0.2, "sky": 0.6, "fine": 1.0},
+  "season": "summer",
+  "wind": 1.0,
+  "flower": {"kind": "rose-petal", "size": 0.052, "n": 660, "per": 22, "shoot": 0.035, "twigs": 0, "way": "bloom", "angle": 70, "droop": 0, "sky": 0.4, "fine": 1.0, "stand": 0.7, "inner": 0.1}
+}

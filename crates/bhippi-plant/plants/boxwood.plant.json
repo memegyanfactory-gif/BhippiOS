@@ -1,0 +1,24 @@
+{
+  "format": "bhippi-plant",
+  "version": 1,
+  "name": "Boxwood",
+  "kind": "Bush",
+  "category": "bushes",
+  "order": 44000,
+  "about": "A dense evergreen bush of small glossy leaves, left to grow.",
+  "habit": "spread",
+  "seed": 2,
+  "age": 0.8,
+  "height": 1.15,
+  "crown": {"shape": "ball", "width": 1.25, "from": 0.02, "full": 0.95, "lumps": 0.7, "billows": 14, "shell": 0.35},
+  "trunk": {"r": 0.02, "taper": 0.6, "lean": 2, "bend": 10, "flare": 0.2, "roots": 0, "fork": 0.45, "stems": 6, "apart": 34},
+  "branches": [
+    {"n": 16, "angle": [20, 60], "length": 0.8, "up": 0.3, "gnarl": 0.5},
+    {"n": 6, "angle": [30, 55], "length": 0.8, "up": 0.25, "gnarl": 0.5},
+    {"up": 0.2, "gnarl": 0.4}
+  ],
+  "bark": "bush",
+  "leaf": {"kind": "box", "size": 0.022, "n": 60000, "per": 18, "shoot": 0.11, "twigs": 2, "way": "opposite", "angle": 55, "droop": 0.05, "sky": 0.5, "fine": 0.1},
+  "season": "summer",
+  "wind": 0.5
+}

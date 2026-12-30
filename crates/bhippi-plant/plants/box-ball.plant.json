@@ -1,0 +1,23 @@
+{
+  "format": "bhippi-plant",
+  "version": 1,
+  "name": "Cut ball of box",
+  "kind": "Clipped bush",
+  "category": "hedges",
+  "order": 45040,
+  "about": "A clipped ball for either side of a door.",
+  "habit": "fill",
+  "seed": 5,
+  "age": 0.8,
+  "height": 1.05,
+  "crown": {"shape": "ball", "width": 1.1},
+  "trunk": {"r": 0.01, "stems": 1},
+  "branches": [
+    {}
+  ],
+  "bark": "bush",
+  "fill": {"ball": [0.55, 0.55, 0.55], "deep": 0.1, "rough": 0.016, "gap": 0.2},
+  "leaf": {"kind": "box", "size": 0.022, "n": 110000, "per": 15, "shoot": 0.085, "twigs": 2, "way": "opposite", "angle": 55, "droop": 0.0, "sky": 0.3, "fine": 0.035},
+  "season": "summer",
+  "wind": 0.35
+}

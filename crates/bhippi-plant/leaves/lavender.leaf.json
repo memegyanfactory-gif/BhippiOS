@@ -1,0 +1,22 @@
+{
+  "format": "bhippi-leaf",
+  "name": "Lavender",
+  "half": [
+    [[0, 0], [0.045, 0.12], [0.04, 0.85], [0, 1]]
+  ],
+  "stalk": [0, 0],
+  "fold": 16,
+  "curl": 6,
+  "veins": "line",
+  "vein_n": 1,
+  "vein_angle": 30,
+  "late": ["#7f8a6c", "#6d785e"],
+  "vein": "#a9b49a",
+  "through": [0.12, 0.15, 0.08],
+  "under": 0.3,
+  "rough": 0.6,
+  "spring": ["#7f9276", "#667a62"],
+  "summer": ["#7f9276", "#667a62"],
+  "autumn": ["#7f9276", "#667a62"],
+  "evergreen": true
+}

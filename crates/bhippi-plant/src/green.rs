@@ -59,7 +59,7 @@ pub fn dressed(
     let mut green = Green::default();
     let mut picture = None;
     if s.habit == "fronds" && !l.petal {
-        fronds::dress(s, l, g, &mut green, thin, ask.far);
+        fronds::dress(s, l, g, &mut green, ask.far);
     } else if o.fine >= 1.0 && !ask.far {
         Dress::new(s, o, l).cut(shoots, &mut green, thin);
     } else {

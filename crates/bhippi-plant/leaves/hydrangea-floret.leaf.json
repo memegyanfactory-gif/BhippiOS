@@ -1,0 +1,28 @@
+{
+  "format": "bhippi-leaf",
+  "name": "Hydrangea floret",
+  "half": [
+    [[0, 0], [0.24, 0.24], [0.27, 0.72], [0, 0.95]]
+  ],
+  "stalk": [0, 0],
+  "fold": 14,
+  "curl": 16,
+  "veins": "line",
+  "vein_n": 5,
+  "vein_angle": 30,
+  "spring": ["#8fa6df", "#6f86cc"],
+  "summer": ["#8fa6df", "#6f86cc"],
+  "autumn": ["#8fa6df", "#6f86cc"],
+  "late": ["#8fa6df", "#6f86cc"],
+  "vein": "#8fa6df",
+  "through": [0.26, 0.32, 0.5],
+  "under": 0.0,
+  "rough": 0.6,
+  "petal": true,
+  "parts": [
+    [0, 0, 0, 0.52],
+    [0, 0, 90, 0.52],
+    [0, 0, 180, 0.52],
+    [0, 0, 270, 0.52]
+  ]
+}
