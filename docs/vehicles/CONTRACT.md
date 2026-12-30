@@ -117,7 +117,8 @@ A node that moves by itself says how:
 ```
 
 - `turn`: degrees about `axis` through the node's own origin, right-hand rule. `slide`: metres along `axis`. `spin`: turns
-  by itself, `range` is turns a second at rest and at full speed. The model shows it at 0; `range` are its ends.
+  by itself, `range` is turns a second at rest and at full speed. `run`: a belt, below. The model shows it at 0; `range` are its
+  ends.
 - `axis` is a unit vector in the coordinates of the parent. Nodes nest: a barrel hangs on its turret.
 - The two of a pair are named `…_l` and `…_r`; one value moves both, their axes are already mirrored.
 - `"move": {…, "follow": { "node": "bucket", "table": [[0, 0], [45, -18], [90, -61]] }}`: it does not move by itself but goes
@@ -128,6 +129,22 @@ A node that moves by itself says how:
   such nodes: the barrel on one part and the rod on the other, each pointing at the other's eye.
 - Known names: `steer` follows the steering; `wheel_…` with `spin` follows the speed; `rotor…` and `prop…` with `spin` follow
   the engine; `gear…` is landing gear.
+- **Belts that run** (tracks of tanks, diggers, snow vehicles): `"move": { "kind": "run", "axis": [1, 0, 0], "range": [0, 14],
+  "name": "Track", "length": 9.31, "path": [[y, z, deg], …] }` on a node that has no mesh of its own (`track_l`, `track_r`; `track`
+  when there is one). Its children `track_l_000 …` are the links, one joint each, in the order they follow each other, each where
+  it lies at rest: a translation and a turn about x. One mesh with all links hangs on them as an ordinary glTF **skin**: every
+  corner belongs wholly to one joint (`JOINTS_0`, `WEIGHTS_0` 1 0 0 0). The mesh node with that skin is a node of the scene's top
+  (`track_l_links`), as glTF wants it.
+  - `length`: once round, in metres. `path`: the way the joints go, at least four places to a link, evenly spaced along it, seen
+    from the node: y, z and the turn about x in degrees, which runs on (0 to ±360) without jumps. The first place is joint 0 at
+    rest; the last one is followed by the first. It is written the way the belt goes when the vehicle drives **forward**: below
+    from the front to the rear.
+  - Joint `i` of `n` after `d` metres stands at `(i / n + d / length) mod 1` of the path, straight between its places. `d`
+    follows the speed as wheels do: where the vehicle has two belts, each one that of its side, so in a turn they run at
+    different speeds and on the spot against each other. `range` is metres a second at rest and at full speed.
+  - The file carries one glTF animation for each belt, named like its node, that moves every link on to the next one's place in
+    `length / n / 1` seconds (a metre a second), with four keys, so other programs can run it too: played on and on it has no seam.
+  - Wheels inside the belt (`wheel_sprocket`, `wheel_idler`, `wheel_road…`) roll as other wheels do.
 - The node `body` may list places to look from, inside and out: `"views": [{ "n": "Bridge", "at": [0, 31.5, 40], "to": [0, 30.5,
   90] }]`, in the vehicle's coordinates.
 - The livery of a vehicle with a skin (rivets, plates) is sampled with `KHR_texture_transform` on `baseColorTexture`: a scale

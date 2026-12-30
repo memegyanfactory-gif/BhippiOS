@@ -119,6 +119,11 @@ a guide; `panels` keeps such a layer to some panels. A crease in a panel needs a
   place on another node (where that is at rest, on the vehicle; with `local` as seen from the other node's `at`). A hydraulic
   cylinder is two nodes: the barrel fixed `of` one part, the rod `of` the other, each with the other's eye as its `aim`. Draw
   the rod nearly as long as the barrel: it lies inside while the cylinder is short.
+- **Belts:** `{"n": "track", "both": true, "local": true, "at": [1.28, 0, 0], "move": {"kind": "run", "axis": [1, 0, 0], "range": [0, 14],
+  "name": "Track"}, "parts": [ … ]}`: every part of the list is one link, in the order they follow each other round the wheels,
+  each where it lies at rest (`{"t": "kit", "kit": "army_link_a", "at": [0, 0.04, 1.2], "rot": [-12, 0, 0]}`). The maker finds the
+  way they go, turns the order round if it would run backwards, and binds each link to a joint of its own. A belt runs with the
+  wheels: by the speed in a game, by "Drive" on the page. Rubber belts (snow scooters) are cut into short links that touch.
 - **Links and telescopes:** `"follow": {"node": "bucket", "table": [[0, 0], [45, -18]]}` beside `move`: it goes by where
   another node is, by pairs (the other's value, its own), and has no slider of its own.
 - `free: true` on what goes far from where it is drawn (a crane's boom, a ladder, a tank's turret): it paints no shade on what it stands over. Nodes that stand on it (a turret's gun and hatches) go with it; they and it shade each other.
