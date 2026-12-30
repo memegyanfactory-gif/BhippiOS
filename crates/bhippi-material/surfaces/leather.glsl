@@ -30,7 +30,7 @@ void surface(vec2 u,inout Surf s){
  float wr_=0.;float cr=0.;float raw=0.;if(wrinkles>.01||old>.01){vec2 b=u+vec2(.010,.014)*vec2(fbm(u,ivec2(17),4+Z0,.62,19),fbm(u,ivec2(17),4+Z0,.62,20));Cel k=cell_(b,old>.3?ivec2(23,37):ivec2(8,23),1.,25);
   float part=smoothstep(-.55,.45,slow+.9*(r1(k.id,27)-.5)+.5*gn(u,ivec2(7),28));wr_=wrinkles*(1.-smoothstep(.0,.05+.07*part,k.edge))*part*(1.-.8*old);
   if(old>.01){float w=.022+.075*sat(.35+slow+.7*mid);float open=smoothstep(.55-.9*old,.95-.7*old,fb(u,ivec2(4),3+Z0,.55,29)+.25*mid);cr=(1.-smoothstep(w*.3,w,k.edge))*open;raw=(1.-smoothstep(w*.9,w*1.6,k.edge))*open*sat(.55+.9*mid+.4*mic);}}
- float pore=smoothstep(.4,.9,spots(u,ivec2(n*2/3),.30,.35,31))*(1.-even);float sc=scuffs>.01?scuffs*max(hairs(u,ivec2(9),1.,.007,.3,33),hairs(u+.4,ivec2(23),.9,.012,.3,35)*.7):0.;
+ float pore=smoothstep(.4,.9,dots_(u,ivec2(n*2/3),.30,.35,31))*(1.-even);float sc=scuffs>.01?scuffs*max(hairs(u,ivec2(9),1.,.007,.3,33),hairs(u+.4,ivec2(23),.9,.012,.3,35)*.7):0.;
  float h=.62+relief*(.16*dome-.40*groove-.12*sub+.06*(r.x-.5))-.42*wr_-.55*cr-.12*pore*relief-.05*sc+.012*mic;
  float dark=sat(relief*.85*groove+.34*sub*relief+.75*wr_+cr+.5*pore*relief);float high=smoothstep(.52,.80,h+.08*slow);
  vec3 c=mix(c_main,c_deep,dark*.80);c*=1.+tones*(.22*slow+.08*mid)+.05*mic+.07*(r.y-.5);c=mix(c,c_worn,sat(worn*(high*smoothstep(-.25,.65,slow+.35*mid)+.25*smoothstep(.2,.9,slow)))*.75+.35*sc);c=mix(c,mix(c_worn,vec3(lum(c_worn))*1.3,.35),raw*.55*old);

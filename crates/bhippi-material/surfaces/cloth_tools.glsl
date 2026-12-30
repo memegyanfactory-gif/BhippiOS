@@ -40,6 +40,10 @@ Thread threads(vec2 u,ivec2 n,int k,vec2 fat,float slub,int s){
 float fibre_(Thread t,ivec2 n,float lean,int s){int m=t.warp>.5?n.y:n.x;float x=t.al+asin(clamp(t.ac,-1.,1.))*lean;return n1(x*3.,m*3,t.id.x*2+t.id.y,s)*1.1+n1(x*8.,m*8,t.id.x*2+t.id.y,s+1)*.9-1.;}
 // Nothing, but no compiler knows it: loops stay loops and are made quickly.
 #define Z0 int(min(uSize,0.))
+// The same dots as `spots` of tools.glsl; its loop stays a loop, so it compiles much sooner.
+float dots_(vec2 u,ivec2 n,float part,float small,int s){vec2 p=u*vec2(n);ivec2 c=ivec2(floor(p));vec2 f=p-vec2(c);float t=0.;
+ for(int i=0;i<9+Z0;i++){ivec2 g=ivec2(i%3-1,i/3-1);vec4 r=r4(wr(c+g,n),s);if(r.z<part){float w=.5*mix(small,1.,r.w*r.w);vec2 q=vec2(g)+.5+(r.xy-.5)*(1.-w)-f;t=max(t,1.-length(q)/w);}}
+ return t;}
 
 // Loose fibres that lie on a cloth, every way, a little bent. 0 to 1.
 float hairs(vec2 u,ivec2 n,float long_,float wide,float bow,int s){vec2 p=u*vec2(n);ivec2 c=ivec2(floor(p));vec2 f=p-vec2(c);float t=0.;

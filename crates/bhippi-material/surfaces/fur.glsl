@@ -23,7 +23,7 @@
 //! look sheen=0.35
 void surface(vec2 u,inout Surf s){
  float slow=fbm(u,ivec2(3),4+Z0,.55,3);vec2 lie=vec2(gn(u,ivec2(3),5),gn(u,ivec2(3),7));float way0=-1.571+wild*.9*lie.x;float h=.17;vec3 col=mix(c_root,c_main,.30)*(.82+.4*vn(u,ivec2(400,120),9));float ro=.8;
- float ptc=patches>.01||spots_>.01?fbm(bend(u,ivec2(int(patch_size)*2),3,.5,13),ivec2(int(patch_size)),4+Z0,.5,15):0.;
+ float ptc=patches>.01||spots_>.01?fbm(bend(u,ivec2(int(patch_size)*2),3+Z0,.5,13),ivec2(int(patch_size)),4+Z0,.5,15):0.;
  for(int k=0;k<13+Z0;k++){int nn=int(count)+(k%4)*2;ivec2 n=ivec2(nn);vec2 p=(u+vec2(.37,.19)*float(k))*vec2(n);ivec2 c=ivec2(floor(p));vec2 f=p-vec2(c);
   for(int i=0;i<9+Z0;i++){ivec2 g=ivec2(i%3-1,i/3-1);ivec2 w=wr(c+g,n);vec4 r=r4(w,21+k*9);vec4 e=r4(w,22+k*9);float a=way0+(r.z-.5)*(.30+wild);vec2 d=vec2(cos(a),sin(a));vec2 q=f-vec2(g)-.5-(r.xy-.5)*.8;
    float t=dot(q,d)/long_;if(abs(t)>=1.)continue;t=t*.5+.5;float v=dot(q,vec2(-d.y,d.x))-curl*wide*(e.x-.5)*3.*sin(t*(3.+6.*curl)+e.z*6.)*t;float ww=wide*(.5+.9*e.y*e.y)*pow(1.-t*.97,.70)*smoothstep(-.25,.18,t);float x=v/max(ww,1e-4);if(abs(x)>=1.)continue;

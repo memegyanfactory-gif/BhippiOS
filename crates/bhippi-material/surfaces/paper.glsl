@@ -29,8 +29,8 @@ void surface(vec2 u,inout Surf s){
  float h=.5;float ed=0.;if(crumple>.01){int k=int(folds);vec2 q=u+.012*vec2(gn(u,ivec2(7),13),gn(u,ivec2(7),15));vec2 a=pits_(q,ivec2(k),17);vec2 b=pits_(q+.29,ivec2(k*2),19);vec2 c=pits_(q+.61,ivec2(k*4),21);float m=.45+.75*sat(.5+slow);
   h=.5+crumple*(.42*(a.x-.45)-.24*(b.x-.45)*m+.13*(c.x-.45)*m);ed=crumple*sat((1.-smoothstep(0.,.030,a.y))*.9+(1.-smoothstep(0.,.045,b.y))*.55*m+(1.-smoothstep(0.,.07,c.y))*.3*m);}
  vec3 col=c_main*(1.+.030*cloud+.022*fine+.03*slow);col=mix(col,c_fibre,sat(.30*fib));
- if(flecks>.01){float w=smoothstep(.2,.7,spots(bend(u,ivec2(60),2+Z0,.5,23),ivec2(70),.22*flecks,.12,25));col=mix(col,c_fibre*.45,.75*w);}
- if(stains>.01){float z=fbm(bend(u,ivec2(3),3+Z0,.32,27),ivec2(2,3),5+Z0,.6,29);float in_=smoothstep(.10,.22,z);float rim=smoothstep(.02,.14,z)*(1.-smoothstep(.14,.30,z));float fox=smoothstep(.1,.7,spots(bend(u,ivec2(24),2+Z0,.5,31),ivec2(13),.35,.10,33));vec3 st=c_fibre/max(max(c_fibre.r,c_fibre.g),c_fibre.b);st=mix(vec3(lum(st)),st,.58)*.97;col*=mix(vec3(1),st,sat(stains*(.42*in_+.65*rim+.7*fox+.30*sat(slow))));}
+ if(flecks>.01){float w=smoothstep(.2,.7,dots_(bend(u,ivec2(60),2+Z0,.5,23),ivec2(70),.22*flecks,.12,25));col=mix(col,c_fibre*.45,.75*w);}
+ if(stains>.01){float z=fbm(bend(u,ivec2(3),3+Z0,.32,27),ivec2(2,3),5+Z0,.6,29);float in_=smoothstep(.10,.22,z);float rim=smoothstep(.02,.14,z)*(1.-smoothstep(.14,.30,z));float fox=smoothstep(.1,.7,dots_(bend(u,ivec2(24),2+Z0,.5,31),ivec2(13),.35,.10,33));vec3 st=c_fibre/max(max(c_fibre.r,c_fibre.g),c_fibre.b);st=mix(vec3(lum(st)),st,.58)*.97;col*=mix(vec3(1),st,sat(stains*(.42*in_+.65*rim+.7*fox+.30*sat(slow))));}
  float w=0.;if(flutes>.5){float x=u.x*float(int(flutes+.5));float f=abs(fract(x)-.5)*2.;w=.5+.5*cos(6.2831853*x);if(open_>.5){h=mix(.10,.92,w)+.02*cloud;col*=mix(.70,1.05,smoothstep(0.,.55,w))*(1.-.05*f);}else{h+=.10*(w-.5);col*=1.+.035*(w-.5);}}
  col=mix(col,c_crease,ed*.55);s.col=col;s.h=sat(h+.020*tooth*(fine+.8*cloud)*(crumple>.01||flutes>.5?.5:1.)+.012*fib);s.rough=mix(.90,.45,shine)+.05*ed+.03*cloud;s.spec=.8;
 }
