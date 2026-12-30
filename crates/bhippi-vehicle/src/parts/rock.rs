@@ -712,7 +712,7 @@ fn mossy(g: &Geo, r: &Rock, moss: Mat) -> Geo {
         let on = (wish + 0.42 * (up - 1.0) - (0.80 - 0.62 * r.moss)) / 0.10;
         grown[k] = on;
         let tuft = 0.65 + 0.7 * noise(*p * (1.0 / 0.055), 0);
-        *p = *p + (n + Y * 0.35).unit() * lift * on.clamp(-0.8, 1.0) * tuft;
+        *p += (n + Y * 0.35).unit() * lift * on.clamp(-0.8, 1.0) * tuft;
     }
     for q in &g.q {
         if q.iter().any(|k| grown[*k as usize] > 0.0) {

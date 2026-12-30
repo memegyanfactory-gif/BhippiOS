@@ -363,7 +363,8 @@ fn letter(c: char, w: f64, k: f64) -> Letter {
         }
         '1' => {
             g.bar([r, 0.0], [r, 1.0]);
-            slant(&mut g, [0.0, 0.70], [r, 1.0 - h * 0.6]);
+            // Its flag ends inside the letter, or it would lie across the one before.
+            g.bar([h * 0.9, 0.70], [r, 1.0 - h]);
         }
         '2' => {
             g.path(

@@ -27,6 +27,7 @@ mod mesh;
 mod panel;
 mod parts;
 mod readout;
+mod road;
 mod screens;
 mod seams;
 mod shop;
@@ -1190,6 +1191,26 @@ impl Piece {
     }
 }
 
+impl Piece {
+    /// Lays the tiles of what is `wanted` and looks up by one measure: x to
+    /// the right, z towards us.
+    fn lie(&mut self, wanted: impl Fn(Mat) -> bool) {
+        let g = &mut self.geo;
+        let mut flat = vec![true; g.islands() as usize];
+        for (q, m) in g.q.iter().zip(&g.m) {
+            if !wanted(*m) || g.face_normal(*q).unit().y < 0.7 {
+                flat[g.isl[q[0] as usize] as usize] = false;
+            }
+        }
+        for i in 0..g.p.len() {
+            if flat[g.isl[i] as usize] {
+                let p = g.p[i] + self.at;
+                g.uv[i] = [p.x, -p.z];
+            }
+        }
+    }
+}
+
 /// Where something stands, and where its own x, y and z go.
 #[derive(Clone, Copy)]
 struct Footing {
@@ -2253,7 +2274,8 @@ fn pieces(spec: &Spec, count: bool) -> Result<(Shop, Vec<Piece>), String> {
         });
     }
     wheels_in_belts(&mut pieces);
-    let beam = |m: Mat| spec.skin.get(m.name()).is_some_and(|s| s.split(':').next() == Some("beam"));
+    let beam =
+        |m: Mat| spec.skin.get(m.name()).is_some_and(|s| s.split(':').next() == Some("beam"));
     pieces.iter_mut().for_each(|p| p.geo.grain(beam));
     Ok((shop, pieces))
 }
@@ -2473,6 +2495,29 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>, limit: u32) -> Result<Vehicle, St
             return Err(format!("{} has a point that is not a number", p.name));
         }
     }
+    // Asphalt lies in squares of a hand's width or two, all of it by one measure.
+    let paved = |m: Mat| spec.skin.get(m.name()).and_then(|s| road::paved(s));
+    let mut asphalt = None;
+    if let Some(w) = &spec.wear.road {
+        let (mut area, mut from, mut to) = (0.0, [f64::MAX; 2], [f64::MIN; 2]);
+        for p in pieces.iter().filter(|p| !p.inside) {
+            for (q, _) in p.geo.q.iter().zip(&p.geo.m).filter(|(_, m)| paved(**m).is_some()) {
+                area += p.geo.face_normal(*q).len() / 2.0;
+                for at in q.map(|i| p.geo.p[i as usize] + p.at) {
+                    from = [from[0].min(at.x), from[1].min(at.z)];
+                    to = [to[0].max(at.x), to[1].max(at.z)];
+                }
+            }
+        }
+        asphalt = Some(road::Road::new(w, [from, to])?);
+        let size = (area / 9000.0).sqrt().clamp(0.125, 0.25);
+        for p in pieces.iter_mut().filter(|p| !p.inside && p.as_piece.is_none()) {
+            // One time makes 48 of a face at the most.
+            p.geo.fine(size * 4.0, |m| paved(m).is_some());
+            p.geo.fine(size, |m| paved(m).is_some());
+            p.lie(|m| paved(m).is_some());
+        }
+    }
     // Large plain faces in pieces, on a ship larger ones than on a car.
     let size = |k: usize| {
         let all = pieces.iter().flat_map(|p| p.geo.p.iter().map(move |q| (*q + p.at).axis(k)));
@@ -2600,7 +2645,43 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>, limit: u32) -> Result<Vehicle, St
     let painted = spec.livery.iter().any(|l| l.m.is_empty());
     let long = (hi.x - lo.x).max(hi.z - lo.z);
     let fine = if metres > 2.5 { 4096 } else { 2048 }.min(limit as usize);
-    let ways = wear::Ways::new(spec, long, metres / fine as f64, &smokes(spec, &pieces))?;
+    let mut ways = wear::Ways::new(spec, long, metres / fine as f64, &smokes(spec, &pieces))?;
+    // What has more to show than its tile gets a picture of its own.
+    let mut faces: Vec<road::Face> = Vec::new();
+    let mut face_of: HashMap<(usize, usize), usize> = HashMap::new();
+    let mut drawn = None;
+    if let Some(mut r) = asphalt {
+        let all: Vec<(Mat, bool)> =
+            Mat::ALL.iter().filter_map(|m| paved(*m).map(|p| (*m, p))).collect();
+        let mut lies = Vec::new();
+        for (m, paint) in &all {
+            let mut s = mats::base(*m);
+            tint(spec, *m, &mut s)?;
+            let (name, _, b) = skin_named(&spec.skin[m.name()])?;
+            let skin = skins::NAMES.iter().find(|n| **n == name).copied().unwrap_or("asphalt");
+            let a = [0, 1, 2].map(|k| s.base_color[k]);
+            lies.push(road::Lies { skin, a, b, paint: *paint });
+        }
+        for (k, p) in pieces.iter().enumerate().filter(|(_, p)| !p.inside && p.as_piece.is_none()) {
+            for (j, (q, m)) in p.geo.q.iter().zip(&p.geo.m).enumerate() {
+                let Some(tile) = all.iter().position(|a| a.0 == *m) else { continue };
+                if p.geo.face_normal(*q).unit().y < 0.7 || p.motion.is_some() {
+                    continue;
+                }
+                let c = q.map(|i| p.geo.uv[i as usize]);
+                let of = |d: usize| c.iter().map(move |u| u[d]);
+                let lo = [0, 1].map(|d| of(d).fold(f64::MAX, f64::min));
+                let hi = [0, 1].map(|d| of(d).fold(f64::MIN, f64::max));
+                face_of.insert((k, j), faces.len());
+                faces.push(road::Face { tile, lo, hi });
+            }
+        }
+        drawn = r.draw(&faces, &lies, limit as usize)?;
+        ways.asphalt = Some((std::sync::Arc::new(r), all));
+    }
+    let own_at = |k: usize, j: usize| -> Option<[f64; 3]> {
+        drawn.as_ref().and_then(|d: &road::Drawn| d.at[*face_of.get(&(k, j))?])
+    };
     let mut color = bake::Picture::new(if painted || !ways.none { fine } else { 1 });
     let mut skin: Vec<Skinned> = Vec::new();
     let mut sheets: Vec<wear::Sheet> = Vec::new();
@@ -2762,13 +2843,22 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>, limit: u32) -> Result<Vehicle, St
         let times = place.scale * metres;
         if !place.used || times > 0.995 { 0 } else { (times * 1e6) as u32 }
     };
-    let mut keys: BTreeMap<(Mat, bool, u8, u32), usize> = BTreeMap::new();
+    let mut keys: BTreeMap<(Mat, bool, u8, u32, bool), usize> = BTreeMap::new();
     for (k, p) in pieces.iter().enumerate() {
-        for (q, m) in p.geo.q.iter().zip(&p.geo.m) {
-            let n = keys.len();
-            keys.entry((*m, p.inside, p.half(q, *m), shrink(k, p, q, *m))).or_insert(n);
+        for (j, (q, m)) in p.geo.q.iter().zip(&p.geo.m).enumerate() {
+            let (n, own) = (keys.len(), own_at(k, j).is_some());
+            keys.entry((*m, p.inside, p.half(q, *m), shrink(k, p, q, *m), own)).or_insert(n);
         }
     }
+    let of_road = drawn.as_ref().map(|d| {
+        for (name, bytes) in
+            [("road_color", &d.color), ("road_rough_metal", &d.rough), ("road_normal", &d.normal)]
+        {
+            let bytes = bytes.clone();
+            textures.push(SceneTexture { name: name.into(), bytes, mime: "image/jpeg" });
+        }
+        [3, 2, 1].map(|k| textures.len() - k)
+    });
     let mut tiles: HashMap<&'static str, usize> = HashMap::new();
     // Colour, roughness and relief of each surface of true size, how wide it
     // is; the last two are the same in every colour.
@@ -2776,16 +2866,17 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>, limit: u32) -> Result<Vehicle, St
     let mut metric: Vec<f64> = vec![0.0; keys.len()];
     let mut materials: Vec<SceneMaterial> = vec![SceneMaterial::default(); keys.len()];
     let mut tiling: Vec<f64> = vec![1.0; keys.len()];
-    for ((m, inside, half, small), at) in &keys {
+    for ((m, inside, half, small, own), at) in &keys {
         let metres = if *small == 0 { metres } else { metres / (f64::from(*small) * 1e-6) };
         let mut s = mats::base(*m);
         tint(spec, *m, &mut s)?;
         if tiled(spec, *m).is_some() {
             let (name, times, second) = skin_named(&spec.skin[m.name()])?;
             let a = [0, 1, 2].map(|k| s.base_color[k]);
-            let own = format!("{name} {a:?} {second:?}");
+            let same = format!("{name} {a:?} {second:?}");
             let wide = skins::wide(name);
-            let set = match faces_of.get(&own) {
+            let set = match faces_of.get(&same) {
+                _ if *own => of_road.unwrap_or_default(),
                 Some(set) => *set,
                 None => {
                     let made = skins::make(name, a, second, limit as usize)?;
@@ -2800,7 +2891,7 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>, limit: u32) -> Result<Vehicle, St
                         None => [color, add("rough_metal", made.rough), add("normal", made.normal)],
                     };
                     faces_of.insert(name.into(), set);
-                    faces_of.insert(own, set);
+                    faces_of.insert(same, set);
                     set
                 }
             };
@@ -2821,6 +2912,9 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>, limit: u32) -> Result<Vehicle, St
                 s.surface = if s.surface == "none" { "none" } else { "rubber" };
                 s.tiled = true;
                 metric[*at] = 1.0 / (wide * times);
+                if *own {
+                    s.name = format!("{}_own", s.name);
+                }
                 if s.surface != "none" {
                     s.occlusion_texture = Some(0);
                     s.stain_texture = livery_at.filter(|_| !ways.none);
@@ -3033,10 +3127,13 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>, limit: u32) -> Result<Vehicle, St
     for (k, p) in pieces.iter().enumerate() {
         let g = &p.geo;
         let from = p.as_piece.unwrap_or(k);
-        type Made = (SceneMesh, HashMap<u32, u32>, Vec<u16>);
+        type Made = (SceneMesh, HashMap<(u32, u32), u32>, Vec<u16>);
         let mut parts: BTreeMap<usize, Made> = BTreeMap::new();
-        for (q, m) in g.q.iter().zip(&g.m) {
-            let at = keys[&(*m, p.inside, p.half(q, *m), shrink(k, p, q, *m))];
+        for (j, (q, m)) in g.q.iter().zip(&g.m).enumerate() {
+            let own = own_at(k, j);
+            let at = keys[&(*m, p.inside, p.half(q, *m), shrink(k, p, q, *m), own.is_some())];
+            // A face with a picture of its own shares no corner.
+            let alone = own.map_or(u32::MAX, |_| j as u32);
             let (mesh, names, on) = parts.entry(at).or_insert_with(|| {
                 (
                     SceneMesh {
@@ -3049,7 +3146,7 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>, limit: u32) -> Result<Vehicle, St
                 )
             });
             let ids = q.map(|i| {
-                *names.entry(i).or_insert_with(|| {
+                *names.entry((i, alone)).or_insert_with(|| {
                     let i = i as usize;
                     // Rounded a little: the file packs better.
                     let round = |x: f32, s: f32| (x * s).round() / s;
@@ -3060,7 +3157,10 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>, limit: u32) -> Result<Vehicle, St
                     let mapped = place.used && !p.inside && materials[at].surface != "none";
                     let uv = if mapped { place.uv(g.uv[i]) } else { g.uv[i] };
                     mesh.uvs.push([(uv[0] * tiling[at]) as f32, (uv[1] * tiling[at]) as f32]);
-                    if metric[at] > 0.0 {
+                    if let Some([k, x, y]) = own {
+                        let uv = g.uv[i];
+                        mesh.uvs2.push([(uv[0] * k + x) as f32, (uv[1] * k + y) as f32]);
+                    } else if metric[at] > 0.0 {
                         mesh.uvs2.push(g.uv[i].map(|c| (c * metric[at]) as f32));
                     }
                     on.extend(p.belt.as_ref().map(|b| b.link(g.isl[i])));

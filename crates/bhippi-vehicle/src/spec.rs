@@ -1661,6 +1661,54 @@ pub struct Wear {
     pub bleeds: Vec<(String, String)>,
     /// How high the ground lies at its foot.
     pub foot: f64,
+    /// It has a road: what traffic, frost and repairs left of its asphalt.
+    pub road: Option<RoadWear>,
+}
+
+/// What years of traffic leave of asphalt: of all that looks up and whose
+/// skin is `asphalt`, `asphalt_fine`, `asphalt_coarse` or `road_paint`. With
+/// 0 for the first five values it is as new.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RoadWear {
+    /// Each 0 to 1. Uneven and bleached, darker where wheels roll, its paint
+    /// worn off there.
+    pub age: f64,
+    /// Along its joints, across its lanes, crazed under the wheels.
+    pub cracks: f64,
+    /// How many of the long cracks were filled with bitumen.
+    pub sealed: f64,
+    /// Places that were dug up and mended.
+    pub patches: f64,
+    /// Sand along its edges and in its cracks.
+    pub dirt: f64,
+    /// Any number: all of it in other places.
+    pub seed: f64,
+    /// The middles of its lanes as one drives, seen from above (x, z), and
+    /// how wide a lane is.
+    pub lanes: Vec<Vec<P2>>,
+    pub lane: f64,
+    /// Where two strips of asphalt meet.
+    pub joints: Vec<Vec<P2>>,
+    /// Kerbs or verges: where it ends.
+    pub edges: Vec<Vec<P2>>,
+}
+
+impl Default for RoadWear {
+    fn default() -> Self {
+        RoadWear {
+            age: 0.5,
+            cracks: 0.35,
+            sealed: 0.25,
+            patches: 0.35,
+            dirt: 0.5,
+            seed: 0.0,
+            lanes: Vec::new(),
+            lane: 3.25,
+            joints: Vec::new(),
+            edges: Vec::new(),
+        }
+    }
 }
 
 /// Marks on what looks up: decks, ramps, roofs, load beds.

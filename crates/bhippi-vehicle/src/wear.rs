@@ -10,6 +10,7 @@ use crate::bake::{self, Hits};
 use crate::math::*;
 use crate::mats::{self, Mat};
 use crate::mesh::Geo;
+use crate::road::Road;
 use crate::spec::{Mark, Spec};
 use crate::tree::Tree;
 
@@ -110,6 +111,9 @@ struct Rub {
     side: bool,
 }
 
+/// A road and the materials that wear as it does; whether each is paint.
+pub(crate) type Paved = (std::sync::Arc<Road>, Vec<(Mat, bool)>);
+
 /// How worn a vehicle is, and where.
 pub(crate) struct Ways {
     pub none: bool,
@@ -142,6 +146,8 @@ pub(crate) struct Ways {
     cells: HashMap<[i32; 2], Vec<u32>>,
     rubs: Vec<Rub>,
     house: Option<House>,
+    /// A road's own wear, and which materials are asphalt (`true`: paint).
+    pub asphalt: Option<Paved>,
 }
 
 /// What the weather does to a building, each 0 to 1.
@@ -256,6 +262,7 @@ impl Ways {
             cells: HashMap::new(),
             rubs: Vec::new(),
             house: None,
+            asphalt: None,
         };
         if w.house {
             let one = |x: Option<f64>, or: f64| (x.unwrap_or(or) * k).clamp(0.0, 1.0);
@@ -582,6 +589,20 @@ impl Ways {
             o.under(smooth(0.0, 0.06 * coarse, x) * 0.85 / coarse, under, r, 0.0);
         }
 
+        // Bumped into and dragged about: short pale strokes, rubbed edges, a
+        // foot that scraped over stone. Most of it on plastic and dull paint.
+        if self.scuffs > 0.15 && !drinks && kind != "metal" {
+            let line = self.lines(s, self.scuffs * 0.30);
+            let width = 0.009f64.max(self.px);
+            let out = (-s.rim / width).exp().max(s.edge * 0.8);
+            let foot = 1.0 - smooth(0.02, 0.17, p.y - h.foot);
+            let x = out * 0.60 + foot * 0.45 + (mid - 0.5) * 0.9 + (fine - 0.5) * 0.9
+                - (1.06 - self.scuffs * 0.50);
+            let k = (0.55 * line).max(smooth(0.0, 0.45, x));
+            o.color = o.color.map(|c| mix(c, c * 1.5 + 0.050, 0.75 * k));
+            o.rough = mix(o.rough, 0.78, 0.6 * k);
+        }
+
         // Fine cracks that wander, thicker where it settled.
         if h.cracks > 0.0 && brittle && wall > 0.3 {
             let mut most = 0.0f64;
@@ -745,6 +766,18 @@ impl Ways {
 
     /// What is left of a skin after its years.
     pub fn on(&self, s: &Spot, was: Skin) -> Skin {
+        if let Some((road, all)) = &self.asphalt
+            && s.n.y > 0.7
+            && let Some((_, paint)) = all.iter().find(|a| a.0 == s.m)
+        {
+            let tone = road.tone([s.p.x, s.p.z], *paint);
+            let mut o = was;
+            o.color = [0, 1, 2].map(|k| was.color[k] * tone[k]);
+            let (mid, fine) = (self.cloud(s.p, 3.3, 4, 31.0), self.cloud(s.p, 19.0, 3, 71.0));
+            self.touched(s, &mut o, mid, fine);
+            o.color = o.color.map(|c| c.clamp(0.0, 1.0));
+            return o;
+        }
         if let Some(h) = &self.house {
             return if h.spare.contains(&s.m) { was } else { self.weathered(h, s, was) };
         }
@@ -1018,6 +1051,13 @@ impl Ways {
                 }
                 let edge = clouds(v(p.x * 2.6 / r + t.seed, p.z * 2.6 / r, t.seed * 0.3), 4, 0);
                 match t.kind {
+                    1 if self.asphalt.is_some() => {
+                        // It soaked in: darkest where most of it dripped, and
+                        // faded towards an edge that nobody can find.
+                        let k = 1.0 - smooth(0.05, 1.05, d / r + (edge - 0.5) * 1.5);
+                        let k = k * (0.35 + 1.1 * mid) * (0.6 + 0.8 * fine);
+                        o.under((k * t.k * 0.72).clamp(0.0, 0.8), OIL, 0.4, 0.0);
+                    }
                     1 => {
                         let k = 1.0 - smooth(0.80, 1.0, d / r + (edge - 0.5) * 1.1);
                         o.under(k * t.k * 0.9, OIL, 0.24, 0.0);
@@ -1047,6 +1087,22 @@ impl Ways {
             if t.kind == 4 {
                 let k = edge * (1.0 - (off / t.w * 2.0).powi(2)) * smooth(0.3, 0.7, mid);
                 o.under(k * t.k * 0.6, self.dirt, 0.78, 0.0);
+                continue;
+            }
+            if self.asphalt.is_some() {
+                // Rubber comes off on the stones little by little, most under
+                // the middle of the tyre, and never as a band with sides.
+                let u = off / t.w * 2.0;
+                let side = clouds(v(along * 2.3, t.seed, 1.0), 2, 0) - 0.5;
+                let body = 1.0 - smooth(0.25, 1.0, (u + side * 0.5).abs());
+                let ribs = clouds(v(off / t.w * 13.0, along * 0.35, t.seed), 2, 0);
+                let gaps = clouds(v(along * 3.1, off / t.w * 2.2, t.seed + 5.0), 4, 0);
+                let k = body
+                    * smooth(0.0, 0.30, part)
+                    * (1.0 - part).max(0.0).powf(1.4)
+                    * smooth(0.18, 0.70, ribs)
+                    * smooth(0.30, 0.62, gaps);
+                left *= 1.0 - (k * t.k * 1.5).clamp(0.0, 0.85);
                 continue;
             }
             // The ribs of a tyre, a hard start, a long end.

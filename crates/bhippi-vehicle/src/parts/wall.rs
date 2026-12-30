@@ -361,7 +361,8 @@ pub(crate) fn wall(s: &Wall, mat: &dyn Fn(&str) -> Result<Mat, String>) -> Resul
             break;
         }
     }
-    let frames: Vec<Option<(Curved, Vec<f64>, Vec<f64>)>> =
+    type Framed = (Curved, Vec<f64>, Vec<f64>);
+    let frames: Vec<Option<Framed>> =
         s.holes.iter().zip(&wide).map(|(o, a)| a.map(|a| o.framed(a))).collect();
     let (mut xs, mut ys) = (Vec::new(), Vec::new());
     xs.extend(s.top.iter().chain(&s.foot).map(|p| p[0]));

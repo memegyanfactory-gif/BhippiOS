@@ -14,19 +14,28 @@ type C = [f64; 3];
 
 /// How a place looks: its height in metres, colour, roughness, metal.
 #[derive(Clone, Copy)]
-struct Px {
-    h: f64,
-    c: C,
-    r: f64,
-    m: f64,
+pub(crate) struct Px {
+    pub h: f64,
+    pub c: C,
+    pub r: f64,
+    pub m: f64,
+    /// From here to the middle of the stone it is part of.
+    pub to: [f64; 2],
 }
 
-fn px(h: f64, c: C, r: f64) -> Px {
-    Px { h, c, r, m: 0.0 }
+impl Px {
+    fn near(self, to: [f64; 2]) -> Px {
+        Px { to, ..self }
+    }
+}
+
+pub(crate) fn px(h: f64, c: C, r: f64) -> Px {
+    Px { h, c, r, m: 0.0, to: [0.0; 2] }
 }
 
 /// A place on a tile `wide` metres large: x to the right, y up; `a` and `b`
 /// are the two colours it was given.
+#[derive(Clone, Copy)]
 struct On {
     x: f64,
     y: f64,
@@ -128,6 +137,9 @@ pub const NAMES: &[&str] = &[
     "pavers",
     "cobble",
     "asphalt",
+    "asphalt_fine",
+    "asphalt_coarse",
+    "road_paint",
     "earth",
     "sand",
     "snow",
@@ -248,7 +260,11 @@ fn kind(name: &str) -> Option<Kind> {
         "paving" => stone(2.4, "#6a675f", false, paving),
         "pavers" => stone(1.6, "#6f6a60", true, pavers),
         "cobble" => stone(1.6, "#4a443a", true, cobble),
-        "asphalt" => stone(1.2, "#3b3a38", true, asphalt),
+        // The four of a road lie stone for stone the same: see `road.rs`.
+        "asphalt" => stone(2.4, "#2c2b2a", true, |o| chips(o, 0.0115, 0.50, 1.0, 3.0)),
+        "asphalt_fine" => stone(2.4, "#232324", true, |o| chips(o, 0.0074, 0.42, 0.7, 103.0)),
+        "asphalt_coarse" => stone(2.4, "#33302c", true, |o| chips(o, 0.0160, 0.62, 1.5, 203.0)),
+        "road_paint" => stone(2.4, "#6b6d6e", true, road_paint),
         "earth" => stone(2.4, "#3a2c1d", false, earth),
         "sand" => stone(2.4, "#a08a62", false, sand),
         "snow" => stone(3.0, "#c6d2e0", false, snow),
@@ -313,10 +329,12 @@ pub(crate) fn make(
     let size = if k.fine { 2048 } else { 1024 }.min(most).max(64);
     let b = b.or_else(|| hex(k.second)).unwrap_or([0.5; 3]).map(f64::from);
     let (color, rough, normal) = draw(&k, a.map(f64::from), b, size);
+    // Thousands of small stones hide what is lost of them, and weigh much.
+    let less = if crate::road::paved(name).is_some() { 12 } else { 0 };
     Ok(Made {
-        color: color.jpeg(true, 88)?,
+        color: color.jpeg(true, 88 - less)?,
         rough: rough.half().jpeg(false, 84)?,
-        normal: normal.jpeg(false, 90)?,
+        normal: normal.jpeg(false, 90 - less)?,
     })
 }
 
@@ -357,8 +375,36 @@ pub fn sample(name: &str, a: &str, b: &str, across: f64, size: usize) -> Result<
     out.png(true)
 }
 
-/// Colour, roughness and metal, relief.
-fn draw(k: &Kind, a: C, b: C, size: usize) -> (Picture, Picture, Picture) {
+/// A tile place by place, with what its hollows take of its light.
+pub(crate) struct Tile {
+    size: usize,
+    px: Vec<[f32; 8]>,
+}
+
+impl Tile {
+    pub fn new(name: &str, a: [f32; 3], b: Option<[f32; 3]>, most: usize) -> Result<Tile, String> {
+        let k = kind(name).ok_or_else(|| format!("there is no skin {name}"))?;
+        let b = b.or_else(|| hex(k.second)).unwrap_or([0.5; 3]).map(f64::from);
+        let size = if k.fine { 2048 } else { 1024 }.min(most).max(64);
+        let px = places(&k, a.map(f64::from), b, size);
+        let px = (px.iter())
+            .map(|p| [p.h, p.c[0], p.c[1], p.c[2], p.r, p.m, p.to[0], p.to[1]].map(|x| x as f32))
+            .collect();
+        Ok(Tile { size, px })
+    }
+    /// How many metres one place of a road's tiles is.
+    pub fn of_road(most: usize) -> f64 {
+        kind("asphalt").map_or(2.4, |k| k.wide) / 2048.min(most).max(64) as f64
+    }
+    /// Over its edges it goes on.
+    pub fn at(&self, x: i64, y: i64) -> Px {
+        let n = self.size as i64;
+        let p = self.px[(y.rem_euclid(n) * n + x.rem_euclid(n)) as usize].map(f64::from);
+        Px { h: p[0], c: [p[1], p[2], p[3]], r: p[4], m: p[5], to: [p[6], p[7]] }
+    }
+}
+
+fn places(k: &Kind, a: C, b: C, size: usize) -> Vec<Px> {
     let mut all: Vec<Px> = vec![px(0.0, a, 0.8); size * size];
     let step = k.wide / size as f64;
     bake::rows(&mut all, size, |y, row| {
@@ -370,15 +416,34 @@ fn draw(k: &Kind, a: C, b: C, size: usize) -> (Picture, Picture, Picture) {
     // What lies deeper than its neighbours gets less light from the sky.
     let near = blurred(&all.iter().map(|p| p.h as f32).collect::<Vec<_>>(), size, 0.012 / step);
     let far = blurred(&near, size, 0.030 / step);
+    for (i, p) in all.iter_mut().enumerate() {
+        let deep = |f: &[f32], m: f64| ((f64::from(f[i]) - p.h) / m).clamp(0.0, 1.0);
+        let k = (1.0 - 0.34 * deep(&near, 0.006)) * (1.0 - 0.36 * deep(&far, 0.020));
+        p.c = p.c.map(|c| (c * k).clamp(0.0, 1.0));
+    }
+    all
+}
+
+/// Which way a place looks, by how fast it rises to the right and downwards.
+pub(crate) fn leaning(dx: f64, dy: f64) -> [f32; 4] {
+    // Steep sides stay sides one can still light.
+    let k = 1.0 / (1.0 + (dx * dx + dy * dy).sqrt() / 3.2);
+    let n = v(-dx * k, dy * k, 1.0).unit();
+    let mut o = [n.x, n.y, n.z, 1.0].map(|c| (c * 0.5 + 0.5) as f32);
+    o[3] = 1.0;
+    o
+}
+
+/// Colour, roughness and metal, relief.
+fn draw(k: &Kind, a: C, b: C, size: usize) -> (Picture, Picture, Picture) {
+    let all = places(k, a, b, size);
+    let step = k.wide / size as f64;
     let mut color = Picture::new(size);
     let mut rough = Picture::new(size);
     let mut normal = Picture::new(size);
     bake::rows(&mut color.px, size, |y, row| {
         for (x, o) in row.iter_mut().enumerate() {
-            let i = y * size + x;
-            let deep = |f: &[f32], m: f64| ((f64::from(f[i]) - all[i].h) / m).clamp(0.0, 1.0);
-            let k = (1.0 - 0.34 * deep(&near, 0.006)) * (1.0 - 0.36 * deep(&far, 0.020));
-            let [r, g, b] = all[i].c.map(|c| (c * k).clamp(0.0, 1.0) as f32);
+            let [r, g, b] = all[y * size + x].c.map(|c| c as f32);
             *o = [r, g, b, 1.0];
         }
     });
@@ -393,11 +458,7 @@ fn draw(k: &Kind, a: C, b: C, size: usize) -> (Picture, Picture, Picture) {
         for (x, o) in row.iter_mut().enumerate() {
             let dx = (h(x + 1, y) - h(x + size - 1, y)) / (2.0 * step);
             let dy = (h(x, y + 1) - h(x, y + size - 1)) / (2.0 * step);
-            // Steep sides stay sides one can still light.
-            let k = 1.0 / (1.0 + (dx * dx + dy * dy).sqrt() / 3.2);
-            let n = v(-dx * k, dy * k, 1.0).unit();
-            *o = [n.x, n.y, n.z, 1.0].map(|c| (c * 0.5 + 0.5) as f32);
-            o[3] = 1.0;
+            *o = leaning(dx, dy);
         }
     });
     (color, rough, normal)
@@ -891,12 +952,17 @@ fn rock_sand(o: &On) -> Px {
     let mut c = blend(o.a, o.b, 0.62 * smooth(0.40, 0.70, band));
     c = mul(c, 0.72 + 0.34 * big + 0.13 * thin + 0.12 * grit);
     // Bleached here, and the dark film that rain leaves in the desert.
-    c = blend(c, blend(o.a, [0.62, 0.52, 0.40], 0.6), 0.40 * smooth(0.54, 0.78, o.n(0.42, 0.30, 4, 29.0)));
+    c = blend(
+        c,
+        blend(o.a, [0.62, 0.52, 0.40], 0.6),
+        0.40 * smooth(0.54, 0.78, o.n(0.42, 0.30, 4, 29.0)),
+    );
     c = blend(c, mul(c, 0.50), 0.42 * wet(o, 0.17, 19.0) * smooth(0.35, 0.60, big));
     // Holes that wind and salt have eaten, in families.
     let here = smooth(0.54, 0.68, o.n(0.62, 0.34, 2, 43.0));
     let hole = |g: f64, r: [f64; 2], seed: f64| smooth(0.0, 0.55, o.bits(g, 0.72, r, seed).0);
-    let hole = here * hole(0.115, [0.014, 0.046], 41.0).max(0.7 * hole(0.045, [0.006, 0.017], 47.0));
+    let hole =
+        here * hole(0.115, [0.014, 0.046], 41.0).max(0.7 * hole(0.045, [0.006, 0.017], 47.0));
     let h = (thin - 0.5) * 0.007 + (band - 0.5) * 0.022 + (o.n(0.15, 0.11, 5, 3.0) - 0.5) * 0.030;
     px(h - hole * 0.020 + (grit - 0.5) * 0.0010, mul(c, 1.0 - 0.36 * hole), 0.94)
 }
@@ -908,13 +974,19 @@ fn rock_basalt(o: &On) -> Px {
     let (pit, _) = o.bits(0.020, 0.45, [0.0015, 0.0045], 11.0);
     let (c, crust) = lichen(o, c, 0.3, 31.0);
     let h = (o.n(0.13, 0.13, 5, 21.0) - 0.5) * 0.022 + (o.g(0.004, 7.0) - 0.5) * 0.0009;
-    px(h - 0.0032 * pit.min(0.6) + crust * 0.0008, mul(c, 1.0 - 0.4 * pit.min(0.6)), 0.80 + 0.12 * big)
+    px(
+        h - 0.0032 * pit.min(0.6) + crust * 0.0008,
+        mul(c, 1.0 - 0.4 * pit.min(0.6)),
+        0.80 + 0.12 * big,
+    )
 }
 
 fn rock_lava(o: &On) -> Px {
     let big = o.n(0.30, 0.30, 4, 3.0);
-    let bubble = |g: f64, share: f64, r: [f64; 2], seed: f64| smooth(0.0, 0.5, o.bits(g, share, r, seed).0);
-    let (a, b) = (bubble(0.052, 0.62, [0.007, 0.022], 5.0), bubble(0.017, 0.80, [0.002, 0.0065], 9.0));
+    let bubble =
+        |g: f64, share: f64, r: [f64; 2], seed: f64| smooth(0.0, 0.5, o.bits(g, share, r, seed).0);
+    let (a, b) =
+        (bubble(0.052, 0.62, [0.007, 0.022], 5.0), bubble(0.017, 0.80, [0.002, 0.0065], 9.0));
     let mut c = mul(o.a, 0.60 + 0.70 * big);
     c = blend(c, o.b, 0.58 * smooth(0.52, 0.78, o.n(0.24, 0.24, 5, 13.0)));
     c = mul(c, (1.0 - 0.50 * a) * (1.0 - 0.36 * b));
@@ -1047,6 +1119,7 @@ fn plaster_old(o: &On) -> Px {
         c: blend(a.c, b.c, t),
         r: mix(a.r, b.r, t),
         m: 0.0,
+        to: [0.0; 2],
     };
     let two = over(top, coat2, smooth(-0.022, -0.017, edge));
     over(two, under, smooth(0.0, 0.006, edge))
@@ -1356,7 +1429,7 @@ fn seam(o: &On, step: f64, high: f64) -> Px {
     let c = mul(o.a, 0.95 + 0.10 * (own - 0.5) + 0.12 * (fine - 0.5));
     let near = (-(d - 0.008).max(0.0) / 0.014).exp();
     let c = mul(c, 1.0 - 0.26 * near * (1.0 - on));
-    Px { h: high * on + oil * 0.0050, c, r: 0.42 + 0.16 * (fine - 0.3), m: 0.0 }
+    Px { h: high * on + oil * 0.0050, c, r: 0.42 + 0.16 * (fine - 0.3), m: 0.0, to: [0.0; 2] }
 }
 
 fn tin(o: &On) -> Px {
@@ -1380,7 +1453,7 @@ fn tin(o: &On) -> Px {
     let c = mul(blend(zinc, red, rust), 0.74 + 0.26 * wave);
     let head = 1.0 - smooth(0.006, 0.009, nail);
     let h = wave * 0.018 + 0.0014 * (1.0 - row / 1.52) * foot + head * 0.004;
-    Px { h, c, r: mix(0.46, 0.93, rust), m: 0.75 * (1.0 - rust) }
+    Px { h, c, r: mix(0.46, 0.93, rust), m: 0.75 * (1.0 - rust), to: [0.0; 2] }
 }
 
 fn copper(o: &On) -> Px {
@@ -1750,14 +1823,61 @@ fn cobble(o: &On) -> Px {
     px(h, blend(m, mul(c, 0.55 + 0.45 * round), on), 0.78 - 0.22 * smooth(0.7, 1.0, round))
 }
 
-fn asphalt(o: &On) -> Px {
-    let (d, id, _) = o.stones(0.0095, 0.0095, 0.95, 3.0);
-    let on = smooth(0.0004, 0.0024, d - 0.0012 * id);
-    let pale = (id * 41.0).fract() > 0.72;
-    let c = if pale { mul(o.b, 1.2 + 1.5 * id) } else { mul(o.a, 0.7 + 0.8 * id) };
-    let big = o.n(0.4, 0.4, 4, 7.0);
-    let c = mul(blend(mul(o.a, 0.45), c, on), 0.86 + 0.28 * big);
-    px(on * 0.0026 * (0.5 + id) + (big - 0.5) * 0.003, c, 0.90)
+/// Asphalt as years leave it: broken stones of many kinds and sizes, the
+/// widest `big` metres and `share` of the ground, that stand out of dark
+/// bitumen by `high`. Its first colour is that of the whole seen from afar.
+fn chips(o: &On, big: f64, share: f64, high: f64, seed: f64) -> Px {
+    // Nothing that was broken has straight sides.
+    let bend = |s: f64| (o.n(0.0058, 0.0058, 2, seed + s) - 0.5) * 0.0034;
+    let q = On { x: o.x + bend(41.0), y: o.y + bend(47.0), wide: o.wide, a: o.a, b: o.b };
+    let sand = o.g(0.0024, seed + 5.0);
+    let wide = o.n(0.34, 0.34, 3, seed + 7.0) - 0.5;
+    let tar = blend(mul(o.a, 0.26), o.b, 0.45);
+    let mut out = px((sand - 0.5) * 0.0007, mul(tar, 0.55 + 0.95 * sand), 0.80);
+    for (k, grain, part) in
+        [(0.0, big, share), (1.0, big * 0.62, 0.52), (2.0, big * 0.40, 0.66), (3.0, 0.0031, 0.55)]
+    {
+        let (d, id, own) = q.stones(grain, grain, 0.92, seed + k * 10.0);
+        let r = |n: f64| (id * (19.17 + 7.31 * n)).fract();
+        // Where none of this size lies there is room for smaller ones.
+        let d = d - grain * mix(0.02, 0.13, r(1.0));
+        if r(2.0) > part || d <= 0.0 {
+            continue;
+        }
+        let on = smooth(0.0, 0.0010, d);
+        let tilt = [r(3.0) - 0.5, r(4.0) - 0.5].map(|t| t * 0.50);
+        let up = high * (0.0010 + 0.0012 * r(5.0)) * (grain / big).sqrt();
+        let lean = (o.x - own[0]) * tilt[0] + (o.y - own[1]) * tilt[1];
+        let kind = r(6.0);
+        let c = match kind {
+            x if x < 0.60 => mul(o.a, mix(0.86, 1.62, r(7.0))),
+            x if x < 0.74 => warm(mul(o.a, mix(1.50, 2.20, r(7.0))), 0.15),
+            x if x < 0.86 => warm(mul(o.a, mix(0.95, 1.65, r(7.0))), 0.75),
+            x if x < 0.93 => warm(mul(o.a, mix(0.95, 1.45, r(7.0))), -0.4),
+            _ => mul(o.a, mix(0.38, 0.62, r(7.0))),
+        };
+        let c = mul(c, 0.86 + 0.28 * o.n(0.0016, 0.0016, 2, seed + 13.0));
+        let h = up + lean + (sand - 0.5) * 0.0002;
+        out = px(out.h + (h - out.h) * on, blend(tar, c, 0.18 + 0.82 * on), 0.86 - 0.12 * r(8.0));
+        out.to = [own[0] - o.x, own[1] - o.y];
+        break;
+    }
+    out.c = mul(out.c, 1.0 + 0.16 * wide);
+    out
+}
+
+/// Paint on the stones of `asphalt`, whose colour is its second one: it fills
+/// the gaps, and is worn off where the stones stand out.
+fn road_paint(o: &On) -> Px {
+    let was = chips(&On { a: o.b, b: mul(o.b, 0.17), ..*o }, 0.0115, 0.50, 1.0, 3.0);
+    let bald = o.n(0.42, 0.42, 5, 61.0) - 0.5;
+    let x = (was.h - 0.0012) / 0.0030 + bald * 2.6 + (o.g(0.0042, 63.0) - 0.5) * 0.7 - 0.36;
+    let bare = smooth(0.0, 0.16, x);
+    let pit = smooth(0.0009, -0.0002, was.h);
+    let grey = 0.92 + 0.12 * o.n(0.11, 0.11, 4, 67.0) - 0.20 * pit;
+    let c = blend(mul(o.a, grey), was.c, bare);
+    let h = mix(was.h * 0.55 + 0.0014, was.h, bare);
+    Px { r: mix(0.64, was.r, bare), ..px(h, c, 0.0) }.near(was.to)
 }
 
 fn earth(o: &On) -> Px {
@@ -1983,6 +2103,7 @@ fn corrugate(o: &On, step: f64, high: f64) -> Px {
         c: mul(c, 1.0 - 0.25 * screw),
         r: 0.44 + 0.12 * fine,
         m: 0.0,
+        to: [0.0; 2],
     }
 }
 
@@ -1998,6 +2119,7 @@ fn cassette(o: &On) -> Px {
         c: blend(mul(o.b, 0.4), c, on),
         r: mix(0.9, 0.36 + 0.05 * own, on),
         m: 0.0,
+        to: [0.0; 2],
     }
 }
 
@@ -2011,6 +2133,7 @@ fn hull_hex(o: &On) -> Px {
         c: mul(c, 1.0 - 0.20 * ring),
         r: 0.38 + 0.18 * id,
         m: 0.0,
+        to: [0.0; 2],
     }
 }
 
@@ -2030,6 +2153,7 @@ fn hull_plate(o: &On) -> Px {
         c: mul(c, (0.40 + 0.60 * on) * (1.0 - 0.3 * line)),
         r: 0.40 + 0.20 * u.r(4.0),
         m: 0.0,
+        to: [0.0; 2],
     }
 }
 

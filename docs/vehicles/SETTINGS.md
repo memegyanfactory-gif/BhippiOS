@@ -35,6 +35,7 @@ the vehicle's **left**, y up, z to the **front**, the ground (or the waterline o
 | `ladder` | `from`, `to`, `out` (where the climber stands), `cage` |
 | `blade` `wing` | aerofoils: race wings, vanes, rotor and propeller blades |
 | `strip` | a bar along a curve |
+| `rock` | grown stone in even quads, its middle at `at` on the ground. `i` says which: `boulder` (round from ice), `block` (broken faces), `lump` (lava), `pebble`; `layers` (a stone or a crag in beds), `columns` (basalt), `cliff` (a wall that looks to +z and joins the next one at both ends, whatever its seed), `arch`, `heap` (many stones, `n` of `scale` [from, to] and of the kind `of`, on a slope `size[1]` high or flat on the ground). `size`, `seed`, `faces` and `round` (planes it broke along, how round their edges are), `rough` in metres, `layer` and `step` (beds or columns: how thick, how far they stand out), `taper` [foot, middle, top], `flat` (its top cut at this share), `sink` (how deep it stands in the ground), `moss` 0 to 1 in `m2`, `foot` (earth against it, in `m3`; for a cliff `m3` is what lies on top). Stone surfaces: `rock_granite rock_slate rock_sand rock_basalt rock_lava rock_lime rock_chalk pebble moss` |
 | `lamp` | a lamp with depth: `items` are projector, bulb, ring, led, cells, block, fins, each with `f` (its function). A `bulb` stands in a bowl of mirror facets that is full of light while it is on; with `f: "bulb"` it has two threads, low and high beam in one: the round lamps of old cars |
 | `spot` | a round lamp: `at`, `dir`, `r`, `f` (`spot`, `beam`, `high`, `fog` …), `style` `rally` (deep mirror, bulb behind a cap), `classic` (domed, cut glass), `led` (projector in a ring of light), `button` (a high dome that lies on the skin and needs no hole), `cells`; `deep` gives it a case |
 | `grille` | hex, slats, louvres (`turn`), bars, mesh, cells, none (a recess, with walls of `m`), frame |
@@ -169,11 +170,12 @@ comes from the category: little on `sports` and `cars` (their silver and black p
 | Key | What it does |
 | --- | --- |
 | `level` | All of it together: 0 fresh from the factory, 1 used and looked after, 1.5 neglected |
-| `film`, `grime`, `streaks`, `rust`, `chips`, `fade`, `scuffs`, `soot` | One kind by itself, 0 to 1. Left out: what is usual for the category. `film` (dust) up to 2: a rally car after its stage |
+| `film`, `grime`, `streaks`, `rust`, `chips`, `fade`, `scuffs`, `soot` | One kind by itself, 0 to 1. Left out: what is usual for the category. On things of plastic `scuffs` leaves pale strokes and rubbed edges. `film` (dust) up to 2: a rally car after its stage |
 | `dirt`, `primer` | Colour of the dust of its road, and of what shows under chipped paint |
 | `seed` | Another number, another pattern: give every relative its own |
 | `smoke` | `[[x,y,z, dx,dy,dz, r, length]]` soot blown along the skin. Exhausts and glowing engines get theirs by themselves |
 | `marks` | Lie on faces that look up, `y: [low, high]` limits them to one deck. `skid`: tyres, `p` the way they rolled, `track` the distance between two wheels. `scorch`, `oil`, `rust`: a place `at` with radius `r`. `walk`: a path feet have worn. `n` of them, `spread` metres apart, `k` how strong |
+| `road` | What traffic, frost and repairs leave of asphalt that looks up (skins `asphalt`, `asphalt_fine`, `asphalt_coarse`, and `road_paint` for its lines). `age`, `cracks`, `sealed` (how many of the cracks were closed with bitumen), `patches` and `dirt`, each 0 to 1; `seed` lays them otherwise, so that two pieces side by side do not repeat. `lanes` are the ways of the wheels as lines `[[x, z], …]` in the direction one drives, `lane` how wide each is; `joints` the seams between two strips, where long cracks begin; `edges` the kerbs, where sand gathers. A lane that ends at the rim of the piece goes on in the next one; one that ends inside loses its tracks there. All of it is colour, roughness and relief of the surface itself, drawn stone for stone. The first colour of `asphalt` is the one it has from afar |
 
 An enamel (`tone1` to `tone18`) as rough as 0.9 or more is taken for stone, earth, cardboard or cloth: it does not
 chip, rust or show scratches.
