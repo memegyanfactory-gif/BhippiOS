@@ -14,7 +14,26 @@ Written 2026-11-27, updated 2026-12-29. Read this first, then `PLAN.md` (§11 st
 - `docs/vehicles/FLEET.md` — the 3D fleet: about 400 vehicles in fourteen groups, made by `crates/bhippi-vehicle`.
 - `AGENTS.md` — the short rules every agent follows.
 
-## START HERE: state on 2026-12-29, version 0.1.47
+## START HERE: state on 2026-12-30, version 0.1.48
+
+0.1.48 brings the whole 3D library into the program (engine plan G3.48 to G3.56; section "The 3D library" below):
+
+- 416 vehicles, 27 buildings, 89 street pieces, 29 stones, 32 pieces of furniture, 74 plants and 486 layered materials on the
+  Library panel's shelves, and for every agent: search, look from all sides, change any setting, add. The program carries
+  what they are made from, not the finished models;
+- any material on any part of any model (component `looks`), with its layers and settings;
+- the project template "Ready World": a harbour town with an airfield, a camp, a farm and a launch site, 500 kinds of
+  pieces. Only what shows from where somebody is gets its model, the nearest first, while the world already runs; models
+  nobody sees leave the video memory again;
+- finished models from the owner's website: Download beside the turning model (`crates/bhippi-game/src/pieces/online.rs`,
+  engine plan G3.56). The website is built in a chat of its own (`D:\Projects\BhippiWebsite`, its guide
+  `BHIPPI-OS-LIBRARY.md`); until it is live at https://bhippi.com every piece is made on the PC, as before.
+
+The owner's rules of that day: no more buildings, no more materials; no material or texture of a finished piece is changed;
+no model made by Codex anywhere.
+
+### 0.1.47
+
 
 0.1.47 joins everything that was finished on other branches (`docs/ui-fixes-plan.md`):
 
