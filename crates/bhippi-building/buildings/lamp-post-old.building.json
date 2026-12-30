@@ -1,0 +1,16 @@
+{
+ "format": "bhippi-building",
+ "version": 1,
+ "name": "Old street lamp",
+ "kind": "Lamp post",
+ "category": "street",
+ "order": 31010,
+ "about": "A cast-iron post with a fluted shaft, a bar for the lamplighter's ladder and a six-sided lantern.",
+ "mats": {"iron": "#17191a/0.42/0.35", "enamel": "#f2f1ec/0.2", "granite": "granite #9d9a94/0.7"},
+ "wear": {"level": 1, "film": 0.35, "grime": 0.8, "streaks": 0.6, "rust": 0.5, "chips": 0.6, "fade": 0.5, "scuffs": 0.6, "soot": 0, "dirt": "#6f675b"},
+ "parts": [
+  {"t": "kit", "kit": "post_iron", "with": {"h": 3.35}},
+  {"t": "group", "at": [0, 3.41, 0], "scale": 2, "parts": [{"t": "kit", "kit": "lantern_six"}]},
+  {"t": "lathe", "at": [0, -0.1, 0], "rot": [0, 0, 90], "p": [[0, 0.26], [0.1, 0.26], [0.106, 0.25], [0.106, 0.17]], "n": 8, "m": "granite"}
+ ]
+}
