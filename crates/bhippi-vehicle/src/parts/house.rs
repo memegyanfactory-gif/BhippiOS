@@ -375,6 +375,39 @@ fn storey(
         if !lined.q.is_empty() {
             rooms.add(lined.flipped().shaded(25.0));
         }
+        // An open wall's lining stands square to it, a plain one's lies towards
+        // the middle: in long rooms the two end apart, and one saw through.
+        let of = |k: usize| {
+            let on = |w: &&Wall| (w.at - base[k]).len() < 1e-9;
+            walls.iter().find(on).filter(|_| cut[k])
+        };
+        for k in 0..n {
+            // The corner between two pieces of wall.
+            let (before, after) = (of((k + n - 1) % n), of(k));
+            let apart = match (before, after) {
+                (Some(a), Some(b)) => a.out.dot(b.along) > 1e-3,
+                (a, b) => a.is_some() || b.is_some(),
+            };
+            if !apart {
+                continue;
+            }
+            let edge = |w: Option<&Wall>, p: V| match w {
+                Some(w) => p - w.out * s.thick,
+                None => {
+                    let d = v(mid.x - p.x, 0.0, mid.z - p.z);
+                    p + d * (s.thick / d.len().max(1e-6))
+                }
+            };
+            if (edge(before, base[k]) - edge(after, base[k])).len() < 1e-3 {
+                continue;
+            }
+            let strip = mesh::grid(1, high_n, lining, |i, j| {
+                let p = base[k].lerp(top[k], j as f64 / high_n as f64);
+                edge(if i == 0 { before } else { after }, p)
+            });
+            let into = v(mid.x - base[k].x, 0.0, mid.z - base[k].z);
+            rooms.add(strip.facing(into).shaded(25.0));
+        }
         // Floor and ceiling end within the walls: what lies outside is lit.
         let within = |ring: &[V]| -> Vec<V> {
             let mid = ring.iter().fold(V::default(), |a, p| a + *p) * (1.0 / n as f64);
