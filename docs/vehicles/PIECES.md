@@ -1,9 +1,9 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 356 pieces now.
+stands in `FLEET.md`. 370 pieces now.
 
-## Race and sports cars (`sports`): 26
+## Race and sports cars (`sports`): 28
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -33,6 +33,8 @@ stands in `FLEET.md`. 356 pieces now.
 | track-day | Vyra Paddock | Track-day supercar | 212,909 | 4.8 m |
 | hill-climb | Pepper Unlimited | Hill-climb car | 203,318 | 5.3 m |
 | prototype-lm | Meteor LT | Long-tail endurance prototype | 217,545 | 5.6 m |
+| oval-racer | Halcyon 500 | Oval racer | 126,874 | 4.8 m |
+| rally-raid | Erg 1000 | Rally-raid car | 259,004 | 5.0 m |
 
 ## Sedans and everyday cars (`cars`): 26
 
@@ -174,7 +176,7 @@ stands in `FLEET.md`. 356 pieces now.
 | bicycle-high | Meridian 52 | High wheel bicycle of 1885 | 40,216 | 1.7 m |
 | bicycle-child | Pip 16 | Child's bicycle | 93,394 | 1.3 m |
 
-## Tanks and army (`army`): 19
+## Tanks and army (`army`): 23
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -197,6 +199,10 @@ stands in `FLEET.md`. 356 pieces now.
 | mrap | Boulder | Mine-proof truck | 204,216 | 6.4 m |
 | scout-car | Whippet | Scout car, 1940s | 130,266 | 5.7 m |
 | half-track | Drover | Half-track carrier, 1940s | 196,096 | 6.1 m |
+| jeep-field | Terrier | Field car, 1940s | 112,566 | 3.6 m |
+| patrol-4x4 | Coyote | Patrol vehicle 4x4 | 161,107 | 5.7 m |
+| robot-scout | Beetle | Scout robot | 58,492 | 1.5 m |
+| army-truck | Mule 6x6 | Army truck 6x6 | 208,055 | 7.6 m |
 
 ## Planes (`planes`): 14
 
@@ -244,7 +250,7 @@ stands in `FLEET.md`. 356 pieces now.
 | jet-sixth | Aether NX | Sixth-generation prototype | 229,845 | 20.9 m |
 | jet-strike | Drake 34 | Side-by-side strike fighter | 329,613 | 23.0 m |
 
-## Helicopters (`helicopters`): 12
+## Helicopters (`helicopters`): 20
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -260,6 +266,14 @@ stands in `FLEET.md`. 356 pieces now.
 | helicopter-crane | Atlas C90 | Flying crane | 222,756 | 22.6 m |
 | helicopter-coaxial | Krill K32 | Coaxial rotor helicopter | 242,133 | 15.4 m |
 | helicopter-scout | Shrike S6 | Light scout helicopter | 145,997 | 9.4 m |
+| helicopter-stealth | Wraith X | Stealth scout helicopter | 136,960 | 14.7 m |
+| helicopter-fire | Otter F5 | Firefighting helicopter | 211,447 | 13.8 m |
+| helicopter-vip | Halcyon H8 | Executive helicopter | 230,450 | 15.5 m |
+| helicopter-coastguard | Petrel G7 | Coast guard helicopter | 242,051 | 16.2 m |
+| helicopter-tiltrotor | Strider V9 | Tilt rotor | 258,119 | 18.7 m |
+| helicopter-autogyro | Dragonfly A1 | Autogyro | 98,462 | 7.5 m |
+| helicopter-classic | Cricket 47 | Two-seater of the 1950s | 87,415 | 10.1 m |
+| helicopter-delivery | Courier X8 | Delivery drone | 36,152 | 2.2 m |
 
 ## Rockets, spaceships and UFOs (`space`): 40
 
