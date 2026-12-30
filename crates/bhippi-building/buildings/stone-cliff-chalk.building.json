@@ -1,0 +1,18 @@
+{
+ "format": "bhippi-building",
+ "version": 1,
+ "name": "Cliff, chalk",
+ "kind": "Cliff, 10 m",
+ "category": "stones",
+ "order": 40920,
+ "about": "White chalk as at the sea, with thin dark bands. Joins at both ends.",
+ "mats": {"chalk": "rock_chalk #e9e5d8/0.95", "turf": "moss #5b6d2f/0.97 #98994a", "chalk_s": "gravel #dcd7c8/0.95"},
+ "wear": {"level": 1, "film": 0.15, "grime": 0.7, "streaks": 0.3, "rust": 0, "chips": 0, "fade": 0.3, "scuffs": 0, "soot": 0, "dirt": "#5f5442", "seed": 83},
+ "parts": [
+  {"t": "rock", "i": "cliff", "at": [0, 0, 0], "rot": [0, 0, 0], "size": [10, 8, 3], "m": "chalk", "seed": 172, "layer": 1.35, "step": 0.14, "rough": 0.17, "round": 0.16, "taper": [1, 1, 0.36], "m3": "turf", "moss": 0.22, "m2": "turf"},
+  {"t": "rock", "i": "heap", "at": [0.1, 0, 0.62], "rot": [0, 0, 0], "size": [9.4, 0.5, 2.3], "m": "chalk", "seed": 572, "n": 44, "scale": [0.1, 0.62], "of": "block", "round": 0.1, "rough": 0.05, "faces": 13, "m3": "chalk_s"},
+  {"t": "rock", "i": "heap", "at": [0, 0, 1.75], "rot": [0, 0, 0], "size": [9, 0, 2], "m": "chalk", "seed": 582, "n": 16, "scale": [0.07, 0.3], "of": "block", "round": 0.1, "rough": 0.05, "faces": 12},
+  {"t": "rock", "i": "block", "at": [-2.9, 0, 1.55], "rot": [6, 35, -9], "size": [1.25, 0.8, 0.95], "m": "chalk", "seed": 573, "round": 0.1, "faces": 17, "rough": 0.045, "sink": 0.12},
+  {"t": "rock", "i": "block", "at": [2.7, 0, 1.75], "rot": [4, 70, 10], "size": [0.8, 0.5, 0.65], "m": "chalk", "seed": 574, "round": 0.1, "faces": 17, "rough": 0.0293, "sink": 0.08}
+ ]
+}
