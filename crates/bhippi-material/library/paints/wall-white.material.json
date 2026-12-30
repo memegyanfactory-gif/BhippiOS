@@ -1,0 +1,26 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Wall paint, white",
+ "kind": "paints",
+ "family": "wall paint",
+ "about": "Rolled on: the fine skin of an orange.",
+ "order": 140,
+ "show": {
+  "size": 0.5
+ },
+ "layers": [
+  {
+   "surface": "paint",
+   "set": {
+    "shine": 0.06,
+    "roller": 0.8,
+    "peel": 0.2,
+    "specks": 0.2
+   },
+   "colors": {
+    "main": "#d9d7d1"
+   }
+  }
+ ]
+}

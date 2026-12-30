@@ -1,0 +1,32 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Cherry bark",
+ "kind": "woods",
+ "family": "bark",
+ "about": "Dark shining skin with bands of pores.",
+ "order": 223,
+ "show": {
+  "rise": 1,
+  "shape": "sphere",
+  "size": 0.7
+ },
+ "layers": [
+  {
+   "surface": "bark_smooth",
+   "set": {
+    "scars": 0.1,
+    "lines": 0.9,
+    "peel": 0.25,
+    "shine": 0.55
+   },
+   "lay": "own",
+   "colors": {
+    "main": "#6a4a3e",
+    "dark": "#2e1d18",
+    "line": "#a5806a",
+    "under": "#8a4b34"
+   }
+  }
+ ]
+}

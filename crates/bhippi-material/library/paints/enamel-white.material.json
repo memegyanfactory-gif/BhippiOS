@@ -1,0 +1,45 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Enamel, white",
+ "kind": "paints",
+ "family": "enamel",
+ "about": "The door of an old fridge.",
+ "order": 120,
+ "layers": [
+  {
+   "surface": "paint",
+   "set": {
+    "shine": 0.95,
+    "peel": 0.35,
+    "specks": 0.1
+   },
+   "colors": {
+    "main": "#dcdcd6"
+   }
+  },
+  {
+   "surface": "scratches",
+   "set": {
+    "much": 0.25
+   },
+   "size": 0.4,
+   "colors": {
+    "main": "#a9a9a2"
+   },
+   "mask": {
+    "amount": 0.4
+   }
+  },
+  {
+   "surface": "grime",
+   "mask": {
+    "amount": 0.02,
+    "hollows": 0.8,
+    "noise": 0.8,
+    "noise_size": 0.3,
+    "contrast": 0.8
+   }
+  }
+ ]
+}

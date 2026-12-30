@@ -1,0 +1,45 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Silicone",
+ "kind": "plastics",
+ "family": "soft",
+ "about": "A baking mould: soft, a bit see-through, dust sticks to it.",
+ "order": 110,
+ "show": {
+  "size": 0.16
+ },
+ "layers": [
+  {
+   "surface": "plastic",
+   "set": {
+    "grain": 0.15,
+    "coarse": 0.1,
+    "scuffs": 0.1,
+    "shine": 0.3
+   },
+   "colors": {
+    "main": "#9c4a4a"
+   },
+   "look": {
+    "scatter": 0.8,
+    "scatter_color": "#ff8a7a",
+    "sheen": 0.15
+   }
+  },
+  {
+   "surface": "dust",
+   "set": {
+    "crumbs": 0.8,
+    "clouds": 0.2
+   },
+   "mask": {
+    "amount": -0.15,
+    "up": 0.35,
+    "noise": 1,
+    "noise_size": 0.2,
+    "contrast": 1.2
+   }
+  }
+ ]
+}

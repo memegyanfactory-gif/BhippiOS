@@ -1,0 +1,37 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Rubber mat, ribs",
+ "kind": "plastics",
+ "family": "rubber",
+ "about": "A mat in a hall, full of sand.",
+ "order": 122,
+ "layers": [
+  {
+   "surface": "rubber",
+   "set": {
+    "ribs": 1,
+    "bloom": 0.4
+   },
+   "size": 0.22,
+   "deep": 0.0022,
+   "colors": {
+    "main": "#1c1c1d"
+   }
+  },
+  {
+   "surface": "dust",
+   "colors": {
+    "main": "#9c8a70"
+   },
+   "mask": {
+    "amount": 0.02,
+    "up": 0.0,
+    "hollows": 0.9,
+    "noise": 0.8,
+    "noise_size": 0.15,
+    "contrast": 0.8
+   }
+  }
+ ]
+}

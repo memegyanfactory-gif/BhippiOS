@@ -1,0 +1,20 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Chrome, satin",
+ "kind": "metals",
+ "family": "chrome",
+ "about": "Pearl chrome of a door handle in a car.",
+ "order": 262,
+ "layers": [
+  {
+   "surface": "metal_plain",
+   "set": {
+    "polish": 0.52,
+    "hairlines": 0.1,
+    "smears": 0.15
+   },
+   "metal": "chromium"
+  }
+ ]
+}

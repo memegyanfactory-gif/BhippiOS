@@ -1,0 +1,41 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Lacquer, piano black",
+ "kind": "paints",
+ "family": "enamel",
+ "about": "You see yourself in it, and the dust.",
+ "order": 123,
+ "layers": [
+  {
+   "surface": "paint",
+   "set": {
+    "shine": 0.98,
+    "peel": 0.05,
+    "specks": 0
+   },
+   "colors": {
+    "main": "#050505"
+   },
+   "look": {
+    "coat": 1,
+    "coat_rough": 0.012,
+    "coat_bump": 0.05
+   }
+  },
+  {
+   "surface": "dust",
+   "set": {
+    "crumbs": 0.7,
+    "clouds": 0.4
+   },
+   "mask": {
+    "amount": -0.1,
+    "up": 0.4,
+    "noise": 0.9,
+    "noise_size": 0.3,
+    "contrast": 1.2
+   }
+  }
+ ]
+}

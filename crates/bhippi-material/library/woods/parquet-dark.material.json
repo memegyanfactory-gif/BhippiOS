@@ -1,0 +1,38 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Parquet, dark",
+ "kind": "woods",
+ "family": "floors",
+ "about": "Herringbone in walnut brown, lacquered.",
+ "order": 181,
+ "layers": [
+  {
+   "surface": "wood_parquet",
+   "colors": {
+    "light": "#7a5338",
+    "dark": "#3f2718",
+    "knot": "#1b0f08"
+   },
+   "look": {
+    "coat": 1,
+    "coat_rough": 0.1,
+    "coat_bump": 0.5
+   }
+  },
+  {
+   "surface": "dust",
+   "colors": {
+    "main": "#a3978a"
+   },
+   "mask": {
+    "amount": 0.0,
+    "up": 0.12,
+    "hollows": 0.2,
+    "noise": 0.9,
+    "noise_size": 0.4,
+    "contrast": 1
+   }
+  }
+ ]
+}

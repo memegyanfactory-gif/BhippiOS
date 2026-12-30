@@ -1,0 +1,25 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Car paint, matt",
+ "kind": "paints",
+ "family": "car paint",
+ "about": "Satin wrap, no gloss at all.",
+ "order": 111,
+ "show": {
+  "size": 0.5
+ },
+ "layers": [
+  {
+   "surface": "paint",
+   "set": {
+    "shine": 0.3,
+    "peel": 0.2,
+    "specks": 0
+   },
+   "colors": {
+    "main": "#2b2d30"
+   }
+  }
+ ]
+}

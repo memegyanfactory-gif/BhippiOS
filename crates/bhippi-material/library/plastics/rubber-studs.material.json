@@ -1,0 +1,50 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Rubber mat, studs",
+ "kind": "plastics",
+ "family": "rubber",
+ "about": "The floor of an underground station.",
+ "order": 121,
+ "layers": [
+  {
+   "surface": "rubber",
+   "set": {
+    "studs": 1,
+    "bloom": 0.3
+   },
+   "size": 0.32,
+   "deep": 0.0026,
+   "colors": {
+    "main": "#222326"
+   }
+  },
+  {
+   "surface": "dust",
+   "colors": {
+    "main": "#a3978a"
+   },
+   "mask": {
+    "amount": 0.05,
+    "up": 0.1,
+    "hollows": 0.6,
+    "noise": 0.8,
+    "noise_size": 0.2,
+    "contrast": 1
+   }
+  },
+  {
+   "surface": "scratches",
+   "size": 0.3,
+   "set": {
+    "much": 0.4
+   },
+   "colors": {
+    "main": "#4a4a4a"
+   },
+   "mask": {
+    "amount": 0.3
+   }
+  }
+ ]
+}

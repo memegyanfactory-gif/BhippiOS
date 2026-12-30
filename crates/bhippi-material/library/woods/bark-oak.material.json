@@ -1,0 +1,21 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Oak bark",
+ "kind": "woods",
+ "family": "bark",
+ "about": "Deep furrows between hard ridges.",
+ "order": 220,
+ "show": {
+  "rise": 1,
+  "shape": "sphere",
+  "size": 0.9
+ },
+ "layers": [
+  {
+   "surface": "bark",
+   "lay": "own",
+   "turn": 90
+  }
+ ]
+}

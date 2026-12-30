@@ -1,0 +1,20 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Birch bark",
+ "kind": "woods",
+ "family": "bark",
+ "about": "White paper with black lines and scars.",
+ "order": 222,
+ "show": {
+  "rise": 1,
+  "shape": "sphere",
+  "size": 0.7
+ },
+ "layers": [
+  {
+   "surface": "bark_smooth",
+   "lay": "own"
+  }
+ ]
+}

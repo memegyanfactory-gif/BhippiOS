@@ -1,0 +1,33 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Car paint, colour flip",
+ "kind": "paints",
+ "family": "car paint",
+ "about": "Green, blue and violet, one after the other, as the angle changes.",
+ "order": 109,
+ "show": {
+  "size": 0.5
+ },
+ "layers": [
+  {
+   "surface": "car_paint",
+   "set": {
+    "flakes": 0.7,
+    "big": 0.12,
+    "metallic": 1
+   },
+   "colors": {
+    "main": "#5b6068",
+    "flake": "#9aa0a8",
+    "second": "#7b808a"
+   },
+   "look": {
+    "coat": 1,
+    "coat_rough": 0.015,
+    "coat_bump": 0,
+    "film": 505
+   }
+  }
+ ]
+}

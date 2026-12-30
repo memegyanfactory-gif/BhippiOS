@@ -1,0 +1,55 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Floorboards",
+ "kind": "woods",
+ "family": "planks",
+ "about": "Sanded and oiled, worn in the middle of the room.",
+ "order": 173,
+ "layers": [
+  {
+   "surface": "wood_planks",
+   "set": {
+    "gap": 0.15,
+    "grain": 0.2,
+    "uneven": 0.4,
+    "nails": 0,
+    "splits": 0.05,
+    "boards": 0.5
+   },
+   "colors": {
+    "light": "#b58a59",
+    "dark": "#7a5230",
+    "knot": "#38200f"
+   },
+   "look": {
+    "coat": 0.6,
+    "coat_rough": 0.25,
+    "coat_bump": 0.7
+   }
+  },
+  {
+   "surface": "scratches",
+   "size": 0.7,
+   "set": {
+    "much": 0.4
+   },
+   "colors": {
+    "main": "#c9a87c"
+   },
+   "mask": {
+    "amount": 0.35
+   }
+  },
+  {
+   "surface": "grime",
+   "mask": {
+    "amount": 0.02,
+    "hollows": 0.8,
+    "noise": 0.8,
+    "noise_size": 0.5,
+    "contrast": 0.8
+   }
+  }
+ ]
+}

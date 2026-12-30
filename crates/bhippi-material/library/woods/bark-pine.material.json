@@ -1,0 +1,20 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Pine bark",
+ "kind": "woods",
+ "family": "bark",
+ "about": "Thick red plates like a puzzle.",
+ "order": 221,
+ "show": {
+  "rise": 1,
+  "shape": "sphere",
+  "size": 0.8
+ },
+ "layers": [
+  {
+   "surface": "bark_plates",
+   "lay": "own"
+  }
+ ]
+}

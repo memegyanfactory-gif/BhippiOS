@@ -1,0 +1,108 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Camouflage",
+ "kind": "paints",
+ "family": "machine paint",
+ "about": "Three matt colours, sprayed with soft borders.",
+ "order": 136,
+ "show": {
+  "size": 1.4
+ },
+ "layers": [
+  {
+   "surface": "paint",
+   "set": {
+    "shine": 0.1,
+    "peel": 0.3
+   },
+   "colors": {
+    "main": "#5a5b3f"
+   }
+  },
+  {
+   "surface": "paint",
+   "colors": {
+    "main": "#2f3a29"
+   },
+   "mask": {
+    "amount": 0.52,
+    "edges": 0,
+    "hollows": 0,
+    "noise": 1,
+    "noise_size": 0.9,
+    "contrast": 0.1
+   },
+   "blend": {
+    "lift": 0
+   },
+   "set": {
+    "shine": 0.1
+   }
+  },
+  {
+   "surface": "paint",
+   "colors": {
+    "main": "#4a3a2a"
+   },
+   "mask": {
+    "amount": 0.36,
+    "edges": 0,
+    "hollows": 0,
+    "noise": 1,
+    "noise_size": 0.62,
+    "contrast": 0.1
+   },
+   "blend": {
+    "lift": 0
+   },
+   "set": {
+    "shine": 0.1
+   }
+  },
+  {
+   "surface": "paint",
+   "colors": {
+    "main": "#1d1e1c"
+   },
+   "mask": {
+    "amount": 0.2,
+    "edges": 0,
+    "hollows": 0,
+    "noise": 1,
+    "noise_size": 0.42,
+    "contrast": 0.1
+   },
+   "blend": {
+    "lift": 0
+   },
+   "set": {
+    "shine": 0.1
+   }
+  },
+  {
+   "surface": "dust",
+   "colors": {
+    "main": "#a3978a"
+   },
+   "mask": {
+    "amount": 0.05,
+    "up": 0.3,
+    "hollows": 0.3,
+    "noise": 0.9,
+    "noise_size": 0.5,
+    "contrast": 1.2
+   }
+  },
+  {
+   "surface": "grime",
+   "mask": {
+    "amount": 0.06,
+    "hollows": 0.6,
+    "noise": 0.9,
+    "noise_size": 0.6,
+    "contrast": 0.9
+   }
+  }
+ ]
+}

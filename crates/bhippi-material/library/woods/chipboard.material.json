@@ -1,0 +1,28 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Chipboard",
+ "kind": "woods",
+ "family": "boards made of wood",
+ "about": "Small chips and dust, pressed.",
+ "order": 193,
+ "show": {
+  "size": 0.2
+ },
+ "layers": [
+  {
+   "surface": "osb",
+   "set": {
+    "chips": 0.35,
+    "order": 0,
+    "contrast": 0.4
+   },
+   "size": 0.12,
+   "deep": 0.0004,
+   "colors": {
+    "light": "#c3a273",
+    "dark": "#8b6a42"
+   }
+  }
+ ]
+}

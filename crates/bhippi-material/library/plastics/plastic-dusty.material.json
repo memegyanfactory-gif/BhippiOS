@@ -1,26 +1,39 @@
 {
  "format": "bhippi-material",
  "version": 2,
- "name": "Dusty black plastic",
+ "name": "Plastic, dusty",
  "kind": "plastics",
- "about": "Grained plastic, scuffed at the edges, dust on top.",
- "order": 910,
+ "family": "hard plastic",
+ "about": "The same after a year in the shed.",
+ "order": 101,
  "show": {
-  "size": 0.22
+  "size": 0.18
  },
  "layers": [
   {
-   "surface": "plastic"
+   "surface": "plastic",
+   "set": {
+    "grain": 0.6,
+    "coarse": 0.5,
+    "scuffs": 0.5,
+    "shine": 0.3
+   },
+   "colors": {
+    "main": "#2c2d30"
+   }
   },
   {
    "surface": "dust",
+   "colors": {
+    "main": "#a3978a"
+   },
    "mask": {
-    "amount": -0.25,
-    "up": 0.8,
+    "amount": 0.0,
+    "up": 0.6,
     "hollows": 0.6,
     "noise": 0.8,
-    "noise_size": 0.15,
-    "contrast": 0.9
+    "noise_size": 0.2,
+    "contrast": 1
    }
   }
  ]

@@ -1,0 +1,34 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Padauk",
+ "kind": "woods",
+ "family": "red woods",
+ "about": "Bright orange red when it is fresh.",
+ "order": 142,
+ "show": {
+  "size": 0.42
+ },
+ "layers": [
+  {
+   "surface": "wood",
+   "set": {
+    "rings": 0.45,
+    "wild": 0.5,
+    "pores": 0.8,
+    "contrast": 0.5,
+    "stripes": 0.7
+   },
+   "colors": {
+    "light": "#9c4a30",
+    "dark": "#62281b",
+    "knot": "#30120c"
+   },
+   "look": {
+    "coat": 0.55,
+    "coat_rough": 0.32,
+    "coat_bump": 0.8
+   }
+  }
+ ]
+}

@@ -1,0 +1,29 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Ash",
+ "kind": "woods",
+ "family": "pale woods",
+ "about": "Pale with strong brown lines.",
+ "order": 121,
+ "show": {
+  "size": 0.42
+ },
+ "layers": [
+  {
+   "surface": "wood",
+   "set": {
+    "rings": 0.3,
+    "wild": 0.7,
+    "pores": 0.7,
+    "contrast": 0.7,
+    "stripes": 0.3
+   },
+   "colors": {
+    "light": "#d2b88f",
+    "dark": "#96744c",
+    "knot": "#5e4329"
+   }
+  }
+ ]
+}

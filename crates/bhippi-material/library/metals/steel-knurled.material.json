@@ -1,0 +1,15 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Knurled grip",
+ "kind": "metals",
+ "family": "steel",
+ "about": "Diamonds rolled into the handle of a tool.",
+ "order": 210,
+ "layers": [
+  {
+   "surface": "metal_knurl",
+   "metal": "stainless-ferritic"
+  }
+ ]
+}

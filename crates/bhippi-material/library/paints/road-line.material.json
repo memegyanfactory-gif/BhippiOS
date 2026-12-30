@@ -1,0 +1,50 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Road marking",
+ "kind": "paints",
+ "family": "special paint",
+ "about": "White paint with glass beads on asphalt, driven over.",
+ "order": 161,
+ "show": {
+  "size": 0.7
+ },
+ "layers": [
+  {
+   "surface": "asphalt"
+  },
+  {
+   "surface": "paint",
+   "colors": {
+    "main": "#cfcdc4"
+   },
+   "mask": {
+    "amount": 0.86,
+    "edges": 0,
+    "hollows": 0,
+    "noise": 0.9,
+    "noise_size": 0.25,
+    "contrast": 0.1
+   },
+   "blend": {
+    "lift": 0.8,
+    "fill": 0.5
+   },
+   "set": {
+    "shine": 0.15,
+    "specks": 1,
+    "peel": 1
+   }
+  },
+  {
+   "surface": "grime",
+   "mask": {
+    "amount": 0.12,
+    "hollows": 0.5,
+    "noise": 0.9,
+    "noise_size": 0.5,
+    "contrast": 0.9
+   }
+  }
+ ]
+}

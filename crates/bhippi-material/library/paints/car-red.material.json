@@ -1,0 +1,26 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Car paint, red",
+ "kind": "paints",
+ "family": "car paint",
+ "about": "Plain red under clear lacquer.",
+ "order": 100,
+ "show": {
+  "size": 0.5
+ },
+ "layers": [
+  {
+   "surface": "car_paint",
+   "set": {
+    "metallic": 0,
+    "flakes": 0
+   },
+   "colors": {
+    "main": "#8e0f13",
+    "flake": "#d9d2cc",
+    "second": "#6a3f8a"
+   }
+  }
+ ]
+}

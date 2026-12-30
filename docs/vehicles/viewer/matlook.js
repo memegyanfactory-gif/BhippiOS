@@ -10,7 +10,7 @@
   // ---- where a place lies: in the model, or in its own part of it
   const TURN = 'vec3 turnBy(vec4 q,vec3 v){return v+2.*cross(q.xyz,cross(q.xyz,v)+q.w*v);}\n';
   const LAY = `
-uniform highp sampler2DArray tMatB;uniform vec4 uL[${ROWS * MOST}];uniform int uN;uniform vec4 uReal;
+uniform highp sampler2DArray tMatB;uniform vec4 uL[${ROWS * MOST}];uniform int uN;uniform vec4 uReal;uniform vec2 uMap;
 // The three sides a place is looked at from, and how much each of them counts.
 vec3 sides(vec3 n){vec3 w=abs(n);w*=w;w*=w*w;w/=w.x+w.y+w.z;w=max(w-.02,0.);return w/(w.x+w.y+w.z);}
 // Seen from outside, so nothing is a mirror of itself, and each side starts at
@@ -23,8 +23,8 @@ vec3 back_(int k,vec2 l,vec3 m){return k==0?vec3(0,l.y,m.x<0.?l.x:-l.x):k==1?vec
 layout(location=3)in vec4 aT;layout(location=4)in vec4 aF;out vec3 vT;flat out vec4 vF;
 // Fine meshes are really raised by the height of what lies on them.
 float raised(){float h=0.;vec3 n=aN.xyz;for(int i=0;i<uN&&i<4;i++){vec4 k=uL[i*${ROWS}],m=uL[i*${ROWS}+3];if(i>0&&m.x<.5)continue;int way=int(k.w);float a=0.;
-  if(way==2)a=textureLod(tMatB,vec3(mat2(k.y,k.z,-k.z,k.y)*(aU.zw*uReal.x)*k.x,float(i)),uReal.z).z;
-  else{vec3 p=(way==1?aT.xyz:aP)*uReal.x,m=way==1?turnBy(aF,n):n,w=sides(m);mat2 R=mat2(k.y,k.z,-k.z,k.y);for(int s=0;s<3;s++)if(w[s]>0.)a+=w[s]*textureLod(tMatB,vec3(R*(flat_(s,p,m)*k.x+start(s,m)),float(i)),uReal.z).z;}
+  if(way==2)a=textureLod(tMatB,vec3(mat2(k.y,k.z,-k.z,k.y)*(aU.zw*uMap*uReal.x)*k.x,float(i)),uReal.z).z;
+  else{vec3 p=(way==1?aT.xyz:aP)*uReal.x,m=way==1?turnBy(aF,n):n,w=sides(m);mat2 R=mat2(k.y,k.z,-k.z,k.y);float sum=0.;for(int s=0;s<3;s++)if(w[s]>0.){float z=textureLod(tMatB,vec3(R*(flat_(s,p,m)*k.x+start(s,m)),float(i)),uReal.z).z,q=w[s]*(z+.15)*(z+.15)*(z+.15);a+=q*z;sum+=q;}a/=max(sum,1e-6);}
   float d=uL[i*${ROWS}+6].x;h=i==0?a*d:max(h,h+(a-.5)*d);}
  return h/uReal.x;}
 void main(){
@@ -40,7 +40,7 @@ vec4 noiseAt(vec3 n,float size,float tall){vec3 w=sides(n),q=vec3(1,tall,1)/size
 // One layer at this place.
 Lay lay(int i,vec3 n){
  Lay t;vec4 k=uL[i*${ROWS}];int way=int(k.w);mat2 R=mat2(k.y,k.z,-k.z,k.y);float at=float(i);vec4 a=vec4(0),b=vec4(0),c=vec4(0);vec3 g=vec3(0);
- if(way==2){vec2 u=R*vU.zw*uReal.x*k.x,dx=R*Ux*k.x,dy=R*Uy*k.x;vec3 q=vec3(u,at);a=textureGrad(tMatA,q,dx,dy);b=textureGrad(tMatB,q,dx,dy);c=textureGrad(tMatC,q,dx,dy);
+ if(way==2){vec2 u=R*(vU.zw*uMap)*uReal.x*k.x,dx=R*Ux*k.x,dy=R*Uy*k.x;vec3 q=vec3(u,at);a=textureGrad(tMatA,q,dx,dy);b=textureGrad(tMatB,q,dx,dy);c=textureGrad(tMatC,q,dx,dy);
   // Which way the threads run on the model, from how its map lies there.
   vec3 px=dFdx(vP)*uReal.x,py=dFdy(vP)*uReal.x,r1_=cross(py,n),r2_=cross(n,px);float det=dot(px,r1_);vec2 s=b.xy*R;vec2 e=vec2(dot(s,Ux),dot(s,Uy));g=(e.x*r1_+e.y*r2_)*sign(det)/max(abs(det),1e-12);}
  else{bool own=way==1;vec3 p=(own?vT:vP)*uReal.x,m=own?turnBy(vF,n):n,w=sides(m),dpx=own?Tx:Px,dpy=own?Ty:Py;vec4 B[3];float sum=0.;
@@ -57,14 +57,14 @@ vec3 film(vec3 f0,float c,float nm){const float n=1.38;float s=sqrt(max(1.-(1.-c
 float ggxA(vec3 H,vec3 N,vec3 X,float ax,float ay){float x=dot(H,X)/ax,y=dot(H,cross(N,X))/ay,z=dot(H,N),d=x*x+y*y+z*z;return 1./(PI*ax*ay*d*d);}
 void main(){
  mat3 turn=mat3(uAnim);vec3 n0=normalize(gl_FrontFacing?vNo:-vNo);
- Px=dFdx(vP)*uReal.x;Py=dFdy(vP)*uReal.x;Tx=dFdx(vT)*uReal.x;Ty=dFdy(vT)*uReal.x;Ux=dFdx(vU.zw)*uReal.x;Uy=dFdy(vU.zw)*uReal.x;
+ Px=dFdx(vP)*uReal.x;Py=dFdy(vP)*uReal.x;Tx=dFdx(vT)*uReal.x;Ty=dFdy(vT)*uReal.x;Ux=dFdx(vU.zw)*uMap*uReal.x;Uy=dFdy(vU.zw)*uMap*uReal.x;
  // What the shape tells of this place.
  float open_=clamp(vE.a,0.,1.),occ=1.,E=0.,C=clamp(1.-open_*1.15,0.,1.);
  if(uM[5].w>.5){vec4 q=texture(tGuide,vU.xy*uM[3].w);occ=mix(1.,q.r,uM[4].w);E=smoothstep(.04,.46,q.g);C=max(C*.6,q.b);}
  vec3 nw=normalize(turn*n0);float up=clamp(nw.y,0.,1.),foot=1.-smoothstep(0.,1.,(vW.y-uGround)/max(uBoxY.x,.05));
  // ---- the layers, one over the other
  Lay s=lay(0,n0);vec4 p2=uL[2],p6=uL[6],p7=uL[7],p8=uL[8],p9=uL[9];
- vec3 col=s.col,g=s.g,sheen=p7.rgb,f82=p8.rgb,sc=p9.rgb;float h=s.h,r=s.r,metal=s.metal,ao=s.ao,glow=s.glow,f0=p2.z*s.spec,coat=p6.y*s.spec,cr=p6.z,aniso=p8.w,nm=p9.w,alpha=uBody[0].x>.5?s.alpha:1.,border=0.,shown=1.;vec3 gc=vec3(0);
+ vec3 dif=s.col*(1.-s.metal),spc=mix(vec3(clamp(p2.z*s.spec,0.,.25)),s.col,s.metal),col=s.col,g=s.g,sheen=p7.rgb,f82=p8.rgb,sc=p9.rgb;float h=s.h,r=s.r,metal=s.metal,ao=s.ao,glow=s.glow,f0=p2.z*s.spec,coat=p6.y*s.spec,cr=p6.z,aniso=p8.w,nm=p9.w,alpha=uBody[0].x>.5?s.alpha:1.,border=0.,shown=1.;vec3 gc=vec3(0);
  for(int i=1;i<uN;i++){int b=i*${ROWS};vec4 m=uL[b+3],q=uL[b+4],e=uL[b+5];if(m.x<=-9.)continue;
   float k=m.x+m.y*E+m.z*C+m.w*up*up+q.x*clamp(-nw.y,0.,1.)+q.y*foot;if(k<=0.)continue;k=min(k,1.);Lay t;bool have=false;
   if(e.w!=0.||e.z!=0.||q.z>0.){float n=.5;if(q.z>0.){vec4 a=noiseAt(n0,q.w,1.);n=a.r*.62+a.b*.38;if(e.y>0.)n=mix(n,noiseAt(n0,q.w,.07).g,e.y*(1.-up));}
@@ -75,12 +75,13 @@ void main(){
   vec4 a=uL[b+2],c=uL[b+6],d=uL[b+7],f=uL[b+8],z=uL[b+9];
   // A coat of paint or dust follows the relief under it; thick stuff fills it.
   float over=clamp(c.x*1.2/max(p6.x,1e-6),0.,1.);
+  dif=mix(dif,t.col*(1.-t.metal),k);spc=mix(spc,mix(vec3(clamp(a.z*t.spec,0.,.25)),t.col,t.metal),k);
   col=mix(col,t.col,k);g=mix(g,g*(1.-over)+t.g,k);h=mix(h,max(h,t.h),k*over);r=mix(r,t.r,k);metal=mix(metal,t.metal,k);ao=mix(ao,mix(ao*t.ao,t.ao,over),k);glow=mix(glow,t.glow,k);f0=mix(f0,a.z*t.spec,k);coat=mix(coat,c.y*t.spec,k);cr=mix(cr,c.z,k);sheen=mix(sheen,d.rgb,k);f82=mix(f82,f.rgb,k);aniso=mix(aniso,f.w,k);sc=mix(sc,z.rgb,k);nm=mix(nm,z.w,k);border+=d.w*k;}
  if(alpha<.5)discard;
  // The step at the border of a layer that lies on another one.
  {vec3 r1_=cross(Py,n0),r2_=cross(n0,Px);float det=dot(Px,r1_);vec3 q=(dFdx(border)*r1_+dFdy(border)*r2_)*sign(det)/max(abs(det),1e-12);float l=length(q);g+=l>1.5?q*1.5/l:q;}
  g-=n0*dot(g,n0);float st=length(g);if(st>3.)g*=3./st;vec3 n=normalize(n0-g),nc=normalize(n0-g*fract(uL[0].w)*1.1111);
- if(uMode==1){col=vec3(.40);metal=0.;f0=.04;r=.52;coat=0.;sheen=sc=vec3(0);glow=nm=aniso=0.;}
+ if(uMode==1){dif=col=vec3(.40);spc=vec3(.04);metal=0.;f0=.04;r=.52;coat=0.;sheen=sc=vec3(0);glow=nm=aniso=0.;}
  vec3 V=normalize(uEye-vW),N=normalize(turn*n),Nc=normalize(turn*nc),Ng=normalize(turn*n0);
  if(uMode>=4){float lit=.55+.45*max(dot(Ng,normalize(vec3(.35,.8,.45))),0.);vec3 c=uMode==4?pow(N*.5+.5,vec3(2.2)):uMode==6?vec3(pow(min(open_,ao*occ),1.4)):uMode==7?vec3(E):uMode==8?vec3(C):col*lit;
   if(uMode==10){vec3 R=reflect(-V,Ng);float z=atan(R.y,length(R.xz))*13.,w=max(fwidth(z),1e-3);c=mix(vec3(.02),vec3(.92),smoothstep(-w,w,sin(z)*.32));}o=vec4(c,1.);return;}
@@ -89,7 +90,7 @@ void main(){
  r=clamp(r,.03,1.);cr=clamp(cr,.015,1.);
  // ---- light
  float nv=clamp(abs(dot(N,V)),1e-3,1.),ncv=clamp(abs(dot(Nc,V)),1e-3,1.),oc=min(min(open_*1.06,1.),occ*ao);bool in_=uIn>.5;
- vec3 F0=mix(vec3(clamp(f0,0.,.25)),col,metal),diff=col*(1.-metal);
+ vec3 F0=spc,diff=dif;
  vec3 e0=vE.rgb;if(in_)e0=sqrt(e0*e0+uFill[0]*uFill[0]);vec3 Eo=e0*min(1.,occ*ao/max(open_,.05)),M=turn*vM;
  float a0=max(dot(vM,n0),1e-5);
  // Under the skin light goes on, red farthest: it comes round into the shadow.
@@ -159,7 +160,7 @@ void main(){vec2 u=gl_FragCoord.xy*uPx;float a=fb(bend(u,ivec2(3),3,.6,3),ivec2(
       this.n = list.length; const first = list[0] && lib.surfaces[list[0].surface]; this.size = first ? num(list[0].size, first.size) : 1; this.cut = first && first.cut ? 1 : 0; this.rise = num((this.spec.show || {}).rise, 0);
     }
     // How many real metres one metre of the shape stands for.
-    values(real = 1, box = 1, fine = false) { const N = this.tiles ? this.tiles.size : 1024, tile = this.size / N; return { uL: this.u, uN: this.n, uReal: [real, fine ? this.rise : 0, Math.max(0, Math.log2((real * 0.0022) / tile)), 900], uBody: new Float32Array([this.cut, 0, 0, 0, ...Array(12).fill(0)]), uBoxY: [box * 0.45, 0, 0] }; }
+    values(real = 1, box = 1, fine = false) { const N = this.tiles ? this.tiles.size : 1024, tile = this.size / N; return { uL: this.u, uN: this.n, uReal: [real, fine ? this.rise : 0, Math.max(0, Math.log2((real * 0.0022) / tile)), 900], uBody: new Float32Array([this.cut, 0, 0, 0, ...Array(12).fill(0)]), uBoxY: [box * 0.45, 0, 0], uMap: this.map || [1, 1] }; }
     bind() { const g = this.g; g.bind('tMatA', this.tiles.t[0], 2); g.bind('tMatB', this.tiles.t[1], 2); g.bind('tMatC', this.tiles.t[2], 2); g.bind('tMatN', Look.noise(g)); }
     // Its colour, metal and roughness from far off, for the light it throws on what stands round it.
     mean() {

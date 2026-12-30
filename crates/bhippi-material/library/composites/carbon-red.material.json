@@ -1,0 +1,23 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Carbon with red thread",
+ "kind": "composites",
+ "family": "carbon",
+ "about": "Twill with red aramid across.",
+ "order": 103,
+ "show": {
+  "size": 0.16
+ },
+ "layers": [
+  {
+   "surface": "carbon",
+   "colors": {
+    "second": "#8f1a14"
+   },
+   "look": {
+    "coat_bump": 0
+   }
+  }
+ ]
+}

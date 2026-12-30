@@ -22,7 +22,7 @@ void surface(vec2 u,inout Surf s){
  Wood w=wood(u,int(mix(70.,230.,rings)),wild,knots,pores,1.,3);
  float k=contrast*(w.ring*.95-.12)+stripes*(.62*w.tone)+.10*w.fibre;vec3 col=mix(c_light,c_dark,sat(.22+k));
  col*=1.+.075*w.fibre+stripes*.10*w.tone;col=mix(col,c_knot,sat(w.pore*(.42+.25*contrast)));
- vec3 kn=mix(mix(c_light,c_dark,.85)*vec3(.92,.80,.68),c_knot,.18+.62*w.ring);col=mix(col,kn,w.knot);col=mix(col,c_knot*.6,.72*w.bark);
+ vec3 kn=mix(mix(c_light,c_dark,.70)*vec3(1.02,.76,.55),c_knot,.10+.55*w.ring);col=mix(col,kn,w.knot);col=mix(col,c_knot*.6,.72*w.bark);
  col=mix(col,c_light*1.18,flecks*w.ray*(1.-w.knot)*.5);
  s.col=col;s.h=.58+relief*(.24*(w.ring-.35)+.16*w.fibre)-.36*w.pore*(.4+.6*relief)-.10*w.bark+.05*w.knot;
  s.rough=mix(.72,.24,shine)+.05*w.fibre+.16*w.pore-.06*w.ring-.08*flecks*w.ray+.04*w.tone;s.ao=1.-.35*w.pore;

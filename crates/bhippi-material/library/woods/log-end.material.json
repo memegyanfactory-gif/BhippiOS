@@ -1,0 +1,18 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Log, sawn end",
+ "kind": "woods",
+ "family": "trunks",
+ "about": "Rings from the heart to the bark, cracked by drying.",
+ "order": 210,
+ "show": {
+  "shape": "panel",
+  "size": 0.5
+ },
+ "layers": [
+  {
+   "surface": "wood_end"
+  }
+ ]
+}

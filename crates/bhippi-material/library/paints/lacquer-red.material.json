@@ -1,0 +1,25 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Lacquer, red",
+ "kind": "paints",
+ "family": "enamel",
+ "about": "Many thin coats, ground and polished: Chinese lacquer.",
+ "order": 122,
+ "layers": [
+  {
+   "surface": "paint",
+   "set": {
+    "shine": 0.9
+   },
+   "colors": {
+    "main": "#7a1410"
+   },
+   "look": {
+    "coat": 1,
+    "coat_rough": 0.02,
+    "coat_bump": 0.1
+   }
+  }
+ ]
+}

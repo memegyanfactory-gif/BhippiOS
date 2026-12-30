@@ -1,0 +1,27 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Car paint, blue metallic",
+ "kind": "paints",
+ "family": "car paint",
+ "about": "Deep blue with fine flakes.",
+ "order": 104,
+ "show": {
+  "size": 0.5
+ },
+ "layers": [
+  {
+   "surface": "car_paint",
+   "set": {
+    "flakes": 0.75,
+    "big": 0.2,
+    "metallic": 0.8
+   },
+   "colors": {
+    "main": "#0b2a66",
+    "flake": "#5f8fd6",
+    "second": "#2a5fb8"
+   }
+  }
+ ]
+}

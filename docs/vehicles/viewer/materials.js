@@ -8,6 +8,9 @@
   // How big each shape is, across; which ones are laid out in metres round
   // them; which have a net fine enough to be really raised.
   const WIDE = { ball: 0.3, sphere: 0.3, cube: 0.26, panel: 0.5, cloth: 0.3 }, ROUND = { ball: 1, sphere: 1, cloth: 1 }, FINE = { sphere: 1, ball: 1 };
+  // How many metres one step of each shape's own map is, along and up (measured
+  // on the shapes): round the middle it closes, and what is square stays square.
+  const MAP = { ball: [0.948, 0.661], sphere: [0.948, 0.601], cloth: [1.6, 1.6] };
   // What it stands for: about as wide as one and a half tiles of its base.
   BV.sizeOf = (m) => { const s = m.show || {}, l = (m.layers || [])[0], b = l && LIB.surfaces[l.surface]; return s.size || (b ? Math.min(3, Math.max(0.1, (l.size || b.size) * 1.1)) : 0.3); };
   BV.shapeFor = (m) => { const s = (m.show || {}).shape; return SHAPES[s] ? s : SHAPES.ball ? 'ball' : Object.keys(SHAPES)[0]; };
@@ -17,7 +20,7 @@
   }
   // Lays an entry's material on the shape it came with.
   BV.lookOn = async (car, e) => {
-    const g = car.g, look = new BV.Look(g, JSON.parse(JSON.stringify(e.look))), shape = e.shape; look.own = !!ROUND[shape]; look.told(); look.warm(); const late = performance.now() + 60000; while (!look.ready() && performance.now() < late) await wait(30);
+    const g = car.g, look = new BV.Look(g, JSON.parse(JSON.stringify(e.look))), shape = e.shape; look.own = !!ROUND[shape]; look.map = MAP[shape]; look.told(); look.warm(); const late = performance.now() + 60000; while (!look.ready() && performance.now() < late) await wait(30);
     car.look = look; car.looks = new Map(car.mats.map((_, i) => [i, look])); car.fine = !!FINE[shape]; const size = BV.sizeOf(e.look); car.real = size / (WIDE[shape] || 0.3);
     // Round a ball a whole number of tiles, so that the last one meets the first.
     if (ROUND[shape] && shape !== 'cloth' && look.size) { const turns = (Math.PI * size) / look.size; car.real *= Math.max(1, Math.round(turns)) / turns; }

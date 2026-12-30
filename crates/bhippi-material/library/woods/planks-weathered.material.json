@@ -1,0 +1,44 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Weathered boards",
+ "kind": "woods",
+ "family": "planks",
+ "about": "Bare boards, silver grey from sun and rain.",
+ "order": 172,
+ "layers": [
+  {
+   "surface": "wood_planks",
+   "set": {
+    "grain": 1,
+    "uneven": 0.55,
+    "splits": 0.8,
+    "nails": 0.9
+   },
+   "colors": {
+    "light": "#a39a8c",
+    "dark": "#665d52",
+    "knot": "#2c251e"
+   }
+  },
+  {
+   "surface": "stains",
+   "size": 1.6,
+   "mask": {
+    "amount": 0.4,
+    "noise": 0.6,
+    "contrast": 0.9
+   }
+  },
+  {
+   "surface": "grime",
+   "mask": {
+    "amount": 0.1,
+    "hollows": 0.7,
+    "noise": 0.8,
+    "noise_size": 0.6,
+    "contrast": 0.8
+   }
+  }
+ ]
+}

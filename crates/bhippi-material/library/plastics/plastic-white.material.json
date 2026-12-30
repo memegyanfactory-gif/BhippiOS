@@ -1,0 +1,39 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Plastic, white",
+ "kind": "plastics",
+ "family": "hard plastic",
+ "about": "The case of a kitchen machine, a little yellow with age.",
+ "order": 104,
+ "show": {
+  "size": 0.18
+ },
+ "layers": [
+  {
+   "surface": "plastic",
+   "set": {
+    "grain": 0.25,
+    "coarse": 0.2,
+    "scuffs": 0.2,
+    "shine": 0.6
+   },
+   "colors": {
+    "main": "#d6d2c4"
+   }
+  },
+  {
+   "surface": "grime",
+   "mask": {
+    "amount": 0.03,
+    "hollows": 0.8,
+    "noise": 0.8,
+    "noise_size": 0.2,
+    "contrast": 0.9
+   },
+   "colors": {
+    "main": "#6a5a3c"
+   }
+  }
+ ]
+}

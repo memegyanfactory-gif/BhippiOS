@@ -1,0 +1,32 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Tyre, old",
+ "kind": "plastics",
+ "family": "rubber",
+ "about": "Cracked by sun and years.",
+ "order": 123,
+ "layers": [
+  {
+   "surface": "rubber",
+   "set": {
+    "bloom": 0.9,
+    "cracks_": 0.9
+   }
+  },
+  {
+   "surface": "dust",
+   "colors": {
+    "main": "#a3978a"
+   },
+   "mask": {
+    "amount": 0.1,
+    "up": 0.3,
+    "hollows": 0.5,
+    "noise": 0.8,
+    "noise_size": 0.2,
+    "contrast": 1
+   }
+  }
+ ]
+}

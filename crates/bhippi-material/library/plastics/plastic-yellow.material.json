@@ -1,0 +1,49 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Plastic, glossy yellow",
+ "kind": "plastics",
+ "family": "hard plastic",
+ "about": "A toy that was played with: scratches everywhere.",
+ "order": 103,
+ "show": {
+  "size": 0.18
+ },
+ "layers": [
+  {
+   "surface": "plastic",
+   "set": {
+    "grain": 0.03,
+    "coarse": 0.2,
+    "scuffs": 0.3,
+    "shine": 0.85
+   },
+   "colors": {
+    "main": "#d99e0c"
+   }
+  },
+  {
+   "surface": "scratches",
+   "size": 0.2,
+   "set": {
+    "much": 0.7
+   },
+   "colors": {
+    "main": "#e6c879"
+   },
+   "mask": {
+    "amount": 0.45
+   }
+  },
+  {
+   "surface": "grime",
+   "mask": {
+    "amount": 0.02,
+    "hollows": 0.8,
+    "noise": 0.8,
+    "noise_size": 0.12,
+    "contrast": 0.8
+   }
+  }
+ ]
+}

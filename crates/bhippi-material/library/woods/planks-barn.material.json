@@ -1,0 +1,50 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Barn boards",
+ "kind": "woods",
+ "family": "planks",
+ "about": "Faded red paint on boards that see the weather.",
+ "order": 171,
+ "layers": [
+  {
+   "surface": "wood_planks",
+   "set": {
+    "grain": 1,
+    "uneven": 0.6,
+    "splits": 0.7,
+    "boards": 0.25
+   },
+   "colors": {
+    "light": "#94897b",
+    "dark": "#574c42",
+    "knot": "#251d17"
+   }
+  },
+  {
+   "surface": "paint_old",
+   "set": {
+    "chips": 0.52,
+    "curl": 0.35,
+    "cracks_": 0.55,
+    "dirt": 0.4,
+    "shine": 0.05
+   },
+   "size": 1.1,
+   "colors": {
+    "main": "#743025",
+    "dirt": "#2a1d16"
+   }
+  },
+  {
+   "surface": "grime",
+   "mask": {
+    "amount": 0.12,
+    "hollows": 0.7,
+    "noise": 0.8,
+    "noise_size": 0.8,
+    "contrast": 0.8
+   }
+  }
+ ]
+}

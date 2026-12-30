@@ -1,0 +1,74 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Machine yellow, used",
+ "kind": "paints",
+ "family": "machine paint",
+ "about": "Chipped at the edges, oily, scratched.",
+ "order": 132,
+ "layers": [
+  {
+   "surface": "metal_plain",
+   "set": {
+    "polish": 0.4,
+    "smears": 0.6
+   },
+   "colors": {
+    "main": "#77797b"
+   }
+  },
+  {
+   "surface": "rust",
+   "set": {
+    "spread": 0.55
+   },
+   "size": 0.5
+  },
+  {
+   "surface": "paint",
+   "colors": {
+    "main": "#c08a12"
+   },
+   "mask": {
+    "amount": 0.93,
+    "edges": -1.0,
+    "hollows": -0.05,
+    "noise": 0.95,
+    "noise_size": 0.18,
+    "contrast": 0.03
+   },
+   "blend": {
+    "lift": 0.35
+   },
+   "set": {
+    "shine": 0.6
+   }
+  },
+  {
+   "surface": "scratches",
+   "size": 0.5,
+   "set": {
+    "much": 0.55
+   },
+   "colors": {
+    "main": "#8d8a80"
+   },
+   "mask": {
+    "amount": 0.6
+   }
+  },
+  {
+   "surface": "grime",
+   "mask": {
+    "amount": 0.1,
+    "hollows": 0.9,
+    "noise": 0.8,
+    "noise_size": 0.4,
+    "contrast": 0.7
+   },
+   "colors": {
+    "main": "#231d16"
+   }
+  }
+ ]
+}

@@ -1,0 +1,33 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Hammer finish",
+ "kind": "paints",
+ "family": "machine paint",
+ "about": "The grey dimpled paint of old machines.",
+ "order": 130,
+ "show": {
+  "size": 0.16
+ },
+ "layers": [
+  {
+   "surface": "metal_hammered",
+   "set": {
+    "even": 0.1,
+    "polish": 0.62,
+    "aged": 0.45
+   },
+   "size": 0.05,
+   "deep": 0.00035,
+   "colors": {
+    "main": "#71797f",
+    "deep": "#454c52"
+   },
+   "look": {
+    "coat": 0.6,
+    "coat_rough": 0.08,
+    "coat_bump": 0.9
+   }
+  }
+ ]
+}

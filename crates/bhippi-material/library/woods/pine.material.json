@@ -1,0 +1,31 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Pine",
+ "kind": "woods",
+ "family": "softwoods",
+ "about": "Yellow with orange lines and round knots.",
+ "order": 130,
+ "show": {
+  "size": 0.6
+ },
+ "layers": [
+  {
+   "surface": "wood",
+   "set": {
+    "rings": 0.25,
+    "wild": 0.7,
+    "knots": 0.45,
+    "pores": 0.05,
+    "contrast": 0.75,
+    "stripes": 0.4,
+    "relief": 0.4
+   },
+   "colors": {
+    "light": "#d9b27a",
+    "dark": "#b07a42",
+    "knot": "#5a321a"
+   }
+  }
+ ]
+}

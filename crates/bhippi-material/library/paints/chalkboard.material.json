@@ -1,0 +1,55 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Chalkboard",
+ "kind": "paints",
+ "family": "special paint",
+ "about": "Dark green slate paint with wiped chalk.",
+ "order": 160,
+ "show": {
+  "size": 0.6
+ },
+ "layers": [
+  {
+   "surface": "paint",
+   "set": {
+    "shine": 0.1,
+    "peel": 0.5
+   },
+   "colors": {
+    "main": "#22332c"
+   }
+  },
+  {
+   "surface": "dust",
+   "set": {
+    "crumbs": 0.1,
+    "clouds": 1
+   },
+   "size": 0.7,
+   "colors": {
+    "main": "#c9cfc9",
+    "dark": "#9aa39c"
+   },
+   "mask": {
+    "amount": 0.22,
+    "noise": 0.6,
+    "noise_size": 0.3,
+    "contrast": 1.2
+   }
+  },
+  {
+   "surface": "scratches",
+   "set": {
+    "much": 0.3
+   },
+   "size": 0.6,
+   "colors": {
+    "main": "#b9c2ba"
+   },
+   "mask": {
+    "amount": 0.3
+   }
+  }
+ ]
+}

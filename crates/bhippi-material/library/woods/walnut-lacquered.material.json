@@ -1,0 +1,35 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Walnut, lacquered",
+ "kind": "woods",
+ "family": "walnut",
+ "about": "The top of a good radio, under thick clear lacquer.",
+ "order": 111,
+ "show": {
+  "size": 0.42
+ },
+ "layers": [
+  {
+   "surface": "wood",
+   "set": {
+    "rings": 0.35,
+    "wild": 0.9,
+    "pores": 0.35,
+    "contrast": 0.8,
+    "stripes": 0.9,
+    "relief": 0.1
+   },
+   "colors": {
+    "light": "#7a5337",
+    "dark": "#35200f",
+    "knot": "#170c06"
+   },
+   "look": {
+    "coat": 1,
+    "coat_rough": 0.06,
+    "coat_bump": 0.35
+   }
+  }
+ ]
+}

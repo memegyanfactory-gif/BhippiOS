@@ -1,0 +1,45 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Weathering steel",
+ "kind": "metals",
+ "family": "iron",
+ "about": "Facade steel that is meant to rust: even, velvety, with runs.",
+ "order": 226,
+ "layers": [
+  {
+   "surface": "rust",
+   "set": {
+    "spread": 1,
+    "powder": 0.35,
+    "flakes": 0,
+    "pits": 0.12
+   },
+   "size": 1.4,
+   "colors": {
+    "main": "#5e3a28",
+    "light": "#8f5c39",
+    "dark": "#3a2820"
+   }
+  },
+  {
+   "surface": "stains",
+   "set": {
+    "runs": 0.8,
+    "marks": 0.1
+   },
+   "size": 1.8,
+   "colors": {
+    "main": "#2f201a",
+    "bloom": "#a06a44"
+   },
+   "mask": {
+    "amount": 0.55,
+    "noise": 0.5,
+    "noise_size": 0.8,
+    "contrast": 0.9,
+    "streaks": 0.6
+   }
+  }
+ ]
+}

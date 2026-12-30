@@ -1,0 +1,19 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Bamboo canes",
+ "kind": "woods",
+ "family": "grasses and canes",
+ "about": "Green-gold canes side by side, with their knots.",
+ "order": 200,
+ "show": {
+  "rise": 1,
+  "shape": "sphere",
+  "size": 0.5
+ },
+ "layers": [
+  {
+   "surface": "bamboo"
+  }
+ ]
+}

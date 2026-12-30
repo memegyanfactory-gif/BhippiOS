@@ -7,7 +7,8 @@
  "about": "Kitchen foil, crumpled and smoothed again.",
  "order": 250,
  "show": {
-  "rise": 0
+  "rise": 1,
+  "shape": "sphere"
  },
  "layers": [
   {

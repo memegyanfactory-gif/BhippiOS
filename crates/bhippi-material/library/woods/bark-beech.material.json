@@ -1,0 +1,41 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Beech bark",
+ "kind": "woods",
+ "family": "bark",
+ "about": "Smooth grey skin with lichen.",
+ "order": 224,
+ "show": {
+  "rise": 1,
+  "shape": "sphere",
+  "size": 0.7
+ },
+ "layers": [
+  {
+   "surface": "bark_smooth",
+   "set": {
+    "scars": 0.25,
+    "lines": 0.2,
+    "peel": 0,
+    "shine": 0.15
+   },
+   "lay": "own",
+   "colors": {
+    "main": "#8b887f",
+    "dark": "#55534c",
+    "line": "#6b685f",
+    "under": "#7a6a55"
+   }
+  },
+  {
+   "surface": "lichen",
+   "mask": {
+    "amount": 0.35,
+    "noise": 0.8,
+    "noise_size": 0.3,
+    "contrast": 0.5
+   }
+  }
+ ]
+}

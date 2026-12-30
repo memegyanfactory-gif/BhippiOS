@@ -1,0 +1,103 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Paint, coat over coat",
+ "kind": "paints",
+ "family": "old paint",
+ "about": "Green over cream over red: every scrape tells a year.",
+ "order": 152,
+ "layers": [
+  {
+   "surface": "metal_plain",
+   "set": {
+    "polish": 0.35
+   },
+   "colors": {
+    "main": "#77797b"
+   }
+  },
+  {
+   "surface": "paint",
+   "colors": {
+    "main": "#7a2a20"
+   },
+   "mask": {
+    "amount": 0.96,
+    "edges": -0.35,
+    "hollows": 0,
+    "noise": 0.95,
+    "noise_size": 0.35,
+    "contrast": 0.02
+   },
+   "blend": {
+    "lift": 0.15
+   },
+   "set": {
+    "shine": 0.3
+   }
+  },
+  {
+   "surface": "paint",
+   "colors": {
+    "main": "#cfc4a5"
+   },
+   "mask": {
+    "amount": 0.88,
+    "edges": -0.6,
+    "hollows": 0,
+    "noise": 0.95,
+    "noise_size": 0.28,
+    "contrast": 0.02
+   },
+   "blend": {
+    "lift": 0.2
+   },
+   "set": {
+    "shine": 0.35
+   }
+  },
+  {
+   "surface": "paint",
+   "colors": {
+    "main": "#4c6a55"
+   },
+   "mask": {
+    "amount": 0.78,
+    "edges": -0.85,
+    "hollows": 0,
+    "noise": 0.95,
+    "noise_size": 0.22,
+    "contrast": 0.02
+   },
+   "blend": {
+    "lift": 0.25
+   },
+   "set": {
+    "shine": 0.4
+   }
+  },
+  {
+   "surface": "scratches",
+   "size": 0.5,
+   "set": {
+    "much": 0.4
+   },
+   "colors": {
+    "main": "#a9a79c"
+   },
+   "mask": {
+    "amount": 0.4
+   }
+  },
+  {
+   "surface": "grime",
+   "mask": {
+    "amount": 0.1,
+    "hollows": 0.7,
+    "noise": 0.8,
+    "noise_size": 0.4,
+    "contrast": 0.8
+   }
+  }
+ ]
+}

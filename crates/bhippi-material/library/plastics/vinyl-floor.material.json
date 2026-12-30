@@ -1,0 +1,53 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Vinyl floor",
+ "kind": "plastics",
+ "family": "floors",
+ "about": "Speckled floor of a hospital.",
+ "order": 140,
+ "show": {
+  "size": 0.5
+ },
+ "layers": [
+  {
+   "surface": "granite",
+   "set": {
+    "grain": 0.35,
+    "black": 0.15,
+    "coloured": 0.5,
+    "polish": 0.45
+   },
+   "size": 0.35,
+   "colors": {
+    "main": "#b9bfb9",
+    "second": "#8fa39a",
+    "quartz": "#d3d6d1",
+    "mica": "#5f6f69"
+   }
+  },
+  {
+   "surface": "scratches",
+   "size": 0.6,
+   "set": {
+    "much": 0.35
+   },
+   "colors": {
+    "main": "#d9dcd8"
+   },
+   "mask": {
+    "amount": 0.3
+   }
+  },
+  {
+   "surface": "grime",
+   "mask": {
+    "amount": 0.03,
+    "hollows": 0.5,
+    "noise": 0.9,
+    "noise_size": 0.6,
+    "contrast": 0.9
+   }
+  }
+ ]
+}

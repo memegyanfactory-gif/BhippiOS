@@ -1,0 +1,26 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Powder coat",
+ "kind": "paints",
+ "family": "machine paint",
+ "about": "Baked black powder: fine orange peel.",
+ "order": 131,
+ "show": {
+  "size": 0.2
+ },
+ "layers": [
+  {
+   "surface": "paint",
+   "set": {
+    "shine": 0.45,
+    "peel": 1,
+    "specks": 0.1
+   },
+   "colors": {
+    "main": "#1c1d1f"
+   },
+   "size": 0.09
+  }
+ ]
+}

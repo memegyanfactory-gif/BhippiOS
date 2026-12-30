@@ -6,6 +6,10 @@
  "family": "gold",
  "about": "Crumpled gold wrapping.",
  "order": 251,
+ "show": {
+  "rise": 1,
+  "shape": "sphere"
+ },
  "layers": [
   {
    "surface": "metal_foil",

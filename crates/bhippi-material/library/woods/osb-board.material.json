@@ -1,0 +1,17 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Strand board",
+ "kind": "woods",
+ "family": "boards made of wood",
+ "about": "Large chips glued into a board.",
+ "order": 192,
+ "show": {
+  "size": 0.7
+ },
+ "layers": [
+  {
+   "surface": "osb"
+  }
+ ]
+}

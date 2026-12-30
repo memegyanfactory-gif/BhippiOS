@@ -1,0 +1,33 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Zinc, weathered",
+ "kind": "metals",
+ "family": "others",
+ "about": "A gutter after thirty years.",
+ "order": 281,
+ "layers": [
+  {
+   "surface": "metal_zinc",
+   "metal": "zinc"
+  },
+  {
+   "surface": "patina",
+   "set": {
+    "runs": 0.6,
+    "crust": 0.5,
+    "thin": 0.35
+   },
+   "colors": {
+    "main": "#7e858a",
+    "second": "#666d72",
+    "light": "#a9b0b3"
+   },
+   "mask": {
+    "amount": 0.85,
+    "noise": 0.5,
+    "noise_size": 0.5
+   }
+  }
+ ]
+}

@@ -1,0 +1,27 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Fibreboard",
+ "kind": "woods",
+ "family": "boards made of wood",
+ "about": "Smooth brown board without any grain.",
+ "order": 194,
+ "show": {
+  "size": 0.2
+ },
+ "layers": [
+  {
+   "surface": "paper",
+   "set": {
+    "fibres": 0.6,
+    "stains": 0.2,
+    "tooth": 0.35
+   },
+   "size": 0.2,
+   "colors": {
+    "main": "#a5845d",
+    "fibre": "#7f6243"
+   }
+  }
+ ]
+}

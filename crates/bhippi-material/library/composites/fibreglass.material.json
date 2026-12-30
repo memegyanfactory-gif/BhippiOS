@@ -1,0 +1,44 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Fibreglass",
+ "kind": "composites",
+ "family": "fibre",
+ "about": "Milky green sheet with fibres in it.",
+ "order": 111,
+ "show": {
+  "size": 0.4
+ },
+ "layers": [
+  {
+   "surface": "paper",
+   "set": {
+    "fibres": 1,
+    "tooth": 0.2,
+    "stains": 0.4
+   },
+   "size": 0.3,
+   "colors": {
+    "main": "#9fb09a",
+    "fibre": "#d3dccb"
+   },
+   "look": {
+    "coat": 0.8,
+    "coat_rough": 0.12,
+    "coat_bump": 0.6,
+    "scatter": 0.5,
+    "scatter_color": "#d8f0c8"
+   }
+  },
+  {
+   "surface": "grime",
+   "mask": {
+    "amount": 0.05,
+    "hollows": 0.6,
+    "noise": 0.9,
+    "noise_size": 0.4,
+    "contrast": 0.9
+   }
+  }
+ ]
+}

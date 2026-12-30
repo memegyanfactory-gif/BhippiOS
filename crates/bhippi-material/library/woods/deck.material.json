@@ -1,0 +1,40 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Terrace boards",
+ "kind": "woods",
+ "family": "planks",
+ "about": "Grooved boards, a little green in the gaps.",
+ "order": 174,
+ "show": {
+  "rise": 1,
+  "shape": "sphere",
+  "size": 0.8
+ },
+ "layers": [
+  {
+   "surface": "wood_deck"
+  },
+  {
+   "surface": "moss",
+   "size": 0.5,
+   "mask": {
+    "amount": -0.35,
+    "hollows": 0.9,
+    "noise": 0.8,
+    "noise_size": 0.3,
+    "contrast": 0.3
+   }
+  },
+  {
+   "surface": "grime",
+   "mask": {
+    "amount": 0.1,
+    "hollows": 0.8,
+    "noise": 0.8,
+    "noise_size": 0.6,
+    "contrast": 0.8
+   }
+  }
+ ]
+}

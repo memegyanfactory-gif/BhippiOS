@@ -1,0 +1,14 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Rubber, black",
+ "kind": "plastics",
+ "family": "rubber",
+ "about": "Plain rubber with a grey bloom.",
+ "order": 120,
+ "layers": [
+  {
+   "surface": "rubber"
+  }
+ ]
+}

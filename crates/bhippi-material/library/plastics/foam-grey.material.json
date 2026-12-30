@@ -1,0 +1,28 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Acoustic foam",
+ "kind": "plastics",
+ "family": "foam",
+ "about": "Dark grey open foam.",
+ "order": 131,
+ "show": {
+  "rise": 1,
+  "shape": "sphere",
+  "size": 0.08
+ },
+ "layers": [
+  {
+   "surface": "foam",
+   "set": {
+    "count": 0.8,
+    "holes": 0.1
+   },
+   "size": 0.05,
+   "colors": {
+    "main": "#4a4b4e",
+    "deep": "#17181a"
+   }
+  }
+ ]
+}

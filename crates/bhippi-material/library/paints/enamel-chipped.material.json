@@ -1,0 +1,49 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Enamel, chipped",
+ "kind": "paints",
+ "family": "enamel",
+ "about": "A pot that was dropped: black spots with rust.",
+ "order": 121,
+ "layers": [
+  {
+   "surface": "metal_plain",
+   "set": {
+    "polish": 0.2
+   },
+   "colors": {
+    "main": "#2c2a29"
+   }
+  },
+  {
+   "surface": "rust",
+   "set": {
+    "spread": 0.75,
+    "streaks": 0.2
+   },
+   "size": 0.4
+  },
+  {
+   "surface": "paint",
+   "colors": {
+    "main": "#d3dce0"
+   },
+   "mask": {
+    "amount": 0.88,
+    "edges": -1.0,
+    "hollows": 0,
+    "noise": 0.97,
+    "noise_size": 0.1,
+    "contrast": 0.02
+   },
+   "blend": {
+    "lift": 0.6
+   },
+   "set": {
+    "shine": 0.95,
+    "peel": 0.3
+   }
+  }
+ ]
+}

@@ -1,0 +1,19 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Charred wood",
+ "kind": "woods",
+ "family": "old wood",
+ "about": "Burnt black on purpose: silvery cracks like the skin of a crocodile.",
+ "order": 161,
+ "show": {
+  "rise": 1,
+  "shape": "sphere",
+  "size": 0.5
+ },
+ "layers": [
+  {
+   "surface": "wood_charred"
+  }
+ ]
+}

@@ -1,0 +1,17 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Circuit board",
+ "kind": "composites",
+ "family": "boards",
+ "about": "Green lacquer over copper tracks, solder and print.",
+ "order": 120,
+ "show": {
+  "size": 0.1
+ },
+ "layers": [
+  {
+   "surface": "laminate"
+  }
+ ]
+}

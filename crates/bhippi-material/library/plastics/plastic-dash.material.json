@@ -1,0 +1,26 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Plastic, grained",
+ "kind": "plastics",
+ "family": "hard plastic",
+ "about": "The dashboard of a car.",
+ "order": 100,
+ "show": {
+  "size": 0.18
+ },
+ "layers": [
+  {
+   "surface": "plastic",
+   "set": {
+    "grain": 0.7,
+    "coarse": 0.5,
+    "scuffs": 0.15,
+    "shine": 0.3
+   },
+   "colors": {
+    "main": "#26272a"
+   }
+  }
+ ]
+}

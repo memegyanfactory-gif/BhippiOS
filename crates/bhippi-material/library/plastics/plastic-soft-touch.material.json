@@ -1,0 +1,30 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Soft touch",
+ "kind": "plastics",
+ "family": "hard plastic",
+ "about": "Black, warm, velvety coat of a good tool.",
+ "order": 106,
+ "show": {
+  "size": 0.18
+ },
+ "layers": [
+  {
+   "surface": "plastic",
+   "set": {
+    "grain": 0.3,
+    "coarse": 0.05,
+    "scuffs": 0.2,
+    "shine": 0.05
+   },
+   "colors": {
+    "main": "#1b1c1e"
+   },
+   "look": {
+    "sheen": 0.25,
+    "sheen_color": "#8a8f98"
+   }
+  }
+ ]
+}

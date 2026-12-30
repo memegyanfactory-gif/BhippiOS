@@ -1,0 +1,27 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Bamboo board",
+ "kind": "woods",
+ "family": "grasses and canes",
+ "about": "Thin strips glued on edge.",
+ "order": 201,
+ "show": {
+  "size": 0.3
+ },
+ "layers": [
+  {
+   "surface": "wood_layers",
+   "set": {
+    "strips": 1
+   },
+   "size": 0.3,
+   "deep": 0.0002,
+   "colors": {
+    "light": "#cda669",
+    "dark": "#a87e44",
+    "glue": "#7c5a2d"
+   }
+  }
+ ]
+}

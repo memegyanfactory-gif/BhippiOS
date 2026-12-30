@@ -1,0 +1,46 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Wall paint, limewash",
+ "kind": "paints",
+ "family": "wall paint",
+ "about": "Ochre lime, brushed on in clouds.",
+ "order": 142,
+ "show": {
+  "size": 1
+ },
+ "layers": [
+  {
+   "surface": "plaster",
+   "set": {
+    "rough_cast": 0.1,
+    "trowel": 0.4,
+    "cracks_": 0.02,
+    "stains": 0.35
+   },
+   "colors": {
+    "main": "#c39a5e",
+    "under": "#a8834e",
+    "dark": "#7c5a33"
+   }
+  },
+  {
+   "surface": "patina",
+   "set": {
+    "runs": 0.1,
+    "clouds": 1,
+    "crust": 0.6,
+    "thin": 0.6
+   },
+   "size": 1.2,
+   "colors": {
+    "main": "#cfa76a",
+    "second": "#b38a4f",
+    "light": "#e0c090"
+   },
+   "mask": {
+    "amount": 0.7
+   }
+  }
+ ]
+}

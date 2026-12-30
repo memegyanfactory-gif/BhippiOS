@@ -1,0 +1,24 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Primer, grey",
+ "kind": "paints",
+ "family": "machine paint",
+ "about": "Matt grey ground paint, a bit streaky.",
+ "order": 134,
+ "layers": [
+  {
+   "surface": "paint",
+   "set": {
+    "shine": 0.08,
+    "brush": 0,
+    "roller": 0,
+    "peel": 0.6,
+    "specks": 0.4
+   },
+   "colors": {
+    "main": "#7c7f80"
+   }
+  }
+ ]
+}

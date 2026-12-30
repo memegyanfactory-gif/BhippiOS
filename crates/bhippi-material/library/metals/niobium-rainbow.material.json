@@ -1,0 +1,22 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Niobium, anodised",
+ "kind": "metals",
+ "family": "others",
+ "about": "Colours made by a thin clear oxide, no dye in it.",
+ "order": 279,
+ "layers": [
+  {
+   "surface": "metal_plain",
+   "set": {
+    "polish": 0.72,
+    "hairlines": 0.2
+   },
+   "metal": "niobium",
+   "look": {
+    "film": 270
+   }
+  }
+ ]
+}

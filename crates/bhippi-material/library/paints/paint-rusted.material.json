@@ -1,59 +1,78 @@
 {
  "format": "bhippi-material",
  "version": 2,
- "name": "Rusted painted steel",
+ "name": "Paint with rust",
  "kind": "paints",
- "about": "Yellow machine paint, chipped at the edges and eaten by rust from below.",
- "order": 210,
+ "family": "machine paint",
+ "about": "Blue paint; rust comes through and runs down.",
+ "order": 133,
  "layers": [
   {
    "surface": "rust",
-   "size": 0.6
+   "size": 0.9
   },
   {
    "surface": "paint",
    "colors": {
-    "main": "#c98a14"
-   },
-   "set": {
-    "shine": 0.55,
-    "peel": 0.4,
-    "specks": 0.3
+    "main": "#3c5a66"
    },
    "mask": {
-    "amount": 0.98,
-    "edges": -0.95,
-    "hollows": -0.35,
-    "noise": 1,
-    "noise_size": 0.42,
-    "contrast": 0.06
+    "amount": 0.9,
+    "edges": -0.7,
+    "hollows": -0.15,
+    "noise": 0.97,
+    "noise_size": 0.3,
+    "contrast": 0.05,
+    "streaks": 0.35
    },
    "blend": {
     "lift": 0.35
+   },
+   "set": {
+    "shine": 0.35,
+    "peel": 0.5
+   }
+  },
+  {
+   "surface": "stains",
+   "set": {
+    "runs": 0.9
+   },
+   "size": 1.2,
+   "colors": {
+    "main": "#5a3320",
+    "bloom": "#8d6a50"
+   },
+   "mask": {
+    "amount": 0.42,
+    "noise": 0.7,
+    "noise_size": 0.3,
+    "contrast": 0.7,
+    "streaks": 0.7
    }
   },
   {
    "surface": "scratches",
-   "size": 0.45,
-   "colors": {
-    "main": "#8a4a26"
-   },
+   "size": 0.6,
    "set": {
-    "much": 0.35
+    "much": 0.4
+   },
+   "colors": {
+    "main": "#8c8d88"
    },
    "mask": {
-    "amount": 0.8
+    "amount": 0.5
    }
   },
   {
    "surface": "grime",
    "mask": {
-    "amount": 0.15,
-    "hollows": 0.9,
-    "foot": 0.35,
-    "noise": 0.7,
-    "noise_size": 0.5,
-    "contrast": 0.7
+    "amount": 0.08,
+    "hollows": 0.6,
+    "noise": 0.9,
+    "noise_size": 0.6,
+    "contrast": 0.8,
+    "streaks": 0.6
    }
   }
  ]

@@ -1,0 +1,23 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Carbon, forged",
+ "kind": "composites",
+ "family": "carbon",
+ "about": "Short bundles pressed in all directions.",
+ "order": 102,
+ "show": {
+  "size": 0.16
+ },
+ "layers": [
+  {
+   "surface": "carbon",
+   "set": {
+    "forged": 1
+   },
+   "look": {
+    "coat_bump": 0
+   }
+  }
+ ]
+}

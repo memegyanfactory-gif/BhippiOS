@@ -1,0 +1,27 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Car paint, candy red",
+ "kind": "paints",
+ "family": "car paint",
+ "about": "Clear red over bright silver: it glows from below.",
+ "order": 108,
+ "show": {
+  "size": 0.5
+ },
+ "layers": [
+  {
+   "surface": "car_paint",
+   "set": {
+    "flakes": 1,
+    "big": 0.25,
+    "metallic": 1
+   },
+   "colors": {
+    "main": "#7d0410",
+    "flake": "#ff3a3a",
+    "second": "#c8102e"
+   }
+  }
+ ]
+}

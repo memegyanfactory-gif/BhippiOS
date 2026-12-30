@@ -1,0 +1,42 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Ship grey",
+ "kind": "paints",
+ "family": "machine paint",
+ "about": "Thick paint, coat over coat, with runs of rust.",
+ "order": 135,
+ "layers": [
+  {
+   "surface": "paint",
+   "set": {
+    "shine": 0.28,
+    "brush": 0.35,
+    "peel": 0.6,
+    "specks": 0.3
+   },
+   "colors": {
+    "main": "#6d757a"
+   }
+  },
+  {
+   "surface": "rust",
+   "set": {
+    "spread": 0.24,
+    "streaks": 1
+   },
+   "size": 1.0
+  },
+  {
+   "surface": "grime",
+   "mask": {
+    "amount": 0.1,
+    "hollows": 0.6,
+    "noise": 0.9,
+    "noise_size": 0.8,
+    "contrast": 0.8,
+    "streaks": 0.8
+   }
+  }
+ ]
+}

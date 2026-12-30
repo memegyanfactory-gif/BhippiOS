@@ -1,0 +1,39 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Plastic, matt blue",
+ "kind": "plastics",
+ "family": "hard plastic",
+ "about": "A bucket.",
+ "order": 105,
+ "show": {
+  "size": 0.2
+ },
+ "layers": [
+  {
+   "surface": "plastic",
+   "set": {
+    "grain": 0.35,
+    "coarse": 0.7,
+    "scuffs": 0.6,
+    "shine": 0.35
+   },
+   "colors": {
+    "main": "#17498f"
+   }
+  },
+  {
+   "surface": "scratches",
+   "size": 0.3,
+   "set": {
+    "much": 0.5
+   },
+   "colors": {
+    "main": "#5f86bd"
+   },
+   "mask": {
+    "amount": 0.4
+   }
+  }
+ ]
+}

@@ -1,0 +1,22 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Carbon, dry",
+ "kind": "composites",
+ "family": "carbon",
+ "about": "Matt racing carbon, no gloss coat.",
+ "order": 101,
+ "show": {
+  "size": 0.16
+ },
+ "layers": [
+  {
+   "surface": "carbon",
+   "look": {
+    "coat": 0.35,
+    "coat_rough": 0.4,
+    "coat_bump": 0.8
+   }
+  }
+ ]
+}

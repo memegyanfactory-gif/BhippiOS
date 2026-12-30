@@ -1,0 +1,22 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Circuit board, black",
+ "kind": "composites",
+ "family": "boards",
+ "about": "Black lacquer, gold contacts.",
+ "order": 121,
+ "show": {
+  "size": 0.1
+ },
+ "layers": [
+  {
+   "surface": "laminate",
+   "colors": {
+    "main": "#0b0c0e",
+    "track": "#202327",
+    "metal_": "#e0b45c"
+   }
+  }
+ ]
+}

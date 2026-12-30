@@ -1,0 +1,57 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Oak, sawn",
+ "kind": "woods",
+ "family": "oak",
+ "about": "Fresh from the saw: rough, dry, with marks of the band.",
+ "order": 103,
+ "show": {
+  "size": 0.42
+ },
+ "layers": [
+  {
+   "surface": "wood",
+   "set": {
+    "rings": 0.45,
+    "pores": 0.7,
+    "contrast": 0.45,
+    "relief": 0.9,
+    "shine": 0.05,
+    "stripes": 0.5
+   },
+   "colors": {
+    "light": "#b6966e",
+    "dark": "#8a6847",
+    "knot": "#4a3320"
+   }
+  },
+  {
+   "surface": "scratches",
+   "size": 0.6,
+   "set": {
+    "much": 0.3
+   },
+   "colors": {
+    "main": "#8d7050"
+   },
+   "mask": {
+    "amount": 0.35
+   }
+  },
+  {
+   "surface": "dust",
+   "colors": {
+    "main": "#c8b08a"
+   },
+   "mask": {
+    "amount": 0.0,
+    "up": 0.15,
+    "hollows": 0.3,
+    "noise": 0.9,
+    "noise_size": 0.3,
+    "contrast": 1
+   }
+  }
+ ]
+}

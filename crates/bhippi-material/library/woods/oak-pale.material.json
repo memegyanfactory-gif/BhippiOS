@@ -1,0 +1,30 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Oak, bleached",
+ "kind": "woods",
+ "family": "oak",
+ "about": "Oak treated with lye and white oil.",
+ "order": 101,
+ "show": {
+  "size": 0.42
+ },
+ "layers": [
+  {
+   "surface": "wood",
+   "set": {
+    "rings": 0.45,
+    "pores": 0.7,
+    "contrast": 0.5,
+    "flecks": 0.3,
+    "stripes": 0.4,
+    "knots": 0.02
+   },
+   "colors": {
+    "light": "#cdb594",
+    "dark": "#a08362",
+    "knot": "#6b543c"
+   }
+  }
+ ]
+}

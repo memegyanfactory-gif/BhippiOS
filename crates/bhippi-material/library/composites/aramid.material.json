@@ -1,0 +1,36 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Aramid",
+ "kind": "composites",
+ "family": "fibre",
+ "about": "Yellow bullet-proof fibre, bare cloth.",
+ "order": 110,
+ "show": {
+  "size": 0.09
+ },
+ "layers": [
+  {
+   "surface": "weave",
+   "set": {
+    "pattern": 2,
+    "threads_x": 20,
+    "threads_y": 20,
+    "slub": 0.05,
+    "tones": 0.2,
+    "twist_": 0.05,
+    "fuzz": 0.05,
+    "worn": 0,
+    "clouds": 0.15,
+    "shine": 0.6
+   },
+   "size": 0.03,
+   "deep": 0.0005,
+   "colors": {
+    "warp": "#c9a23c",
+    "weft": "#b8902f",
+    "worn": "#d9bb66"
+   }
+  }
+ ]
+}

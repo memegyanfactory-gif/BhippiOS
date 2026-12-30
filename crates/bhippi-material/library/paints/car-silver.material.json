@@ -1,0 +1,27 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Car paint, silver metallic",
+ "kind": "paints",
+ "family": "car paint",
+ "about": "Fine aluminium flakes.",
+ "order": 103,
+ "show": {
+  "size": 0.5
+ },
+ "layers": [
+  {
+   "surface": "car_paint",
+   "set": {
+    "flakes": 0.9,
+    "big": 0.1,
+    "metallic": 0.95
+   },
+   "colors": {
+    "main": "#8d9094",
+    "flake": "#e6e8ea",
+    "second": "#aeb4bc"
+   }
+  }
+ ]
+}

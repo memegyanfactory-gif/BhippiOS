@@ -1,0 +1,30 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Red cedar",
+ "kind": "woods",
+ "family": "softwoods",
+ "about": "Warm red-brown, soft, for shingles and chests.",
+ "order": 132,
+ "show": {
+  "size": 0.42
+ },
+ "layers": [
+  {
+   "surface": "wood",
+   "set": {
+    "rings": 0.55,
+    "wild": 0.5,
+    "knots": 0.1,
+    "pores": 0.05,
+    "contrast": 0.65,
+    "stripes": 0.7
+   },
+   "colors": {
+    "light": "#b57a52",
+    "dark": "#7c4529",
+    "knot": "#3f2013"
+   }
+  }
+ ]
+}

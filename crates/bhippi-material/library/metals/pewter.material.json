@@ -1,0 +1,35 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Pewter",
+ "kind": "metals",
+ "family": "others",
+ "about": "An old tankard: soft grey, dented.",
+ "order": 280,
+ "layers": [
+  {
+   "surface": "metal_hammered",
+   "set": {
+    "polish": 0.45,
+    "aged": 0.5,
+    "even": 0.2
+   },
+   "metal": "tin",
+   "size": 0.5,
+   "bump": 0.35,
+   "colors": {
+    "deep": "#3c3b3a"
+   }
+  },
+  {
+   "surface": "grime",
+   "mask": {
+    "amount": 0.1,
+    "hollows": 0.6,
+    "noise": 0.7,
+    "noise_size": 0.15,
+    "contrast": 0.8
+   }
+  }
+ ]
+}

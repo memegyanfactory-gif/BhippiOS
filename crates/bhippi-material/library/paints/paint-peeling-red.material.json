@@ -1,0 +1,49 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Paint, peeling red",
+ "kind": "paints",
+ "family": "old paint",
+ "about": "A door in the south, forty summers old.",
+ "order": 151,
+ "layers": [
+  {
+   "surface": "wood",
+   "set": {
+    "relief": 0.8,
+    "shine": 0.05
+   },
+   "size": 0.9,
+   "colors": {
+    "light": "#8f8576",
+    "dark": "#5b5146",
+    "knot": "#2d261f"
+   }
+  },
+  {
+   "surface": "paint_old",
+   "set": {
+    "chips": 0.55,
+    "curl": 0.65
+   },
+   "colors": {
+    "main": "#8a3427",
+    "dirt": "#2a1d16"
+   }
+  },
+  {
+   "surface": "dust",
+   "colors": {
+    "main": "#a3978a"
+   },
+   "mask": {
+    "amount": 0.05,
+    "up": 0.3,
+    "hollows": 0.3,
+    "noise": 0.9,
+    "noise_size": 0.3,
+    "contrast": 1
+   }
+  }
+ ]
+}

@@ -1,0 +1,21 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Gold, brushed",
+ "kind": "metals",
+ "family": "gold",
+ "about": "Brushed gold of a watch.",
+ "order": 104,
+ "layers": [
+  {
+   "surface": "metal_brushed",
+   "set": {
+    "lines": 0.45,
+    "coarse": 0.2,
+    "stray": 0.05,
+    "smears": 0.1
+   },
+   "metal": "gold"
+  }
+ ]
+}

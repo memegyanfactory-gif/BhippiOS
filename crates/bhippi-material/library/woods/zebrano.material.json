@@ -1,0 +1,35 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Zebrano",
+ "kind": "woods",
+ "family": "dark woods",
+ "about": "Pale gold with dark stripes.",
+ "order": 153,
+ "show": {
+  "size": 0.42
+ },
+ "layers": [
+  {
+   "surface": "wood",
+   "set": {
+    "rings": 0.12,
+    "wild": 0.22,
+    "pores": 0.6,
+    "contrast": 1,
+    "stripes": 0.35,
+    "relief": 0.15
+   },
+   "colors": {
+    "light": "#c39a62",
+    "dark": "#4d321d",
+    "knot": "#25160c"
+   },
+   "look": {
+    "coat": 0.55,
+    "coat_rough": 0.32,
+    "coat_bump": 0.8
+   }
+  }
+ ]
+}

@@ -1,0 +1,35 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Rosewood",
+ "kind": "woods",
+ "family": "red woods",
+ "about": "Dark red with black lines.",
+ "order": 143,
+ "show": {
+  "size": 0.42
+ },
+ "layers": [
+  {
+   "surface": "wood",
+   "set": {
+    "rings": 0.25,
+    "wild": 0.9,
+    "pores": 0.5,
+    "contrast": 0.95,
+    "stripes": 0.9,
+    "relief": 0.1
+   },
+   "colors": {
+    "light": "#7a4230",
+    "dark": "#271410",
+    "knot": "#0f0706"
+   },
+   "look": {
+    "coat": 1,
+    "coat_rough": 0.06,
+    "coat_bump": 0.35
+   }
+  }
+ ]
+}

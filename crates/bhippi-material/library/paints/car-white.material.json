@@ -1,0 +1,26 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Car paint, white",
+ "kind": "paints",
+ "family": "car paint",
+ "about": "Plain white under clear lacquer.",
+ "order": 101,
+ "show": {
+  "size": 0.5
+ },
+ "layers": [
+  {
+   "surface": "car_paint",
+   "set": {
+    "metallic": 0,
+    "flakes": 0
+   },
+   "colors": {
+    "main": "#d8d9d8",
+    "flake": "#d9d2cc",
+    "second": "#6a3f8a"
+   }
+  }
+ ]
+}

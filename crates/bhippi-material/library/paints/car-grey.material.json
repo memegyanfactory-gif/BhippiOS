@@ -1,0 +1,26 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Car paint, stone grey",
+ "kind": "paints",
+ "family": "car paint",
+ "about": "The flat grey of new sports cars: no flakes, high gloss.",
+ "order": 106,
+ "show": {
+  "size": 0.5
+ },
+ "layers": [
+  {
+   "surface": "car_paint",
+   "set": {
+    "metallic": 0,
+    "flakes": 0
+   },
+   "colors": {
+    "main": "#6d7274",
+    "flake": "#d9d2cc",
+    "second": "#6a3f8a"
+   }
+  }
+ ]
+}

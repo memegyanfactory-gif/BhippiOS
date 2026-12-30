@@ -1,0 +1,49 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Hot-rolled steel",
+ "kind": "metals",
+ "family": "steel",
+ "about": "Blue-grey mill scale with rust where it fell off.",
+ "order": 227,
+ "layers": [
+  {
+   "surface": "metal_plain",
+   "set": {
+    "polish": 0.4,
+    "hairlines": 0.3,
+    "smears": 0.9
+   },
+   "colors": {
+    "main": "#565b63"
+   },
+   "look": {
+    "f82": [
+     0.85,
+     0.88,
+     0.95
+    ]
+   }
+  },
+  {
+   "surface": "rust",
+   "set": {
+    "spread": 0.42,
+    "powder": 0.3,
+    "flakes": 0,
+    "streaks": 0.5
+   },
+   "size": 0.8
+  },
+  {
+   "surface": "grime",
+   "mask": {
+    "amount": 0.08,
+    "hollows": 0.4,
+    "noise": 0.8,
+    "noise_size": 0.5,
+    "contrast": 0.8
+   }
+  }
+ ]
+}

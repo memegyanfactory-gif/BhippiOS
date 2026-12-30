@@ -1,0 +1,34 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Teak, oiled",
+ "kind": "woods",
+ "family": "dark woods",
+ "about": "Golden brown boards of a deck chair.",
+ "order": 150,
+ "show": {
+  "size": 0.42
+ },
+ "layers": [
+  {
+   "surface": "wood",
+   "set": {
+    "rings": 0.4,
+    "wild": 0.55,
+    "pores": 0.65,
+    "contrast": 0.6,
+    "stripes": 0.7
+   },
+   "colors": {
+    "light": "#a9794a",
+    "dark": "#6f4826",
+    "knot": "#331d0e"
+   },
+   "look": {
+    "coat": 0.55,
+    "coat_rough": 0.32,
+    "coat_bump": 0.8
+   }
+  }
+ ]
+}

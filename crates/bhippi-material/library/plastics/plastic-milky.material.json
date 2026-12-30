@@ -1,0 +1,30 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Plastic, milky",
+ "kind": "plastics",
+ "family": "hard plastic",
+ "about": "Light goes in and comes out elsewhere: a lamp shade.",
+ "order": 107,
+ "show": {
+  "size": 0.18
+ },
+ "layers": [
+  {
+   "surface": "plastic",
+   "set": {
+    "grain": 0.05,
+    "coarse": 0.2,
+    "scuffs": 0.1,
+    "shine": 0.55
+   },
+   "colors": {
+    "main": "#ddd9cf"
+   },
+   "look": {
+    "scatter": 0.9,
+    "scatter_color": "#fff0dc"
+   }
+  }
+ ]
+}

@@ -1,0 +1,17 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Plywood, cut edge",
+ "kind": "woods",
+ "family": "boards made of wood",
+ "about": "Layers across and along, with a few gaps.",
+ "order": 191,
+ "show": {
+  "size": 0.09
+ },
+ "layers": [
+  {
+   "surface": "wood_layers"
+  }
+ ]
+}

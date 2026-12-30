@@ -1,0 +1,43 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Worktop",
+ "kind": "composites",
+ "family": "boards",
+ "about": "Kitchen top: printed stone under hard resin.",
+ "order": 122,
+ "show": {
+  "size": 0.6
+ },
+ "layers": [
+  {
+   "surface": "granite",
+   "set": {
+    "grain": 0.3,
+    "black": 0.4,
+    "coloured": 0.4,
+    "polish": 0.7
+   },
+   "size": 0.5,
+   "colors": {
+    "main": "#3a3b3d",
+    "second": "#6a5a4c",
+    "quartz": "#8b8c8e",
+    "mica": "#0f0f10"
+   }
+  },
+  {
+   "surface": "scratches",
+   "size": 0.5,
+   "set": {
+    "much": 0.3
+   },
+   "colors": {
+    "main": "#8b8c8e"
+   },
+   "mask": {
+    "amount": 0.15
+   }
+  }
+ ]
+}

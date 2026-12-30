@@ -1,0 +1,31 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Larch",
+ "kind": "woods",
+ "family": "softwoods",
+ "about": "Reddish with hard dark lines, for fronts of houses.",
+ "order": 133,
+ "show": {
+  "size": 0.6
+ },
+ "layers": [
+  {
+   "surface": "wood",
+   "set": {
+    "rings": 0.4,
+    "wild": 0.6,
+    "knots": 0.25,
+    "pores": 0.05,
+    "contrast": 0.8,
+    "stripes": 0.5,
+    "relief": 0.6
+   },
+   "colors": {
+    "light": "#c69462",
+    "dark": "#8f5630",
+    "knot": "#4b2815"
+   }
+  }
+ ]
+}

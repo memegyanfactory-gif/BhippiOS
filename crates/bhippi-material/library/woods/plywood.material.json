@@ -1,0 +1,42 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Plywood",
+ "kind": "woods",
+ "family": "boards made of wood",
+ "about": "Peeled birch: wide wild arches.",
+ "order": 190,
+ "show": {
+  "size": 0.8
+ },
+ "layers": [
+  {
+   "surface": "wood",
+   "set": {
+    "rings": 0.08,
+    "wild": 1,
+    "knots": 0.18,
+    "pores": 0.15,
+    "contrast": 0.6,
+    "stripes": 0.5,
+    "relief": 0.2
+   },
+   "colors": {
+    "light": "#d3b385",
+    "dark": "#ae8656",
+    "knot": "#6a4626"
+   },
+   "size": 1.2
+  },
+  {
+   "surface": "grime",
+   "mask": {
+    "amount": 0.02,
+    "hollows": 0.5,
+    "noise": 0.9,
+    "noise_size": 0.4,
+    "contrast": 0.9
+   }
+  }
+ ]
+}

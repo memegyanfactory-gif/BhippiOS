@@ -1,0 +1,27 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Car paint, big flakes",
+ "kind": "paints",
+ "family": "car paint",
+ "about": "The big gold flakes of a lowrider.",
+ "order": 110,
+ "show": {
+  "size": 0.3
+ },
+ "layers": [
+  {
+   "surface": "car_paint",
+   "set": {
+    "flakes": 0.9,
+    "big": 1,
+    "metallic": 1
+   },
+   "colors": {
+    "main": "#4a2a08",
+    "flake": "#ffd27a",
+    "second": "#ffb347"
+   }
+  }
+ ]
+}

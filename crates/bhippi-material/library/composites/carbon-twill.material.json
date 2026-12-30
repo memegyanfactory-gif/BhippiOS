@@ -1,16 +1,20 @@
 {
  "format": "bhippi-material",
  "version": 2,
- "name": "Carbon fibre",
+ "name": "Carbon, twill",
  "kind": "composites",
- "about": "Two over two twill under clear resin.",
- "order": 900,
+ "family": "carbon",
+ "about": "Woven carbon under clear resin.",
+ "order": 100,
  "show": {
-  "size": 0.09
+  "size": 0.16
  },
  "layers": [
   {
-   "surface": "carbon"
+   "surface": "carbon",
+   "look": {
+    "coat_bump": 0
+   }
   }
  ]
 }

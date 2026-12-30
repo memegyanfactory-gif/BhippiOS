@@ -1,0 +1,26 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Car paint, black",
+ "kind": "paints",
+ "family": "car paint",
+ "about": "Deep black, polished.",
+ "order": 102,
+ "show": {
+  "size": 0.5
+ },
+ "layers": [
+  {
+   "surface": "car_paint",
+   "set": {
+    "metallic": 0,
+    "flakes": 0
+   },
+   "colors": {
+    "main": "#050506",
+    "flake": "#d9d2cc",
+    "second": "#6a3f8a"
+   }
+  }
+ ]
+}

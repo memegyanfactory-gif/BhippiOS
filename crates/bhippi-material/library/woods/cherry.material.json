@@ -1,0 +1,36 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Cherry",
+ "kind": "woods",
+ "family": "red woods",
+ "about": "Reddish brown, fine, silky.",
+ "order": 140,
+ "show": {
+  "size": 0.42
+ },
+ "layers": [
+  {
+   "surface": "wood",
+   "set": {
+    "rings": 0.55,
+    "wild": 0.6,
+    "pores": 0.25,
+    "contrast": 0.4,
+    "stripes": 0.6,
+    "relief": 0.12,
+    "shine": 0.5
+   },
+   "colors": {
+    "light": "#b17a51",
+    "dark": "#8a5230",
+    "knot": "#4f2b18"
+   },
+   "look": {
+    "coat": 0.55,
+    "coat_rough": 0.32,
+    "coat_bump": 0.8
+   }
+  }
+ ]
+}

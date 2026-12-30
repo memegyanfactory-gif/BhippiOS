@@ -1,0 +1,36 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Rubber, red",
+ "kind": "plastics",
+ "family": "rubber",
+ "about": "A gym ball: dull red, a bit dirty.",
+ "order": 124,
+ "show": {
+  "size": 0.22
+ },
+ "layers": [
+  {
+   "surface": "rubber",
+   "set": {
+    "bloom": 0.4,
+    "cracks_": 0.05
+   },
+   "size": 0.2,
+   "colors": {
+    "main": "#8f2b22",
+    "bloom": "#b98a80"
+   }
+  },
+  {
+   "surface": "grime",
+   "mask": {
+    "amount": 0.06,
+    "hollows": 0.6,
+    "noise": 0.9,
+    "noise_size": 0.2,
+    "contrast": 0.9
+   }
+  }
+ ]
+}

@@ -1,0 +1,20 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Titanium nitride",
+ "kind": "metals",
+ "family": "others",
+ "about": "The hard gold coat of a good drill.",
+ "order": 278,
+ "layers": [
+  {
+   "surface": "metal_plain",
+   "set": {
+    "polish": 0.72,
+    "hairlines": 0.35,
+    "smears": 0.25
+   },
+   "metal": "titanium-nitride"
+  }
+ ]
+}

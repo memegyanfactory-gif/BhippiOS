@@ -1,0 +1,65 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Car paint, after a winter",
+ "kind": "paints",
+ "family": "car paint",
+ "about": "Blue paint under road dirt and salt.",
+ "order": 112,
+ "show": {
+  "size": 0.5
+ },
+ "layers": [
+  {
+   "surface": "car_paint",
+   "set": {
+    "flakes": 0.7,
+    "big": 0.2,
+    "metallic": 0.7
+   },
+   "colors": {
+    "main": "#12386f",
+    "flake": "#7ba0d8",
+    "second": "#2a5fb8"
+   }
+  },
+  {
+   "surface": "scratches",
+   "size": 0.5,
+   "set": {
+    "much": 0.35
+   },
+   "colors": {
+    "main": "#9fb0c4"
+   },
+   "mask": {
+    "amount": 0.25
+   }
+  },
+  {
+   "surface": "dirt",
+   "mask": {
+    "amount": -0.15,
+    "foot": 0.85,
+    "under": 0.3,
+    "noise": 0.9,
+    "noise_size": 0.4,
+    "contrast": 0.9
+   }
+  },
+  {
+   "surface": "dust",
+   "colors": {
+    "main": "#a49a8b"
+   },
+   "mask": {
+    "amount": 0.05,
+    "up": 0.35,
+    "hollows": 0.3,
+    "noise": 0.9,
+    "noise_size": 0.4,
+    "contrast": 1.2
+   }
+  }
+ ]
+}

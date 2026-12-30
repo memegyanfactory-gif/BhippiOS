@@ -1,0 +1,29 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Parquet, oak",
+ "kind": "woods",
+ "family": "floors",
+ "about": "Herringbone oak, waxed.",
+ "order": 180,
+ "layers": [
+  {
+   "surface": "wood_parquet",
+   "look": {
+    "coat": 0.7,
+    "coat_rough": 0.2,
+    "coat_bump": 0.7
+   }
+  },
+  {
+   "surface": "grime",
+   "mask": {
+    "amount": 0.02,
+    "hollows": 0.8,
+    "noise": 0.8,
+    "noise_size": 0.5,
+    "contrast": 0.8
+   }
+  }
+ ]
+}

@@ -1,0 +1,32 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Beech",
+ "kind": "woods",
+ "family": "pale woods",
+ "about": "Pinkish, even, with small dark flecks.",
+ "order": 122,
+ "show": {
+  "size": 0.42
+ },
+ "layers": [
+  {
+   "surface": "wood",
+   "set": {
+    "rings": 0.7,
+    "wild": 0.35,
+    "pores": 0.35,
+    "contrast": 0.25,
+    "stripes": 0.3,
+    "flecks": 0.45,
+    "relief": 0.1,
+    "shine": 0.45
+   },
+   "colors": {
+    "light": "#cfa67e",
+    "dark": "#b1845c",
+    "knot": "#8a5c39"
+   }
+  }
+ ]
+}

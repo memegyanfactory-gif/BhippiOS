@@ -1,32 +1,47 @@
 {
  "format": "bhippi-material",
  "version": 2,
- "name": "Old planks",
+ "name": "Planks, painted long ago",
  "kind": "woods",
- "about": "Grey boards that have lain in the rain for years.",
- "order": 310,
+ "family": "planks",
+ "about": "White paint, most of it gone, on grey boards.",
+ "order": 170,
  "layers": [
   {
    "surface": "wood_planks",
-   "colors": {
-    "light": "#8b8073",
-    "dark": "#544a40",
-    "knot": "#29221c"
-   },
    "set": {
-    "splits": 0.6,
-    "grain": 0.8,
-    "gap": 0.5
+    "grain": 0.9,
+    "uneven": 0.6,
+    "splits": 0.6
+   },
+   "colors": {
+    "light": "#9a8f80",
+    "dark": "#5d5247",
+    "knot": "#29211a"
    }
   },
   {
-   "surface": "dirt",
+   "surface": "paint_old",
+   "set": {
+    "chips": 0.72,
+    "curl": 0.45,
+    "cracks_": 0.7,
+    "dirt": 0.3
+   },
+   "size": 0.9,
+   "colors": {
+    "main": "#cdc8ba",
+    "dirt": "#4a4238"
+   }
+  },
+  {
+   "surface": "grime",
    "mask": {
-    "amount": 0.05,
-    "hollows": 0.5,
-    "noise": 0.9,
-    "noise_size": 0.8,
-    "contrast": 0.5
+    "amount": 0.1,
+    "hollows": 0.7,
+    "noise": 0.8,
+    "noise_size": 0.6,
+    "contrast": 0.8
    }
   }
  ]

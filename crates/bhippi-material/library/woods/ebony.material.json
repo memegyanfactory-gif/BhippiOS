@@ -1,0 +1,35 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Ebony",
+ "kind": "woods",
+ "family": "dark woods",
+ "about": "Almost black and as smooth as stone.",
+ "order": 151,
+ "show": {
+  "size": 0.42
+ },
+ "layers": [
+  {
+   "surface": "wood",
+   "set": {
+    "rings": 0.6,
+    "wild": 0.3,
+    "pores": 0.35,
+    "contrast": 0.5,
+    "stripes": 0.7,
+    "relief": 0.05,
+    "shine": 0.8
+   },
+   "colors": {
+    "light": "#33291f",
+    "dark": "#17120f",
+    "knot": "#080605"
+   },
+   "look": {
+    "coat": 0.5,
+    "coat_rough": 0.15
+   }
+  }
+ ]
+}

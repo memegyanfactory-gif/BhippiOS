@@ -1,0 +1,45 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Bakelite",
+ "kind": "plastics",
+ "family": "hard plastic",
+ "about": "Brown marbled casing of an old telephone.",
+ "order": 108,
+ "show": {
+  "size": 0.2
+ },
+ "layers": [
+  {
+   "surface": "marble",
+   "set": {
+    "veins": 0.4,
+    "thin": 0.2,
+    "clouds": 0.8,
+    "polish": 0.88
+   },
+   "size": 0.25,
+   "colors": {
+    "main": "#3a1d10",
+    "vein": "#1a0c07",
+    "cloud": "#5a2f18",
+    "gold": "#6a3a1c"
+   },
+   "look": {
+    "coat": 0.6,
+    "coat_rough": 0.05,
+    "scatter": 0.1
+   }
+  },
+  {
+   "surface": "grime",
+   "mask": {
+    "amount": 0.02,
+    "hollows": 0.8,
+    "noise": 0.8,
+    "noise_size": 0.2,
+    "contrast": 0.8
+   }
+  }
+ ]
+}

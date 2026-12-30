@@ -1,0 +1,42 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Gold paint",
+ "kind": "paints",
+ "family": "special paint",
+ "about": "Bronze powder in lacquer: a picture frame.",
+ "order": 162,
+ "layers": [
+  {
+   "surface": "car_paint",
+   "set": {
+    "flakes": 1,
+    "big": 0,
+    "metallic": 1
+   },
+   "colors": {
+    "main": "#8a6420",
+    "flake": "#e8c374",
+    "second": "#c79a45"
+   },
+   "look": {
+    "coat": 0.5,
+    "coat_rough": 0.2,
+    "coat_bump": 0.6
+   }
+  },
+  {
+   "surface": "grime",
+   "mask": {
+    "amount": 0.06,
+    "hollows": 0.9,
+    "noise": 0.7,
+    "noise_size": 0.15,
+    "contrast": 0.8
+   },
+   "colors": {
+    "main": "#2e1f0e"
+   }
+  }
+ ]
+}

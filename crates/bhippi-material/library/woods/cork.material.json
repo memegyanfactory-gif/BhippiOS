@@ -1,0 +1,14 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Cork",
+ "kind": "woods",
+ "family": "boards made of wood",
+ "about": "Pressed cork of a pin board.",
+ "order": 195,
+ "layers": [
+  {
+   "surface": "cork"
+  }
+ ]
+}

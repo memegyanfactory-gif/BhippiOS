@@ -1,0 +1,23 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Sponge",
+ "kind": "plastics",
+ "family": "foam",
+ "about": "Yellow kitchen sponge.",
+ "order": 130,
+ "show": {
+  "rise": 1,
+  "shape": "sphere",
+  "size": 0.09
+ },
+ "layers": [
+  {
+   "surface": "foam",
+   "look": {
+    "scatter": 0.4,
+    "scatter_color": "#ffd98a"
+   }
+  }
+ ]
+}

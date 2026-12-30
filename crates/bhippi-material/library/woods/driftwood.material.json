@@ -1,0 +1,46 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Driftwood",
+ "kind": "woods",
+ "family": "old wood",
+ "about": "Years in salt and sun: silver grey, deep lines.",
+ "order": 160,
+ "show": {
+  "size": 0.5
+ },
+ "layers": [
+  {
+   "surface": "wood",
+   "set": {
+    "rings": 0.35,
+    "wild": 0.85,
+    "knots": 0.3,
+    "pores": 0.3,
+    "contrast": 0.7,
+    "stripes": 0.7,
+    "relief": 1,
+    "shine": 0.02
+   },
+   "colors": {
+    "light": "#a59b8e",
+    "dark": "#6b6258",
+    "knot": "#3a332d"
+   },
+   "size": 0.8
+  },
+  {
+   "surface": "grime",
+   "mask": {
+    "amount": 0.1,
+    "hollows": 0.9,
+    "noise": 0.6,
+    "noise_size": 0.3,
+    "contrast": 0.8
+   },
+   "colors": {
+    "main": "#3b352e"
+   }
+  }
+ ]
+}

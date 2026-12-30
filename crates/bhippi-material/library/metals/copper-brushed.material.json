@@ -1,0 +1,21 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Copper, brushed",
+ "kind": "metals",
+ "family": "copper",
+ "about": "Brushed copper sheet.",
+ "order": 124,
+ "layers": [
+  {
+   "surface": "metal_brushed",
+   "set": {
+    "lines": 0.6,
+    "coarse": 0.35,
+    "stray": 0.2,
+    "smears": 0.35
+   },
+   "metal": "copper"
+  }
+ ]
+}

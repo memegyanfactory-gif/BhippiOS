@@ -1,0 +1,35 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Mahogany",
+ "kind": "woods",
+ "family": "red woods",
+ "about": "Deep red-brown under shellac.",
+ "order": 141,
+ "show": {
+  "size": 0.42
+ },
+ "layers": [
+  {
+   "surface": "wood",
+   "set": {
+    "rings": 0.5,
+    "wild": 0.4,
+    "pores": 0.85,
+    "contrast": 0.4,
+    "stripes": 0.8,
+    "relief": 0.15
+   },
+   "colors": {
+    "light": "#86523a",
+    "dark": "#4f2c1e",
+    "knot": "#25130c"
+   },
+   "look": {
+    "coat": 1,
+    "coat_rough": 0.06,
+    "coat_bump": 0.35
+   }
+  }
+ ]
+}

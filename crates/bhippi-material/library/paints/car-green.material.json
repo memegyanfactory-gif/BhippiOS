@@ -1,0 +1,28 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Car paint, dark green metallic",
+ "kind": "paints",
+ "family": "car paint",
+ "about": "British green with gold in it.",
+ "order": 105,
+ "show": {
+  "size": 0.5
+ },
+ "layers": [
+  {
+   "surface": "car_paint",
+   "set": {
+    "flakes": 0.6,
+    "big": 0.3,
+    "metallic": 0.75,
+    "shift": 0.4
+   },
+   "colors": {
+    "main": "#0c2b1c",
+    "flake": "#b7a662",
+    "second": "#2f7a4a"
+   }
+  }
+ ]
+}

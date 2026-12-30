@@ -1,0 +1,30 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Wenge",
+ "kind": "woods",
+ "family": "dark woods",
+ "about": "Black-brown with fine pale lines.",
+ "order": 152,
+ "show": {
+  "size": 0.42
+ },
+ "layers": [
+  {
+   "surface": "wood",
+   "set": {
+    "rings": 0.85,
+    "wild": 0.25,
+    "pores": 0.6,
+    "contrast": 0.95,
+    "stripes": 0.3,
+    "relief": 0.4
+   },
+   "colors": {
+    "light": "#5d4432",
+    "dark": "#1f1510",
+    "knot": "#0c0806"
+   }
+  }
+ ]
+}
