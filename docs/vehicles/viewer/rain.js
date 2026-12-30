@@ -125,8 +125,8 @@ void main(){vec3 r=rnd(ivec3(gl_InstanceID,3,9));float z=uLook.z*(.03+.97*pow(r.
   BV.Weather = class {
     constructor(app) { this.app = app; this.on = false; this.wet = 0; this.fall = 0; this.t = 12.3; this.auto = null; this.held = false; }
     // Dampness that belongs to the place: after the rain, at night in the street.
-    rest() { const s = this.app.slots.find((q) => q.car && q.car.rooted && q.place); return s ? s.place.p.wet || 0 : 0; }
-    get works() { return this.app.slots.some((s) => s.car && s.car.rooted); }
+    rest() { const s = this.app.slots.find((q) => q.car && q.car.airy && q.place); return s ? s.place.p.wet || 0 : 0; }
+    get works() { return this.app.slots.some((s) => s.car && s.car.airy); }
     // Under a blue sky the clouds come with it, and go again.
     rain(on) {
       const a = this.app; if (on === this.on) return; this.on = on; this.held = false; const p = BV.PLACES[a.look.place];

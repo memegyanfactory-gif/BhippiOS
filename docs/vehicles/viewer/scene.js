@@ -217,7 +217,7 @@
       const wide = Math.max(this.size[0], this.size[2]), cat = BV.catOf ? BV.catOf(entry) : '', told = (entry.facts || {}).waterline ?? glb.waterline;
       this.big = Math.max(wide < 3.6 ? wide / 3.6 : Math.max(1, wide / 6), this.size[1] / 3.4);
       // Buildings and plants are rooted: no wheels, no water, a ground of their own.
-      this.sort = BV.sectionOf ? BV.sectionOf(entry) : 'vehicles'; this.rooted = this.sort !== 'vehicles'; this.land = this.big > 13 ? '^^' : '^';
+      this.sort = BV.sectionOf ? BV.sectionOf(entry) : 'vehicles'; this.rooted = this.sort !== 'vehicles'; this.airy = this.rooted && (this.sort !== 'furniture' || /out|garden|terrace/.test(BV.catOf(entry))); this.land = this.big > 13 ? '^^' : '^';
       // Roads have their top at 0 and reach into the ground: it lies at their foot.
       // Stones and posts are sunk in it on purpose.
       this.under = this.rooted && ['roads', 'ground'].includes(cat) ? Math.min(0, this.lo[1]) : 0;

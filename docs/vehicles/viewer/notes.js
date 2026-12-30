@@ -2,7 +2,8 @@
 'use strict';
 (() => {
   const BV = window.BV, KEY = 'bhippi-vehicle-feedback';
-  BV.TOPICS = { vehicles: { shape: 'Shape', wheels: 'Wheels', paint: 'Paint', interior: 'Interior', details: 'Details', wireframe: 'Wireframe' }, buildings: { shape: 'Shape', walls: 'Walls and roof', openings: 'Windows and doors', interior: 'Rooms', details: 'Details', wireframe: 'Wireframe' }, plants: { shape: 'Shape', leaves: 'Leaves', bark: 'Bark and branches', blossom: 'Flowers and fruit', details: 'Details', wireframe: 'Wireframe' } };
+  BV.TOPICS = { vehicles: { shape: 'Shape', wheels: 'Wheels', paint: 'Paint', interior: 'Interior', details: 'Details', wireframe: 'Wireframe' }, buildings: { shape: 'Shape', walls: 'Walls and roof', openings: 'Windows and doors', interior: 'Rooms', details: 'Details', wireframe: 'Wireframe' }, plants: { shape: 'Shape', leaves: 'Leaves', bark: 'Bark and branches', blossom: 'Flowers and fruit', details: 'Details', wireframe: 'Wireframe' },
+    furniture: { shape: 'Shape', surfaces: 'Materials', made: 'How it is made', moving: 'Drawers and doors', details: 'Details', wireframe: 'Wireframe' }, stones: { shape: 'Shape', surface: 'Surface', colour: 'Colour', foot: 'Where it meets the ground', details: 'Details', wireframe: 'Wireframe' }, street: { shape: 'Shape', surface: 'Surface', lamps: 'Lamps and signs', wear: 'Wear', details: 'Details', wireframe: 'Wireframe' }, materials: { colour: 'Colour', surface: 'Surface', light: 'How it takes light', size: 'Size of the pattern', wear: 'Wet and worn', details: 'Close up' } };
   BV.topicsOf = (v) => BV.TOPICS[BV.sectionOf(v)];
   BV.MAKERS = { claude: 'Claude', codex: 'Codex' };
   BV.PAIRS = { race: 'Race car', sedan: 'Sports sedan', suv: 'SUV' };
@@ -31,7 +32,7 @@
     text() {
       const L = [], day = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }), means = ['claude', 'codex'].map((m) => [m, this.mean(m)]).filter(([, q]) => q);
       const told = Object.keys(BV.SECTIONS).filter((s) => this.list.some((v) => BV.sectionOf(v) === s && this.has(v.id))), many = (l) => Object.keys(BV.SECTIONS).map((s) => [l.filter((v) => BV.sectionOf(v) === s).length, BV.SECTIONS[s]]).filter(([n]) => n).map(([n, S]) => `${n} ${n === 1 ? S.one : S.many}`).join(', ');
-      L.push(told.length < 2 ? `# ${{ buildings: 'Building', plants: 'Plant' }[told[0]] || 'Vehicle'} feedback` : `# Feedback: ${told.map((s) => BV.SECTIONS[s].many).join(', ')}`, '', day, '');
+      L.push(told.length < 2 ? `# ${{ buildings: 'Building', plants: 'Plant', furniture: 'Furniture', stones: 'Stone', street: 'Street', materials: 'Material' }[told[0]] || 'Vehicle'} feedback` : `# Feedback: ${told.map((s) => BV.SECTIONS[s].many).join(', ')}`, '', day, '');
       if (means.length) L.push(...means.map(([m, q]) => `- ${BV.MAKERS[m]}: ${q.mean.toFixed(1)} of 5 on average (${q.n} rated)`), '');
       const pairs = Object.entries(this.data.pairs); if (pairs.length) { L.push('## Side by side', ''); for (const [p, w] of pairs) L.push(`- ${BV.pairName(p)}: ${w === 'same' ? 'both the same' : BV.MAKERS[w] + ' is better'}`); L.push(''); }
       for (const v of this.list) {

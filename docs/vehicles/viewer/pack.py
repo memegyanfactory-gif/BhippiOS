@@ -141,12 +141,17 @@ def add(o):
     print(o.id, card['facts'])
 
 
+def home(card):
+    """What stands outdoors is taken outdoors, by day; everything else in the studio."""
+    return 'sunny' if (card.get('section') or 'vehicles') in ('buildings', 'plants', 'trees', 'stones', 'street') else 'studio'
+
+
 def thumbs(ids):
     sys.path.insert(0, str(HERE))
     import shot
     cards = [json.loads(p.read_text(encoding='utf-8')) for p in DATA.glob('*.card.json')]
     want = [c for c in cards if not ids or c['id'] in ids]
-    if shot.shots([(str(DATA / f"{c['id']}.png"), f"id={c['id']}&view=front34&env=studio") for c in want], 480, 270):
+    if shot.shots([(str(DATA / f"{c['id']}.png"), f"id={c['id']}&view=front34&env={home(c)}") for c in want], 480, 270):
         print('some pictures had a complaint, see above', file=sys.stderr)
     for c in want:
         c['thumb'] = f"data/{c['id']}.png"

@@ -53,7 +53,7 @@
 
   // ---- what is added to the page
   const build = P.buildList; P.buildList = function () {
-    build.call(this); const a = this.app; this.elSecs.append(h('button', { type: 'button', class: 'sec', tip: 'World', 'data-sec': 'world', html: svg('s_world', 18), onclick: () => this.pickSection('world') })); this.elSecs.hidden = false;
+    build.call(this); const a = this.app; this.elSecs.insertBefore(h('button', { type: 'button', class: 'sec', tip: 'World: all of it in one place', 'data-sec': 'world', html: svg('s_world', 18) + '<span>World</span>', onclick: () => this.pickSection('world') }), this.elSecs.querySelector('[data-sec=materials]')); this.secsRow();
     this.elShots = h('div', { class: 'cards views' }); this.wName = h('h1', {}, 'World'); this.wCount = h('span', { class: 'count' }); this.wAbout = h('p', { class: 'about' }); this.wFacts = h('div', { class: 'wfacts' });
     this.elWorld = h('div', { class: 'shelf worldshelf' }, h('header', {}, this.wName, this.wCount, h('span', { class: 'grow' }), button('w_views', 'All views, large [G]', () => this.gallery())), this.wAbout, this.elShots, this.wFacts); this.elList.append(this.elWorld);
     // Above: what one looks at, and how much of it has arrived.

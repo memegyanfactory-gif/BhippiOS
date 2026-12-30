@@ -7,7 +7,7 @@
   const LENS = 18.2 * Math.PI / 180;
   const SAMPLES = 32, BLINKS = 16;
   // Where the page opens; pictures by script stand in the studio unless they say otherwise.
-  const FIRST = 'sunset';
+  const FIRST = (BV.FIRST = 'sunset');
   // What only the places outdoors need.
   const outside = () => { const S = BV.S; return [[S.fill, S.foamF], [S.fill, S.sameCube], [S.landV, S.landF], [S.treeV, S.treeF], [S.fill, S.stonesA], [S.fill, S.stonesB], [S.fill, S.macroF]]; };
 
@@ -191,6 +191,7 @@
     // How close one goes to a wall or a trunk: to a place on it that one sees from
     // the front, on a building beside a window or a door.
     closeTo(car) {
+      if (car.sort === 'furniture' || car.sort === 'materials') { const big = Math.max(...car.size), S = car.size; for (const y of [0.62, 0.45, 0.8, 0.3]) for (const x of [0.1, -0.12, 0.28, -0.3, 0]) { const o = [car.mid[0] + x * S[0], car.lo[1] + y * S[1], car.hi[2] + big], h = BV.cast(car.tree, o, [0, 0, -1], 1e9, true); if (h && h.t < big + 0.75 * S[2]) return { at: [o[0], o[1], o[2] - h.t], wide: Math.max(0.08, 0.30 * big) }; } return { at: this.centre(car), wide: Math.max(0.08, 0.45 * big) }; }
       const t = car.tree, g = car.ground, far = 3 * Math.max(...car.size) + 5, look = (x, y) => { const h = BV.cast(t, [x, g + y, car.hi[2] + far], [0, 0, -1], 1e9, true); return h ? { p: [x, g + y, car.hi[2] + far - h.t], mat: h.mat } : null; };
       if (car.sort === 'plants') { for (const y of [1.3, 0.9, 0.5, 0.25]) { const h = look(car.mid[0] * 0 + 0, y); if (h) return { at: h.p, wide: Math.min(1.1, 0.35 + 0.1 * car.size[1]) }; } return { at: this.centre(car), wide: 0.8 }; }
       const n = 90, w = car.size[0], y = Math.min(1.5, car.size[1] * 0.4), row = Array.from({ length: n }, (_, i) => look(car.lo[0] + ((i + 0.5) / n) * w, y)), wall = (h) => h && (car.tiled(car.mats[h.mat]) || h.mat === car.main); let best = null, least = 1e9;
@@ -198,10 +199,12 @@
       return best ? { at: best.p, wide: 1.9 } : { at: this.centre(car), wide: Math.max(1.5, 0.3 * car.size[1]) };
     }
     // The views have one key each; what a wheel is to a car, the street is to a house.
-    static viewFor(car, name) { const as = { vehicles: { street: 'wheel', below: 'wheel', wall: 'paint', bark: 'paint', air: 'top' }, buildings: { wheel: 'street', below: 'street', paint: 'wall', bark: 'wall', top: 'air' }, plants: { wheel: 'below', street: 'below', paint: 'bark', wall: 'bark', top: 'air', cabin: 'front34' } }; return (car && as[car.sort][name]) || name; }
+    static viewFor(car, name) { const house = { wheel: 'street', below: 'street', paint: 'wall', bark: 'wall', top: 'air' }, thing = { ...house, wheel: 'air', street: 'air', below: 'front34', cabin: 'front34' }, as = { vehicles: { street: 'wheel', below: 'wheel', wall: 'paint', bark: 'paint', air: 'top' }, buildings: house, street: { ...house, cabin: 'front34' }, plants: { wheel: 'below', street: 'below', paint: 'bark', wall: 'bark', top: 'air', cabin: 'front34' }, furniture: thing, stones: thing, materials: thing }; return (car && as[car.sort][name]) || name; }
     preset(name, car = this.car) {
       name = App.viewFor(car, name); if (car.rooted && name !== 'cabin') {
         const H = car.hi[1] - car.base, W = Math.max(car.size[0], car.size[2]), eye = Math.max(Math.min(1.65, 0.6 * H), Math.min(9, 0.42 * H)), lens = 25 * RAD, flat = H < W / 6, above = (y, p) => { const at = this.centre(car), yaw = y * RAD, pitch = p * RAD; return { yaw, pitch, at, fov: lens, dist: this.distance(car, yaw, pitch, lens, at, 0.88) }; };
+        // Furniture as one stands before it; what hangs is seen from below.
+        if (car.sort === 'furniture' || car.sort === 'materials') { const high = car.lo[1] > 1.3, L = LENS, to = { front34: [35, 15], side: [90, 9], front: [0, 9], rear34: [145, 15], rear: [180, 9], high34: [38, 34], air: [32, 55] }[name]; if (name !== 'wall') { const [y, p] = to || [35, 15], at = this.centre(car), yaw = y * RAD, pitch = (high ? -0.8 * p : p) * RAD; return { yaw, pitch, at, fov: L, dist: this.distance(car, yaw, pitch, L, at, 0.86) }; } }
         // Something flat, a road or a square, is seen from above.
         if (flat && ['front34', 'side', 'front', 'rear34', 'rear'].includes(name)) return above({ front34: 37, side: 90, front: 0, rear34: 145, rear: 180 }[name], 30);
         switch (name) {
@@ -279,7 +282,7 @@
     // lies in tiles its heights, one after the other. True while that goes on.
     soak() {
       const W = this.weather, damp = W.wet + W.fall > 0; let more = false; for (const s of this.slots) {
-        const c = s.car; if (!c || !c.bake || !c.rooted) continue; if (!damp) { c.rains = false; continue; } if (!c.rains) { if (!this.shotMode && !c.rainy(this.g, s.place)) { more = true; continue; } c.rains = true; s.view.n = 0; }
+        const c = s.car; if (!c || !c.bake || !c.airy) continue; if (!damp) { c.rains = false; continue; } if (!c.rains) { if (!this.shotMode && !c.rainy(this.g, s.place)) { more = true; continue; } c.rains = true; s.view.n = 0; }
         let one = BV.nextHeight(this.g, c); while (one && this.shotMode) one = BV.nextHeight(this.g, c); if (one) { s.view.n = 0; more = true; }
       } return more;
     }
