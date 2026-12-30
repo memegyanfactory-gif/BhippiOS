@@ -639,22 +639,55 @@ fn panel(
         gap: p.gap.unwrap_or(if spec.gap > 0.0 { spec.gap } else { 0.004 }),
         roll: p.roll.unwrap_or([0.0032, 0.020]),
         lift: p.lift,
+        soft: vec![false; guides.len()],
+        rows: true,
         guides,
         turns,
         joined,
         back: p.back.as_deref().map(trim::mat).transpose()?,
     };
-    // Two openings close together need smaller quads between them.
-    let mut made = Err(String::new());
-    for finer in [1.0, 0.8, 0.64, 0.5] {
-        let mut edges = Vec::new();
-        made = panel::Net { size: net.size * finer, ..net.clone() }.build_with(&mut edges);
-        if !made.as_ref().is_err_and(|e| e.contains("too close together")) {
-            rims.append(&mut edges);
+    // Of several nets the cleanest one: with a row along a wide opening and
+    // without, and with smaller quads, as two openings close together need
+    // them. One without a fold is taken at once.
+    let follows = inset::laid(&net).guides.len() > net.guides.len();
+    let mut best: Option<(f64, Geo, Vec<gauge::Rim>)> = None;
+    let mut fault = String::new();
+    'found: for finer in [1.0, 0.84, 0.7, 0.58, 0.5] {
+        for rows in [true, false].into_iter().filter(|r| follows || !*r) {
+            let mut edges = Vec::new();
+            let one = panel::Net { size: net.size * finer, rows, ..net.clone() };
+            match one.build_with(&mut edges) {
+                Ok(g) => {
+                    let folded = folds::area(&g);
+                    if std::env::var_os("BHIPPI_NETS").is_some() {
+                        eprintln!("{} x{finer} rows {rows}: {folded:.0}", p.n);
+                    }
+                    // Smaller quads have to be worth it.
+                    let much = if finer < 1.0 { 0.65 } else { 0.95 };
+                    if best.as_ref().is_none_or(|b| folded < b.0 * much) {
+                        best = Some((folded, g, edges));
+                    }
+                    if folded < 90.0 {
+                        break 'found;
+                    }
+                }
+                Err(e) => {
+                    if std::env::var_os("BHIPPI_NETS").is_some() {
+                        eprintln!("{} x{finer} rows {rows}: {e}", p.n);
+                    }
+                    if fault.is_empty() {
+                        fault = e;
+                    }
+                }
+            }
+        }
+        // Without openings smaller quads change nothing about a corner.
+        if net.holes.is_empty() && best.is_some() {
             break;
         }
     }
-    let mut g = made?;
+    let Some((_, mut g, mut edges)) = best else { return Err(fault) };
+    rims.append(&mut edges);
     if spec.livery.iter().any(|l| !l.m.is_empty()) {
         let livery = bake::Livery::new(&spec.livery)?;
         for k in 0..g.q.len() {
@@ -2052,11 +2085,48 @@ fn kept_in(g: &mut Geo, skin: &master::Master, deep: f64, open: bool) {
     if out && g.n.len() == g.p.len() {
         g.fine(SMALL, |_| true);
     }
+    let key = |p: V| [p.x, p.y, p.z].map(|a| (a * 1e5).round() as i64);
     let mut done: BTreeMap<[i64; 3], V> = BTreeMap::new();
-    for p in &mut g.p {
-        let key = [p.x, p.y, p.z].map(|a| (a * 1e5).round() as i64);
+    let mut close = vec![false; g.p.len()];
+    for (p, close) in g.p.iter_mut().zip(&mut close) {
         let was = *p;
-        *p = *done.entry(key).or_insert_with(|| off(was).unwrap_or(was));
+        *p = *done.entry(key(was)).or_insert_with(|| off(was).unwrap_or(was));
+        *close = (skin.snap(*p).0 - *p).len() < 0.03;
+    }
+    // Across a groove in the bodywork a piece lies in front of it while its
+    // corners are inside: such a one goes in further, all of it.
+    let over = |p: V| -> Option<V> {
+        let (at, face) = skin.snap(p);
+        let out = (p - at).dot(face);
+        let side = !open || face.x.abs() > 0.45;
+        (side && out > -deep * 0.4 && out < 0.05).then(|| face * -(out + deep))
+    };
+    for _ in 0..4 {
+        let mut push: BTreeMap<[i64; 3], V> = BTreeMap::new();
+        for q in g.q.iter().filter(|q| q.iter().any(|i| close[*i as usize])) {
+            let c = q.map(|i| g.p[i as usize]);
+            let mid = (c[0] + c[1] + c[2] + c[3]) * 0.25;
+            let edge = |k: usize| c[k].lerp(c[(k + 1) % 4], 0.5);
+            let most = [mid, edge(0), edge(1), edge(2), edge(3)]
+                .into_iter()
+                .filter_map(over)
+                .max_by(|a, b| a.len().total_cmp(&b.len()));
+            let Some(by) = most else { continue };
+            for p in c {
+                let e = push.entry(key(p)).or_insert(by);
+                if by.len() > e.len() {
+                    *e = by;
+                }
+            }
+        }
+        if push.is_empty() {
+            break;
+        }
+        for p in &mut g.p {
+            if let Some(by) = push.get(&key(*p)) {
+                *p = *p + *by;
+            }
+        }
     }
 }
 

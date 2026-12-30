@@ -71,8 +71,30 @@ pub(crate) fn strip(
     let n = pts.len();
     let mut path = Vec::with_capacity(n);
     let mut ups = Vec::with_capacity(n);
-    for (i, p) in pts.iter().enumerate() {
-        let (q, k) = master.snap(*p);
+    // Along the bottom of a groove the surface faces now this way, now that:
+    // the bar turns as the surface does over a finger's width.
+    let on: Vec<(V, V)> = pts.iter().map(|p| master.snap(*p)).collect();
+    let facing = |i: usize| -> V {
+        let mut sum = on[i].1;
+        for go in [1, n - 1] {
+            let (mut far, mut j) = (0.0, i);
+            for _ in 0..n / 2 {
+                let next = (j + go) % n;
+                if !round && (go == 1 && next == 0 || go != 1 && next == n - 1) {
+                    break;
+                }
+                far += (on[next].0 - on[j].0).len();
+                if far > 0.036 {
+                    break;
+                }
+                sum += on[next].1 * (1.0 - far / 0.036);
+                j = next;
+            }
+        }
+        sum.unit()
+    };
+    for i in 0..n {
+        let (q, k) = (on[i].0, facing(i));
         let (a, b) = if round {
             (pts[(i + n - 1) % n], pts[(i + 1) % n])
         } else {

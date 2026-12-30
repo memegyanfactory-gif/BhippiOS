@@ -290,7 +290,8 @@ impl Shop {
                 let same = l.tangent(l.nearest(used.get(0.5)).0).dot(ahead) >= 0.0;
                 let by = by * if (sum >= 0.0) == same { 1.0 } else { -1.0 };
                 let p = l.p.iter().zip(&l.at).map(|(p, s)| m.snap(*p + across(l, *s) * by).0);
-                lines[k] = Line::new(p.collect());
+                let even = Line::new(p.collect()).faired(0.0035, 0.30, [false; 2]);
+                lines[k] = Line::new(even.p.iter().map(|p| m.snap(*p).0).collect());
             }
         }
         let parts = cut(&lines, Some(&plain));
@@ -359,7 +360,29 @@ impl Shop {
         if p.len() < 2 {
             return Err("it has no length on the surface".into());
         }
-        Ok(Line::new(p))
+        let mut line = Line::new(p);
+        // In a hollow of the surface a line that was drawn a little above it
+        // comes down now on the one side, now on the other, in small waves.
+        // Made even it lies close to the surface, and stays even on it.
+        let corners = c.p.iter().any(|a| a.len() > if c.v.is_some() { 2 } else { 3 });
+        if !c.closed && !c.lin && !corners {
+            let middle = |p: V| p.x.abs() < 1e-9 && c.v != Some(Side::S);
+            let ends = [middle(line.p[0]), middle(line.p[line.p.len() - 1])];
+            for _ in 0..2 {
+                let even = line.faired(0.0035, 0.30, ends);
+                let last = even.p.len() - 1;
+                let on = (even.p.iter().enumerate()).map(|(i, p)| {
+                    let mut q = if i == 0 || i == last { *p } else { m.snap(*p).0 };
+                    if i == 0 && ends[0] || i == last && ends[1] {
+                        q = m.snap(q).0;
+                        q.x = 0.0;
+                    }
+                    q
+                });
+                line = Line::new(on.collect());
+            }
+        }
+        Ok(line)
     }
 }
 

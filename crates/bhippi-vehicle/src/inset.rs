@@ -78,7 +78,7 @@ pub(crate) fn laid<'a>(net: &Net<'a>) -> Net<'a> {
     let mut out = net.clone();
     let moved: [Moved; 4] = std::array::from_fn(|k| {
         if gap(k) && net.sides[k].length() > 1e-3 {
-            side(net, k, set, &holes, &over)
+            side(net, k, &holes, &over)
         } else {
             Moved::stays(&net.sides[k])
         }
@@ -90,7 +90,7 @@ pub(crate) fn laid<'a>(net: &Net<'a>) -> Net<'a> {
         let next = (k + 1) % 4;
         let (a, b) = (&moved[k].line, &moved[next].line);
         let near = |l: &Line| (l.length() * 0.5).min(0.09);
-        let (la, lb) = (a.length(), b.length());
+        let la = a.length();
         let (sa, sb, off) = crossing(&a.part(la - near(a), la), &b.part(0.0, near(b)));
         let (sa, sb) = (la - near(a) + sa, sb);
         let (pa, pb) = (a.along(sa), b.along(sb));
@@ -126,22 +126,95 @@ pub(crate) fn laid<'a>(net: &Net<'a>) -> Net<'a> {
             *g = g.part(a, b);
         }
     }
+    for (h, over) in holes.iter().zip(&over).filter(|_| net.rows) {
+        if let Some(g) = along(&out, h, over) {
+            let at = |g: &Line| out.sides[3].nearest(g.p[0]).0;
+            // The left side runs down, the guides are counted upwards.
+            let k = out.guides.iter().filter(|o| at(o) > at(&g)).count();
+            out.guides.insert(k, g);
+            out.soft.insert(k, true);
+        }
+    }
     for (i, h) in out.holes.iter_mut().enumerate() {
         if h.roll[0] > 1e-6 {
-            h.line = opening(net, i, set, &holes, &over[i]);
+            h.line = opening(net, i, &holes, &over[i]);
         }
     }
     out
 }
 
-/// How much of its way an edge can go back where another one comes near:
-/// `need` is what both want together.
-fn share(far: f64, need: f64) -> f64 {
-    ((far - LEFT) / need.max(1e-9)).clamp(0.1, 1.0)
+/// A row for the net to follow an opening that comes from the vehicle's middle
+/// and reaches far across, as a wide tail lamp does: along the middle of it,
+/// and on to the panel's other side. Without one the rows would cross it
+/// slantwise, and the whole panel would be loops round it.
+fn along(net: &Net, h: &Line, over: &[bool; 4]) -> Option<Line> {
+    let s = [3, 1].into_iter().find(|s| over[*s] && net.ends[*s] == End::Middle)?;
+    if over.iter().filter(|o| **o).count() != 1 {
+        return None;
+    }
+    let far = (s + 2) % 4;
+    let pts = h.even(160);
+    let away = |p: V| net.sides[s].nearest(p).1;
+    if away(pts[0]).max(away(pts[160])) > 0.02 {
+        return None;
+    }
+    let tip = (0..=160).max_by(|a, b| away(pts[*a]).total_cmp(&away(pts[*b])))?;
+    let (reach, wide) = (away(pts[tip]), net.sides[far].nearest(pts[tip]).1);
+    if !(20..=140).contains(&tip) || reach < 0.4 * (reach + wide) {
+        return None;
+    }
+    let (one, two) = (Line::new(pts[..=tip].to_vec()), {
+        let mut l = pts[tip..].to_vec();
+        l.reverse();
+        Line::new(l)
+    });
+    let mut l: Vec<V> = (0..=30)
+        .map(|i| f64::from(i) / 30.0 * 0.92)
+        .map(|t| net.on.snap((one.get(t) + two.get(t)) * 0.5).0)
+        .collect();
+    // From its end to a place as high up on the other side.
+    let end = *l.last()?;
+    let (low, high) = (net.sides[0].nearest(end).1, net.sides[2].nearest(end).1);
+    let up = low / (low + high).max(1e-6);
+    let to = net.sides[far].get(if far == 1 { up } else { 1.0 - up });
+    let n = (((to - end).len() / 0.02).ceil() as usize).max(2);
+    l.extend((1..=n).map(|i| net.on.snap(end.lerp(to, i as f64 / n as f64)).0));
+    let last = l.len() - 1;
+    l[0] = net.sides[s].along(net.sides[s].nearest(l[0]).0);
+    l[last] = to;
+    let mut l = Line::new(l).faired(0.012, 0.35, [false; 2]).p;
+    let last = l.len() - 1;
+    for p in &mut l[1..last] {
+        *p = net.on.snap(*p).0;
+    }
+    if s == 1 {
+        l.reverse();
+    }
+    let l = Line::new(l);
+    // It needs room beside it, also to the rows that were drawn.
+    let clear = |o: &Line, much: f64| {
+        (0..=24).all(|i| o.nearest(l.get(f64::from(i) / 24.0)).1 > net.size * much)
+    };
+    (clear(&net.sides[0], 1.6) && clear(&net.sides[2], 1.6) && net.guides.iter().all(|g| clear(g, 2.0)))
+        .then_some(l)
+}
+
+/// How far an edge can go back where another one comes near: `far` away, with
+/// `gap` and `round` as what both want of either together. The gap is what
+/// one sees, so the rounding gives way first. Gives the shares of the two.
+fn share(far: f64, gap: f64, round: f64) -> [f64; 2] {
+    let room = (far - LEFT).max(0.0);
+    let own = if gap > 1e-9 { (room / gap).min(1.0) } else { 1.0 };
+    [own.max(0.1), ((room - gap) / round.max(1e-9)).clamp(0.06, 1.0)]
+}
+
+/// The lesser of both shares.
+fn least(a: [f64; 2], b: [f64; 2]) -> [f64; 2] {
+    [a[0].min(b[0]), a[1].min(b[1])]
 }
 
 /// One side, moved into its panel.
-fn side(net: &Net, k: usize, set: f64, holes: &[Line], over: &[[bool; 4]]) -> Moved {
+fn side(net: &Net, k: usize, holes: &[Line], over: &[[bool; 4]]) -> Moved {
     let l = &net.sides[k];
     let long = l.length();
     let on = net.on;
@@ -184,19 +257,20 @@ fn side(net: &Net, k: usize, set: f64, holes: &[Line], over: &[[bool; 4]]) -> Mo
         let m = on.snap(p + way * 0.006).1;
         let sign = m.cross(along).dot(way).signum();
         let step = mitre(m.cross(t1).unit() * sign, m.cross(t2).unit() * sign);
-        let mut much = 1.0f64;
         // Where it runs on into the next panel it stays.
+        let mut stays = 1.0f64;
         for r in &net.joined[k] {
             let t = ways[j] / long;
             let off = (r[0] - t).max(t - r[1]).max(0.0) * long;
-            much = much.min(smooth(0.0, 0.016, off));
+            stays = stays.min(smooth(0.0, 0.016, off));
         }
-        let both = if net.ends[across_from] == End::Gap { 2.0 * set } else { set };
-        much = much.min(share(net.sides[across_from].nearest(p).1, both));
+        let (half, r) = (net.gap / 2.0, net.roll[0]);
+        let both = if net.ends[across_from] == End::Gap { 2.0 } else { 1.0 };
+        let mut much = share(net.sides[across_from].nearest(p).1, half * both, r * both);
         for (i, h) in holes.iter().enumerate().filter(|(i, _)| !over[*i][k]) {
-            much = much.min(share(h.nearest(p).1, set + net.holes[i].roll[0]));
+            much = least(much, share(h.nearest(p).1, half, r + net.holes[i].roll[0]));
         }
-        let q = on.snap(p + step * (set * much)).0;
+        let q = on.snap(p + step * ((half * much[0] + r * much[1]) * stays)).0;
         // Inside a bend tighter than that the points would run back.
         if line.last().is_some_and(|b| (q - *b).dot(along) <= 1e-5) {
             continue;
@@ -219,7 +293,7 @@ fn side(net: &Net, k: usize, set: f64, holes: &[Line], over: &[[bool; 4]]) -> Mo
 
 /// The outline of an opening, moved out into its panel by the radius of its
 /// edge.
-fn opening(net: &Net, i: usize, set: f64, holes: &[Line], over: &[bool; 4]) -> Vec<V> {
+fn opening(net: &Net, i: usize, holes: &[Line], over: &[bool; 4]) -> Vec<V> {
     let l = &holes[i];
     let r = net.holes[i].roll[0];
     let on = net.on;
@@ -277,15 +351,16 @@ fn opening(net: &Net, i: usize, set: f64, holes: &[Line], over: &[bool; 4]) -> V
     for j in 0..n {
         let (p, (t1, t2)) = (pts[j], step(j));
         let go = mitre(ways[j].cross(t1).unit() * sign, ways[j].cross(t2).unit() * sign);
-        let mut much = 1.0f64;
+        let mut much = [1.0f64; 2];
         for k in (0..4).filter(|k| !over[*k]) {
-            let need = if net.ends[k] == End::Gap { r + set } else { r };
-            much = much.min(share(net.sides[k].nearest(p).1, need));
+            let shut = net.ends[k] == End::Gap;
+            let (half, more) = if shut { (net.gap / 2.0, net.roll[0]) } else { (0.0, 0.0) };
+            much = least(much, share(net.sides[k].nearest(p).1, half, r + more));
         }
         for (o, h) in holes.iter().enumerate().filter(|(o, _)| *o != i) {
-            much = much.min(share(h.nearest(p).1, r + net.holes[o].roll[0]));
+            much = least(much, share(h.nearest(p).1, 0.0, r + net.holes[o].roll[0]));
         }
-        let q = on.snap(p + go * (r * much)).0;
+        let q = on.snap(p + go * (r * much[1])).0;
         if out.last().is_some_and(|b| (q - *b).dot((t1 + t2).unit()) <= 1e-5) {
             continue;
         }

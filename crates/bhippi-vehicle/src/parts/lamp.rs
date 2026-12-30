@@ -223,6 +223,8 @@ pub(crate) fn lamp(shop: &Shop, l: &LampShape<'_>) -> Result<Geo, String> {
         roll: [0.003, 0.010],
         lift: 0.0,
         guides: Vec::new(),
+        soft: Vec::new(),
+        rows: false,
         turns: Default::default(),
         joined: Default::default(),
         back: None,

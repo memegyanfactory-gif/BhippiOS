@@ -210,6 +210,8 @@ pub(crate) fn door(shop: &Shop, d: &Door) -> Result<Geo, String> {
         roll,
         lift,
         guides: Vec::new(),
+        soft: Vec::new(),
+        rows: false,
         turns: Default::default(),
         joined: Default::default(),
         back: None,

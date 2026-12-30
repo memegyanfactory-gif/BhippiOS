@@ -54,6 +54,11 @@ pub(crate) fn of(g: &Geo) -> Vec<Fold> {
     heap.told()
 }
 
+/// How much of a part is folded, in square millimetres.
+pub(crate) fn area(g: &Geo) -> f64 {
+    of(g).iter().map(|f| f.mm2).sum()
+}
+
 /// The same for a panel, and every point of it that stands out of the surface
 /// it was laid on.
 pub(crate) fn of_panel(g: &Geo, on: &Master, lift: f64) -> Vec<Fold> {
