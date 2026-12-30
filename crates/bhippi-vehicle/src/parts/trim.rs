@@ -1044,7 +1044,10 @@ pub(crate) fn floor(
 
 /// How far in a wheel well goes.
 pub(crate) fn well_wall(a: &crate::spec::Axle) -> f64 {
-    (a.x - a.w * if a.dual { 1.45 } else { 0.62 } - 0.05).max(0.25)
+    let wall = a.x - a.w * if a.dual { 1.45 } else { 0.62 } - 0.05;
+    let (s, c) = a.lock.to_radians().sin_cos();
+    let turned = a.x - a.r * s - a.w * c / 2.0 - 0.018;
+    wall.min(if a.lock > 0.0 { turned } else { wall }).max(0.25)
 }
 
 /// The inside of a wheel arch, from the body's skin inwards, with the
@@ -1076,13 +1079,14 @@ pub(crate) fn well(shop: &Shop, a: &crate::spec::Axle, floor: f64) -> Result<Geo
         (a.z + r * bend(c), cy + r * bend(s.max(0.0)))
     };
     // Nowhere through a skin that is lower than the arch, nor through the
-    // backing of its shut lines.
+    // backing of its shut lines; but over the tyre wherever the skin is.
+    let tyre = |z: f64| a.r + (a.r * a.r - (z - a.z).powi(2)).max(0.0).sqrt() + 0.012;
     let under = |p: V| {
         let mut low = p.y;
         for dx in [-0.03, 0.0, 0.03] {
             let (q, k) = body.seen(Side::T, p.x + dx, p.z);
             if k.y > 0.25 {
-                low = low.min(q.y - 0.032);
+                low = low.min((q.y - 0.032).max(tyre(p.z).min(q.y - 0.007)));
             }
         }
         v(p.x, low, p.z)
@@ -1144,7 +1148,9 @@ pub(crate) fn well(shop: &Shop, a: &crate::spec::Axle, floor: f64) -> Result<Geo
     let top = [-0.05, 0.05]
         .iter()
         .fold(top, |t, dx| v(t.x, t.y.min(under(t + X * *dx + Y * 0.03).y - 0.03), t.z));
-    let low = hub + v(-0.02, -0.07, -0.03);
+    // One that steers turns beside it.
+    let away = if a.lock > 0.0 { 0.045 } else { 0.0 };
+    let low = hub + v(-0.02 - away, -0.07, -0.03);
     let along = (top - low).unit();
     let put = |t: f64| low.lerp(top, t);
     g.add(tube(&[put(0.0), put(0.5)], 0.024, 12, Mat::Dark).shaded(50.0));

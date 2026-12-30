@@ -42,7 +42,7 @@
   ],
   "join": [["quarter","frame"]],
   "axles": [
-    {"z":1.30,  "x":0.845, "r":0.340, "w":0.300, "rim":0.245, "wheel":"a", "arch":0.370, "arch_up":0.010, "disc":0.195, "caliper":200},
+    {"z":1.30,  "x":0.845, "r":0.340, "w":0.300, "rim":0.245, "lock": 34, "wheel":"a", "arch":0.370, "arch_up":0.010, "disc":0.195, "caliper":200},
     {"z":-1.30, "x":0.860, "r":0.355, "w":0.310, "rim":0.245, "wheel":"a", "arch":0.386, "arch_up":0.010, "disc":0.185, "caliper":340}
   ],
   "wheels": {
