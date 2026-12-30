@@ -1,7 +1,7 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 370 pieces now.
+stands in `FLEET.md`. 372 pieces now.
 
 ## Race and sports cars (`sports`): 28
 
@@ -320,12 +320,14 @@ stands in `FLEET.md`. 370 pieces now.
 | alien-fighter | Skarab | Alien fighter | 50,028 | 10.2 m |
 | alien-walker | Heron on Stilts | Alien walker | 70,474 | 12.5 m |
 
-## Flying cars (`flying`): 5
+## Flying cars (`flying`): 7
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
 | flying-car | Swallowtail Four | Flying car with four ducted fans | 97,114 | 5.0 m |
 | air-taxi | Halcyon | Air taxi with eight rotors | 139,642 | 12.1 m |
+| flying-police | Kestrel 07 | Flying police car | 125,648 | 6.3 m |
+| flying-ambulance | Sister Ann | Flying ambulance | 131,673 | 8.5 m |
 | hover-bike | Dragonfly | Hover bike | 30,963 | 4.0 m |
 | flying-quad | Mayfly | One-seat multicopter | 36,587 | 4.2 m |
 | jetpack | Grasshopper | Jet pack with two fans | 36,310 | 2.1 m |

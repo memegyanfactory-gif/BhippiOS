@@ -210,3 +210,5 @@ fittings, never only in colour. Counted with waves 1 and 2. A piece of this list
 | hover-bike | Hover bike | flying | [x] Dragonfly: 30,963 quads, no shut lines; looked at from all sides, near, from the saddle, sunny and at night |
 | flying-quad | One-seat multicopter | flying | [x] Mayfly: 36,587 quads, no shut lines; arms seen out and folded; looked at from all sides, near, from the seat, sunny and at night |
 | jetpack | Jet pack with two fans | flying | [x] Grasshopper: 36,310 quads, no shut lines; looked at from all four sides, near, with the straps on, sunny (not at night) |
+| flying-police | Flying police car | flying | [x] Kestrel 07: 125,648 quads, 94 mm uneven in 70 m (at the ends of four seams), 0 folds; looked at from all sides, near, from the driver's seat and from behind the mesh, sunny and at night |
+| flying-ambulance | Flying ambulance | flying | [x] Sister Ann: 131,673 quads, 23 mm uneven in 87 m, 0 folds; looked at from all sides, near, from the pilot's seat, beside the patient and on the stretcher, sunny and at night |
