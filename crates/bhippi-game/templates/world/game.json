@@ -1,0 +1,164 @@
+{
+  "version": 1,
+  "name": "Ready World",
+  "dimension": "3d",
+  "start_scene": "scenes/main.scene.json",
+  "targets": [
+    "windows"
+  ],
+  "engine": "0.1.21",
+  "actions": {
+    "move_x": [
+      {
+        "device": "key_axis",
+        "negative": "a",
+        "positive": "d"
+      },
+      {
+        "device": "gamepad_axis",
+        "axis": "left_x"
+      }
+    ],
+    "move_y": [
+      {
+        "device": "key_axis",
+        "negative": "s",
+        "positive": "w"
+      },
+      {
+        "device": "gamepad_axis",
+        "axis": "left_y"
+      }
+    ],
+    "turn_x": [
+      {
+        "device": "key_axis",
+        "negative": "left",
+        "positive": "right"
+      },
+      {
+        "device": "gamepad_axis",
+        "axis": "right_x"
+      }
+    ],
+    "turn_y": [
+      {
+        "device": "key_axis",
+        "negative": "down",
+        "positive": "up"
+      },
+      {
+        "device": "gamepad_axis",
+        "axis": "right_y"
+      }
+    ],
+    "look_x": [
+      {
+        "device": "mouse_axis",
+        "axis": "x",
+        "scale": 0.01
+      }
+    ],
+    "look_y": [
+      {
+        "device": "mouse_axis",
+        "axis": "y",
+        "scale": 0.01
+      }
+    ],
+    "up": [
+      {
+        "device": "key",
+        "key": "space"
+      },
+      {
+        "device": "gamepad_button",
+        "button": "south"
+      }
+    ],
+    "down": [
+      {
+        "device": "key",
+        "key": "c"
+      },
+      {
+        "device": "gamepad_button",
+        "button": "east"
+      }
+    ],
+    "fast": [
+      {
+        "device": "key",
+        "key": "q"
+      },
+      {
+        "device": "key",
+        "key": "shift"
+      },
+      {
+        "device": "gamepad_button",
+        "button": "left_stick"
+      }
+    ],
+    "fly": [
+      {
+        "device": "key",
+        "key": "f"
+      },
+      {
+        "device": "gamepad_button",
+        "button": "north"
+      }
+    ],
+    "ride": [
+      {
+        "device": "key",
+        "key": "e"
+      },
+      {
+        "device": "gamepad_button",
+        "button": "west"
+      }
+    ],
+    "next_view": [
+      {
+        "device": "key",
+        "key": "v"
+      },
+      {
+        "device": "gamepad_button",
+        "button": "right_shoulder"
+      }
+    ],
+    "time": [
+      {
+        "device": "key",
+        "key": "t"
+      },
+      {
+        "device": "gamepad_button",
+        "button": "dpad_right"
+      }
+    ],
+    "rain": [
+      {
+        "device": "key",
+        "key": "r"
+      },
+      {
+        "device": "gamepad_button",
+        "button": "dpad_up"
+      }
+    ],
+    "help": [
+      {
+        "device": "key",
+        "key": "h"
+      },
+      {
+        "device": "gamepad_button",
+        "button": "start"
+      }
+    ]
+  }
+}

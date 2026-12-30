@@ -12,7 +12,7 @@ pub struct Template {
     pub files: &'static [(&'static str, &'static str)],
 }
 
-pub const ALL: [Template; 5] = [
+pub const ALL: [Template; 6] = [
     Template {
         key: "daylight",
         name: "Daylight",
@@ -24,6 +24,21 @@ pub const ALL: [Template; 5] = [
             ("docs/README.md", include_str!("../templates/daylight/docs/README.md")),
             ("scripts/camera.ts", include_str!("../templates/daylight/scripts/camera.ts")),
             ("tests/daylight.test.ts", include_str!("../templates/daylight/tests/daylight.test.ts")),
+        ],
+    },
+    Template {
+        key: "world",
+        name: "Ready World",
+        about: "3D: a whole town with traffic, water, night and rain. Walk, fly and ride through it.",
+        two_d: false,
+        files: &[
+            ("docs/README.md", include_str!("../templates/world/docs/README.md")),
+            ("game.json", include_str!("../templates/world/game.json")),
+            ("scenes/main.scene.json", include_str!("../templates/world/scenes/main.scene.json")),
+            ("scripts/world.ts", include_str!("../templates/world/scripts/world.ts")),
+            ("tests/walk.test.ts", include_str!("../templates/world/tests/walk.test.ts")),
+            ("ui/hud.ui.json", include_str!("../templates/world/ui/hud.ui.json")),
+            ("world/town.json", include_str!("../templates/world/world/town.json")),
         ],
     },
     Template {

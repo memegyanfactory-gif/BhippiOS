@@ -15,7 +15,7 @@ use bhippi_engine::files::{Migrations, validate_project};
 use bhippi_engine::world::EngineError;
 
 /// Folders of a project that ship with the game.
-const SHIPPED: [&str; 6] = ["scenes", "scripts", "ui", "assets", "materials", "prefabs"];
+const SHIPPED: [&str; 7] = ["scenes", "scripts", "ui", "assets", "materials", "prefabs", "world"];
 
 /// A file name from the game's name: lowercase letters, digits and hyphens.
 pub fn slug(name: &str) -> String {

@@ -160,7 +160,11 @@ impl PlayerHost {
 
     /// Sends a command. A `Load` is remembered for restarts.
     pub fn send(&mut self, command: Command) -> Result<(), EngineError> {
-        if matches!(command, Command::Load { .. }) {
+        if let Command::Load { project, .. } = &command {
+            // A world from a file comes without its models.
+            if self.options.mode == Mode::Editor {
+                crate::pieces::start(project);
+            }
             self.last_load = Some(command.clone());
         }
         if command == Command::Quit {

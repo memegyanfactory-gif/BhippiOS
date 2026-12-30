@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "entities": [
+    {
+      "id": 1,
+      "name": "Camera",
+      "components": {
+        "transform": {
+          "translation": [
+            0,
+            12,
+            40
+          ]
+        },
+        "camera": {
+          "fov": 62,
+          "near": 0.08,
+          "far": 6000
+        },
+        "audio-listener": {}
+      }
+    },
+    {
+      "id": 2,
+      "name": "World",
+      "components": {
+        "transform": {},
+        "landscape": {
+          "file": "world/town.json",
+          "pieces": "assets/pieces"
+        }
+      }
+    },
+    {
+      "id": 3,
+      "name": "Day",
+      "components": {
+        "day": {
+          "hour": 9.5,
+          "speed": 0.5,
+          "rain": 0
+        }
+      }
+    }
+  ]
+}

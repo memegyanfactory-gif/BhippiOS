@@ -1,0 +1,735 @@
+{
+  "version": 1,
+  "root": {
+    "id": "root",
+    "kind": "panel",
+    "anchor": "stretch",
+    "children": [
+      {
+        "id": "now",
+        "kind": "panel",
+        "anchor": "top-left",
+        "offset": [
+          20,
+          20
+        ],
+        "size": [
+          250,
+          128
+        ],
+        "color": [
+          0.05,
+          0.06,
+          0.075,
+          0.62
+        ],
+        "children": [
+          {
+            "id": "way",
+            "kind": "text",
+            "anchor": "top-left",
+            "offset": [
+              18,
+              14
+            ],
+            "text": "On foot",
+            "font_size": 18,
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ]
+          },
+          {
+            "id": "now-line",
+            "kind": "panel",
+            "anchor": "top-left",
+            "offset": [
+              18,
+              44
+            ],
+            "size": [
+              214,
+              1
+            ],
+            "color": [
+              1,
+              1,
+              1,
+              0.14
+            ]
+          },
+          {
+            "id": "label-time",
+            "kind": "text",
+            "anchor": "top-left",
+            "offset": [
+              18,
+              56
+            ],
+            "text": "Time",
+            "font_size": 14,
+            "color": [
+              0.72,
+              0.75,
+              0.8,
+              1
+            ]
+          },
+          {
+            "id": "time",
+            "kind": "text",
+            "anchor": "top-left",
+            "offset": [
+              98,
+              56
+            ],
+            "text": "09:30",
+            "font_size": 14,
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ]
+          },
+          {
+            "id": "label-sky",
+            "kind": "text",
+            "anchor": "top-left",
+            "offset": [
+              18,
+              78
+            ],
+            "text": "Sky",
+            "font_size": 14,
+            "color": [
+              0.72,
+              0.75,
+              0.8,
+              1
+            ]
+          },
+          {
+            "id": "sky",
+            "kind": "text",
+            "anchor": "top-left",
+            "offset": [
+              98,
+              78
+            ],
+            "text": "Clear",
+            "font_size": 14,
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ]
+          },
+          {
+            "id": "label-speed",
+            "kind": "text",
+            "anchor": "top-left",
+            "offset": [
+              18,
+              100
+            ],
+            "text": "Speed",
+            "font_size": 14,
+            "color": [
+              0.72,
+              0.75,
+              0.8,
+              1
+            ]
+          },
+          {
+            "id": "speed",
+            "kind": "text",
+            "anchor": "top-left",
+            "offset": [
+              98,
+              100
+            ],
+            "text": "0 km/h",
+            "font_size": 14,
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        ]
+      },
+      {
+        "id": "keys",
+        "kind": "panel",
+        "anchor": "bottom-left",
+        "offset": [
+          20,
+          20
+        ],
+        "size": [
+          312,
+          290
+        ],
+        "color": [
+          0.05,
+          0.06,
+          0.075,
+          0.62
+        ],
+        "children": [
+          {
+            "id": "keys-title",
+            "kind": "text",
+            "anchor": "top-left",
+            "offset": [
+              18,
+              14
+            ],
+            "text": "Keys",
+            "font_size": 16,
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ]
+          },
+          {
+            "id": "keys-line",
+            "kind": "panel",
+            "anchor": "top-left",
+            "offset": [
+              18,
+              38
+            ],
+            "size": [
+              276,
+              1
+            ],
+            "color": [
+              1,
+              1,
+              1,
+              0.14
+            ]
+          },
+          {
+            "id": "key-0",
+            "kind": "text",
+            "anchor": "top-left",
+            "offset": [
+              18,
+              46
+            ],
+            "text": "W A S D",
+            "font_size": 14,
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ]
+          },
+          {
+            "id": "does-0",
+            "kind": "text",
+            "anchor": "top-left",
+            "offset": [
+              146,
+              46
+            ],
+            "text": "Move",
+            "font_size": 14,
+            "color": [
+              0.72,
+              0.75,
+              0.8,
+              1
+            ]
+          },
+          {
+            "id": "key-1",
+            "kind": "text",
+            "anchor": "top-left",
+            "offset": [
+              18,
+              69
+            ],
+            "text": "Mouse, arrows",
+            "font_size": 14,
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ]
+          },
+          {
+            "id": "does-1",
+            "kind": "text",
+            "anchor": "top-left",
+            "offset": [
+              146,
+              69
+            ],
+            "text": "Look around",
+            "font_size": 14,
+            "color": [
+              0.72,
+              0.75,
+              0.8,
+              1
+            ]
+          },
+          {
+            "id": "key-2",
+            "kind": "text",
+            "anchor": "top-left",
+            "offset": [
+              18,
+              92
+            ],
+            "text": "Space / C",
+            "font_size": 14,
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ]
+          },
+          {
+            "id": "does-2",
+            "kind": "text",
+            "anchor": "top-left",
+            "offset": [
+              146,
+              92
+            ],
+            "text": "Jump, up / down",
+            "font_size": 14,
+            "color": [
+              0.72,
+              0.75,
+              0.8,
+              1
+            ]
+          },
+          {
+            "id": "key-3",
+            "kind": "text",
+            "anchor": "top-left",
+            "offset": [
+              18,
+              115
+            ],
+            "text": "Q",
+            "font_size": 14,
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ]
+          },
+          {
+            "id": "does-3",
+            "kind": "text",
+            "anchor": "top-left",
+            "offset": [
+              146,
+              115
+            ],
+            "text": "Faster",
+            "font_size": 14,
+            "color": [
+              0.72,
+              0.75,
+              0.8,
+              1
+            ]
+          },
+          {
+            "id": "key-4",
+            "kind": "text",
+            "anchor": "top-left",
+            "offset": [
+              18,
+              138
+            ],
+            "text": "F",
+            "font_size": 14,
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ]
+          },
+          {
+            "id": "does-4",
+            "kind": "text",
+            "anchor": "top-left",
+            "offset": [
+              146,
+              138
+            ],
+            "text": "Walk or fly",
+            "font_size": 14,
+            "color": [
+              0.72,
+              0.75,
+              0.8,
+              1
+            ]
+          },
+          {
+            "id": "key-5",
+            "kind": "text",
+            "anchor": "top-left",
+            "offset": [
+              18,
+              161
+            ],
+            "text": "E",
+            "font_size": 14,
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ]
+          },
+          {
+            "id": "does-5",
+            "kind": "text",
+            "anchor": "top-left",
+            "offset": [
+              146,
+              161
+            ],
+            "text": "Open doors, ride along",
+            "font_size": 14,
+            "color": [
+              0.72,
+              0.75,
+              0.8,
+              1
+            ]
+          },
+          {
+            "id": "key-6",
+            "kind": "text",
+            "anchor": "top-left",
+            "offset": [
+              18,
+              184
+            ],
+            "text": "V",
+            "font_size": 14,
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ]
+          },
+          {
+            "id": "does-6",
+            "kind": "text",
+            "anchor": "top-left",
+            "offset": [
+              146,
+              184
+            ],
+            "text": "Next view",
+            "font_size": 14,
+            "color": [
+              0.72,
+              0.75,
+              0.8,
+              1
+            ]
+          },
+          {
+            "id": "key-7",
+            "kind": "text",
+            "anchor": "top-left",
+            "offset": [
+              18,
+              207
+            ],
+            "text": "T",
+            "font_size": 14,
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ]
+          },
+          {
+            "id": "does-7",
+            "kind": "text",
+            "anchor": "top-left",
+            "offset": [
+              146,
+              207
+            ],
+            "text": "Hold: time goes by",
+            "font_size": 14,
+            "color": [
+              0.72,
+              0.75,
+              0.8,
+              1
+            ]
+          },
+          {
+            "id": "key-8",
+            "kind": "text",
+            "anchor": "top-left",
+            "offset": [
+              18,
+              230
+            ],
+            "text": "R",
+            "font_size": 14,
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ]
+          },
+          {
+            "id": "does-8",
+            "kind": "text",
+            "anchor": "top-left",
+            "offset": [
+              146,
+              230
+            ],
+            "text": "Rain",
+            "font_size": 14,
+            "color": [
+              0.72,
+              0.75,
+              0.8,
+              1
+            ]
+          },
+          {
+            "id": "key-9",
+            "kind": "text",
+            "anchor": "top-left",
+            "offset": [
+              18,
+              253
+            ],
+            "text": "H",
+            "font_size": 14,
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ]
+          },
+          {
+            "id": "does-9",
+            "kind": "text",
+            "anchor": "top-left",
+            "offset": [
+              146,
+              253
+            ],
+            "text": "Hide this",
+            "font_size": 14,
+            "color": [
+              0.72,
+              0.75,
+              0.8,
+              1
+            ]
+          }
+        ]
+      },
+      {
+        "id": "making",
+        "kind": "panel",
+        "anchor": "top",
+        "offset": [
+          0,
+          20
+        ],
+        "size": [
+          380,
+          58
+        ],
+        "color": [
+          0.05,
+          0.06,
+          0.075,
+          0.62
+        ],
+        "children": [
+          {
+            "id": "making-text",
+            "kind": "text",
+            "anchor": "top-left",
+            "offset": [
+              18,
+              10
+            ],
+            "text": "",
+            "font_size": 14,
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ]
+          },
+          {
+            "id": "making-note",
+            "kind": "text",
+            "anchor": "top-left",
+            "offset": [
+              18,
+              32
+            ],
+            "text": "They stay on this PC: the next world is there at once.",
+            "font_size": 12,
+            "color": [
+              0.72,
+              0.75,
+              0.8,
+              1
+            ]
+          }
+        ]
+      },
+      {
+        "id": "place",
+        "kind": "panel",
+        "anchor": "bottom",
+        "offset": [
+          0,
+          28
+        ],
+        "size": [
+          300,
+          40
+        ],
+        "color": [
+          0.05,
+          0.06,
+          0.075,
+          0.62
+        ],
+        "children": [
+          {
+            "id": "place-name",
+            "kind": "text",
+            "anchor": "center",
+            "offset": [
+              0,
+              0
+            ],
+            "text": "",
+            "font_size": 16,
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        ]
+      },
+      {
+        "id": "door",
+        "kind": "panel",
+        "anchor": "bottom",
+        "offset": [
+          0,
+          84
+        ],
+        "size": [
+          260,
+          40
+        ],
+        "color": [
+          0.05,
+          0.06,
+          0.075,
+          0.62
+        ],
+        "children": [
+          {
+            "id": "door-key",
+            "kind": "panel",
+            "anchor": "top-left",
+            "offset": [
+              8,
+              8
+            ],
+            "size": [
+              24,
+              24
+            ],
+            "color": [
+              1,
+              1,
+              1,
+              0.16
+            ],
+            "children": [
+              {
+                "id": "door-e",
+                "kind": "text",
+                "anchor": "top-left",
+                "offset": [
+                  8,
+                  4
+                ],
+                "text": "E",
+                "font_size": 14,
+                "color": [
+                  1,
+                  1,
+                  1,
+                  1
+                ]
+              }
+            ]
+          },
+          {
+            "id": "door-text",
+            "kind": "text",
+            "anchor": "top-left",
+            "offset": [
+              44,
+              11
+            ],
+            "text": "",
+            "font_size": 14,
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

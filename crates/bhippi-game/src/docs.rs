@@ -589,7 +589,7 @@ export function onUpdate(state: any, dt: number) {
 - Wheels roll by themselves, as far as the car goes, however it is moved.
 - steer(id, degrees): the front wheels, left is +, the inner one a little further; a rudder or a nose wheel too.
 - set(id, "Turret", 40, 1.5): there within 1.5 seconds, gently off and gently in; without seconds at once.
-  Degrees for what turns, metres for what slides, 0 to 1 for the speed of what spins, never beyond its ends.
+  Degrees for what turns, metres for what slides, 0 to 1 for the speed of what spins or runs, never beyond its ends.
   null lets go of it. The name is the one the file gives the part, or that of its node: "flap_l", "flap" for the
   left and the right one, "gear" for all whose node begins with gear_. A wrong one throws and says which there are.
 - engine(id, 0 to 1): rotors and propellers speed up and run down. `engine` of `lamps` does it as well and makes
@@ -598,6 +598,8 @@ export function onUpdate(state: any, dt: number) {
   has it. With [a, b] the ends of "Landing gear", set(plane, "Landing gear", a + b, 4) folds it up, since one of
   them is 0, and 0 puts it down again. All that share a name go along, each its own way.
 - set(car, "wheel_r", 1) spins the rear wheels on the spot; after null they roll again.
+- Tracks run by themselves as well, link by link, each as far as its side of the vehicle goes: against each
+  other when a tank turns on the spot. set(tank, "Track", 1) runs both, "track_l" the left one, with their wheels.
 - A child entity with `socket` { "bone": "turret_gun" } goes along with a part: a camera, a muzzle flash. "bone"
   can also be a place to look from that the file lists, such as "Bridge" or "Driver"; a camera there looks the
   right way.
