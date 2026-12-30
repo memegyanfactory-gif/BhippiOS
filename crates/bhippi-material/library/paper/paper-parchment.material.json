@@ -13,14 +13,14 @@
     "crumple": 0.25,
     "folds": 3,
     "fibres": 0.6,
-    "stains": 0.95,
+    "stains": 0.8,
     "tooth": 0.8,
     "flecks": 0.2
    },
    "colors": {
-    "main": "#c9b388",
-    "fibre": "#7d5f38",
-    "crease": "#ddcba4"
+    "main": "#b9a98a",
+    "fibre": "#7d6e58",
+    "crease": "#cbbd9f"
    },
    "size": 0.3,
    "deep": 0.004,

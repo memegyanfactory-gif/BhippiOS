@@ -28,7 +28,7 @@ void surface(vec2 u,inout Surf s){
  vec4 r=r4(id,11);vec2 at=(vec2(id)+.5)/vec2(n);float ax=abs(x)*2.;float ring=growth*(.5*gn(vec2(x+r.x,y*.5),ivec2(7,19),13)+.5*gn(vec2(x*1.+r.y,y*.12),ivec2(43,3),15));
  vec3 c=c_main;float k=0.;if(pattern_>.5){float m=float(int(marks+.5));float w=.10*fbm(at,ivec2(int(m)*3),2+Z0,.5,17);
   if(pattern_<1.5)k=fbm(bend(at,ivec2(int(m)*2),2+Z0,.5,19),ivec2(int(m)),3+Z0,.5,21)*1.3-.12;
-  else if(pattern_<2.5){vec2 f=abs(fract(at*vec2(m,m*1.))-.5);vec2 g=abs(fract(at*vec2(m,m)+.5)-.5);k=max(.30-(f.x*1.15+f.y),.17-(g.x+g.y*1.1))*2.2+w*1.6;}
+  else if(pattern_<2.5){vec2 f=abs(fract(at*vec2(m,m*1.))-.5);vec2 g=abs(fract(at*vec2(m,m)+.5)-.5);k=max(.37-(f.x*1.15+f.y),.20-(g.x+g.y*1.1))*2.2+w*2.0;}
   else k=(.20-abs(fract(at.y*m+.06*gn(at,ivec2(3),23))-.5))*2.6+w*1.4;
   c=mix(c,c_third,smoothstep(-.16,-.04,k));c=mix(c,c_second,smoothstep(.05,.17,k));}
  c*=1.+tones*(.50*(r.z-.5)+.16*slow)+.14*ring+.06*fine;c=mix(c,c_rim,edge_*.7*(1.-smoothstep(.0,.20,ed)));float kl=keel*exp(-sq(x*13.))*smoothstep(-.2,.5,y)*smoothstep(1.9,1.2,y);c=mix(c,c*1.25,kl);

@@ -10,12 +10,18 @@
   {
    "surface": "crust",
    "set": {
-    "baked": 0.6,
-    "blisters": 0.7,
-    "cracks_": 0.35,
-    "crumbly": 0.5,
-    "flour": 0.28,
-    "shine": 0.35
+    "baked": 0.62,
+    "blisters": 0.75,
+    "cracks_": 0.6,
+    "crumbly": 0.35,
+    "flour": 0.16,
+    "shine": 0.45
+   },
+   "colors": {
+    "main": "#93602f",
+    "dark": "#43240f",
+    "pale": "#cba873",
+    "white": "#e3cfa8"
    },
    "size": 0.2
   }

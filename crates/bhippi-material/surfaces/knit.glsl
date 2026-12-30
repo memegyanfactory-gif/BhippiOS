@@ -36,9 +36,9 @@ void surface(vec2 u,inout Surf s){
  else if(per>0){float x=mod(p.x,float(per+1));float base=p.x-x;float room=float(per+1);float w=room-.42;if(x<w){a=leg(vec2(x/w*float(per)+base,p.y),fat);lift=.62+.42*sqrt(max(1.-sq((x/w-.5)*1.9),0.));}else sunk=1.;}
  else a=leg(p,fat);
  // The back of the knitting: short bows that lie crosswise.
- if(sunk>.5){vec2 b=vec2(p.x,p.y*1.0);float row=floor(b.y);vec2 f=vec2(fract(b.x+.5*mod(row,2.))-.5,fract(b.y)-.5);float v=(f.y+.15*cos(f.x*6.2831853)-.02)/.42;if(abs(v)<1.)a=vec4(.16+.34*sqrt(1.-v*v)*(.75+.25*cos(f.x*6.2831853)),b.x*1.2,v,row*2.);else a=vec4(.10,0,0,0);lift=cable>.5?.85:.40;}
+ if(sunk>.5){vec2 b=vec2(p.x,p.y*1.0);float row=floor(b.y);vec2 f=vec2(fract(b.x+.5*mod(row,2.))-.5,fract(b.y)-.5);float v=(f.y+.13*cos(f.x*6.2831853))/.62;if(abs(v)<1.)a=vec4(.24+.30*sqrt(1.-v*v)*(.78+.22*cos(f.x*6.2831853)),b.x*1.2,v,row*2.);else a=vec4(.17,0,0,0);lift=cable>.5?1.05:.40;}
  float h=a.x*lift;int who=int(a.w)&255;vec2 y=plied(a.y*1.9,a.z,who,7);float fib=fbm(u,ivec2(nx*8,nx*8),2+Z0,.8,9);
  float hair=fuzz>.01?fuzz*fuzz_(u,clamp(nx,18,48),.022,11):0.;float slow=fbm(u,ivec2(3),4+Z0,.55,15);float stitch=r1(wr(ivec2(floor(p)),n),17)-.5;
- vec3 c=mix(c_dark,c_main,smoothstep(.06,.56,h));c*=1.+plies*(.36*(y.x-.7)+.30*y.y)+.08*fib+.10*stitch+.07*slow;c=mix(c,c_second,sat(mixed*(smoothstep(.1,.8,y.y)+.4*fib)));c=mix(c,mix(c_main,c_second,.6),.45*hair);
- s.col=c;s.h=sat(h*.80+plies*(.07*(y.x-.6)+.03*y.y)*step(.1,h)+.010*fib+.04*hair);s.rough=.93-.05*y.x*plies;s.ao=mix(.45,1.,smoothstep(.10,.62,h));s.spec=.6;
+ vec3 c=mix(c_dark,c_main,smoothstep(.06,.56,h));c*=1.+plies*(.34*(y.x-.7)+.22*y.y)+.07*fib+.10*stitch+.07*slow;c=mix(c,c_second,sat(mixed*(smoothstep(.1,.8,y.y)+.4*fib)));c=mix(c,mix(c_main,c_second,.6),.45*hair);
+ s.col=c;s.h=sat(h*.80+plies*(.045*(y.x-.6)+.010*y.y)*step(.1,h)+.004*fib+.02*hair);s.rough=.93-.05*y.x*plies;s.ao=mix(.45,1.,smoothstep(.10,.62,h));s.spec=.6;
 }

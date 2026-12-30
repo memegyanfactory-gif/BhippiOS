@@ -10,14 +10,14 @@
   {
    "surface": "peel",
    "set": {
-    "pits_n": 36,
-    "pitted": 0.7,
-    "tones": 0.45
+    "pits_n": 34,
+    "pitted": 0.5,
+    "tones": 0.35
    },
    "colors": {
-    "main": "#d9b32e",
-    "second": "#b9ac3a",
-    "pit": "#bd9220",
+    "main": "#d8b63f",
+    "second": "#c4ae48",
+    "pit": "#bb9731",
     "scar": "#8d7a48"
    }
   }

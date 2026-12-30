@@ -17,9 +17,9 @@
     "tooth": 0.6
    },
    "colors": {
-    "main": "#a88a62",
-    "fibre": "#735636",
-    "crease": "#c0a47c"
+    "main": "#9b8363",
+    "fibre": "#6c553b",
+    "crease": "#b59c79"
    },
    "size": 0.2,
    "deep": 0.0032

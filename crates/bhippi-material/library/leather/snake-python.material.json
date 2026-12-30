@@ -10,28 +10,28 @@
   {
    "surface": "scales",
    "set": {
-    "count": 46,
-    "pattern_": 1,
-    "marks": 2,
-    "tones": 0.35,
+    "count": 44,
+    "pattern_": 2,
+    "marks": 3,
+    "tones": 0.4,
     "keel": 0.1,
-    "shine": 0.55,
-    "edge_": 0.35,
+    "shine": 0.6,
+    "edge_": 0.4,
     "point_": 0.45
    },
    "colors": {
-    "main": "#a3967a",
-    "second": "#6a5238",
-    "third": "#231a12",
+    "main": "#9a8e74",
+    "second": "#5f4c38",
+    "third": "#221b14",
     "deep": "#1a150f",
-    "rim": "#c6bb9f"
+    "rim": "#bdb298"
    },
-   "size": 0.16,
-   "deep": 0.0009
+   "size": 0.18,
+   "deep": 0.0012
   }
  ],
  "show": {
   "shape": "cloth",
-  "size": 0.3
+  "size": 0.22
  }
 }

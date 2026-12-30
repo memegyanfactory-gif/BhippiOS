@@ -10,14 +10,14 @@
   {
    "surface": "hide_plates",
    "set": {
-    "count": 9,
-    "jumble": 0.32,
-    "fine_": 0.18,
-    "shine": 0.8,
-    "dome": 0.65,
-    "wide": 0.09,
-    "pits": 0.15,
-    "flank": 0.7
+    "count": 10,
+    "jumble": 0.18,
+    "fine_": 0.15,
+    "shine": 0.74,
+    "dome": 0.85,
+    "wide": 0.075,
+    "pits": 0.12,
+    "flank": 0.8
    },
    "colors": {
     "main": "#3f281a",
@@ -26,10 +26,12 @@
     "high": "#6a4830"
    },
    "size": 0.26,
-   "deep": 0.0026,
+   "deep": 0.0042,
+   "lay": "own",
    "look": {
-    "coat": 0.5,
-    "coat_rough": 0.12
+    "coat": 0.35,
+    "coat_rough": 0.16,
+    "coat_bump": 0.9
    }
   }
  ],

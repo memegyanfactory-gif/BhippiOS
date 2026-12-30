@@ -10,21 +10,21 @@
   {
    "surface": "paper",
    "set": {
-    "crumple": 0.22,
+    "crumple": 0.6,
     "folds": 4,
-    "fibres": 0.8,
-    "stains": 0.05,
-    "tooth": 0.6,
+    "fibres": 1,
+    "stains": 0.08,
+    "tooth": 0.7,
     "flecks": 0.35,
-    "shine": 0.25
+    "shine": 0.3
    },
    "colors": {
-    "main": "#a5845c",
-    "fibre": "#6d5133",
-    "crease": "#c0a27a"
+    "main": "#94795a",
+    "fibre": "#665039",
+    "crease": "#9c8261"
    },
    "size": 0.2,
-   "deep": 0.0035
+   "deep": 0.0105
   }
  ],
  "show": {

@@ -8,7 +8,17 @@
  "order": 910,
  "layers": [
   {
-   "surface": "peel"
+   "surface": "peel",
+   "set": {
+    "pitted": 0.42,
+    "tones": 0.4
+   },
+   "colors": {
+    "main": "#cf7a26",
+    "second": "#c6892a",
+    "pit": "#b3611c",
+    "scar": "#8a6a3c"
+   }
   }
  ],
  "show": {

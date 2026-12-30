@@ -16,10 +16,10 @@
     "damp": 0.25
    },
    "colors": {
-    "main": "#d2b06a",
-    "light": "#e2cb94"
+    "main": "#cdb074",
+    "light": "#dfcb9b"
    },
-   "deep": 0.006
+   "deep": 0.005
   }
  ],
  "show": {

@@ -10,23 +10,24 @@
   {
    "surface": "fur",
    "set": {
-    "count": 17,
-    "long_": 0.62,
-    "wide": 0.34,
-    "hair_": 16,
+    "count": 24,
+    "long_": 0.58,
+    "wide": 0.27,
+    "hair_": 13,
     "wild": 3.1,
-    "curl": 1.4,
-    "shine": 0.2
+    "curl": 0.75,
+    "shine": 0.2,
+    "stray": 0.45
    },
    "colors": {
-    "main": "#cfc0a5",
-    "tip": "#e3d8c3",
-    "root": "#9c8a6c"
+    "main": "#c9baa0",
+    "tip": "#dcd0ba",
+    "root": "#a89778"
    },
-   "size": 0.32,
-   "deep": 0.006,
+   "size": 0.3,
+   "deep": 0.0035,
    "look": {
-    "sheen": 0.4
+    "sheen": 0.45
    }
   }
  ],

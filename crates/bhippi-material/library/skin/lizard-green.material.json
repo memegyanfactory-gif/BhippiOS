@@ -22,10 +22,10 @@
     "tall": 0.95
    },
    "colors": {
-    "main": "#6b7a3c",
-    "second": "#38472a",
-    "deep": "#1a2013",
-    "high": "#a3aa66"
+    "main": "#646a45",
+    "second": "#3b4230",
+    "deep": "#1b1e16",
+    "high": "#99996f"
    },
    "size": 0.11,
    "deep": 0.0011

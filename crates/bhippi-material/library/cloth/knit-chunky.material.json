@@ -12,9 +12,9 @@
    "set": {
     "columns": 36,
     "cable": 1,
-    "fuzz": 0.5,
+    "fuzz": 0.8,
     "mixed": 0.3,
-    "plies": 0.8,
+    "plies": 0.9,
     "uneven": 0.4
    },
    "colors": {

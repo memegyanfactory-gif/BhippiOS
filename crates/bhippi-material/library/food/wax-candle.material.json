@@ -10,7 +10,11 @@
   {
    "surface": "wax",
    "set": {
-    "runs": 0.7
+    "runs": 0.85
+   },
+   "deep": 0.0055,
+   "look": {
+    "scatter": 0.45
    }
   }
  ],

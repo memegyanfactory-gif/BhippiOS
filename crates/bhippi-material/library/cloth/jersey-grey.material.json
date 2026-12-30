@@ -19,9 +19,9 @@
     "mixed": 0.55
    },
    "colors": {
-    "main": "#8d8d8c",
-    "second": "#c2c1be",
-    "dark": "#4c4c4c"
+    "main": "#747575",
+    "second": "#b3b2af",
+    "dark": "#3d3d3e"
    },
    "size": 0.1,
    "deep": 0.0004,

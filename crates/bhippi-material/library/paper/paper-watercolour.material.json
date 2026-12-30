@@ -1,0 +1,28 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Watercolour paper",
+ "kind": "paper",
+ "family": "sheet",
+ "about": "Thick rag paper with the tooth of the felt it was pressed on.",
+ "order": 879,
+ "layers": [
+  {
+   "surface": "paper",
+   "set": {
+    "fibres": 0.1,
+    "stains": 0,
+    "tooth": 1
+   },
+   "colors": {
+    "main": "#e4e0d5"
+   },
+   "size": 0.1,
+   "deep": 0.013
+  }
+ ],
+ "show": {
+  "shape": "ball",
+  "size": 0.12
+ }
+}

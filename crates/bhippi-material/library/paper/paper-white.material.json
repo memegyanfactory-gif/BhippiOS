@@ -4,20 +4,23 @@
  "name": "White paper",
  "kind": "paper",
  "family": "sheet",
- "about": "Writing paper, close by: cloudy and a little rough.",
+ "about": "Drawing paper, close by: cloudy, a little rough, single fibres.",
  "order": 880,
  "layers": [
   {
    "surface": "paper",
    "set": {
-    "fibres": 0.18,
+    "fibres": 0.35,
     "stains": 0,
-    "tooth": 0.35
-   }
+    "tooth": 1,
+    "flecks": 0.05
+   },
+   "size": 0.14,
+   "deep": 0.0007
   }
  ],
  "show": {
-  "shape": "panel",
-  "size": 0.21
+  "shape": "ball",
+  "size": 0.11
  }
 }

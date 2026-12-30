@@ -2,7 +2,7 @@
 //! kind: skin
 //! about: Human skin: a net of fine lines, pores, redness and freckles.
 //! size: 0.07
-//! deep: 0.00022
+//! deep: 0.00018
 //! needs cloth_tools
 //! set lines_ 0.6 0..1 The net of lines
 //! set pores 0.4 0..1 Pores
@@ -18,8 +18,8 @@
 //! look ior=1.4 scatter=0.5 scatter_color=1,0.42,0.25 sheen=0.05
 void surface(vec2 u,inout Surf s){
  float slow=fbm(u,ivec2(2),4+Z0,.55,3);float mid=fbm(u,ivec2(13),4+Z0,.62,5);float mic=fbm(u,ivec2(300),2+Z0,.8,7);
- // Lines run in two ways, and small ones close the net between them.
- vec2 q=bend(u,ivec2(26),2+Z0,.45,9);vec2 a=vec2(q.x+q.y,q.y-q.x);float l1=1.-min(abs(gn(a,ivec2(11,48),11))*4.2,1.);float l2=1.-min(abs(gn(a,ivec2(48,11),13))*4.2,1.);Cel c=cell_(q,ivec2(92,80),1.,15);float net=1.-smoothstep(.02,.22,c.edge);vec4 r=r4(c.id,17);float ln=lines_*sat(.62*net+.60*l1*l1+.45*l2*l2);
+ // Deeper lines part the skin into small fields, finer ones cut these again.
+ vec2 q=u+.0016*vec2(fbm(u,ivec2(40),2+Z0,.5,9),fbm(u,ivec2(40),2+Z0,.5,10));Cel a=cell_(q,ivec2(46,40),1.,11);Cel c=cell_(q+.37,ivec2(104,92),1.,15);vec4 r=r4(c.id,17);float some=.45+.55*smoothstep(-.4,.4,gn(u,ivec2(19),13));float ln=lines_*sat(.75*(1.-smoothstep(.0,.13,a.edge))*some+.55*(1.-smoothstep(.02,.20,c.edge)));
  float po=pores*smoothstep(.25,.75,spots(bend(u,ivec2(40),2,.4,19),ivec2(44),.62,.35,21));float wr_=0.;if(old>.01){vec2 b=bend(u,ivec2(3),3+Z0,.7,23);float w=1.-min(abs(gn(b,ivec2(3,10),25))*6.,1.);wr_=old*w*w*smoothstep(-.4,.3,slow);}
  float h=.72+.14*lines_*sat(1.-sq(c.f1*1.2))-.42*ln-.38*po-.5*wr_+.03*mic+.03*(r.x-.5);
  vec3 col=c_main*(1.+.05*slow+.035*mic);col=mix(col,c_red,sat(blush*(.26+.34*mid+.30*slow)));col=mix(col,col*vec3(1.05,1.02,.86),sat(blush*(.35-.5*mid)));

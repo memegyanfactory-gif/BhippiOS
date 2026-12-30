@@ -17,15 +17,15 @@
     "mixed": 0.25
    },
    "colors": {
-    "main": "#7b5b40",
-    "light": "#a58562",
-    "dark": "#4b3423"
+    "main": "#6d5644",
+    "light": "#927a62",
+    "dark": "#443329"
    },
    "size": 0.09,
    "deep": 0.00035,
    "look": {
-    "sheen": 0.55,
-    "sheen_color": "#d8b893"
+    "sheen": 0.5,
+    "sheen_color": "#c9b49c"
    }
   }
  ],
