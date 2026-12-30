@@ -13,11 +13,11 @@
   // the word on its button; `home`: the surroundings it is shown in at first.
   const SECTIONS = (BV.SECTIONS = {
     vehicles: { name: 'Vehicles', one: 'vehicle', many: 'vehicles', near: 'car', all: 'All vehicles', kinds: 'Kinds of vehicle' },
-    buildings: { name: 'Buildings', one: 'building', many: 'buildings', near: 'building', all: 'All buildings', kinds: 'Kinds of building' },
+    buildings: { name: 'Buildings', one: 'building', many: 'buildings', near: 'building', all: 'All buildings', kinds: 'Kinds of building', home: 'sunny' },
     furniture: { name: 'Furniture', one: 'piece', many: 'pieces of furniture', near: 'piece', all: 'All furniture', kinds: 'Kinds of furniture', home: 'studio' },
     plants: { name: 'Trees and bushes', tab: 'Trees', one: 'plant', many: 'plants', near: 'plant', all: 'All trees and bushes', kinds: 'Kinds of plant' },
-    stones: { name: 'Stones and ground', tab: 'Stones', one: 'stone', many: 'stones', near: 'stone', all: 'All stones and ground', kinds: 'Kinds of stone' },
-    street: { name: 'Roads and street', tab: 'Street', one: 'street piece', many: 'street pieces', near: 'piece', all: 'All roads and street things', kinds: 'Kinds of street piece' },
+    stones: { name: 'Stones and ground', tab: 'Stones', one: 'stone', many: 'stones', near: 'stone', all: 'All stones and ground', kinds: 'Kinds of stone', home: 'sunny' },
+    street: { name: 'Roads and street', tab: 'Street', one: 'street piece', many: 'street pieces', near: 'piece', all: 'All roads and street things', kinds: 'Kinds of street piece', home: 'sunny' },
     materials: { name: 'Materials', one: 'material', many: 'materials', near: 'material', all: 'All materials', kinds: 'Kinds of material', home: 'studio' },
   });
   // Roads, street things and stones may come as buildings: their shelf tells.

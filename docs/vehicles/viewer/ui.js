@@ -133,8 +133,10 @@
     toast(icon, text, bad) { const t = this.elToast; t.innerHTML = svg(icon) + `<span></span>`; t.lastChild.textContent = text; t.classList.toggle('bad', !!bad); t.classList.add('on'); clearTimeout(this.tt); this.tt = setTimeout(() => t.classList.remove('on'), 2600); }
     pop(anchor, content, cls = '') {
       const same = this.popFor === anchor; this.closePop(); if (same) return null; const p = h('div', { class: 'card pop ' + cls }, content); this.root.append(p); this.popEl = p; this.popFor = anchor; press(anchor, true);
-      const b = anchor.getBoundingClientRect(), up = b.top > window.innerHeight / 2, W = p.offsetWidth, H = p.offsetHeight; p.style.left = Math.max(10, Math.min(window.innerWidth - W - 10, b.left + b.width / 2 - W / 2)) + 'px'; p.style.top = (up ? Math.max(10, b.top - H - 12) : b.bottom + 12) + 'px'; return p;
+      const b = anchor.getBoundingClientRect(), up = b.top > window.innerHeight / 2, W = p.offsetWidth; p.style.left = Math.max(10, Math.min(window.innerWidth - W - 10, b.left + b.width / 2 - W / 2)) + 'px'; if (up) { p.style.bottom = window.innerHeight - b.top + 12 + 'px'; p.style.maxHeight = b.top - 22 + 'px'; } else p.style.top = b.bottom + 12 + 'px'; return p;
     }
+    // A long list stands beside the piece, not before it, where there is room.
+    aside(p) { if (!p) return; const r = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--right')) || 0, l = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--left')) || 0, w = window.innerWidth; if (w - l - r > 900) p.style.left = w - r - p.offsetWidth - 10 + 'px'; }
     closePop() { if (!this.popEl) return; this.popEl.remove(); this.popEl = null; const a = this.popFor; this.popFor = null; press(a, false); this.sync(); }
 
     // ---- the list: list.js
@@ -193,16 +195,15 @@
     partsPop(b) {
       const a = this.app, c = a.car; if (!c || b.hidden) return; const box = h('div', { class: 'parts' }), apart = (c.apart = c.apart || new Set()), side = /( left| right)$|^(left|right) /i;
       const show = (m) => (v) => (m.kind === 'turn' ? `${Math.round(v)}°` : far(v)), free = c.moves.filter((m) => !m.by), turning = free.some((m) => m.hi - m.lo > 1e-6);
-      const rest = (m) => Math.max(m.lo, Math.min(m.hi, 0)), wideOf = (m) => (Math.abs(m.hi - rest(m)) > Math.abs(m.lo - rest(m)) ? m.hi : m.lo);
       const fill = () => {
         this.partLines = []; const back = button('undo', 'Everything back to its place', () => { a.play(c, false); for (const m of free) if (m.v) a.setPart(c, m, Math.max(m.lo, Math.min(m.hi, 0))); if (c.lift) a.setLift(0); if (a.lamps.engine) a.setEngine(0); fill(); });
         const go = turning ? button(c.playing ? 'pause' : 'play', c.playing ? 'Stop here' : 'Move everything slowly', () => { a.play(c, !c.playing); fill(); }) : null; press(go, !!c.playing);
-        const all = c.rooted && turning ? [button('open', 'Open everything', () => a.swing(c, free, wideOf)), button('shut', 'Shut everything', () => a.swing(c, free, rest))] : []; box.replaceChildren(h('header', {}, h('h3', {}, c.rooted ? 'Doors and more' : free.length ? 'Moving parts' : c.flies ? 'Flight' : 'Engine'), h('span', { class: 'grow' }), ...all, go, back)); const runs = c.moves.find((m) => m.by === 'engine');
+        box.replaceChildren(h('header', {}, h('h3', {}, free.length ? 'Moving parts' : c.flies ? 'Flight' : 'Engine'), h('span', { class: 'grow' }), go, back));
         if (c.flies) { const top = Math.max(2, Math.round(Math.max(c.size[1] * 2.5, c.big * 2))); box.append(slider({ name: 'Off the ground', icon: 'lift', min: 0, max: top, step: top / 200, value: c.lift, show: (v) => (v < 0.004 ? 'standing' : far(v)), go: (v) => a.setLift(v) })); }
         // The engine turns rotors and propellers and lights the nozzles.
-        if (c.can('engine') || c.moves.some((m) => m.by === 'engine')) box.append(slider({ name: c.rooted && runs ? runs.title : 'Engine', icon: c.moves.some((m) => m.by === 'engine') ? 'rotor' : 'flame', value: a.lamps.engine, show: (v) => (v < 0.005 ? 'off' : pct(v)), go: (v) => a.setEngine(v) }));
+        if (c.can('engine') || c.moves.some((m) => m.by === 'engine')) box.append(slider({ name: 'Engine', icon: c.moves.some((m) => m.by === 'engine') ? 'rotor' : 'flame', value: a.lamps.engine, show: (v) => (v < 0.005 ? 'off' : pct(v)), go: (v) => a.setEngine(v) }));
         if ((c.flies || box.children.length > 1) && free.length) box.append(h('hr'));
-        const line = (list, name) => { const m = list[0], el = slider({ name, icon: m.kind === 'turn' ? 'hinge' : 'slide', min: m.lo, max: m.hi, step: m.kind === 'turn' ? (m.hi - m.lo > 40 ? 1 : 0.5) : (m.hi - m.lo) / 200, value: m.v, show: show(m), go: (v) => { if (c.playing) { a.play(c, false); fill(); } const k = (v - m.lo) / (m.hi - m.lo); for (const x of list) a.setPart(c, x, x.lo + (x.hi - x.lo) * k); } }); this.partLines.push([el, m]); if (!c.rooted) return el; const b = button('open', '', () => { const wide = list.some((x) => Math.abs(x.v - rest(x)) > 1e-3); if (c.playing) a.play(c, false); a.swing(c, list, (x) => (wide ? rest(x) : wideOf(x))); }), show_ = () => { const on = list.some((x) => Math.abs(x.v - rest(x)) > 1e-3); if (b.at === on) return; b.at = on; b.innerHTML = svg(on ? 'shut' : 'open'); say(b, on ? 'Shut it' : 'Open it'); press(b, on); }; show_(); this.partLines.push([{ set: show_ }, m]); return h('div', { class: 'both' }, h('div', { class: 'lines' }, el), b); };
+        const line = (list, name) => { const m = list[0], el = slider({ name, icon: m.kind === 'turn' ? 'hinge' : 'slide', min: m.lo, max: m.hi, step: m.kind === 'turn' ? (m.hi - m.lo > 40 ? 1 : 0.5) : (m.hi - m.lo) / 200, value: m.v, show: show(m), go: (v) => { if (c.playing) { a.play(c, false); fill(); } const k = (v - m.lo) / (m.hi - m.lo); for (const x of list) a.setPart(c, x, x.lo + (x.hi - x.lo) * k); } }); this.partLines.push([el, m]); return el; };
         const done = new Set(), gear = free.filter((m) => m.gear); if (gear.length > 1) { gear.forEach((m) => done.add(m)); box.append(line(gear, 'Landing gear')); }
         // Many of one kind, the legs or the engines of a rocket, go together too.
         const lots = new Map(); for (const m of free) { const k = m.kind + ' ' + m.title.replace(side, ''); (lots.get(k) || lots.set(k, []).get(k)).push(m); }
@@ -216,7 +217,7 @@
           box.append(h('div', { class: 'both' }, h('div', { class: 'lines' }, two ? [line([m], m.title), line([mate], mate.title)] : line([m, mate], first)), link));
         }
       };
-      fill(); this.pop(b, box, 'partsbox' + (free.length > 9 ? ' many' : ''));
+      fill(); this.aside(this.pop(b, box, 'partsbox' + (free.length > 9 ? ' many' : '')));
     }
     // Inside once more: the next seat.
     go(k) { const a = this.app; if (k === 'cabin' && a.seat !== null) a.sit(a.seat + 1); else a.view(k); }
@@ -406,5 +407,5 @@
     }
     brush(by) { const t = this.app.tools; if (!t.on) return; t.size[t.on] = Math.max(0, Math.min(1, t.size[t.on] + by)); if (this.live && this.live.tools) this.live.tools(); }
   }
-  Object.assign(BV, { Ui, svg, ICON, dom: { h, button, say, press, tag, num } });
+  Object.assign(BV, { Ui, svg, ICON, dom: { h, button, say, press, tag, num, slider } });
 })();

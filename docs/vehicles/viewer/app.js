@@ -135,8 +135,9 @@
     }
     // Doors swing open or shut within a second or two.
     swing(car, list, to) {
-      if (car.swinging) this.live.delete(car.swinging); const ways = list.filter((m) => m.hi - m.lo > 1e-6).map((m) => ({ m, a: m.v, b: to(m) })).filter((w) => Math.abs(w.a - w.b) > 1e-4); if (!ways.length) return; const long = Math.max(0.9, Math.min(2.4, ...ways.map((w) => Math.abs(w.b - w.a) / (w.m.kind === 'turn' ? 70 : 1.2)))); let t = 0;
-      car.swinging = (dt) => { if (car.gone) return false; t = Math.min(1, t + dt / long); const k = t * t * (3 - 2 * t); for (const w of ways) car.set(w.m, w.a + (w.b - w.a) * k); this.tell('parts'); if (t < 1) return true; car.swinging = null; this.soon(car); this.tell('state'); return false; }; this.live.add(car.swinging); this.wake();
+      const ways = list.filter((m) => m.hi - m.lo > 1e-6).map((m) => ({ m, a: m.v, b: to(m) })).filter((w) => Math.abs(w.a - w.b) > 1e-4); if (!ways.length) return; const long = Math.max(0.9, Math.min(2.4, ...ways.map((w) => Math.abs(w.b - w.a) / (w.m.kind === 'turn' ? 70 : 1.2)))); let t = 0;
+      // Several may be on their way; for one leaf the last word counts.
+      for (const w of ways) w.m.way = ways; this.live.add((dt) => { if (car.gone) return false; t = Math.min(1, t + dt / long); const k = t * t * (3 - 2 * t); for (const w of ways) if (w.m.way === ways) car.set(w.m, w.a + (w.b - w.a) * k); this.tell('parts'); if (t < 1) return true; this.soon(car); this.tell('state'); return false; }); this.wake();
     }
     setEngine(v) { this.setLamps({ engine: v }); this.redraw(); }
     setMode(mode) { if (!(mode in BV.MODES)) return; this.look.mode = mode; this.tell('state'); this.redraw(); }
