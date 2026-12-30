@@ -392,7 +392,7 @@ stands in `FLEET.md`. 419 pieces now.
 | boat-airboat | Swamp Fox | Airboat | 42,704 | 5.5 m |
 | boat-rowing | Petrel | Rowing boat | 56,686 | 5.0 m |
 | boat-canoe | Birch River | Canoe | 52,540 | 5.1 m |
-| yacht | Calypso 88 | Motor yacht | 523,112 | 28.4 m |
+| yacht | Calypso 88 | Motor yacht | 523,136 | 28.4 m |
 | boat-pedal | Swan Lake 7 | Pedal boat | 132,724 | 3.1 m |
 | boat-kayak | Selkie 17 | Sea kayak | 45,602 | 5.4 m |
 | sail-cruiser | Albion 47 | Sailing yacht | 195,239 | 21.1 m |
