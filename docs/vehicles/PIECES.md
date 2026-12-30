@@ -1,7 +1,7 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 677 pieces now.
+stands in `FLEET.md`. 674 pieces now.
 
 ## Race and sports cars (`sports`): 33
 
@@ -488,14 +488,6 @@ stands in `FLEET.md`. 677 pieces now.
 | airport-tug | Pug 300 | Airport tug | 118,910 | 7.0 m |
 | golf-cart | Fairway 2 | Golf cart | 83,300 | 2.5 m |
 | mower | Meadow 107 | Ride-on mower | 66,001 | 2.7 m |
-
-## ? (`?`): 3
-
-| Id | Name | What | Quads | Longest side |
-|---|---|---|---|---|
-| codex-race-gt | GT race car | GT race car | 131,702 | 5.0 m |
-| codex-sedan-sport | Sports sedan | Sports sedan | 117,425 | 5.0 m |
-| codex-suv | Luxury SUV | Luxury SUV | 135,002 | 5.0 m |
 
 ## homes (`homes`): 10
 

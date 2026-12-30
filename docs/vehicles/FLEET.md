@@ -21,6 +21,7 @@ needed edit it or change it properly then push commit and install to latest vers
 The material library is finished on the page: 486 materials in 19 kinds, made of 136 surfaces, 15 of them from
 photographs; mixer, laying on any piece, maps for other programs. How it works: `docs/materials/GUIDE.md`; plan: G3.55.
 No more materials (owner, 18:32), and no piece changes its material or texture (18:38).
+Codex's three cars are deleted (owner, 19:28: "do not use any codex models they are bad"); no model of theirs anywhere.
 
 Set aside, done only when the owner asks again: aircraft, spacecraft and ships made again with the mended maker (they are
 fine as they are); ten vehicles without a place in the world; painted bands that smear on the nearest light copies; bare

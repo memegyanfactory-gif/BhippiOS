@@ -49,8 +49,8 @@
   const button = (icon, tip, go, o = {}) => h('button', { class: 'ib ' + (o.class || ''), type: 'button', tip, onclick: go, html: svg(icon, o.size) + (o.label ? `<span>${o.label}</span>` : ''), 'data-key': o.key, disabled: !!o.disabled });
   const say = (e, tip) => { e.dataset.tip = tip; e.setAttribute('aria-label', tip.replace(/\s*\[.*\]$/, '')); };
   const press = (b, on) => { if (b) { b.classList.toggle('on', !!on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); } };
-  // Who made it says something only where two did: materials are all ours.
-  const made = (v) => BV.sectionOf(v) !== 'materials';
+  // Who made it says something only where there is more than one maker.
+  let makers = 0; const made = (v) => (makers = makers || new Set((window.VEHICLES || []).map((o) => o.maker)).size) > 1 && BV.sectionOf(v) !== 'materials';
   const tag = (maker, small) => h('span', { class: `tag ${maker}${small ? ' small' : ''}`, tip: maker === 'claude' ? 'Made by Claude' : 'Made by Codex' }, h('i'), BV.MAKERS[maker]);
   const row = (k, v, tip) => h('div', { class: 'kv', tip }, h('span', {}, k), h('b', {}, v));
   const group = (name, ...kids) => h('section', { class: 'group' }, name ? h('h3', {}, name) : null, ...kids);

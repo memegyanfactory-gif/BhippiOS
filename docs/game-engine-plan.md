@@ -1792,7 +1792,7 @@ Made by our own crate `bhippi-vehicle` from a settings file each (`library/*.veh
 - [ ] **G3.48b** Car paint in the engine: clear coat with its index of refraction, metal flakes, read from and written to glTF.
 - [ ] **G3.48c** Live wear in the engine: component `wear`, levels for mud, dust, scratches and water, a wear map painted while the game runs (mud, dust, scratches, dents, washing), marks from scripts and from collisions.
 - [ ] **G3.48d** The HTML viewer `docs/vehicles/index.html`: turn, zoom, wireframe, maps, paint, live wear, a feedback box on every vehicle.
-- [ ] **G3.48e** Three of them also made by Codex from the same request, shown beside ours with a tag on each.
+- [x] **G3.48e** Three of them also made by Codex from the same request, shown beside ours with a tag on each. Shown from 2026-12-29 on; deleted on 2026-12-30 by the owner's word ("do not use any codex models they are bad"): none of them is on the page, in the library or in the world.
 - [ ] **G3.48f** The vehicles in the library, with pictures, sizes and shelves, made when they are added.
 - [ ] **G3.48g** Lamps that do what real ones do: daytime, dipped and full beam, fog, tail, brake and reverse lamps and indicators that run outwards, on every vehicle, worked by component, script and the viewer (owner, 2026-12-29).
 
