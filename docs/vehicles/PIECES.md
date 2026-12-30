@@ -235,7 +235,7 @@ stands in `FLEET.md`. 419 pieces now.
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
-| prop-trainer | Ostrel T2 | Single propeller plane | 172,303 | 11.3 m |
+| prop-trainer | Ostrel T2 | Single propeller plane | 172,907 | 11.3 m |
 | airliner | Halden 180 | Twin-engine airliner, cabin and cockpit | 427,697 | 37.8 m |
 | airliner-regional | Halden 90 | Regional jet | 333,342 | 37.2 m |
 | airliner-double | Colossa 800 | Double-deck airliner | 812,747 | 80.7 m |
@@ -244,19 +244,19 @@ stands in `FLEET.md`. 419 pieces now.
 | airliner-radar | Argus 30 | Radar plane | 369,323 | 44.8 m |
 | prop-warbird | Brannoc V | Fighter of the 1940s | 129,734 | 11.1 m |
 | prop-biplane | Meadowlark 31 | Biplane of the 1930s, two open cockpits | 110,997 | 9.4 m |
-| prop-glider | Aerie 18 | Glider for one, 18 metres | 48,917 | 17.6 m |
-| drone-patrol | Vesper 4 | Long-range drone | 88,143 | 16.3 m |
-| prop-duster | Locust 800 | Crop duster | 161,618 | 17.4 m |
-| prop-aerobatic | Zephyr 330 | Aerobatic plane | 64,492 | 7.8 m |
+| prop-glider | Aerie 18 | Glider for one, 18 metres | 50,337 | 17.6 m |
+| drone-patrol | Vesper 4 | Long-range drone | 88,747 | 16.3 m |
+| prop-duster | Locust 800 | Crop duster | 162,222 | 17.4 m |
+| prop-aerobatic | Zephyr 330 | Aerobatic plane | 65,096 | 7.8 m |
 | jet-business | Solace 650 | Business jet | 274,583 | 26.6 m |
 | prop-bush | Tamarack 180 | Bush plane | 136,168 | 11.0 m |
 | prop-seaplane | Loon 4 | Seaplane | 155,286 | 13.8 m |
-| prop-racer | Meteor R36 | Racing plane of the 1930s | 77,415 | 8.4 m |
-| prop-triplane | Kestrel 17 | Fighter triplane of 1917 | 85,600 | 7.3 m |
-| prop-gull | Cormorant G4 | Carrier fighter of the 1940s | 120,528 | 12.4 m |
+| prop-racer | Meteor R36 | Racing plane of the 1930s | 78,019 | 8.4 m |
+| prop-triplane | Kestrel 17 | Fighter triplane of 1917 | 86,204 | 7.3 m |
+| prop-gull | Cormorant G4 | Carrier fighter of the 1940s | 121,132 | 12.4 m |
 | prop-twinboom | Gemini P2 | Twin-boom fighter of the 1940s | 175,544 | 14.8 m |
-| prop-mail | Night Mail M7 | Mail plane of the 1930s | 110,301 | 12.5 m |
-| prop-ultralight | Breeze 2 | Ultralight | 90,199 | 9.7 m |
+| prop-mail | Night Mail M7 | Mail plane of the 1930s | 110,905 | 12.5 m |
+| prop-ultralight | Breeze 2 | Ultralight | 90,803 | 9.7 m |
 | prop-twin | Duet 6 | Light twin | 220,780 | 11.4 m |
 | prop-liner30 | Meridian 3 | Three-engined airliner of the 1930s | 312,977 | 21.5 m |
 | prop-flyingboat | Coral 24 | Flying boat | 297,848 | 25.3 m |
@@ -274,11 +274,11 @@ stands in `FLEET.md`. 419 pieces now.
 | jet-multirole | Vesper M1 | Single-engine multirole fighter | 191,307 | 15.9 m |
 | jet-twin | Varda 35 | Twin-engine air superiority fighter | 291,992 | 18.9 m |
 | jet-swing | Levanter VG | Two-seat swing-wing strike fighter | 278,286 | 17.4 m |
-| jet-attack | Anvil A30 | Straight-wing attack aircraft | 233,481 | 17.2 m |
-| jet-trainer | Pennant T4 | Two-seat jet trainer | 186,867 | 12.5 m |
+| jet-attack | Anvil A30 | Straight-wing attack aircraft | 234,901 | 17.2 m |
+| jet-trainer | Pennant T4 | Two-seat jet trainer | 188,287 | 12.5 m |
 | jet-carrier | Orca N8 | Carrier-borne strike fighter | 249,438 | 16.7 m |
 | jet-jump | Springbok V3 | Jump jet | 223,451 | 14.9 m |
-| jet-swept | Rowan 52 | Swept-wing fighter of the 1950s | 154,049 | 11.8 m |
+| jet-swept | Rowan 52 | Swept-wing fighter of the 1950s | 155,469 | 11.8 m |
 | jet-boom | Sprite 48 | Twin-boom jet fighter of the 1940s | 167,728 | 11.7 m |
 | jet-sixties | Bulldog 64 | Two-seat fighter-bomber of the 1960s | 266,764 | 17.7 m |
 | jet-interceptor | Pike 62 | Supersonic interceptor | 204,402 | 18.2 m |
@@ -341,7 +341,7 @@ stands in `FLEET.md`. 419 pieces now.
 | gunship | Hammer 21 | Gunship | 188,008 | 18.6 m |
 | racer-space | Firefinch 88 | Racing ship | 119,034 | 14.5 m |
 | dropship | Anvil 04 | Dropship | 270,781 | 16.5 m |
-| shuttle-space | Swiftline 11 | Passenger shuttle | 155,443 | 14.9 m |
+| shuttle-space | Swiftline 11 | Passenger shuttle | 157,101 | 14.9 m |
 | bomber-space | Night Heron | Space bomber | 143,979 | 26.7 m |
 | interceptor | Hoop 3 | Interceptor | 68,248 | 12.3 m |
 | corvette | Lancet F 217 | Corvette | 238,030 | 57.2 m |
@@ -351,14 +351,14 @@ stands in `FLEET.md`. 419 pieces now.
 | explorer | Far Look | Exploration ship | 203,487 | 62.8 m |
 | pod-work | Bobbin 05 | Work pod | 50,063 | 4.2 m |
 | pod-escape | Lifeboat 9 | Escape pod | 65,122 | 5.8 m |
-| yacht-space | Soprano | Space yacht | 124,116 | 26.5 m |
+| yacht-space | Soprano | Space yacht | 141,920 | 26.5 m |
 | space-plane | Tern 3 | Space plane | 161,702 | 26.8 m |
 | alien-mothership | Seven Leaves | Alien mothership | 324,001 | 56.1 m |
 | ufo-saucer | Visitor 47 | Flying saucer with a round room | 151,834 | 12.2 m |
 | alien-cigar | Long Night | Alien cigar ship | 241,244 | 44.9 m |
 | alien-triangle | Quiet Delta | Alien triangle | 129,664 | 16.0 m |
 | alien-sphere | Moonstone | Alien sphere | 136,876 | 11.7 m |
-| alien-fighter | Skarab | Alien fighter | 50,028 | 10.2 m |
+| alien-fighter | Skarab | Alien fighter | 52,880 | 10.2 m |
 | alien-walker | Heron on Stilts | Alien walker | 70,474 | 12.5 m |
 
 ## Flying cars (`flying`): 13
