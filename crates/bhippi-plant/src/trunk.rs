@@ -183,7 +183,11 @@ pub fn mesh(g: &Grown, i: usize, s: &Spec, fit: &Fit<'_>, foot: &mut Mesh, out: 
         let across = side.map_or_else(|| v(1.0, 0.0, 0.0).across(t).unit(), |u| u.across(t).unit());
         side = Some(across);
         let up = t.cross(across);
-        let r = if k + 1 == at.len() { r * if b.torn { 0.8 } else { 0.25 } } else { r };
+        let r = match () {
+            () if k + 1 < at.len() || b.cut => r,
+            () if b.torn => r * 0.8,
+            () => r * 0.25,
+        };
         let near = c.y < close && by > 0.0;
         let n = if near || k <= last_close && by > 0.0 {
             wide

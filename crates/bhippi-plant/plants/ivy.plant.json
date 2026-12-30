@@ -16,7 +16,7 @@
     {}
   ],
   "bark": "bush",
-  "leaf": {"kind": "ivy", "size": 0.062, "n": 5200, "per": 5, "shoot": 0.11, "twigs": 0, "way": "flat", "angle": 66, "droop": 0.45, "sky": 0.15, "fine": 0.55},
+  "leaf": {"kind": "ivy", "size": 0.066, "n": 14500, "per": 6, "shoot": 0.13, "twigs": 0, "way": "flat", "angle": 66, "droop": 0.45, "sky": 0.12, "fine": 0.2},
   "season": "summer",
   "wind": 0.5
 }

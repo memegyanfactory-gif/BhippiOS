@@ -17,8 +17,8 @@
   ],
   "bark": "green",
   "leaf": {"kind": "pampas", "size": 0.3},
-  "tuft": {"blades": 520, "blade": [1.55, 0.0085], "quads": [1, 7], "spread": 0.3, "lean": 48, "bow": 1.7, "dry": 0.14, "stems": 20, "stem": [2.25, 0.006], "differs": 0.18, "sag": 12},
+  "tuft": {"blades": 520, "blade": [1.55, 0.0085], "quads": [1, 7], "spread": 0.3, "lean": 48, "upright": 0.3, "bow": 1.7, "dry": 0.14, "stems": 20, "stem": [2.25, 0.006], "differs": 0.18, "sag": 12},
   "season": "summer",
   "wind": 1.2,
-  "flower": {"kind": "pampas-floret", "size": 0.105, "n": 4800, "per": 240, "shoot": 0.58, "twigs": 0, "way": "panicle", "wide": 0.07, "card": true, "stand": 0, "gone": [1, 0, 0, 0, 0.2]}
+  "flower": {"kind": "pampas-floret", "size": 0.135, "n": 6000, "per": 300, "shoot": 0.62, "twigs": 0, "way": "panicle", "wide": 0.066, "card": true, "stand": 0, "gone": [1, 0, 0, 0, 0.2]}
 }

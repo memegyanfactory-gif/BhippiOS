@@ -5,6 +5,8 @@
 //! `docs/plants/GUIDE.md`. All of it is our own work: CC0.
 
 mod bark;
+mod cactus;
+mod canes;
 mod dress;
 mod fill;
 mod flowers;
@@ -13,6 +15,7 @@ mod fruit;
 mod green;
 mod grow;
 mod leaf;
+mod log;
 mod math;
 mod mesh;
 mod pic;
@@ -116,6 +119,9 @@ pub fn make(s: &Spec, far: bool, fetch: Fetch<'_>) -> Result<Plant, String> {
         "fill" => fill::fill(s)?,
         "climb" => fill::climb(s)?,
         "tuft" => tuft::grow(s)?,
+        "canes" => canes::grow(s)?,
+        "log" => log::grow(s)?,
+        "cactus" => cactus::grow(s)?,
         o => return Err(format!("no habit is called {o}")),
     };
     let twig = hex(&bark.twig)?;
@@ -159,6 +165,9 @@ pub fn make(s: &Spec, far: bool, fetch: Fetch<'_>) -> Result<Plant, String> {
         turns,
         tall: tall as f64,
     };
+    if s.broken > 0.0 {
+        grow::broken(&mut g, s.broken, s.seed);
+    }
     if far && s.frond.is_none() && s.tuft.is_none() {
         grow::thinned(&mut g, 40);
     }
@@ -167,7 +176,24 @@ pub fn make(s: &Spec, far: bool, fetch: Fetch<'_>) -> Result<Plant, String> {
     let ridges = ridges || low.is_some();
     let gap = if low.is_some() { [0.034, 0.15] } else { bark.gap };
     let both = (ridges.then_some((&shown.relief, gap)), low.as_ref().map(|b| &b.relief));
-    wood::mesh(&g, s, &fit, both, &mut woods);
+    let (mut ends, mut bare) = (Mesh::default(), Mesh::default());
+    let mut skins = [Mesh::default(), Mesh::default()];
+    match (&s.log, &s.cactus) {
+        (Some(l), _) if l.long > 0.0 => {
+            let on = (&shown.relief, wide, turns, tall as f64);
+            let to = [&mut woods.bark, &mut bare, &mut woods.young];
+            for (ring, axis, torn) in log::lie(s, l, &g, on, fit.detail, to) {
+                log::cap(&mut ends, &ring, axis, torn, s.seed as i64);
+            }
+        }
+        (Some(l), _) => {
+            wood::mesh(&g, s, &fit, both, &mut woods);
+            let last = if woods.bark.q.is_empty() { &woods.foot } else { &woods.bark };
+            log::cap(&mut ends, &log::end_of(last), math::Y, l.torn[1], s.seed as i64);
+        }
+        (_, Some(c)) => skins = cactus::mesh(s, c, &g, far),
+        _ => wood::mesh(&g, s, &fit, both, &mut woods),
+    }
     if !far {
         fronds::boots(s, &g, &mut woods.young, small);
     }
@@ -249,7 +275,48 @@ pub fn make(s: &Spec, far: bool, fetch: Fetch<'_>) -> Result<Plant, String> {
         let c = book.picture("bark", shown.color);
         let m = on_bark(&mut book, "bark", c, rough, relief);
         let all = if far { &young } else { &wood };
-        meshes.push(all.scene("bark", m));
+        if !all.q.is_empty() {
+            meshes.push(all.scene("bark", m));
+        }
+    }
+    if let (Some(l), false) = (&s.log, ends.q.is_empty()) {
+        let [c, n] = log::cut(l, s.trunk.r, s.seed)?;
+        let c = book.picture("cut", c.jpeg(true, 88)?);
+        let n = book.picture("cut_relief", n.jpeg(false, 88)?);
+        let m = book.material(SceneMaterial {
+            name: "cut wood".into(),
+            base_color: [1.0; 4],
+            base_color_texture: Some(c),
+            normal_texture: Some(n),
+            roughness: 0.86,
+            ..SceneMaterial::default()
+        });
+        meshes.push(ends.scene("ends", m));
+    }
+    if let (Some(cactus), false) = (&s.cactus, skins[0].q.is_empty()) {
+        let [c, n] = cactus::paint(cactus, s.seed)?;
+        let c = book.picture("skin", c.jpeg(true, 88)?);
+        let n = book.picture("skin_relief", n.jpeg(false, 88)?);
+        let m = book.material(SceneMaterial {
+            name: "skin".into(),
+            base_color: [1.0; 4],
+            base_color_texture: Some(c),
+            normal_texture: Some(n),
+            roughness: 0.55,
+            plant: wood_like(s.wind),
+            ..SceneMaterial::default()
+        });
+        meshes.push(skins[0].scene("skin", m));
+        let m = book.material(SceneMaterial {
+            name: "spines".into(),
+            base_color: color(hex(&cactus.spine_color)?),
+            roughness: 0.6,
+            plant: wood_like(s.wind),
+            ..SceneMaterial::default()
+        });
+        if !skins[1].q.is_empty() {
+            meshes.push(skins[1].scene("spines", m));
+        }
     }
     let mut other = |book: &mut Book,
                      name: &str,
@@ -266,6 +333,11 @@ pub fn make(s: &Spec, far: bool, fetch: Fetch<'_>) -> Result<Plant, String> {
     if !young.q.is_empty() && !far {
         let m = other(&mut book, "boughs", &boughs, small, 1)?;
         meshes.push(young.scene("boughs", m));
+    }
+    if !bare.q.is_empty() {
+        let b: BarkSpec = spec::load("dead", "bark", fetch)?;
+        let m = other(&mut book, "bare", &b, wide, 1)?;
+        meshes.push(bare.scene("bare", m));
     }
     if let (Some((kind, from)), false) = (&s.upper, upper.q.is_empty()) {
         let b: BarkSpec = spec::load(kind, "bark", fetch)?;
@@ -296,7 +368,7 @@ pub fn make(s: &Spec, far: bool, fetch: Fetch<'_>) -> Result<Plant, String> {
         }
     }
     meshes.extend(dressed);
-    let mut all = vec![&wood, &thin, &upper, &young];
+    let mut all = vec![&wood, &thin, &upper, &young, &ends, &bare, &skins[0], &skins[1]];
     if !far && has_foot {
         all.push(&foot);
     }

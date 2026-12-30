@@ -20,5 +20,5 @@
   "tuft": {"stems": 24, "stem": [2.35, 0.0046], "spread": 0.28, "lean": 8, "sag": 18, "differs": 0.16, "on": 9, "on_from": [0.14, 0.92], "on_top": 0.75},
   "season": "summer",
   "wind": 1.2,
-  "flower": {"kind": "reed-floret", "size": 0.05, "n": 2280, "per": 95, "shoot": 0.28, "twigs": 0, "way": "panicle", "wide": 0.05, "card": true, "stand": 0, "gone": [0.8, 0, 0, 0.2, 0.5]}
+  "flower": {"kind": "reed-floret", "size": 0.04, "n": 3360, "per": 140, "shoot": 0.3, "twigs": 0, "way": "panicle", "wide": 0.048, "card": true, "stand": 0, "gone": [0.8, 0, 0, 0.2, 0.5]}
 }

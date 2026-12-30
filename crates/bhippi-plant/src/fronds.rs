@@ -113,6 +113,10 @@ pub fn dress(s: &Spec, l: &LeafSpec, g: &Grown, to: &mut Green, far: bool) {
             one.put(&mut to.leaf, &Stand { at, way, up, size }, look, row, sway, up, 0.0);
             to.n += 1;
         };
+        if f.sheet > 0.0 {
+            sheet(s, f, &at, flat, old, [b.limb, b.sway[last]], far, to, &mut rng);
+            continue;
+        }
         if f.fan {
             let (p, along) = at(0.999);
             let up = flat.cross(along).unit();
@@ -151,6 +155,71 @@ pub fn dress(s: &Spec, l: &LeafSpec, g: &Grown, to: &mut Green, far: bool) {
         let (p, along) = at(0.995);
         put(p, along, flat.cross(along).unit(), o.size * 0.35, 1.0, &mut rng);
     }
+}
+
+/// One wide blade along a stalk, torn between its side veins by the wind.
+#[allow(clippy::too_many_arguments)]
+fn sheet(
+    s: &Spec,
+    f: &Frond,
+    at: &dyn Fn(f64) -> (V, V),
+    flat: V,
+    old: bool,
+    [limb, bough]: [f64; 2],
+    far: bool,
+    to: &mut Green,
+    rng: &mut Rng,
+) {
+    let own = rng.next();
+    let look = (rng.next() * LOOKS as f64) as usize;
+    let row = if old { 3 } else { 1 };
+    let cols = if far { 1 } else { 3 };
+    for sign in [1.0, -1.0] {
+        // Where it is torn, and how far each piece hangs.
+        let mut cuts: Vec<f64> = (0..f.tears).map(|_| rng.next()).collect();
+        cuts.extend([0.0, 1.0]);
+        cuts.sort_by(f64::total_cmp);
+        cuts.dedup_by(|a, b| (*a - *b).abs() < 0.02);
+        for w in cuts.windows(2) {
+            let rows = if far { 1 } else { (((w[1] - w[0]) * 16.0).ceil() as usize).max(1) };
+            let hang = s.leaf.droop * rng.from(0.5, 1.6) * if old { 2.2 } else { 1.0 };
+            let base = to.leaf.p.len() as u32;
+            let first = to.leaf.q.len();
+            for k in 0..=rows {
+                let t = mix(w[0], w[1], k as f64 / rows as f64);
+                let u = f.bare + (1.0 - f.bare) * t;
+                let (p, along) = at(u.min(0.999));
+                let up = flat.cross(along).unit();
+                let up = if up.y < 0.0 { up * -1.0 } else { up };
+                let half =
+                    f.sheet * 0.5 * (PI * (0.04 + 0.94 * t.powf(0.85))).sin().max(0.03).powf(0.42);
+                let gap = if k == 0 || k == rows { 0.96 } else { 1.0 };
+                for c in 0..=cols {
+                    let x = c as f64 / cols as f64;
+                    let a = f.lift - hang * x * 1.3;
+                    // Side veins run slightly forward.
+                    let q = p
+                        + (flat * sign * a.cos() + up * a.sin()) * (half * x * gap)
+                        + along * (half * x * 0.16);
+                    let uv = [
+                        (look as f64 + 0.5 + sign * x * 0.46) / LOOKS as f64,
+                        (row as f64 + 0.97 - 0.94 * t) / 4.0,
+                    ];
+                    let sway = Sway { bough: bough * u, limb, leaf: 0.5 * x, own };
+                    to.leaf.point(q, V::default(), uv, sway);
+                }
+            }
+            let m = cols as u32 + 1;
+            for k in 0..rows as u32 {
+                for c in 0..cols as u32 {
+                    let i = base + k * m + c;
+                    to.leaf.q.push([i, i + 1, i + m + 1, i + m]);
+                }
+            }
+            to.leaf.lit(base as usize, first, Some(Y));
+        }
+    }
+    to.n += 1;
 }
 
 /// What is left of older leaves up the stem: broad stubs in a spiral, cut or

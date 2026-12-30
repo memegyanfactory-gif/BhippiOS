@@ -16,8 +16,8 @@
     {}
   ],
   "bark": "bush",
-  "leaf": {"kind": "wisteria", "size": 0.24, "n": 900, "per": 4, "shoot": 0.16, "twigs": 0, "way": "alternate", "angle": 60, "droop": 0.5, "sky": 0.2, "fine": 0.45},
-  "flower": {"kind": "wisteria-floret", "size": 0.024, "n": 5280, "per": 120, "shoot": 0.34, "twigs": 0, "way": "panicle", "wide": 0.044, "card": true, "stand": -0.9, "gone": [0, 0.1, 1, 1, 1]},
+  "leaf": {"kind": "wisteria", "size": 0.24, "n": 1500, "per": 4, "shoot": 0.16, "twigs": 0, "way": "alternate", "angle": 60, "droop": 0.5, "sky": 0.2, "fine": 0.28},
+  "flower": {"kind": "wisteria-floret", "size": 0.031, "n": 9100, "per": 130, "shoot": 0.4, "twigs": 0, "way": "panicle", "wide": 0.058, "card": true, "stand": -0.9, "gone": [0, 0.1, 1, 1, 1]},
   "season": "summer",
   "wind": 0.8
 }

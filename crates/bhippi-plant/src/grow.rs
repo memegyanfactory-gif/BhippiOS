@@ -23,6 +23,8 @@ pub struct Branch {
     pub root: bool,
     /// Ends as a torn stub.
     pub torn: bool,
+    /// Ends as wide as it is: a cut face closes it.
+    pub cut: bool,
 }
 
 /// A place where leaves stand.
@@ -927,6 +929,35 @@ pub fn thinned(g: &mut Grown, most: usize) {
         stays.push(own && b.on.is_none_or(|(on, _)| stays[on]));
     }
     kept(g, &stays);
+}
+
+/// Limbs broken off, as on a tree that has been dead for years: `share` of
+/// them, and most of its twigs.
+pub fn broken(g: &mut Grown, share: f64, seed: u64) {
+    let mut rng = Rng::part(seed, 12);
+    let r0 = g.branches.first().map_or(0.1, |b| b.r[0]);
+    let mut stays: Vec<bool> = Vec::with_capacity(g.branches.len());
+    let mut ends: Vec<usize> = Vec::with_capacity(g.branches.len());
+    for b in &mut g.branches {
+        let (a, c) = (rng.next(), rng.next());
+        let long = b.p.len();
+        let there = b.on.is_none_or(|(on, at)| stays[on] && at < ends[on]);
+        let thin = b.r[0] < r0 * 0.045;
+        let stay = there && !(thin && a < 0.55 + 0.45 * share);
+        let mut end = long;
+        if stay && a < share || b.on.is_none() && share > 0.3 {
+            let from = if b.on.is_none() { 0.80 } else { 0.18 };
+            end = ((mix(from, 0.92, c) * long as f64) as usize).clamp(3, long);
+            b.torn = end < long;
+            b.p.truncate(end);
+            b.r.truncate(end);
+            b.sway.truncate(end);
+        }
+        stays.push(stay && b.p.len() > 2);
+        ends.push(end.saturating_sub(1));
+    }
+    kept(g, &stays);
+    g.shoots.clear();
 }
 
 /// An angle between -PI and PI.

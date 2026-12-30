@@ -18,7 +18,7 @@
     {"up": 0.2, "gnarl": 0.4}
   ],
   "bark": "cypress",
-  "leaf": {"kind": "juniper", "size": 0.011, "n": 2000000, "per": 100, "shoot": 0.2, "twigs": 7, "way": "alternate", "angle": 26, "droop": -0.05, "sky": 0.35, "fine": 0.007, "fork": 34},
+  "leaf": {"kind": "juniper", "size": 0.011, "n": 2000000, "per": 115, "shoot": 0.23, "twigs": 7, "way": "alternate", "angle": 26, "droop": -0.05, "sky": 0.35, "fine": 0.0042, "fork": 34},
   "season": "summer",
   "wind": 0.4
 }

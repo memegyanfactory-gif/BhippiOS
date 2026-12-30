@@ -16,7 +16,7 @@
     {}
   ],
   "bark": "green",
-  "frond": {"n": 15, "long": 0.88, "up": [20, 74], "bow": 62, "bare": 0.1, "pairs": 26, "angle": [80, 52], "lift": 0.02, "r": 0.0042},
+  "frond": {"n": 15, "long": 0.88, "up": [5, 50], "bow": 74, "bare": 0.1, "pairs": 28, "angle": [80, 52], "lift": 0.16, "r": 0.0042},
   "leaf": {"kind": "fern", "size": 0.19, "droop": 0.03},
   "season": "summer",
   "wind": 1.0

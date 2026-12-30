@@ -16,7 +16,7 @@
     {}
   ],
   "bark": "straw",
-  "leaf": {"kind": "wheat", "size": 0.3, "angle": 40, "droop": 0.1},
+  "leaf": {"kind": "wheat", "size": 0.28, "angle": 26, "droop": 0.08},
   "tuft": {"blades": 26, "blade": [0.42, 0.01], "spread": 0.15, "lean": 12, "bow": 1.5, "dry": 0.4, "stems": 34, "stem": [0.8, 0.0017], "differs": 0.1, "sag": 16, "on": 2, "on_from": [0.3, 0.72], "on_top": 0.8},
   "season": "summer",
   "wind": 1.2,

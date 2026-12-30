@@ -18,8 +18,8 @@
     {"up": 0.3, "gnarl": 0.4}
   ],
   "bark": "bush",
-  "leaf": {"kind": "rhododendron", "size": 0.125, "n": 13000, "per": 9, "shoot": 0.17, "twigs": 0, "way": "rosette", "angle": 68, "droop": 0.2, "sky": 0.6, "fine": 0.05},
+  "leaf": {"kind": "rhododendron", "size": 0.125, "n": 12000, "per": 9, "shoot": 0.17, "twigs": 0, "way": "rosette", "angle": 68, "droop": 0.2, "sky": 0.6, "fine": 0.028},
   "season": "summer",
   "wind": 1.0,
-  "flower": {"kind": "rhododendron-flower", "size": 0.062, "n": 832, "per": 13, "shoot": 0.05, "twigs": 0, "way": "ball", "wide": 0.046, "fine": 1.0, "stand": 0.6, "gone": [0, 0, 1, 1, 1]}
+  "flower": {"kind": "rhododendron-flower", "size": 0.062, "n": 624, "per": 12, "shoot": 0.05, "twigs": 0, "way": "ball", "wide": 0.046, "fine": 1.0, "stand": 0.6, "gone": [0, 0, 1, 1, 1]}
 }

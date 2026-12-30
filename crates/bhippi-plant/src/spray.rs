@@ -59,7 +59,7 @@ pub fn draw(d: &Dress<'_>, leaf: &Picture, twig: [f64; 3], cell: usize) -> Resul
     let y = all().fold([f64::MAX, f64::MIN], |a, p| [a[0].min(p.y), a[1].max(p.y)]);
     let side = cell * FINE;
     let drawn: Vec<Vec<Dot>> = many.iter().map(|m| lay(m, x, y, side)).collect();
-    let [color, normal] = picture(&drawn, x, leaf, twig, cell)?;
+    let [color, normal] = picture(&drawn, x, leaf, twig, cell, 1.0)?;
     Ok(Spray { color, normal, x, y, leaves: leaves / LOOKS })
 }
 
@@ -80,7 +80,7 @@ pub fn flat(l: &LeafSpec, leaf: &Picture, cell: usize) -> Result<(Spray, Blade),
     let x = all().fold(1e-4f64, |a, p| a.max(p.x.abs()));
     let y = all().fold([f64::MAX, f64::MIN], |a, p| [a[0].min(p.y), a[1].max(p.y)]);
     let drawn: Vec<Vec<Dot>> = many.iter().map(|m| lay(m, x, y, cell * FINE)).collect();
-    let [color, normal] = picture(&drawn, x, leaf, [0.0; 3], cell)?;
+    let [color, normal] = picture(&drawn, x, leaf, [0.0; 3], cell, 0.3)?;
     Ok((Spray { color, normal, x, y, leaves: 1 }, Blade::card(x, y, FILL)))
 }
 
@@ -91,6 +91,7 @@ fn picture(
     leaf: &Picture,
     twig: [f64; 3],
     cell: usize,
+    dark: f32,
 ) -> Result<[Vec<u8>; 2], String> {
     let side = cell * FINE;
     // What lies deep is dark, and more so right beside what lies over it.
@@ -121,7 +122,7 @@ fn picture(
                         }
                     }
                     let k = 0.52 + 0.54 * ((own - lo) / (hi - lo)).clamp(0.0, 1.0);
-                    k * (1.0 - 0.085 * over)
+                    1.0 + (k * (1.0 - 0.085 * over) - 1.0) * dark
                 })
                 .collect()
         })

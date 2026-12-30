@@ -57,6 +57,60 @@ impl Mesh {
         self.q.extend(o.q.into_iter().map(|q| q.map(|i| i + base)));
     }
 
+    /// Lays a skin over rows of points that go round something. All rows have
+    /// as many points; the first one is not said again at their end.
+    pub fn loft(
+        &mut self,
+        all: &[Vec<V>],
+        uv: impl Fn(usize, usize) -> [f64; 2],
+        sway: impl Fn(usize) -> Sway,
+    ) {
+        let n = all[0].len();
+        let (base, first) = (self.p.len(), self.q.len());
+        for (k, row) in all.iter().enumerate() {
+            for j in 0..=n {
+                self.point(row[j % n], V::default(), uv(k, j), sway(k));
+            }
+        }
+        let m = n + 1;
+        for k in 0..all.len() - 1 {
+            for j in 0..n {
+                let i = base + k * m + j;
+                self.q.push([i, i + 1, i + m + 1, i + m].map(|i| i as u32));
+            }
+        }
+        // It looks outwards.
+        let half = all.len() / 2;
+        let mid = all[half].iter().fold(V::default(), |a, p| a + *p) * (1.0 / n as f64);
+        let q = self.q[first + (half.min(all.len() - 2)) * n].map(|i| self.p[i as usize]);
+        if (q[2] - q[0]).cross(q[3] - q[1]).dot(q[0] - mid) < 0.0 {
+            self.q[first..].iter_mut().for_each(|q| q.reverse());
+        }
+        self.lit(base, first, None);
+        for k in 0..all.len() {
+            let (a, b) = (base + k * m, base + k * m + n);
+            let s = (self.n[a] + self.n[b]).unit();
+            (self.n[a], self.n[b]) = (s, s);
+        }
+    }
+
+    /// Smooth normals for the points from `p` on, out of the quads from `q`
+    /// on; those look along `out` if that is given.
+    pub fn lit(&mut self, p: usize, q: usize, out: Option<V>) {
+        for k in q..self.q.len() {
+            let [a, b, c, d] = self.q[k].map(|i| self.p[i as usize]);
+            let mut n = (c - a).cross(d - b);
+            if out.is_some_and(|o| o.dot(n) < 0.0) {
+                self.q[k].reverse();
+                n = n * -1.0;
+            }
+            for i in self.q[k] {
+                self.n[i as usize] += n;
+            }
+        }
+        self.n[p..].iter_mut().for_each(|n| *n = n.unit());
+    }
+
     /// Takes some of its quads out into a mesh of their own.
     pub fn split(&mut self, take: impl Fn(V) -> bool) -> Mesh {
         let mut out = Mesh::default();

@@ -16,7 +16,7 @@
     {}
   ],
   "bark": "green",
-  "leaf": {"kind": "poppy", "size": 0.15, "angle": 52, "droop": 0.12},
+  "leaf": {"kind": "poppy", "size": 0.115, "angle": 48, "droop": 0.08},
   "tuft": {"bed": [0.7, 0.5], "stems": 19, "stem": [0.42, 0.0014], "differs": 0.28, "lean": 16, "sag": 16, "on": 5, "on_from": [0.02, 0.34], "on_top": 0.6},
   "season": "summer",
   "wind": 1.2,

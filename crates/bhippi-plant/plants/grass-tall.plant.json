@@ -17,7 +17,7 @@
   ],
   "bark": "green",
   "leaf": {"kind": "grass", "size": 0.3},
-  "tuft": {"blades": 230, "blade": [0.95, 0.0075], "spread": 0.16, "lean": 30, "bow": 1.25, "dry": 0.16, "stems": 16, "stem": [1.05, 0.0013], "differs": 0.25, "sag": 24, "quads": [1, 6]},
+  "tuft": {"blades": 230, "blade": [0.95, 0.0075], "spread": 0.16, "lean": 30, "upright": 0.36, "bow": 1.25, "dry": 0.16, "stems": 16, "stem": [1.05, 0.0013], "differs": 0.25, "sag": 24, "quads": [1, 6]},
   "season": "summer",
   "wind": 1.2,
   "flower": {"kind": "grass-seed", "size": 0.013, "n": 768, "per": 48, "shoot": 0.2, "twigs": 0, "way": "panicle", "wide": 0.02, "card": true, "stand": 0}

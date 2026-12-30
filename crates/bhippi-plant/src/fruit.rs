@@ -77,6 +77,22 @@ pub fn grow(s: &Spec, f: &Extra, g: &Grown) -> Vec<Mesh> {
         }
         return out;
     }
+    if f.kind == "shelf" {
+        // Bracket fungi: flat discs one above the other, half in the wood.
+        for (i, sh) in g.shoots.iter().enumerate() {
+            let side = Y.cross(sh.out).unit();
+            for k in 0..bunch {
+                let r = f.size * 0.5 * rng.from(0.55, 1.15);
+                let at = sh.at + side * (rng.near() * f.size * 1.1)
+                    - Y * (k as f64 * f.size * 0.42)
+                    + sh.out * (r * 0.18);
+                let one = usize::from(!f.second.is_empty() && (i + k) % 3 == 0);
+                let form = v(r, r * f.long, r);
+                ball(&mut out[one], at, form, 4, rng.next() * TAU, Sway::default());
+            }
+        }
+        return out;
+    }
     let all: Vec<&crate::grow::Shoot> = g.shoots.iter().filter(|s| s.seen > 0.62).collect();
     if all.is_empty() {
         return out;

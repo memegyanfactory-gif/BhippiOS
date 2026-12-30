@@ -40,6 +40,10 @@ pub struct Spec {
     /// Share of the leaves that is there.
     pub full: f64,
     pub tuft: Option<Tuft>,
+    pub log: Option<Log>,
+    pub cactus: Option<Cactus>,
+    /// Share of its limbs that is broken off (dead trees).
+    pub broken: f64,
     /// Palms and ferns.
     pub frond: Option<Frond>,
     /// Hedges, clipped balls and cones.
@@ -77,6 +81,9 @@ impl Default for Spec {
             wind: 1.0,
             full: 1.0,
             tuft: None,
+            log: None,
+            cactus: None,
+            broken: 0.0,
             frond: None,
             fill: None,
             foot: None,
@@ -325,6 +332,10 @@ pub struct Frond {
     pub stub_share: f64,
     /// How wide, how long and how thick one is, in metres.
     pub stub: [f64; 3],
+    /// Not leaflets but one sheet along the stalk (banana): how wide, in
+    /// metres, and how many tears it has.
+    pub sheet: f64,
+    pub tears: usize,
 }
 
 impl Default for Frond {
@@ -345,6 +356,8 @@ impl Default for Frond {
             stubs: 0,
             stub_share: 0.4,
             stub: [0.10, 0.14, 0.03],
+            sheet: 0.0,
+            tears: 0,
         }
     }
 }
@@ -402,6 +415,8 @@ pub struct Tuft {
     /// How far the outer ones lean, in degrees, and how far they bow over.
     pub lean: f64,
     pub bow: f64,
+    /// How far the stems lean against that.
+    pub upright: f64,
     /// Stems: how many, how high, how thick (radius), how unlike one another,
     /// how far their ends hang over, in degrees.
     pub stems: usize,
@@ -429,6 +444,7 @@ impl Default for Tuft {
             bed: [0.0; 2],
             lean: 28.0,
             bow: 0.9,
+            upright: 0.5,
             stems: 0,
             stem: [0.5, 0.002],
             differs: 0.2,
@@ -446,6 +462,86 @@ impl Tuft {
         let low = 0.45 + 0.55 * smooth(0.0, self.widest.max(0.02), t);
         let u = ((t - self.widest) / (1.0 - self.widest).max(0.05)).clamp(0.0, 1.0);
         low * mix((1.0 - u.powi(4)).max(0.0).sqrt(), 1.0 - u.powf(1.3), self.point).max(0.05)
+    }
+}
+
+/// A stump, or a trunk that lies on the ground.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Log {
+    /// How long the trunk is that lies there, in metres; 0: a stump.
+    pub long: f64,
+    /// Its thin end against its thick one.
+    pub thin: f64,
+    /// Which ends broke and are not sawn: the thick one, the thin one.
+    pub torn: [bool; 2],
+    /// What is left of limbs.
+    pub stubs: usize,
+    /// Share of the bark that has come off.
+    pub bare: f64,
+    /// Cut wood, its heart, how grey it has become, cracks from its middle.
+    pub wood: String,
+    pub heart: String,
+    pub weather: f64,
+    pub cracks: usize,
+}
+
+impl Default for Log {
+    fn default() -> Self {
+        Self {
+            long: 0.0,
+            thin: 0.85,
+            torn: [false; 2],
+            stubs: 0,
+            bare: 0.0,
+            wood: "#c9a878".into(),
+            heart: "#a47a4c".into(),
+            weather: 0.5,
+            cracks: 7,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Cactus {
+    /// Ribs round its trunk, and how deep the furrows are against its radius.
+    pub ribs: usize,
+    pub deep: f64,
+    pub arms: usize,
+    /// Places for flowers on each tip.
+    pub crown: usize,
+    /// Flat pads instead of columns: how many, and how long, wide and thick.
+    pub pads: usize,
+    pub pad: [f64; 3],
+    /// Spines in one tuft, how long and how wide they are, and from one tuft
+    /// to the next along a rib, in metres.
+    pub spines: usize,
+    pub spine: P2,
+    pub gap: f64,
+    pub color: String,
+    pub second: String,
+    pub felt: String,
+    pub spine_color: String,
+}
+
+impl Default for Cactus {
+    fn default() -> Self {
+        Self {
+            ribs: 16,
+            deep: 0.18,
+            arms: 0,
+            crown: 0,
+            pads: 0,
+            pad: [0.26, 0.18, 0.024],
+            spines: 5,
+            spine: [0.035, 0.0013],
+            gap: 0.0333,
+            color: "#7d955f".into(),
+            second: "#33502f".into(),
+            felt: "#a5967a".into(),
+            spine_color: "#cfc2a0".into(),
+        }
     }
 }
 

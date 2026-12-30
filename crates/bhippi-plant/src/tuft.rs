@@ -41,7 +41,7 @@ pub fn grow(s: &Spec) -> Result<Grown, String> {
         }
         taken.push(at);
         let long = f.stem[0] * rng.from(1.0 - f.differs, 1.0 + f.differs * 0.6);
-        let lean = (f.lean * mix(0.25, 1.0, t) * rng.from(0.6, 1.3)).to_radians();
+        let lean = (f.lean * f.upright * mix(0.25, 1.0, t) * rng.from(0.6, 1.3)).to_radians();
         let mut d = (Y * lean.cos() + way * lean.sin()).unit();
         let steps = 9;
         let mut p = at - Y * 0.015;

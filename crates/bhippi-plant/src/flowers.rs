@@ -32,7 +32,8 @@ fn columns(h: &Head) -> usize {
 /// rim lies there.
 fn form(p: &Petals, t: f64) -> f64 {
     let up = ((t / p.widest.max(0.05)).min(1.0) * PI / 2.0).sin();
-    let narrow = if p.blunt < 1.0 { mix(0.86, 0.26, p.blunt) } else { mix(0.26, 0.02, p.blunt - 1.0) };
+    let narrow =
+        if p.blunt < 1.0 { mix(0.86, 0.26, p.blunt) } else { mix(0.26, 0.02, p.blunt - 1.0) };
     mix(p.narrow, 1.0, up) * (1.0 - narrow * smooth(p.widest, 1.0, t))
 }
 
@@ -177,9 +178,8 @@ fn head(to: &mut Mesh, h: &Head, w: &Place, far: bool, rng: &mut Rng) {
     }
     if h.body.len() > 1 {
         let c = h.petals.len() as f64;
-        let uv = |x: f64, y: f64| {
-            [(c + 0.5 + (x - 0.5) * 0.92) / all as f64, 1.0 - (0.02 + 0.96 * y)]
-        };
+        let uv =
+            |x: f64, y: f64| [(c + 0.5 + (x - 0.5) * 0.92) / all as f64, 1.0 - (0.02 + 0.96 * y)];
         turned(to, &h.body, w.at, w.axis, w.size, if far { 6 } else { h.sides }, uv, w.sway);
     }
     let Some(s) = h.seeds.as_ref().filter(|_| !far) else { return };
@@ -206,7 +206,12 @@ fn head(to: &mut Mesh, h: &Head, w: &Place, far: bool, rng: &mut Rng) {
                 let o = j as f64 * PI / 2.0;
                 let d = a * o.cos() + b * o.sin();
                 let v = 1.0 - (0.04 + 0.92 * (0.5 * t + 0.5 * k as f64));
-                to.point(at + d * (wide * r) + dir * (h * long), (d + dir * 0.3).unit(), [u, v], w.sway);
+                to.point(
+                    at + d * (wide * r) + dir * (h * long),
+                    (d + dir * 0.3).unit(),
+                    [u, v],
+                    w.sway,
+                );
             }
         }
         for j in 0..4u32 {
@@ -261,7 +266,8 @@ fn paint(h: &Head) -> Result<Picture, String> {
             let (f0, f1) = if petals { h.petals[k].stain.into() } else { (0.1, 0.4) };
             let low = 1.0 - smooth(f0, f1.max(f0 + 1e-3), t + line * 0.16 + c * c * 0.05);
             let edge = smooth(0.62, 1.0, t.max(c.abs()) + blot * 0.12);
-            let own = 1.0 + (hash(look as i64, k as i64, 7) - 0.5) * if petals { 0.16 } else { 0.0 };
+            let own =
+                1.0 + (hash(look as i64, k as i64, 7) - 0.5) * if petals { 0.16 } else { 0.0 };
             *o = [0, 1, 2].map(|i| {
                 let c = mix(mix(mid[i], rim[i], edge), foot[i], low);
                 (c * own * (1.0 + 0.20 * line + 0.20 * blot)).clamp(0.0, 1.0) as f32
@@ -296,11 +302,16 @@ pub fn heads(
         if h.stalk > 0.0 {
             // Its own short stalk, bent where it nods.
             let long = h.stalk * rng.from(0.8, 1.2);
-            let mid = sh.at + sh.dir * (long * 0.6);
-            foot = mid + axis * (long * 0.4);
-            let r = h.stalk_r;
-            crate::dress::stem(thin, sh.at, mid, [r, r * 0.9], 5, [sway; 2], 0.2);
-            crate::dress::stem(thin, mid, foot, [r * 0.9, r], 5, [sway; 2], 0.2);
+            let bent = |t: f64| {
+                let (a, b) = (sh.at + sh.dir * (long * 0.6 * t), sh.at + sh.dir * (long * 0.6));
+                a.lerp(b + axis * (long * 0.6 * t), t)
+            };
+            foot = bent(1.0);
+            let (r, sides) = (h.stalk_r, if h.stalk_r > 0.006 { 8 } else { 5 });
+            for k in 0..4 {
+                let (a, b) = (bent(k as f64 / 4.0), bent((k + 1) as f64 / 4.0));
+                crate::dress::stem(thin, a, b, [r; 2], sides, [sway; 2], 0.2);
+            }
         }
         let look = (!h.mixed.is_empty()).then(|| (gone * 977.0) as usize % h.mixed.len().min(4));
         head(&mut to, h, &Place { at: foot, axis, size, sway, look }, far, &mut rng);
