@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 
 use bhippi_formats::Model;
-use rapier3d::parry::shape::Shape;
 use rapier3d::prelude::{ColliderHandle, Pose, Ray, SharedShape, Vector};
 
 use super::{Land, Landscape, solid};
@@ -193,6 +192,8 @@ struct Here {
     still: Option<ColliderHandle>,
     leaves: Vec<Option<ColliderHandle>>,
     at: Vec<M4>,
+    /// Which leaves are on their way: nobody is caught by one.
+    swings: Vec<bool>,
 }
 
 /// The pieces that are entities by now.
@@ -346,7 +347,7 @@ impl Here {
             };
             Some(physics.lay(entity, shape, solid::pose(&m)))
         });
-        let leaves = body
+        let leaves: Vec<Option<ColliderHandle>> = body
             .leaves
             .iter()
             .map(|l| {
@@ -361,24 +362,30 @@ impl Here {
         if let Some(simple) = simple {
             physics.stands(simple, false);
         }
-        let mut here = Self { entity, body, simple, still, leaves, at: Vec::new() };
-        here.follow(world, physics);
-        here
+        let at = body.places(world, entity);
+        for (leaf, at) in leaves.iter().zip(&at) {
+            if let Some(leaf) = leaf {
+                physics.place(*leaf, solid::pose(&math::mul(&m, at)));
+            }
+        }
+        let swings = vec![false; at.len()];
+        Self { entity, body, simple, still, leaves, at, swings }
     }
 
     /// Its leaves stand where they are drawn.
     fn follow(&mut self, world: &World, physics: &mut Physics3d) {
         let at = self.body.places(world, self.entity);
-        if at == self.at {
+        if at == self.at && !self.swings.contains(&true) {
             return;
         }
         let m = world.world_matrix(self.entity);
-        for (i, (leaf, at)) in self.leaves.iter().zip(&at).enumerate() {
-            if let Some(leaf) = leaf
-                && self.at.get(i) != Some(at)
-            {
-                physics.place(*leaf, solid::pose(&math::mul(&m, at)));
-            }
+        for (i, leaf) in self.leaves.iter().enumerate() {
+            let swings = self.at[i] != at[i];
+            let Some(leaf) = leaf.filter(|_| swings != self.swings[i]) else { continue };
+            // It is in the way again where it comes to rest.
+            physics.place(leaf, solid::pose(&math::mul(&m, &at[i])));
+            physics.stands(leaf, !swings);
+            self.swings[i] = swings;
         }
         self.at = at;
     }

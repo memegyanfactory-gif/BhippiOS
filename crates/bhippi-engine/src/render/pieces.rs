@@ -17,7 +17,9 @@ use super::lamps::{self, Source};
 use super::math::{self, M4, V3};
 use super::paint::{self, Kind};
 use super::views::Eye;
-use super::{GameRenderer, GpuModel, Light, LightKind, ObjectU, objects_buffer, round, screen};
+use super::{
+    GameRenderer, GpuModel, Light, LightKind, MeshRenderer, ObjectU, objects_buffer, round, screen,
+};
 use crate::day::Hour;
 use crate::land::close::Stands;
 use crate::land::{Land, Landscape};
@@ -380,7 +382,15 @@ impl GameRenderer {
             }
         }
         let before = pieces.still.len();
-        let close = world.query::<Stands>().map(|(_, s)| (s.set, s.seat)).collect();
+        // Those near by are drawn as entities as soon as their models are there.
+        let near: Vec<_> = world
+            .query::<Stands>()
+            .filter_map(|(e, s)| {
+                let file = world.get::<MeshRenderer>(e)?.model.clone()?;
+                Some(((s.set, s.seat), file))
+            })
+            .collect();
+        let close = near.into_iter().filter(|(_, f)| self.have(f, true)).map(|n| n.0).collect();
         let mut changed = before == 0 || close != pieces.close;
         pieces.close = close;
         for k in 0..pieces.kinds.len() {

@@ -414,9 +414,11 @@ impl Physics3d {
         let colliders = world.read_changes::<Collider>(&mut self.collider_cursor);
         let characters = world.read_changes::<Character>(&mut self.character_cursor);
         let mut rebuild: Vec<Entity> = Vec::new();
-        for ch in [&bodies, &colliders, &characters] {
+        for ch in [&bodies, &colliders] {
             rebuild.extend(ch.added.iter().chain(&ch.changed).chain(&ch.removed));
         }
+        // How fast somebody walks is not what they are made of.
+        rebuild.extend(characters.added.iter().chain(&characters.removed));
         rebuild.sort();
         rebuild.dedup();
         for e in rebuild {
@@ -747,9 +749,19 @@ mod tests {
         let x2 = w.get::<Transform>(hero).unwrap().translation[0];
         assert!((x2 - x1).abs() < 0.05, "stopped: {x1} → {x2}");
 
-        // Onto the slope, then stand still on it.
+        // A script may say how fast at every step.
+        w.insert(hero, MoveIntent { direction: [1.0, 0.0], jump: false });
+        for _ in 0..60 {
+            w.insert(hero, Character { speed: 2.0, ..Character::default() });
+            p.step(&mut w, dt);
+        }
+        let x3 = w.get::<Transform>(hero).unwrap().translation[0];
+        assert!((x3 - x2 - 2.0).abs() < 0.2, "walked about 2 m in 1 s: {x2} → {x3}");
+        w.insert(hero, MoveIntent::default());
+        w.insert(hero, Character::default());
+
+        // Put onto the slope, then stand still on it.
         w.insert(hero, Transform { translation: [10.0, 2.5, 0.0], ..Default::default() });
-        let mut p = Physics3d::default();
         for _ in 0..90 {
             p.step(&mut w, dt);
         }

@@ -9,6 +9,7 @@ use super::{
 };
 use crate::anim::{self, Parts};
 use crate::lamps::{self, Lamps};
+use crate::land::close::Stands;
 use crate::moves;
 use crate::wear::{self, Marks, Wear};
 use std::sync::Arc;
@@ -126,6 +127,10 @@ impl GameRenderer {
                 let world_m = world.world_matrix(e);
                 let at = [world_m[3][0], world_m[3][1], world_m[3][2]];
                 if let Some(file) = mr.model.clone() {
+                    // Until its model is there it is one of the many pieces.
+                    if world.has::<Stands>(e) && !self.have(&file, true) {
+                        continue;
+                    }
                     let marked = world.get::<Marks>(e).is_some_and(|m| m.count > 0);
                     let (file, own) = self.for_distance(&file, &world_m, (eye, height), marked);
                     by_distance |= !own;
