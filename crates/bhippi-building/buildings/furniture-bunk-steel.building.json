@@ -1,0 +1,61 @@
+{
+  "format": "bhippi-building",
+  "version": 1,
+  "name": "Barracks bunk",
+  "kind": "Bunk bed",
+  "category": "beds",
+  "order": 50108,
+  "about": "Steel posts and grey blankets, as they stand in rows in a barracks.",
+  "wear": "new",
+  "mats": {
+    "cloth2": "cloth_felt #5c614f/0.95",
+    "linen": "cloth_linen #eeeae1/0.95"
+  },
+  "parts": [
+    {
+      "t": "kit",
+      "kit": "f_bunk",
+      "at": [
+        0,
+        0,
+        0
+      ],
+      "with": {
+        "kind": 1,
+        "m": "iron",
+        "cover": "cloth2",
+        "seed": 3,
+        "fine": 1
+      }
+    }
+  ],
+  "knobs": [
+    {
+      "n": "Another one",
+      "key": "parts.0.with.seed",
+      "min": 1,
+      "max": 30,
+      "step": 1
+    }
+  ],
+  "places": [
+    {
+      "n": "lie",
+      "at": [
+        0,
+        0.56,
+        0.46
+      ],
+      "yaw": 90
+    },
+    {
+      "n": "lie",
+      "at": [
+        0,
+        1.52,
+        0.46
+      ],
+      "yaw": 90
+    }
+  ]
+}

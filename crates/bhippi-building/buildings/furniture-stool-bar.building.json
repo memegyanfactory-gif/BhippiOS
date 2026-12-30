@@ -1,0 +1,37 @@
+{
+  "format": "bhippi-building",
+  "version": 1,
+  "name": "Bar stool",
+  "kind": "Stool",
+  "category": "sofas and chairs",
+  "order": 50210,
+  "about": "High, with a ring for the feet.",
+  "wear": "new",
+  "parts": [
+    {
+      "t": "kit",
+      "kit": "f_stool",
+      "at": [
+        0,
+        0,
+        0
+      ],
+      "with": {
+        "high": 1,
+        "h": 0.74,
+        "fine": 1
+      }
+    }
+  ],
+  "places": [
+    {
+      "n": "sit",
+      "at": [
+        0,
+        0.74,
+        0
+      ],
+      "yaw": 0
+    }
+  ]
+}

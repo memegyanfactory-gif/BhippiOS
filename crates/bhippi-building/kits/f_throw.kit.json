@@ -1,6 +1,6 @@
 {
   "about": "A blanket laid over an edge: over a sofa's arm or a chair's back. Its fold runs along z at the origin's height, `l` and `l2` hang down on its sides, `t` is how thick the arm is",
-  "with": {"w": 0.62, "l": 0.42, "l2": 0.3, "t": 0.18, "m": "cloth2", "seed": 3, "fine": 0, "few": "=if(fine>0.5,0,0.014)"},
+  "with": {"w": 0.62, "l": 0.42, "l2": 0.3, "t": 0.18, "m": "cloth2", "seed": 3, "fine": 0, "few": "=if(fine>0.5,0,0.022)"},
   "parts": [
     {"t": "drape", "few": "=few*0.45", "size": ["=l+l2+t", "=w"], "off": ["=(l2-l)/2", 0], "over": [{"at": [0, -1.0, 0], "size": ["=t", 2.0, 3.0], "r": "=min(0.05,t*0.4)"}], "thick": 0.008, "puff": 0.2, "ruck": 0.35, "stiff": 0.35, "q": 0.045, "m": "$m", "seed": "=seed"}
   ]

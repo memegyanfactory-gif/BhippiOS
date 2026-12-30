@@ -1,0 +1,47 @@
+{
+  "format": "bhippi-building",
+  "version": 1,
+  "name": "Turned pedestal table",
+  "kind": "Round table",
+  "category": "tables",
+  "order": 50304,
+  "about": "One turned leg of walnut.",
+  "wear": "new",
+  "parts": [
+    {
+      "t": "kit",
+      "kit": "f_table_round",
+      "at": [
+        0,
+        0,
+        0
+      ],
+      "with": {
+        "kind": 1,
+        "r": 0.45,
+        "m": "walnut",
+        "foot": "walnut",
+        "fine": 1
+      }
+    }
+  ],
+  "knobs": [
+    {
+      "n": "Radius",
+      "key": "parts.0.with.r",
+      "min": 0.25,
+      "max": 0.6,
+      "step": 0.05
+    }
+  ],
+  "places": [
+    {
+      "n": "loot",
+      "at": [
+        0,
+        0.75,
+        0
+      ]
+    }
+  ]
+}

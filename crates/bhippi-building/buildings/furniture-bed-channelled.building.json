@@ -1,0 +1,71 @@
+{
+  "format": "bhippi-building",
+  "version": 1,
+  "name": "Channelled bed",
+  "kind": "Upholstered bed",
+  "category": "beds",
+  "order": 50101,
+  "about": "A head of upright channels, wide enough for two who turn over a lot.",
+  "wear": "new",
+  "mats": {
+    "cloth": "cloth_tweed #8d8579/0.95",
+    "cloth2": "cloth_linen #5f6f5c/0.95",
+    "linen": "cloth_linen #eeeae1/0.95",
+    "curtain": "cloth_knit #b98f6a/0.95"
+  },
+  "parts": [
+    {
+      "t": "kit",
+      "kit": "f_bed",
+      "at": [
+        0,
+        0,
+        0
+      ],
+      "with": {
+        "w": 1.8,
+        "head": 1,
+        "plain": 1,
+        "throw": 1,
+        "seed": 4,
+        "fine": 1
+      }
+    }
+  ],
+  "knobs": [
+    {
+      "n": "Width",
+      "key": "parts.0.with.w",
+      "min": 0.9,
+      "max": 1.8,
+      "step": 0.1
+    },
+    {
+      "n": "Another one",
+      "key": "parts.0.with.seed",
+      "min": 1,
+      "max": 30,
+      "step": 1
+    }
+  ],
+  "places": [
+    {
+      "n": "lie",
+      "at": [
+        -0.43,
+        0.62,
+        1.1
+      ],
+      "yaw": 0
+    },
+    {
+      "n": "lie",
+      "at": [
+        0.43,
+        0.62,
+        1.1
+      ],
+      "yaw": 0
+    }
+  ]
+}

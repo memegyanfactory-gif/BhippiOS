@@ -1,0 +1,75 @@
+{
+  "format": "bhippi-building",
+  "version": 1,
+  "name": "Buttoned double bed",
+  "kind": "Upholstered bed",
+  "category": "beds",
+  "order": 50100,
+  "about": "Buttoned head, box spring with a cord round it, down quilt folded back over a white sheet, two pillows each and a throw.",
+  "wear": "new",
+  "mats": {
+    "cloth": "cloth_velvet #5f7489/0.9",
+    "cloth2": "cloth_linen #bcab8f/0.95",
+    "linen": "cloth_linen #eeeae1/0.95",
+    "curtain": "cloth_knit #ddd4c3/0.95"
+  },
+  "parts": [
+    {
+      "t": "kit",
+      "kit": "f_bed",
+      "at": [
+        0,
+        0,
+        0
+      ],
+      "with": {
+        "w": 1.6,
+        "throw": 1,
+        "fine": 1
+      }
+    }
+  ],
+  "knobs": [
+    {
+      "n": "Width",
+      "key": "parts.0.with.w",
+      "min": 0.9,
+      "max": 1.8,
+      "step": 0.1
+    },
+    {
+      "n": "Made",
+      "key": "parts.0.with.made",
+      "min": 0,
+      "max": 1,
+      "step": 0.1
+    },
+    {
+      "n": "Another one",
+      "key": "parts.0.with.seed",
+      "min": 1,
+      "max": 30,
+      "step": 1
+    }
+  ],
+  "places": [
+    {
+      "n": "lie",
+      "at": [
+        -0.38,
+        0.62,
+        1.1
+      ],
+      "yaw": 0
+    },
+    {
+      "n": "lie",
+      "at": [
+        0.38,
+        0.62,
+        1.1
+      ],
+      "yaw": 0
+    }
+  ]
+}

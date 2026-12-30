@@ -1,0 +1,35 @@
+{
+  "format": "bhippi-building",
+  "version": 1,
+  "name": "Workshop stool",
+  "kind": "Stool",
+  "category": "sofas and chairs",
+  "order": 50209,
+  "about": "A thick round of oak on four steel tubes with a ring to rest the feet on.",
+  "wear": "new",
+  "parts": [
+    {
+      "t": "kit",
+      "kit": "f_stool",
+      "at": [
+        0,
+        0,
+        0
+      ],
+      "with": {
+        "fine": 1
+      }
+    }
+  ],
+  "places": [
+    {
+      "n": "sit",
+      "at": [
+        0,
+        0.46,
+        0
+      ],
+      "yaw": 0
+    }
+  ]
+}

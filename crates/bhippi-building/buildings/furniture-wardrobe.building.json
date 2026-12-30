@@ -1,0 +1,52 @@
+{
+  "format": "bhippi-building",
+  "version": 1,
+  "name": "Four-door wardrobe",
+  "kind": "Wardrobe",
+  "category": "storage",
+  "order": 50401,
+  "about": "Framed doors that open; clothes on the rail, folded ones on the shelves.",
+  "wear": "new",
+  "nodes": [
+    {
+      "n": "piece",
+      "kit": "f_wardrobe",
+      "at": [
+        0,
+        0,
+        0
+      ],
+      "with": {
+        "w": 2.0,
+        "seed": 2,
+        "fine": 1
+      }
+    }
+  ],
+  "knobs": [
+    {
+      "n": "Width",
+      "key": "nodes.0.with.w",
+      "min": 0.9,
+      "max": 2.8,
+      "step": 0.05
+    },
+    {
+      "n": "Another one",
+      "key": "nodes.0.with.seed",
+      "min": 1,
+      "max": 30,
+      "step": 1
+    }
+  ],
+  "places": [
+    {
+      "n": "loot",
+      "at": [
+        0.4,
+        0.35,
+        0.3
+      ]
+    }
+  ]
+}

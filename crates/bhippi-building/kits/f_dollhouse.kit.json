@@ -1,6 +1,6 @@
 {
   "about": "A doll's house, open in front, back at the origin",
-  "with": {"w": 0.62, "h": 0.78, "d": 0.3},
+  "with": {"w": 0.62, "h": 0.78, "d": 0.3, "fine": 0},
   "parts": [
     {"t": "box", "at": ["=-w/2+0.006", "=h*0.32", "=d/2"], "size": [0.012, "=h*0.64", "=d"], "r": 0, "m": "linen"},
     {"t": "box", "at": ["=w/2-0.006", "=h*0.32", "=d/2"], "size": [0.012, "=h*0.64", "=d"], "r": 0, "m": "linen"},

@@ -1,0 +1,37 @@
+{
+  "format": "bhippi-building",
+  "version": 1,
+  "name": "Bentwood chair",
+  "kind": "Chair",
+  "category": "sofas and chairs",
+  "order": 50208,
+  "about": "Bent beech, a round seat: the chair of coffee houses.",
+  "wear": "new",
+  "parts": [
+    {
+      "t": "kit",
+      "kit": "f_chair",
+      "at": [
+        0,
+        0,
+        0
+      ],
+      "with": {
+        "kind": 3,
+        "m": "walnut",
+        "fine": 1
+      }
+    }
+  ],
+  "places": [
+    {
+      "n": "sit",
+      "at": [
+        0,
+        0.46,
+        0
+      ],
+      "yaw": 0
+    }
+  ]
+}

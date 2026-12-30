@@ -1,0 +1,41 @@
+{
+  "format": "bhippi-building",
+  "version": 1,
+  "name": "Shoe rack",
+  "kind": "Shoe rack",
+  "category": "storage",
+  "order": 50406,
+  "about": "Two rows of shoes under a seat to put them on.",
+  "wear": "new",
+  "parts": [
+    {
+      "t": "kit",
+      "kit": "f_shoerack",
+      "at": [
+        0,
+        0,
+        0
+      ],
+      "with": {
+        "w": 0.95,
+        "fine": 1
+      }
+    }
+  ],
+  "knobs": [
+    {
+      "n": "Width",
+      "key": "parts.0.with.w",
+      "min": 0.6,
+      "max": 1.4,
+      "step": 0.05
+    },
+    {
+      "n": "Another one",
+      "key": "parts.0.with.seed",
+      "min": 1,
+      "max": 30,
+      "step": 1
+    }
+  ]
+}

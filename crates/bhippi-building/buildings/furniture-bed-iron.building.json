@@ -1,0 +1,71 @@
+{
+  "format": "bhippi-building",
+  "version": 1,
+  "name": "Iron bed",
+  "kind": "Iron bed",
+  "category": "beds",
+  "order": 50104,
+  "about": "Steel tubes with turned brass knobs, as in a farmhouse attic.",
+  "wear": "new",
+  "mats": {
+    "cloth": "cloth_weave #8c3f38/0.95",
+    "cloth2": "cloth_linen #e6e0d2/0.95",
+    "linen": "cloth_linen #eeeae1/0.95",
+    "curtain": "cloth_plaid #8c2f2a/0.95 #24363c"
+  },
+  "parts": [
+    {
+      "t": "kit",
+      "kit": "f_bed",
+      "at": [
+        0,
+        0,
+        0
+      ],
+      "with": {
+        "kind": 2,
+        "w": 1.4,
+        "throw": 1,
+        "seed": 3,
+        "plain": 1,
+        "fine": 1
+      }
+    }
+  ],
+  "knobs": [
+    {
+      "n": "Width",
+      "key": "parts.0.with.w",
+      "min": 0.8,
+      "max": 1.6,
+      "step": 0.1
+    },
+    {
+      "n": "Another one",
+      "key": "parts.0.with.seed",
+      "min": 1,
+      "max": 30,
+      "step": 1
+    }
+  ],
+  "places": [
+    {
+      "n": "lie",
+      "at": [
+        -0.33,
+        0.62,
+        1.1
+      ],
+      "yaw": 0
+    },
+    {
+      "n": "lie",
+      "at": [
+        0.33,
+        0.62,
+        1.1
+      ],
+      "yaw": 0
+    }
+  ]
+}

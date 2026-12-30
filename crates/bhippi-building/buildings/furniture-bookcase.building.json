@@ -1,0 +1,60 @@
+{
+  "format": "bhippi-building",
+  "version": 1,
+  "name": "Oak bookcase",
+  "kind": "Bookcase",
+  "category": "storage",
+  "order": 50400,
+  "about": "Six shelves; no two books are alike.",
+  "wear": "new",
+  "parts": [
+    {
+      "t": "kit",
+      "kit": "f_bookcase",
+      "at": [
+        0,
+        0,
+        0
+      ],
+      "with": {
+        "w": 1.1,
+        "h": 2.2,
+        "seed": 3,
+        "fine": 1
+      }
+    }
+  ],
+  "knobs": [
+    {
+      "n": "Width",
+      "key": "parts.0.with.w",
+      "min": 0.6,
+      "max": 1.6,
+      "step": 0.05
+    },
+    {
+      "n": "Height",
+      "key": "parts.0.with.h",
+      "min": 1.0,
+      "max": 2.5,
+      "step": 0.05
+    },
+    {
+      "n": "Another one",
+      "key": "parts.0.with.seed",
+      "min": 1,
+      "max": 30,
+      "step": 1
+    }
+  ],
+  "places": [
+    {
+      "n": "loot",
+      "at": [
+        0.3,
+        0.95,
+        0.2
+      ]
+    }
+  ]
+}

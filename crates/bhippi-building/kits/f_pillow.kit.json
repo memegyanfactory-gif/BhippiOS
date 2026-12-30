@@ -1,6 +1,6 @@
 {
   "about": "A cushion or a sleeping pillow, lying on the origin's height. soft: 0.2 a firm one, 1 one of feathers; pipe: radius of the cord in its seam, m2 its colour; dent 1: a head lay there",
-  "with": {"w": 0.45, "d": 0.45, "t": 0.15, "m": "cloth2", "m2": "$m", "soft": 0.6, "pipe": 0.0, "dent": 0, "n": "=clamp(round(w/0.028),12,28)", "seed": 1, "fine": 0, "few": "=if(fine>0.5,0,0.014)"},
+  "with": {"w": 0.45, "d": 0.45, "t": 0.15, "m": "cloth2", "m2": "$m", "soft": 0.6, "pipe": 0.0, "dent": 0, "n": "=clamp(round(w/0.028),12,28)", "seed": 1, "fine": 0, "few": "=if(fine>0.5,0,0.022)"},
   "parts": [
     {"t": "if", "is": "=1", "parts": [{"t": "if", "is": "=1", "parts": [{"t": "pillow", "at": [0, 0, 0], "few": "=few", "size": ["=w", "=d"], "high": "=t", "soft": "=soft", "pipe": "=pipe", "n": "=n", "m": "$m", "m2": "$m2", "seed": "=seed", "press": [["=0.05*(rnd(seed)-0.5)", "=t+0.10*(1-dent)+0.115", "=0.04*(rnd(seed+3)-0.5)", "=if(dent>0,0.17,0.02)"]]}]}]}
   ]

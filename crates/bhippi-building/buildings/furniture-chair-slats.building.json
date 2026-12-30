@@ -1,0 +1,36 @@
+{
+  "format": "bhippi-building",
+  "version": 1,
+  "name": "Slat-back chair",
+  "kind": "Chair",
+  "category": "sofas and chairs",
+  "order": 50205,
+  "about": "A kitchen chair of oak: tapered legs, slats in a bowed back.",
+  "wear": "new",
+  "parts": [
+    {
+      "t": "kit",
+      "kit": "f_chair",
+      "at": [
+        0,
+        0,
+        0
+      ],
+      "with": {
+        "kind": 0,
+        "fine": 1
+      }
+    }
+  ],
+  "places": [
+    {
+      "n": "sit",
+      "at": [
+        0,
+        0.46,
+        0
+      ],
+      "yaw": 0
+    }
+  ]
+}

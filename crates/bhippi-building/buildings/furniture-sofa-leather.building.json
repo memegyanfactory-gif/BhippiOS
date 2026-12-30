@@ -1,0 +1,66 @@
+{
+  "format": "bhippi-building",
+  "version": 1,
+  "name": "Leather sofa",
+  "kind": "Sofa",
+  "category": "sofas and chairs",
+  "order": 50202,
+  "about": "Hide the colour of chestnuts, grained and creased, over cushions one sinks into.",
+  "wear": "new",
+  "mats": {
+    "cloth": "hide #6e4026/0.5"
+  },
+  "parts": [
+    {
+      "t": "kit",
+      "kit": "f_sofa",
+      "at": [
+        0,
+        0,
+        0
+      ],
+      "with": {
+        "w": 2.2,
+        "pillows": 0,
+        "seed": 7,
+        "fine": 1
+      }
+    }
+  ],
+  "knobs": [
+    {
+      "n": "Width",
+      "key": "parts.0.with.w",
+      "min": 0.9,
+      "max": 3.2,
+      "step": 0.05
+    },
+    {
+      "n": "Another one",
+      "key": "parts.0.with.seed",
+      "min": 1,
+      "max": 30,
+      "step": 1
+    }
+  ],
+  "places": [
+    {
+      "n": "sit",
+      "at": [
+        -0.47,
+        0.46,
+        0.5
+      ],
+      "yaw": 0
+    },
+    {
+      "n": "sit",
+      "at": [
+        0.47,
+        0.46,
+        0.5
+      ],
+      "yaw": 0
+    }
+  ]
+}

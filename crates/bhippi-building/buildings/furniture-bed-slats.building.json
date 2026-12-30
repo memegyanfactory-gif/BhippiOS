@@ -1,0 +1,70 @@
+{
+  "format": "bhippi-building",
+  "version": 1,
+  "name": "Oak bed with slats",
+  "kind": "Wooden bed",
+  "category": "beds",
+  "order": 50102,
+  "about": "Tapered posts, a bowed rail over nine slats, side boards that hold the mattress.",
+  "wear": "new",
+  "mats": {
+    "cloth": "cloth_weave #e0dccf/0.95",
+    "cloth2": "cloth_ticking #e6e6e0/0.95 #6c8597",
+    "linen": "cloth_linen #eeeae1/0.95",
+    "curtain": "cloth_weave #7f95a3/0.95"
+  },
+  "parts": [
+    {
+      "t": "kit",
+      "kit": "f_bed",
+      "at": [
+        0,
+        0,
+        0
+      ],
+      "with": {
+        "kind": 1,
+        "w": 1.6,
+        "throw": 0,
+        "seed": 2,
+        "fine": 1
+      }
+    }
+  ],
+  "knobs": [
+    {
+      "n": "Width",
+      "key": "parts.0.with.w",
+      "min": 0.9,
+      "max": 1.8,
+      "step": 0.1
+    },
+    {
+      "n": "Another one",
+      "key": "parts.0.with.seed",
+      "min": 1,
+      "max": 30,
+      "step": 1
+    }
+  ],
+  "places": [
+    {
+      "n": "lie",
+      "at": [
+        -0.38,
+        0.62,
+        1.1
+      ],
+      "yaw": 0
+    },
+    {
+      "n": "lie",
+      "at": [
+        0.38,
+        0.62,
+        1.1
+      ],
+      "yaw": 0
+    }
+  ]
+}

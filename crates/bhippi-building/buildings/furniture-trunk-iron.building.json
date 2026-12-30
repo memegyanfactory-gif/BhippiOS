@@ -1,0 +1,38 @@
+{
+  "format": "bhippi-building",
+  "version": 1,
+  "name": "Iron-bound chest",
+  "kind": "Chest",
+  "category": "storage",
+  "order": 50405,
+  "about": "A lid of staves, iron bands with their rivets, a lock, and gold in it.",
+  "wear": "new",
+  "nodes": [
+    {
+      "n": "piece",
+      "kit": "f_trunk",
+      "at": [
+        0,
+        0,
+        0
+      ],
+      "with": {
+        "kind": 1,
+        "round": 1,
+        "fill": 2,
+        "h": 0.6,
+        "fine": 1
+      }
+    }
+  ],
+  "places": [
+    {
+      "n": "loot",
+      "at": [
+        0,
+        0.3,
+        0.24
+      ]
+    }
+  ]
+}

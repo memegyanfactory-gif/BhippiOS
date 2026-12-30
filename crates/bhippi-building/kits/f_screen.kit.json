@@ -1,8 +1,8 @@
 {
   "about": "A flat screen on a wall: the middle of its back at the origin. on 1: it shows a chart",
-  "with": {"w": 1.45, "on": 1},
+  "with": {"w": 1.45, "on": 1, "fine": 0},
   "parts": [
-    {"t": "box", "at": [0, 0, 0.035], "size": ["=w", "=w*0.57", 0.03], "r": 0.004, "m": "plastic"},
+    {"t": "if", "is": "=fine>0.5", "parts": [{"t": "box", "at": [0, 0, 0.035], "size": ["=w", "=w*0.57", 0.03], "r": 0.004, "m": "plastic"}], "else": [{"t": "box", "at": [0, 0, 0.035], "size": ["=w", "=w*0.57", 0.03], "r": 0, "m": "plastic"}]},
     {"t": "box", "at": [0, 0, 0.01], "size": ["=w*0.3", "=w*0.25", 0.02], "r": 0, "m": "dark"},
     {"t": "box", "at": [0, 0, 0.0505], "size": ["=w-0.024", "=w*0.57-0.024", 0.001], "r": 0, "m": "gloss"},
     {"t": "if", "is": "=on>0", "parts": [{"t": "screen", "at": [0, 0, 0.052], "size": ["=w-0.026", "=w*0.57-0.026"], "show": "status", "edge": 0.001}]}

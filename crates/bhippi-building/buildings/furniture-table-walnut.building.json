@@ -1,0 +1,53 @@
+{
+  "format": "bhippi-building",
+  "version": 1,
+  "name": "Walnut dining table",
+  "kind": "Table",
+  "category": "tables",
+  "order": 50301,
+  "about": "The same table, long enough for ten.",
+  "wear": "new",
+  "parts": [
+    {
+      "t": "kit",
+      "kit": "f_table",
+      "at": [
+        0,
+        0,
+        0
+      ],
+      "with": {
+        "w": 2.6,
+        "d": 1.0,
+        "m": "walnut",
+        "fine": 1
+      }
+    }
+  ],
+  "knobs": [
+    {
+      "n": "Long",
+      "key": "parts.0.with.w",
+      "min": 1.0,
+      "max": 2.8,
+      "step": 0.1
+    },
+    {
+      "n": "Wide",
+      "key": "parts.0.with.d",
+      "min": 0.7,
+      "max": 1.1,
+      "step": 0.05
+    }
+  ],
+  "places": [
+    {
+      "n": "loot",
+      "at": [
+        0.6,
+        0.75,
+        0.1
+      ]
+    }
+  ]
+}
