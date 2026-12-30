@@ -2,6 +2,7 @@
   "format": "bhippi-vehicle", "version": 1,
   "name": "Monoposto One", "category": "sports", "kind": "Formula single-seater", "order": 50,
   "about": "An open-wheel racer: four-element front wing, undercut side pods, halo, airbox and a rear wing whose ends roll into its plates.",
+  "views": [{"n": "Driver", "at": [0, 0.79, -0.03], "to": [0, 0.64, 1.2]}],
   "paint":  {"color": "#f1f3f5", "flakes": 0.25, "flake_mm": 0.3, "roughness": 0.4, "coat": 1.0, "coat_roughness": 0.02},
   "paint2": {"color": "#0d1a4a", "flakes": 0.5, "flake_mm": 0.3, "roughness": 0.38, "coat": 1.0, "coat_roughness": 0.02},
   "colors": {"caliper": "#ff3346", "letter": "#ff3346", "rim_dark": "#2b2e31", "screen": "#16303c"},

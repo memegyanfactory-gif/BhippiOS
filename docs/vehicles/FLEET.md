@@ -60,21 +60,21 @@ The page filters by them and the library's shelves use the same ones (`category`
 
 | Id | Name | Category | State |
 |---|---|---|---|
-| supercar | | sports | [~] |
-| hypercar | | sports | [~] |
-| gt-coupe | Marlowe GT | sports | [~] |
-| race-gt | | sports | [~] |
-| formula | Monoposto One | sports | [~] |
-| muscle | Ironside | sports | [~] |
-| sedan-lux | Regent | cars | [~] |
-| sedan-sport | | cars | [~] |
-| hatch-rally | Pepper | sports | [~] |
+| supercar | Vyra R | sports | [x] 227,059 quads; looked at from all sides, close up, inside and with every lamp by night |
+| hypercar | Halcyon LMX | sports | [x] 204,195 quads; looked at from all sides, close up, inside and with every lamp by night |
+| gt-coupe | Marlowe GT | sports | [x] 234,443 quads; looked at from all sides, close up, inside and with every lamp by night; exhausts, doors' lines and door handles mended |
+| race-gt | Torrent Cup | sports | [x] 226,678 quads; looked at from all sides, close up, in its cage and by night |
+| formula | Monoposto One | sports | [x] 126,216 quads; looked at from all sides, close up, from the driver's seat (halo, wheel with its display) and by night |
+| muscle | Ironside | sports | [x] 234,156 quads; looked at from all sides, close up, inside and by night; the owner's marked spots (front lamp, side window, door line, spoiler corner) mended |
+| sedan-lux | Regent | cars | [x] 270,244 quads; looked at from all sides, close up, from all seats and by night |
+| sedan-sport | Nocturne S | cars | [x] 239,008 quads; looked at from all sides, close up, from all seats and by night |
+| hatch-rally | Pepper | sports | [x] 243,068 quads; looked at from all sides, close up, inside and by night; its four bonnet lamps switch on |
 | suv-lux | Altara | offroad | [x] 289,216 quads, 0 folds, looked at from all sides and inside, every lamp by night |
 | suv-box | Bastion | offroad | [x] 270,371 quads, 0 folds, looked at from all sides and inside, every lamp by night |
 | offroad-4x4 | Burro 4x4 | offroad | [x] all four wheels, winch, open cabin, wear of a trail car: looked at from all sides and inside |
 | pickup | Boulder HD | trucks | [x] 294,305 quads, 0 folds, looked at from all sides and inside, every lamp by night |
 | semi | Longhaul 18 | trucks | [x] 380,451 quads, 0 folds, 9 mm uneven, looked at from all sides, cab and sleeper inside, every lamp |
-| truck-6x6 | Goliath 6x6 | trucks | [x] 445,214 quads, 0 folds, 0 mm uneven, looked at from all sides, cab and home inside, every lamp by night |
+| truck-6x6 | Mastodon 6x6 | trucks | [x] 445,214 quads, 0 folds, 0 mm uneven, looked at from all sides, cab and home inside, every lamp by night |
 
 ## Wave 2: one of everything the owner named
 
@@ -82,8 +82,8 @@ Named in the order they were asked for. Each is a base that later pieces are bui
 
 | Id | What | Category | State |
 |---|---|---|---|
-| tank-main | Modern main battle tank | army | |
-| tank-medium | Tank of the 1940s | army | |
+| tank-main | Modern main battle tank | army | [x] Aurochs 120: 367,135 quads; looked at from all sides, in the hull and the turret, at night; turret, gun, hatches move |
+| tank-medium | Tank of the 1940s | army | [x] Hobnail 75: 308,452 quads; looked at from all sides, inside, at night; turret, gun, hatches move |
 | airliner | Twin-engine airliner, cabin and cockpit | planes | [x] Halden 180: 426,200 quads, 0 mm uneven, looked at from all sides, open, gear up and inside |
 | prop-trainer | Single propeller plane | planes | [x] Ostrel T2: 179,600 quads, 0 mm uneven, looked at from all sides, open, gear up and inside |
 | jet-stealth | Twin-engine stealth fighter | jets | [x] Umbra S2: 214,700 quads, 32 mm of 52 m uneven (inside the intakes, not to be seen), looked at from all sides, bays with missiles open, gear up, engines on, cockpit |
@@ -95,18 +95,18 @@ Named in the order they were asked for. Each is a base that later pieces are bui
 | ufo-saucer | UFO with dome, inside | space | [x] Visitor 47: 151,834 quads, 0 mm uneven, 0 folds; looked at from above, below, near, three places in the round room, at night with drive and rim lit; moves: rim turns with its lamps, legs, steps |
 | flying-car | Flying car on ducted fans | flying | [x] Swallowtail Four: 97,114 quads, 0 mm uneven, 0 folds; looked at from all sides, near, driver's seat and behind, sunny and at night with all lamps; moves: canopy, fans tilt and turn, tail rudders, wheels, charging port |
 | garbage-truck | Garbage truck, rear loader with moving hopper | trucks | [x] Magpie 26: 388,079 quads, 0 folds, 0 mm uneven; seen from all sides, near, in the cab and at night; tailgate, press, blade and bin lift move |
-| minivan | Minivan, three rows | trucks | |
-| pickup-crew | Heavy double-cab pickup | trucks | |
-| scooter-city | Motor scooter | bikes | |
-| scooter-kick | Electric kick scooter | bikes | |
+| minivan | Minivan, three rows | trucks | [x] Homeward 8: 298,945 quads; looked at from all sides, three rows of seats, at night |
+| pickup-crew | Heavy double-cab pickup | trucks | [x] Drover 4500: 318,858 quads; looked at from all sides, front and rear seats, bed, at night |
+| scooter-city | Motor scooter | bikes | [x] Lisetta 125: 143,442 quads; looked at from all sides, near, from the saddle, at night; steering and both wheels turn |
+| scooter-kick | Electric kick scooter | bikes | [x] Flit 1: 73,224 quads; looked at from all sides, near, at night |
 | bike-super | Superbike | bikes | [x] Vireo RR: 198,503 quads, all four-sided; 0 folds; seen from all sides, near, in the saddle and at night (beam, high beam, indicators, tail, brake, plate lamp); fairing with its inner side; steering and both wheels turn; packed |
 | bike-cruiser | Cruiser | bikes | [x] Sundown 1700: 197,525 quads, all four-sided; 0 folds; V-twin with fins, pushrods and belt drive, wire wheels, leather saddles; seen from all sides, near, in the saddle and at night (three head lamps, indicators, tail, brake); steering and both wheels turn; packed |
-| bike-dirt | Dirt bike | bikes | |
-| bicycle-road | Road bicycle | bikes | |
-| jetski | Jet ski: motorboat and bike in one | boats | |
-| speedboat | Open speedboat | boats | |
-| yacht | Motor yacht with cabins | boats | |
-| cruise-ship | Cruise ship | ships | |
+| bike-dirt | Dirt bike | bikes | [x] Skirr 450: 142,619 quads; looked at from all sides, near, from the saddle, at night |
+| bicycle-road | Road bicycle | bikes | [x] Tarn SL: 108,747 quads; looked at from all sides, near, from the saddle, at night |
+| jetski | Jet ski: motorboat and bike in one | boats | [x] Mako RX 300: 55,671 quads; looked at from all sides, near, from the saddle, on the water |
+| speedboat | Open speedboat | boats | [x] Skylark 24: 172,332 quads; looked at from all sides, near, at the wheel, in the cabin, at night |
+| yacht | Motor yacht with cabins | boats | [x] Calypso 88: 523,112 quads; looked at from all sides, on deck, on the bridge, in saloon and cabins, at night |
+| cruise-ship | Cruise ship | ships | [x] Aurora Serenade: 1,066,199 quads; looked at from all sides, on deck, at the pools, on the bridge, on a balcony, at night with its windows lit |
 | battleship-heavy | The heaviest battleship: triple turrets, helipad aft | ships || [x] Sovereign: looked at from all sides, on deck and on its bridge; packed, numbers in `PIECES.md` |
 | carrier | Aircraft carrier: deck, island, lifts, helipads | ships || [x] Meridian: looked at from all sides, on deck and on its bridge; packed, numbers in `PIECES.md` |
 | destroyer | Destroyer with helipad and hangar | ships || [x] Halberd: looked at from all sides, on deck and on its bridge; packed, numbers in `PIECES.md` |

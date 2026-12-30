@@ -2,7 +2,7 @@
   "name": "Homeward 8",
   "kind": "Minivan, three rows",
   "category": "trucks",
-  "order": 4300,
+  "order": 4395,
   "about": "Eight seats, two sliding doors and a flat floor: football boots, a cello and the dog all fit at once.",
   "paint": {"color":"#5f7168", "flakes":0.8, "flake_mm":0.3, "roughness":0.36, "coat":1, "coat_roughness":0.02},
   "paint2": {"color":"#2a2d30", "flakes":0.4, "flake_mm":0.3, "roughness":0.36, "coat":1, "coat_roughness":0.02},
