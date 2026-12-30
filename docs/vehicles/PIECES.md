@@ -200,14 +200,14 @@ stands in `FLEET.md`. 419 pieces now.
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
 | tank-main | Aurochs 120 | Main battle tank | 364,465 | 10.5 m |
-| tank-medium | Hobnail 75 | Medium tank, 1940s | 308,392 | 6.7 m |
+| tank-medium | Hobnail 75 | Medium tank, 1940s | 307,430 | 6.7 m |
 | ifv | Bulwark 35 | Infantry fighting vehicle | 314,497 | 7.4 m |
-| howitzer | Basalt 155 | Self-propelled howitzer | 338,626 | 11.5 m |
+| howitzer | Basalt 155 | Self-propelled howitzer | 336,076 | 11.5 m |
 | air-defence | Hailstone 35 | Anti-aircraft tank | 318,613 | 8.1 m |
 | apc-tracked | Packhorse | Tracked troop carrier | 215,902 | 5.5 m |
-| recovery-tank | Anvil | Armoured recovery vehicle | 335,789 | 8.3 m |
-| bridge-layer | Causeway 60 | Armoured bridge layer | 403,486 | 10.0 m |
-| tank-light | Thistle 90 | Light tank | 269,842 | 7.9 m |
+| recovery-tank | Anvil | Armoured recovery vehicle | 333,239 | 8.3 m |
+| bridge-layer | Causeway 60 | Armoured bridge layer | 400,936 | 10.0 m |
+| tank-light | Thistle 90 | Light tank | 270,692 | 7.9 m |
 | amphib-carrier | Pelican | Amphibious troop carrier | 308,087 | 8.3 m |
 | tank-heavy | Bastion 90 | Heavy tank, 1940s | 337,769 | 9.3 m |
 | tank-destroyer | Badger 75 | Tank destroyer, 1940s | 239,337 | 7.3 m |
