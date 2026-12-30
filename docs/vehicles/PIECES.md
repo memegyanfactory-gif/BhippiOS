@@ -1,17 +1,17 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 397 pieces now.
+stands in `FLEET.md`. 403 pieces now.
 
 ## Race and sports cars (`sports`): 33
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
-| supercar | Vyra R | Mid-engine supercar | 226,587 | 4.5 m |
-| hypercar | Halcyon LMX | Le Mans hypercar | 203,299 | 5.0 m |
+| supercar | Vyra R | Mid-engine supercar | 227,059 | 4.5 m |
+| hypercar | Halcyon LMX | Le Mans hypercar | 204,195 | 5.0 m |
 | gt-coupe | Marlowe GT | Grand tourer coupe | 234,443 | 4.7 m |
-| race-gt | Torrent Cup | GT race car | 226,306 | 4.6 m |
-| formula | Monoposto One | Formula single-seater | 126,886 | 5.2 m |
+| race-gt | Torrent Cup | GT race car | 226,678 | 4.6 m |
+| formula | Monoposto One | Formula single-seater | 126,216 | 5.2 m |
 | muscle | Ironside V8 | Muscle car | 234,156 | 4.8 m |
 | hatch-rally | Pepper Rally | Rally hatchback | 243,068 | 4.2 m |
 | kart | Veloce KZ | Racing kart | 76,954 | 1.9 m |
@@ -46,7 +46,7 @@ stands in `FLEET.md`. 397 pieces now.
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
 | sedan-lux | Regent L | Luxury sedan | 270,244 | 5.4 m |
-| sedan-sport | Nocturne S | Sports sedan | 239,221 | 4.7 m |
+| sedan-sport | Nocturne S | Sports sedan | 239,008 | 4.7 m |
 | sedan-electric | Aeon E | Electric sedan | 231,325 | 4.7 m |
 | police-unmarked | Warden 5 | Unmarked police car | 259,524 | 4.9 m |
 | police-sedan | Warden Patrol | Police sedan | 265,057 | 5.0 m |
@@ -72,13 +72,17 @@ stands in `FLEET.md`. 397 pieces now.
 | hatch-school | Clover Learner | Driving-school car | 245,438 | 4.0 m |
 | robotaxi | Errand One | Self-driving taxi | 255,928 | 4.7 m |
 
-## SUVs and off-roaders (`offroad`): 11
+## SUVs and off-roaders (`offroad`): 15
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
-| suv-lux | Altara | Luxury SUV | 289,216 | 4.9 m |
-| suv-box | Bastion | Boxy off-road SUV | 270,371 | 4.9 m |
+| suv-lux | Altara | Luxury SUV | 289,130 | 4.9 m |
+| suv-box | Bastion | Boxy off-road SUV | 270,683 | 4.9 m |
 | offroad-4x4 | Burro 4x4 | Open 4x4 | 215,899 | 4.1 m |
+| suv-crossover | Tarn 4 | Compact crossover | 265,790 | 4.4 m |
+| suv-coupe | Altara C | Coupe SUV | 274,712 | 5.0 m |
+| suv-electric | Aeon X | Electric SUV | 270,315 | 4.8 m |
+| suv-police | Warden 9 Highway | Highway patrol SUV | 290,119 | 5.2 m |
 | dune-buggy | Surfbird 66 | Dune buggy | 171,868 | 3.8 m |
 | sand-rail | Dust Devil V8 | Sand rail | 197,649 | 4.3 m |
 | quad | Bramble 700 | Quad | 151,477 | 2.3 m |
@@ -88,16 +92,16 @@ stands in `FLEET.md`. 397 pieces now.
 | amphibian-8x8 | Otter 8x8 | Amphibious eight-wheeler | 150,479 | 3.1 m |
 | desert-racer | Dust Devil 88 | Desert racing truck | 268,340 | 4.8 m |
 
-## Trucks, vans and buses (`trucks`): 46
+## Trucks, vans and buses (`trucks`): 48
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
-| pickup | Boulder HD | Lifted pickup truck | 294,305 | 6.2 m |
+| pickup | Boulder HD | Lifted pickup truck | 294,215 | 6.2 m |
 | pickup-single | Boulder Work | Single-cab pickup | 341,792 | 6.1 m |
 | pickup-lifted | Boulder Summit | Lifted show pickup | 263,076 | 5.8 m |
 | pickup-utility | Boulder Service | Utility truck | 211,162 | 6.3 m |
 | pickup-crew | Drover 4500 | Heavy double-cab pickup | 318,858 | 6.7 m |
-| semi | Longhaul 18 | Semi tractor | 381,469 | 8.0 m |
+| semi | Longhaul 18 | Semi tractor | 402,401 | 8.0 m |
 | tractor-cabover | Meridian 500 | Cab-over tractor | 311,545 | 6.4 m |
 | tractor-electric | Meridian E6 | Electric tractor | 266,063 | 6.4 m |
 | truck-6x6 | Mastodon 6x6 | Expedition truck | 463,242 | 9.1 m |
@@ -113,6 +117,8 @@ stands in `FLEET.md`. 397 pieces now.
 | truck-dump | Meridian Site 41 | Dump truck | 477,499 | 8.8 m |
 | truck-crane | Meridian Site 26 | Crane truck | 361,156 | 9.9 m |
 | truck-skip | Meridian Skip 18 | Skip loader | 438,557 | 7.8 m |
+| truck-tow | Dunmore Recovery | Tow truck | 380,277 | 7.8 m |
+| truck-snow | Dunmore Winter 26 | Snow plough | 307,079 | 10.7 m |
 | trailer-box | Longway 53 | Box trailer | 311,973 | 14.8 m |
 | trailer-curtain | Linea 136 Curtain | Curtain trailer | 249,981 | 13.8 m |
 | trailer-tanker | Lattea 30 | Milk tank trailer | 152,486 | 13.5 m |
