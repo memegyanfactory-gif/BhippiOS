@@ -1996,44 +1996,19 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
-    fn how_long() {
-        let t = |name: &str, f: &dyn Fn() -> Geo| {
-            let a = std::time::Instant::now();
-            let g = f();
-            println!("{name}: {:.2} s, {} quads", a.elapsed().as_secs_f64(), g.q.len());
-            g
+    fn few_quads_keep_the_form() {
+        let whole = Pillow { size: [0.6, 0.5], side: 0.08, pipe: 0.004, ..Pillow::default() };
+        let a = pillow(&whole, None, &mat).unwrap();
+        let b = pillow(&Pillow { few: 0.014, ..whole }, None, &mat).unwrap();
+        assert!(b.q.len() * 2 < a.q.len(), "{} of {}", b.q.len(), a.q.len());
+        let reach = |g: &Geo, k: usize| {
+            g.p.iter()
+                .map(|p| p.axis(k))
+                .fold((f64::MAX, f64::MIN), |r, x| (r.0.min(x), r.1.max(x)))
         };
-        let seat = Pillow {
-            size: [0.74, 0.75],
-            high: 0.17,
-            side: 0.12,
-            corner: 0.05,
-            foam: 0.1,
-            soft: 0.55,
-            n: 12,
-            ..Pillow::default()
-        };
-        let g = t("seat", &|| pillow(&seat, None, &mat).unwrap());
-        let foam = Pillow { foam: 0.9, ..seat.clone() };
-        t("foam", &|| pillow(&foam, None, &mat).unwrap());
-        t("free pillow", &|| pillow(&Pillow { n: 14, ..Pillow::default() }, None, &mat).unwrap());
-        let on = Pillow { n: 14, at: [0.0, 0.4, 0.0], rot: [60.0, 10.0, 0.0], ..Pillow::default() };
-        t("thrown pillow", &|| pillow(&on, Some(&g), &mat).unwrap());
-        let over = vec![Body { at: [0.0, 0.0, 0.0], size: [1.6, 0.4, 2.0], ..Body::default() }];
-        let quilt = Drape {
-            size: [2.2, 2.0],
-            thick: 0.05,
-            puff: 0.9,
-            quilt: [5, 4],
-            back: 0.3,
-            over: over.clone(),
-            ground: Some(-0.4),
-            ..Drape::default()
-        };
-        t("quilt", &|| drape(&quilt, None, &mat).unwrap());
-        t("quilt upon", &|| drape(&quilt, Some(&g), &mat).unwrap());
-        let throw = Drape { size: [0.6, 2.0], q: 0.05, over, ..Drape::default() };
-        t("throw", &|| drape(&throw, None, &mat).unwrap());
+        for k in 0..3 {
+            let (a, b) = (reach(&a, k), reach(&b, k));
+            assert!((a.0 - b.0).abs() < 0.02 && (a.1 - b.1).abs() < 0.02, "{k}: {a:?} {b:?}");
+        }
     }
 }
