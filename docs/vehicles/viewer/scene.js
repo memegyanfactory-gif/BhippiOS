@@ -312,6 +312,7 @@
         const m = q.move && q.move.by === 'wheel' ? q.move : null, at = m ? m.at : q.at, ax = m ? m.axis : [1, 0, 0]; let r = 0; for (const p of q.prims) for (let i = p.first; i < p.first + p.count; i++) { const o = glb.idx[i] * 3, d = [glb.pos[o] - at[0], glb.pos[o + 1] - at[1], glb.pos[o + 2] - at[2]], x = V.dot(d, ax); r = Math.max(r, V.dot(d, d) - x * x); }
         q.round = { m, hub: [...at, this.rounds.indexOf(q) + 1], axle: [...ax, Math.max(0.01, Math.sqrt(r))] };
       }
+      this.places = glb.places || [];
       this.steer = 0; this.spin = 0; this.far = 0; this.top = 13; this.sway = null; this.own = []; this.dentTex = g.texture({ w: 64, h: 2, format: 'RGBA32F', nearest: true }); this.dentN = 0;
       // `twist`: how much further the right belt has run than the middle, and the left one less.
       this.twist = 0; this.turning = 0; this.bent = 0; BV.Belt.harness(this, glb.idx, glb.pos); BV.Belt.pull(this);

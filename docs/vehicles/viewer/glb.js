@@ -184,7 +184,7 @@
       return createImageBitmap(new Blob([new Uint8Array(buf, bin + (v.byteOffset || 0), v.byteLength)], { type: im.mimeType }), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
     }));
     const said = (k) => (j.nodes || []).map((n) => own(n)[k]).find((x) => x !== undefined && x !== null), told = said('lights');
-    return { pos, nor, uv, idx, groups, moves, mats, images, lo, hi, count: nv, lights: told && told.length ? told : null, waterline: said('waterline'), views: said('views') };
+    return { pos, nor, uv, idx, groups, moves, mats, images, lo, hi, count: nv, lights: told && told.length ? told : null, waterline: said('waterline'), views: said('views'), places: (said('places') || []).filter((p) => p && p.n && Array.isArray(p.at)) };
   };
 
   // For the wireframe: which of a triangle's three edges are real. The two

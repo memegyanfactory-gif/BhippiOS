@@ -119,7 +119,7 @@
   // One row for four of them, two for more.
   P.secsRow = function () { const n = this.elSecs.children.length; this.elSecs.hidden = n < 2; this.elSecs.style.setProperty('--n', n < 5 ? n : n < 7 ? 3 : 4); };
   // The surroundings a section was left in, or those it is shown in at first.
-  P.atHome = function (sec) { const a = this.app, out = Object.values(this.kept).map((q) => q.place).filter((p) => p && p !== 'studio').pop(), to = (this.kept[sec] || {}).place || SECTIONS[sec].home || out || BV.FIRST; if (a.look.place !== to) { if (a.slots.some((s) => s.car)) a.setPlace(to); else a.look.place = to; } };
+  P.atHome = function (sec) { const a = this.app; if (a.seat !== null) { a.seat = null; a.viewName = 'front34'; } const out = Object.values(this.kept).map((q) => q.place).filter((p) => p && p !== 'studio').pop(), to = (this.kept[sec] || {}).place || SECTIONS[sec].home || out || BV.FIRST; if (a.look.place !== to) { if (a.slots.some((s) => s.car)) a.setPlace(to); else a.look.place = to; } };
   // Another section: its kinds, and the choice it was left with.
   P.turnTo = function (sec, q = this.kept[sec] || {}) {
     const S = SECTIONS[sec], a = this.app, cats = this.catsOf(sec); this.sec = sec; this.cat = cats.includes(q.cat) ? q.cat : 'all'; this.by = q.by in MAKER ? q.by : ''; this.elFind.value = q.find || ''; this.words = this.elFind.value.toLowerCase().split(/\s+/).filter(Boolean);
