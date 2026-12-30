@@ -914,6 +914,17 @@ Its engine part (`crates/bhippi-engine`, `-player`, `-formats`, guide topic `veh
 - [ ] **U61.6** Tried for real with Claude and Codex: "put a police car and a helicopter in my game, switch the blue lights on, let it drive". Needs the owner's yes, since it uses their accounts.
 - [ ] **U61.7** Size of the program before and after, and how fast it starts.
 
+## U62 The basic library items become as good as the vehicles (owner, 2026-12-30: "can u improve on the basic stuff that our library have its very bad and basic")
+
+What is there: 16 props of our own with 148 to 3,008 triangles, one blurred colour and straight edges; they stand first on their shelves and give them their picture. Behind them 476 Poly Haven models (CC0, scans and high quality work) show no picture at all, and are downloaded when added.
+
+- [ ] **U62.1** Anvil, wooden barrel, oil drum, shipping crate, pillar, well, vase, traffic cone, boulder and short sword remade with the maker of the vehicles and buildings: true shapes and measures, rounded edges, real wood, metal, stone and clay, wear where hands and weather reach, and details that belong to it (hoops and rivets, bung, nails, masons' joints, rope and bucket). Each looked at from near and beside a photo-like reference in the mind's eye of its real counterpart, never beside the old one only. Old ids stay, so games that use them keep working.
+- [ ] **U62.2** Chair, stool, table, bookcase, park bench and street lamp come from the buildings' furniture and street pieces (the vehicle chat makes them) and take the places of the old six.
+- [ ] **U62.3** Kinds and knobs: each of them in a few versions (size, wood, colour, age, open or closed) through `changes`, as the vehicles have.
+- [ ] **U62.4** Every Poly Haven model has a picture in the panel. Their own preview pictures may not be passed on (their terms keep renders out of CC0), so we draw ours from the CC0 models, once, on this PC, and ship them small. Needs the owner's yes: some gigabytes are downloaded, in parts, and deleted again.
+- [ ] **U62.5** The six smart materials redrawn on a studio ball with real light, and a larger set (goes with U60).
+- [ ] **U62.6** On every shelf the best items stand first; the shelf's picture is one of them.
+
 ## U40 The git panel is slow and crooked (owner, 2026-12-27: "it took like 3 to 4 seconds to open … when I close the panel the full app runs smooth")
 
 Read from the code: every frame laid out every line of every changed file again and coloured it again, and opening ran one git process for each file. A spinner anywhere (a working chat, Background tasks) draws the whole window 30 times a second, so the panel's cost was paid 30 times a second.

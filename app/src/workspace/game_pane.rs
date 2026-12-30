@@ -1248,6 +1248,25 @@ impl GamePane {
         })
     }
 
+    fn demo_library(&mut self, what: &str, cx: &mut Context<Self>) {
+        self.side = Some(Side::Library);
+        self.open_library(cx);
+        let place = match what {
+            "library-shelf" => "vehicles",
+            "library-cars" => "vehicles/cars",
+            _ => "",
+        };
+        if let Some(p) = &self.library {
+            p.update(cx, |p, cx| {
+                p.go_to(place, cx);
+                if what == "library-item" {
+                    p.choose("starter/chair", cx);
+                }
+            });
+        }
+        cx.notify();
+    }
+
     pub fn demo(&mut self, what: &str, cx: &mut Context<Self>) {
         match what {
             "model-block" | "paint-clay" => {
@@ -1301,19 +1320,13 @@ impl GamePane {
                 self.reload_plan();
             }
             "library" | "library-item" | "library-shelf" | "library-cars" => {
-                self.side = Some(Side::Library);
-                self.open_library(cx);
-                let place = match what {
-                    "library-shelf" => "vehicles",
-                    "library-cars" => "vehicles/cars",
-                    _ => "",
-                };
-                if let Some(p) = &self.library {
-                    p.update(cx, |p, cx| p.go_to(place, cx));
-                }
-                if let Some(p) = self.library.as_ref().filter(|_| what == "library-item") {
-                    p.update(cx, |p, cx| p.choose("starter/chair", cx));
-                }
+                let what = what.to_string();
+                // The pane closes its panels when it turns to the chat's folder.
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(Duration::from_secs(4)).await;
+                    this.update(cx, |this, cx| this.demo_library(&what, cx)).ok();
+                })
+                .detach();
             }
             "held" => {
                 self.demo("playing", cx);

@@ -379,7 +379,6 @@ impl LibraryPanel {
                     .items_center()
                     .gap(px(4.))
                     .text_size(px(TEXT_META))
-                    .child(icon(Icon::Folder).size(px(12.)).text_color(theme.text_muted))
                     .child(
                         div()
                             .flex_1()
@@ -613,7 +612,7 @@ fn shelf_name(path: &str) -> String {
     let last = path.rsplit('/').next().unwrap_or(path);
     match last {
         "offroad" => return "Off-road".into(),
-        "army" => return "Tanks and army".into(),
+        "army" => return "Army".into(),
         "space" => return "Space".into(),
         "flying" => return "Flying cars".into(),
         "machines" => return "Work machines".into(),
