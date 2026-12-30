@@ -115,11 +115,13 @@ impl<'a> Dress<'a> {
         order.sort_by(f64::total_cmp);
         let share = (order.len() as f64 * self.s.leaf.fine) as usize;
         let edge = order.get(share).copied().unwrap_or(f64::MAX);
+        // Large ones are folded along their shoot.
+        let o_fold = if spray.x > 0.30 { 0.42 } else { 0.0 };
         for sh in &g.shoots {
             if low(sh) < edge {
                 to.n += self.shoot(sh, Y, &mut to.leaf, thin, &mut rng);
             } else {
-                self.card(sh, spray, 1.0, 0.42, &mut to.spray, &mut rng);
+                self.card(sh, spray, 1.0, o_fold, &mut to.spray, &mut rng);
                 to.n += spray.leaves;
             }
         }
@@ -228,7 +230,7 @@ impl<'a> Dress<'a> {
             let up = want.across(way).unit();
             let size = o.size * (0.80 + 0.36 * c) * if end { 0.85 } else { 1.0 };
             // In the sun paler, in the shade dark.
-            let light = (1.0 - sh.seen) * 2.2 + 1.4 * rng.next() - 0.25 * up.dot(sky);
+            let light = (1.0 - sh.seen) * 1.9 + 2.0 * rng.next() - 0.3 * up.dot(sky);
             let look = (light.max(0.0) * LOOKS as f64 / 3.0) as usize;
             let one = &self.blades[(own * 6.0) as usize % self.blades.len()];
             let stand = Stand { at, way, up, size };

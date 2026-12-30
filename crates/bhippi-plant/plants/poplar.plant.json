@@ -1,0 +1,24 @@
+{
+  "format": "bhippi-plant",
+  "version": 1,
+  "name": "Lombardy poplar",
+  "kind": "Broadleaf tree",
+  "category": "broadleaf",
+  "order": 40170,
+  "about": "A narrow column: every bough rises along the trunk.",
+  "habit": "spread",
+  "seed": 2,
+  "age": 0.8,
+  "height": 21,
+  "crown": {"shape": "column", "width": 4.2, "from": 0.03, "full": 0.9, "lumps": 0.9, "billows": 40, "shell": 0.8},
+  "trunk": {"r": 0.34, "taper": 0.8, "lean": 2, "bend": 2, "flare": 0.7, "roots": 6, "fork": 0.9},
+  "branches": [
+    {"n": 34, "angle": [12, 24], "length": 0.85, "up": 0.55, "gnarl": 0.2},
+    {"n": 5, "angle": [15, 28], "length": 0.8, "up": 0.6, "gnarl": 0.3},
+    {"up": 0.5, "gnarl": 0.3}
+  ],
+  "bark": "poplar",
+  "leaf": {"kind": "poplar", "size": 0.066, "n": 300000, "per": 8, "shoot": 0.38, "twigs": 4, "way": "alternate", "angle": 50, "droop": 0.2, "sky": 0.55, "fine": 0.02},
+  "season": "summer",
+  "wind": 1.0
+}

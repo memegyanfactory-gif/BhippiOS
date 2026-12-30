@@ -1,0 +1,24 @@
+{
+  "format": "bhippi-plant",
+  "version": 1,
+  "name": "Eucalyptus",
+  "kind": "Broadleaf tree",
+  "category": "broadleaf",
+  "order": 40230,
+  "about": "A pale smooth trunk, bark in strips, leaves that hang in high open clumps.",
+  "habit": "spread",
+  "seed": 5,
+  "age": 0.8,
+  "height": 23,
+  "crown": {"shape": "egg", "width": 12, "from": 0.4, "full": 0.5, "lumps": 1.0, "billows": 22, "shell": 0.55},
+  "trunk": {"r": 0.42, "taper": 0.6, "lean": 3, "bend": 7, "flare": 0.35, "roots": 6, "fork": 0.62},
+  "branches": [
+    {"n": 9, "angle": [22, 48], "length": 0.85, "up": 0.22, "gnarl": 0.7},
+    {"n": 6, "angle": [28, 50], "length": 0.85, "up": 0.2, "gnarl": 0.7},
+    {"up": 0.1, "gnarl": 0.4}
+  ],
+  "bark": "eucalyptus",
+  "leaf": {"kind": "eucalyptus", "size": 0.15, "n": 130000, "per": 9, "shoot": 0.48, "twigs": 4, "way": "alternate", "angle": 40, "droop": 0.95, "sky": 0.05, "fine": 0.02},
+  "season": "summer",
+  "wind": 1.0
+}

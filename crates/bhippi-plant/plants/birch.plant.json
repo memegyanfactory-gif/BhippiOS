@@ -1,0 +1,24 @@
+{
+  "format": "bhippi-plant",
+  "version": 1,
+  "name": "Silver birch",
+  "kind": "Broadleaf tree",
+  "category": "broadleaf",
+  "order": 40110,
+  "about": "White bark with black marks, a slender crown and thin twigs that hang.",
+  "habit": "spread",
+  "seed": 2,
+  "age": 0.8,
+  "height": 14,
+  "crown": {"shape": "egg", "width": 6.6, "from": 0.2, "full": 0.6, "lumps": 0.9, "billows": 22, "shell": 0.7},
+  "trunk": {"r": 0.145, "taper": 0.75, "lean": 2, "bend": 5, "flare": 0.35, "roots": 6, "fork": 0.88},
+  "branches": [
+    {"n": 16, "angle": [28, 52], "length": 0.75, "up": 0.12, "gnarl": 0.35},
+    {"n": 5, "angle": [30, 50], "length": 0.7, "up": -0.05, "gnarl": 0.4},
+    {"up": -0.1, "gnarl": 0.3}
+  ],
+  "bark": "birch",
+  "leaf": {"kind": "birch", "size": 0.052, "n": 150000, "per": 7, "shoot": 0.34, "twigs": 4, "way": "alternate", "angle": 58, "droop": 0.55, "sky": 0.35, "fine": 0.03, "hang": 1.5, "hangs": 420},
+  "season": "summer",
+  "wind": 1.0
+}

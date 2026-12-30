@@ -1,0 +1,24 @@
+{
+  "format": "bhippi-plant",
+  "version": 1,
+  "name": "Beech",
+  "kind": "Broadleaf tree",
+  "category": "broadleaf",
+  "order": 40120,
+  "about": "Smooth grey bark, strong limbs that rise, a dense crown.",
+  "habit": "spread",
+  "seed": 5,
+  "age": 0.8,
+  "height": 19,
+  "crown": {"shape": "dome", "width": 15, "from": 0.14, "full": 0.9, "lumps": 0.95, "billows": 20, "shell": 0.45},
+  "trunk": {"r": 0.52, "taper": 0.6, "lean": 2, "bend": 5, "flare": 0.8, "roots": 8, "fork": 0.42},
+  "branches": [
+    {"n": 11, "angle": [24, 62], "length": 0.8, "up": 0.22, "gnarl": 0.45},
+    {"n": 7, "angle": [30, 55], "length": 0.8, "up": 0.15, "gnarl": 0.5},
+    {"up": 0.1, "gnarl": 0.4}
+  ],
+  "bark": "beech",
+  "leaf": {"kind": "beech", "size": 0.078, "n": 560000, "per": 8, "shoot": 0.34, "twigs": 4, "way": "flat", "angle": 58, "droop": 0.2, "sky": 0.75, "fine": 0.014},
+  "season": "summer",
+  "wind": 1.0
+}

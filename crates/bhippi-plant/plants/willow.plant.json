@@ -1,0 +1,24 @@
+{
+  "format": "bhippi-plant",
+  "version": 1,
+  "name": "Weeping willow",
+  "kind": "Broadleaf tree",
+  "category": "broadleaf",
+  "order": 40150,
+  "about": "Limbs that arch, and long thin twigs that hang to the ground.",
+  "habit": "spread",
+  "seed": 4,
+  "age": 0.8,
+  "height": 11,
+  "crown": {"shape": "weep", "width": 12.5, "from": 0.1, "full": 0.8, "lumps": 0.8, "billows": 24, "shell": 0.6},
+  "trunk": {"r": 0.46, "taper": 0.6, "lean": 6, "bend": 12, "flare": 0.6, "roots": 6, "fork": 0.28},
+  "branches": [
+    {"n": 9, "angle": [24, 58], "length": 0.88, "up": 0.05, "gnarl": 0.6},
+    {"n": 7, "angle": [35, 60], "length": 0.9, "up": -0.05, "gnarl": 0.5},
+    {"up": -0.15, "gnarl": 0.3}
+  ],
+  "bark": "willow",
+  "leaf": {"kind": "willow", "size": 0.115, "n": 330000, "per": 26, "shoot": 0.6, "twigs": 0, "way": "alternate", "angle": 30, "droop": 0.5, "sky": 0.1, "fine": 0.012, "hang": 5.0, "hangs": 1500},
+  "season": "summer",
+  "wind": 1.3
+}

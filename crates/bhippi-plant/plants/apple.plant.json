@@ -1,0 +1,24 @@
+{
+  "format": "bhippi-plant",
+  "version": 1,
+  "name": "Apple tree",
+  "kind": "Broadleaf tree",
+  "category": "fruit",
+  "order": 40200,
+  "about": "An old orchard tree: a low crooked trunk and a wide crown.",
+  "habit": "spread",
+  "seed": 5,
+  "age": 0.8,
+  "height": 4.8,
+  "crown": {"shape": "dome", "width": 6.4, "from": 0.27, "full": 0.7, "lumps": 0.9, "billows": 20, "shell": 0.55},
+  "trunk": {"r": 0.165, "taper": 0.6, "lean": 6, "bend": 12, "flare": 0.5, "roots": 6, "fork": 0.3},
+  "branches": [
+    {"n": 7, "angle": [36, 72], "length": 0.85, "up": 0.12, "gnarl": 0.9},
+    {"n": 6, "angle": [40, 65], "length": 0.8, "up": 0.2, "gnarl": 0.9},
+    {"up": 0.2, "gnarl": 0.5}
+  ],
+  "bark": "apple",
+  "leaf": {"kind": "apple", "size": 0.074, "n": 70000, "per": 8, "shoot": 0.28, "twigs": 3, "way": "alternate", "angle": 58, "droop": 0.2, "sky": 0.55, "fine": 0.035},
+  "season": "summer",
+  "wind": 1.0
+}

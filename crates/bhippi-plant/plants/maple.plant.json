@@ -1,0 +1,24 @@
+{
+  "format": "bhippi-plant",
+  "version": 1,
+  "name": "Maple",
+  "kind": "Broadleaf tree",
+  "category": "broadleaf",
+  "order": 40130,
+  "about": "A round, closed crown of large pointed leaves in pairs.",
+  "habit": "spread",
+  "seed": 3,
+  "age": 0.8,
+  "height": 14,
+  "crown": {"shape": "dome", "width": 11, "from": 0.17, "full": 0.9, "lumps": 0.95, "billows": 17, "shell": 0.45},
+  "trunk": {"r": 0.27, "taper": 0.6, "lean": 2, "bend": 6, "flare": 0.5, "roots": 6, "fork": 0.4},
+  "branches": [
+    {"n": 10, "angle": [26, 66], "length": 0.8, "up": 0.2, "gnarl": 0.4},
+    {"n": 6, "angle": [35, 60], "length": 0.8, "up": 0.15, "gnarl": 0.7},
+    {"up": 0.1, "gnarl": 0.4}
+  ],
+  "bark": "maple",
+  "leaf": {"kind": "maple", "size": 0.115, "n": 240000, "per": 6, "shoot": 0.32, "twigs": 3, "way": "opposite", "angle": 60, "droop": 0.2, "sky": 0.55, "fine": 0.018},
+  "season": "summer",
+  "wind": 1.0
+}

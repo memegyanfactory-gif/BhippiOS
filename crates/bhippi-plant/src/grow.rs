@@ -67,12 +67,12 @@ pub struct Crown {
 impl Crown {
     pub fn new(s: &Spec) -> Result<Crown, String> {
         let form = match s.crown.shape.as_str() {
-            "dome" => [0.36, 2.2, 2.2, 0.40, 0.5],
+            "dome" => [0.34, 2.0, 1.75, 0.36, 0.56],
             "ball" => [0.50, 2.0, 2.0, 0.0, 0.5],
-            "egg" => [0.36, 2.2, 1.7, 0.25, 0.62],
+            "egg" => [0.33, 2.0, 1.5, 0.25, 0.68],
             "cone" => [0.07, 2.0, 1.06, 0.62, 1.0],
             "spire" => [0.10, 2.0, 1.4, 0.6, 1.0],
-            "column" => [0.38, 2.6, 2.4, 0.42, 0.55],
+            "column" => [0.40, 1.5, 1.8, 0.30, 0.62],
             "vase" => [0.68, 1.15, 2.4, 0.10, 0.6],
             "umbrella" => [0.42, 1.1, 3.6, 0.0, 0.5],
             "weep" => [0.52, 3.0, 2.1, 0.80, 0.5],
@@ -621,6 +621,15 @@ fn finish(s: &Spec, n: &Nodes, crown: &Crown, step: f64) -> Grown {
         }
         // It gets thinner on the way even where nothing leaves it.
         let last = b.p.len() as f64 - 1.0;
+        if on.is_none() && s.trunk.fork < 0.9 {
+            // A trunk that parts gets thinner towards that place, soon where it
+            // is thick.
+            let low = s.height * s.trunk.fork;
+            let share = (s.trunk.r * 3.4 / low).clamp(0.0, 0.42);
+            for (p, r) in b.p.iter().zip(&mut b.r) {
+                *r *= 1.0 - 0.78 * s.trunk.taper * smooth(1.0 - share, 1.06, p.y / low);
+            }
+        }
         if on.is_some() || s.trunk.fork > 0.9 {
             let thin = s.trunk.taper * 0.35;
             for (k, r) in b.r.iter_mut().enumerate() {
@@ -658,7 +667,7 @@ pub fn swayed(all: &mut [Branch]) {
 
 /// Roots that leave the foot and go under.
 fn roots(s: &Spec, g: &mut Grown) {
-    if s.trunk.roots == 0 || s.trunk.stems > 1 {
+    if s.trunk.roots == 0 || s.trunk.stems > 1 || s.trunk.flare < 0.65 {
         return;
     }
     let mut rng = Rng::part(s.seed, 5);
@@ -667,8 +676,8 @@ fn roots(s: &Spec, g: &mut Grown) {
         let round = root_at(s, i);
         let mut d = v(round.cos(), 0.0, round.sin());
         let long = r * rng.from(1.6, 3.0) * (0.5 + s.trunk.flare);
-        let thick = r * rng.from(0.26, 0.36);
-        let mut p = d * (r * 0.70) + Y * (r * 0.16);
+        let thick = r * rng.from(0.20, 0.30);
+        let mut p = d * (r * 0.80) + Y * (r * 0.05);
         let mut b = Branch { root: true, on: None, ..Branch::default() };
         let steps = 9;
         for k in 0..=steps {
@@ -678,7 +687,7 @@ fn roots(s: &Spec, g: &mut Grown) {
             d = turn(d, Y, rng.near() * 0.42);
             p += d * (long / steps as f64);
             // Its back shows, further out only here and there.
-            p.y = mix(r * 0.16, -thick * 1.15, smooth(0.0, 0.9, t + 0.11));
+            p.y = mix(r * 0.05, -thick * 1.05, smooth(0.0, 1.0, t + 0.11));
         }
         b.sway = vec![0.0; b.p.len()];
         g.branches.push(b);
@@ -717,7 +726,7 @@ fn hang(s: &Spec, g: &mut Grown, crown: &Crown) {
         let out = (p - crown.axis(p.y)).unit();
         let mut d = (out * 0.8 + rng.way() * 0.5 + Y * 0.35).unit();
         let long = (l.hang * rng.from(0.55, 1.15)).min((p.y - 0.25).max(0.2) * 1.02);
-        let steps = ((long / 0.16) as usize).clamp(4, 22);
+        let steps = ((long / l.shoot).round() as usize).clamp(4, 24);
         let one = long / steps as f64;
         let r = 0.0042;
         let mut w = Branch { on: Some((on, at)), limb, ..Branch::default() };
@@ -765,7 +774,10 @@ fn shoots(s: &Spec, g: &mut Grown, crown: &Crown) {
     for (i, b) in g.branches.iter().enumerate().filter(|(_, b)| !b.root) {
         for k in 1..b.p.len() {
             let out = crown.out(b.p[k]);
-            if b.r[k] > thin || out < inner {
+            if b.r[k] > thin
+                || out < inner
+                || b.p[k].y < crown.low - 0.05 * (crown.high - crown.low)
+            {
                 continue;
             }
             let end = if k + 1 == b.p.len() { 2.2 } else { 1.0 };

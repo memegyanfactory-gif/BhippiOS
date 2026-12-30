@@ -1,0 +1,24 @@
+{
+  "format": "bhippi-plant",
+  "version": 1,
+  "name": "Plane",
+  "kind": "Broadleaf tree",
+  "category": "broadleaf",
+  "order": 40160,
+  "about": "The city tree: bark that falls in patches, a wide crown of large leaves.",
+  "habit": "spread",
+  "seed": 6,
+  "age": 0.8,
+  "height": 19,
+  "crown": {"shape": "dome", "width": 17, "from": 0.2, "full": 0.85, "lumps": 1.0, "billows": 18, "shell": 0.5},
+  "trunk": {"r": 0.52, "taper": 0.6, "lean": 2, "bend": 6, "flare": 0.45, "roots": 6, "fork": 0.36},
+  "branches": [
+    {"n": 9, "angle": [28, 68], "length": 0.8, "up": 0.12, "gnarl": 0.6},
+    {"n": 6, "angle": [35, 60], "length": 0.8, "up": 0.15, "gnarl": 0.7},
+    {"up": 0.1, "gnarl": 0.4}
+  ],
+  "bark": "plane",
+  "leaf": {"kind": "plane", "size": 0.15, "n": 240000, "per": 6, "shoot": 0.4, "twigs": 3, "way": "alternate", "angle": 58, "droop": 0.2, "sky": 0.55, "fine": 0.018},
+  "season": "summer",
+  "wind": 1.0
+}

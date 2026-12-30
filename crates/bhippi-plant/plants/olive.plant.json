@@ -1,0 +1,24 @@
+{
+  "format": "bhippi-plant",
+  "version": 1,
+  "name": "Olive",
+  "kind": "Broadleaf tree",
+  "category": "fruit",
+  "order": 40190,
+  "about": "An old trunk, twisted and hollowed; narrow grey-green leaves in loose clumps.",
+  "habit": "spread",
+  "seed": 3,
+  "age": 0.8,
+  "height": 5.4,
+  "crown": {"shape": "dome", "width": 6.0, "from": 0.28, "full": 0.55, "lumps": 1.0, "billows": 16, "shell": 0.6},
+  "trunk": {"r": 0.36, "taper": 0.3, "lean": 6, "bend": 16, "flare": 0.7, "roots": 6, "fork": 0.3, "flutes": 1.0, "twist": 0.35},
+  "branches": [
+    {"n": 6, "angle": [28, 58], "length": 0.8, "up": 0.2, "gnarl": 1.1},
+    {"n": 6, "angle": [35, 65], "length": 0.8, "up": 0.2, "gnarl": 1.0},
+    {"up": 0.2, "gnarl": 0.5}
+  ],
+  "bark": "olive",
+  "leaf": {"kind": "olive", "size": 0.058, "n": 150000, "per": 14, "shoot": 0.26, "twigs": 4, "way": "opposite", "angle": 42, "droop": 0.05, "sky": 0.3, "fine": 0.03},
+  "season": "summer",
+  "wind": 1.0
+}

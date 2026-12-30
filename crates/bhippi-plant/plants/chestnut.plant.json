@@ -1,0 +1,24 @@
+{
+  "format": "bhippi-plant",
+  "version": 1,
+  "name": "Horse chestnut",
+  "kind": "Broadleaf tree",
+  "category": "broadleaf",
+  "order": 40180,
+  "about": "A high dome of large leaves, each a hand of seven.",
+  "habit": "spread",
+  "seed": 4,
+  "age": 0.8,
+  "height": 17,
+  "crown": {"shape": "dome", "width": 14, "from": 0.12, "full": 0.95, "lumps": 0.95, "billows": 18, "shell": 0.42},
+  "trunk": {"r": 0.46, "taper": 0.6, "lean": 2, "bend": 6, "flare": 0.6, "roots": 6, "fork": 0.4},
+  "branches": [
+    {"n": 10, "angle": [28, 70], "length": 0.8, "up": 0.1, "gnarl": 0.45},
+    {"n": 6, "angle": [35, 60], "length": 0.8, "up": -0.05, "gnarl": 0.5},
+    {"up": 0.05, "gnarl": 0.4}
+  ],
+  "bark": "chestnut",
+  "leaf": {"kind": "chestnut", "size": 0.155, "n": 80000, "per": 6, "shoot": 0.42, "twigs": 1, "way": "opposite", "angle": 66, "droop": 0.35, "sky": 0.7, "fine": 0.014},
+  "season": "summer",
+  "wind": 1.0
+}

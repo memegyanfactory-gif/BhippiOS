@@ -12,7 +12,7 @@
   "vein_n": 6,
   "vein_angle": 48,
   "spring": ["#a7c25a", "#90b04a"],
-  "summer": ["#5f8a3c", "#456e2e"],
+  "summer": ["#507430", "#3a5c25"],
   "autumn": ["#d9b43c", "#c39a30"],
   "late": ["#a88434", "#7f6230"],
   "vein": "#b2c884",

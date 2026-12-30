@@ -192,6 +192,7 @@ pub fn make(s: &Spec, far: bool, fetch: Fetch<'_>) -> Result<Plant, String> {
                 base_color_texture: Some(c),
                 normal_texture: Some(n),
                 cutoff: 0.4,
+                roughness: l.rough.max(0.72) as f32,
                 ..green_like
             });
             meshes.push(green.spray.scene("sprays", m));

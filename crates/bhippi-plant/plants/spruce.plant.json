@@ -3,7 +3,7 @@
   "version": 1,
   "name": "Norway spruce",
   "kind": "Conifer",
-  "category": "conifer",
+  "category": "conifers",
   "order": 41000,
   "about": "A forest spruce that stands free: boughs in rounds down to the ground, hanging fans, tips that turn up.",
   "habit": "tiers",
