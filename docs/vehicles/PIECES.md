@@ -115,15 +115,15 @@ stands in `FLEET.md`. 419 pieces now.
 | garbage-side | Magpie Reach 22 | Garbage truck, side loader | 335,999 | 8.7 m |
 | street-sweeper | Brushtail 15 | Street sweeper | 318,302 | 7.3 m |
 | truck-ladder | Redwing Reach 32 | Turntable ladder | 346,807 | 10.0 m |
-| truck-fridge | Meridian Frost | Refrigerated truck | 481,606 | 10.4 m |
+| truck-fridge | Meridian Frost | Refrigerated truck | 465,982 | 10.4 m |
 | truck-tanker | Meridian Lumena | Fuel tanker | 335,691 | 10.2 m |
 | truck-mixer | Meridian Site 32 | Concrete mixer | 362,457 | 10.2 m |
 | truck-dump | Meridian Site 41 | Dump truck | 477,499 | 8.8 m |
 | truck-crane | Meridian Site 26 | Crane truck | 361,156 | 9.9 m |
 | truck-skip | Meridian Skip 18 | Skip loader | 438,557 | 7.8 m |
-| truck-tow | Dunmore Recovery | Tow truck | 380,277 | 7.8 m |
-| truck-snow | Dunmore Winter 26 | Snow plough | 307,167 | 10.7 m |
-| truck-carrier | Dunmore Autohaul | Car carrier | 571,831 | 10.2 m |
+| truck-tow | Dunmore Recovery | Tow truck | 327,145 | 7.8 m |
+| truck-snow | Dunmore Winter 26 | Snow plough | 307,615 | 10.7 m |
+| truck-carrier | Dunmore Autohaul | Car carrier | 572,135 | 10.2 m |
 | trailer-box | Longway 53 | Box trailer | 311,973 | 14.8 m |
 | trailer-curtain | Linea 136 Curtain | Curtain trailer | 249,981 | 13.8 m |
 | trailer-tanker | Lattea 30 | Milk tank trailer | 152,486 | 13.5 m |
@@ -203,15 +203,15 @@ stands in `FLEET.md`. 419 pieces now.
 | tank-medium | Hobnail 75 | Medium tank, 1940s | 308,392 | 6.7 m |
 | ifv | Bulwark 35 | Infantry fighting vehicle | 314,497 | 7.4 m |
 | howitzer | Basalt 155 | Self-propelled howitzer | 338,626 | 11.5 m |
-| air-defence | Hailstone 35 | Anti-aircraft tank | 321,283 | 8.1 m |
-| apc-tracked | Packhorse | Tracked troop carrier | 215,172 | 5.5 m |
-| recovery-tank | Anvil | Armoured recovery vehicle | 335,909 | 8.3 m |
-| bridge-layer | Causeway 60 | Armoured bridge layer | 402,850 | 10.0 m |
+| air-defence | Hailstone 35 | Anti-aircraft tank | 321,163 | 8.1 m |
+| apc-tracked | Packhorse | Tracked troop carrier | 215,052 | 5.5 m |
+| recovery-tank | Anvil | Armoured recovery vehicle | 335,789 | 8.3 m |
+| bridge-layer | Causeway 60 | Armoured bridge layer | 403,486 | 10.0 m |
 | tank-light | Thistle 90 | Light tank | 269,802 | 7.9 m |
-| amphib-carrier | Pelican | Amphibious troop carrier | 310,769 | 8.3 m |
+| amphib-carrier | Pelican | Amphibious troop carrier | 310,649 | 8.3 m |
 | tank-heavy | Bastion 90 | Heavy tank, 1940s | 337,769 | 9.3 m |
-| tank-destroyer | Badger 75 | Tank destroyer, 1940s | 239,605 | 7.3 m |
-| tank-1917 | Old Rhino | Heavy tank, 1917 | 299,484 | 7.2 m |
+| tank-destroyer | Badger 75 | Tank destroyer, 1940s | 239,545 | 7.3 m |
+| tank-1917 | Old Rhino | Heavy tank, 1917 | 299,424 | 7.2 m |
 | gun-towed | Longbow 105 | Field howitzer, 1940s | 48,816 | 5.5 m |
 | apc-wheeled | Vanguard 8x8 | Wheeled carrier 8x8 | 268,169 | 6.9 m |
 | armoured-car | Kestrel 37 | Armoured car, 1940s | 183,002 | 4.7 m |
@@ -248,10 +248,10 @@ stands in `FLEET.md`. 419 pieces now.
 | drone-patrol | Vesper 4 | Long-range drone | 88,143 | 16.3 m |
 | prop-duster | Locust 800 | Crop duster | 161,618 | 17.4 m |
 | prop-aerobatic | Zephyr 330 | Aerobatic plane | 64,492 | 7.8 m |
-| jet-business | Solace 650 | Business jet | 274,759 | 26.6 m |
+| jet-business | Solace 650 | Business jet | 274,583 | 26.6 m |
 | prop-bush | Tamarack 180 | Bush plane | 135,564 | 11.0 m |
 | prop-seaplane | Loon 4 | Seaplane | 154,682 | 13.8 m |
-| prop-racer | Meteor R36 | Racing plane of the 1930s | 77,085 | 8.4 m |
+| prop-racer | Meteor R36 | Racing plane of the 1930s | 77,415 | 8.4 m |
 | prop-triplane | Kestrel 17 | Fighter triplane of 1917 | 85,600 | 7.3 m |
 | prop-gull | Cormorant G4 | Carrier fighter of the 1940s | 120,528 | 12.4 m |
 | prop-twinboom | Gemini P2 | Twin-boom fighter of the 1940s | 174,940 | 14.8 m |
@@ -289,7 +289,7 @@ stands in `FLEET.md`. 419 pieces now.
 | jet-wing | Nocturne B3 | Stealth bomber | 192,023 | 40.0 m |
 | jet-drone | Revenant X2 | Carrier-borne combat drone | 91,882 | 15.8 m |
 | jet-sixth | Aether NX | Sixth-generation prototype | 229,845 | 20.9 m |
-| jet-strike | Drake 34 | Side-by-side strike fighter | 329,613 | 23.0 m |
+| jet-strike | Drake 34 | Side-by-side strike fighter | 332,487 | 23.0 m |
 
 ## Helicopters (`helicopters`): 20
 
@@ -450,13 +450,13 @@ stands in `FLEET.md`. 419 pieces now.
 | ship-gas | Arctic Halo | Gas carrier | 346,698 | 292.1 m |
 | ferry | Linden Star | Car ferry | 613,016 | 187.0 m |
 | ship-cars | Blue Quarter | Car carrier | 752,576 | 201.7 m |
-| ship-heavy | Atlas Bearer | Heavy lift ship | 265,960 | 218.0 m |
-| icebreaker | Polar Vigil | Icebreaker | 226,807 | 127.6 m |
-| ship-research | Tethys Explorer | Research ship | 173,941 | 92.9 m |
-| ship-hospital | Haven | Hospital ship | 330,160 | 219.6 m |
+| ship-heavy | Atlas Bearer | Heavy lift ship | 268,126 | 218.0 m |
+| icebreaker | Polar Vigil | Icebreaker | 227,435 | 127.6 m |
+| ship-research | Tethys Explorer | Research ship | 174,535 | 92.9 m |
+| ship-hospital | Haven | Hospital ship | 330,909 | 219.6 m |
 | ship-liner | Empress Aurelia | Ocean liner of 1912 | 536,276 | 271.0 m |
-| paddle-steamer | Magnolia Belle | Paddle steamer | 287,022 | 80.2 m |
-| tall-ship | Windhover | Full-rigged tall ship | 165,661 | 94.6 m |
+| paddle-steamer | Magnolia Belle | Paddle steamer | 285,164 | 80.2 m |
+| tall-ship | Windhover | Full-rigged tall ship | 165,845 | 94.6 m |
 | cruise-ship | Aurora Serenade | Cruise ship | 1,066,199 | 334.5 m |
 
 ## Work machines (`machines`): 25
