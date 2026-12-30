@@ -1,0 +1,23 @@
+{
+  "format": "bhippi-plant",
+  "version": 1,
+  "name": "Golden barrel cactus",
+  "kind": "Cactus",
+  "category": "cacti",
+  "order": 48010,
+  "about": "A ball of sharp ribs under a net of golden spines.",
+  "habit": "cactus",
+  "seed": 2,
+  "age": 0.8,
+  "height": 0.62,
+  "crown": {"shape": "ball", "width": 0.75},
+  "trunk": {"r": 0.33, "bend": 0, "flare": 0, "roots": 0, "taper": 0.1},
+  "branches": [
+    {}
+  ],
+  "bark": "green",
+  "leaf": {"kind": "oak", "size": 0.1, "n": 0},
+  "season": "summer",
+  "wind": 0.0,
+  "cactus": {"ribs": 32, "deep": 0.15, "arms": 0, "crown": 0, "spines": 8, "spine": [0.036, 0.0025], "gap": 0.024, "color": "#7f9f55", "second": "#38592c", "felt": "#d9cc90", "spine_color": "#e3c25a"}
+}

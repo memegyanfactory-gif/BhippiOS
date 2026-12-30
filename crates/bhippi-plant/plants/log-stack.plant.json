@@ -1,0 +1,23 @@
+{
+  "format": "bhippi-plant",
+  "version": 1,
+  "name": "Sawn log",
+  "kind": "Dead wood",
+  "category": "dead wood",
+  "order": 49220,
+  "about": "A fresh log from the saw: clean cut ends, bark all round.",
+  "habit": "log",
+  "seed": 2,
+  "age": 0.8,
+  "height": 0.5,
+  "crown": {"shape": "ball", "width": 3.2},
+  "trunk": {"r": 0.225, "bend": 1, "flare": 0, "roots": 0, "taper": 0.1},
+  "branches": [
+    {}
+  ],
+  "bark": "pine",
+  "leaf": {"kind": "oak", "size": 0.1, "n": 0},
+  "season": "summer",
+  "wind": 0.0,
+  "log": {"long": 3.0, "thin": 0.9, "torn": [false, false], "stubs": 2, "bare": 0.1, "cracks": 5, "weather": 0.12, "wood": "#d8b27a", "heart": "#b9773f"}
+}

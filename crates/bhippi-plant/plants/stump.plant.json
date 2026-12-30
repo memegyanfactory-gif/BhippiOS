@@ -1,0 +1,23 @@
+{
+  "format": "bhippi-plant",
+  "version": 1,
+  "name": "Oak stump",
+  "kind": "Dead wood",
+  "category": "dead wood",
+  "order": 49100,
+  "about": "A sawn stump: grey rings with cracks, moss on roots that hold the ground.",
+  "habit": "log",
+  "seed": 3,
+  "age": 0.8,
+  "height": 0.46,
+  "crown": {"shape": "ball", "width": 1.6},
+  "trunk": {"r": 0.37, "taper": 0.2, "lean": 0, "bend": 2, "flare": 0.75, "roots": 8, "fork": 1.0},
+  "branches": [
+    {}
+  ],
+  "bark": "log-oak",
+  "leaf": {"kind": "oak", "size": 0.1, "n": 0},
+  "season": "summer",
+  "wind": 0.0,
+  "log": {"long": 0, "thin": 0.96, "cracks": 9, "weather": 0.75}
+}

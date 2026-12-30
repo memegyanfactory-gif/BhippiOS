@@ -1,0 +1,23 @@
+{
+  "format": "bhippi-plant",
+  "version": 1,
+  "name": "Coast redwood",
+  "kind": "Conifer",
+  "category": "conifers",
+  "order": 41300,
+  "about": "A giant: a fluted red trunk and a narrow crown of drooping boughs high up.",
+  "habit": "tiers",
+  "seed": 2,
+  "age": 0.8,
+  "height": 34,
+  "crown": {"shape": "egg", "width": 9.5, "from": 0.3, "full": 0.95, "lumps": 0.0, "billows": 20, "shell": 0.65},
+  "trunk": {"r": 1.05, "taper": 0.75, "lean": 0.5, "bend": 1, "flare": 0.75, "roots": 9, "fork": 1.0, "flutes": 0.35},
+  "branches": [
+    {"n": 4, "angle": [62, 108], "length": 1.0, "up": 0.28, "gnarl": 0.45, "step": 0.82},
+    {"angle": [52, 52], "length": 0.95, "up": -0.15, "step": 0.27}
+  ],
+  "bark": "redwood",
+  "leaf": {"kind": "redwood", "size": 0.03, "n": 17000000, "per": 240, "shoot": 0.8, "twigs": 7, "way": "flat", "angle": 58, "droop": 0.12, "sky": 0.6, "fine": 0.0022, "fork": 48},
+  "season": "summer",
+  "wind": 0.6
+}

@@ -188,8 +188,9 @@ pub fn make(s: &Spec, far: bool, fetch: Fetch<'_>) -> Result<Plant, String> {
         }
         (Some(l), _) => {
             wood::mesh(&g, s, &fit, both, &mut woods);
-            let last = if woods.bark.q.is_empty() { &woods.foot } else { &woods.bark };
-            log::cap(&mut ends, &log::end_of(last), math::Y, l.torn[1], s.seed as i64);
+            let last = if woods.bark.q.is_empty() { &mut woods.foot } else { &mut woods.bark };
+            let ring = log::end_of(last, l.torn[1].then_some(s.trunk.r * l.thin), s.seed as i64);
+            log::cap(&mut ends, &ring, math::Y, l.torn[1], s.seed as i64);
         }
         (_, Some(c)) => skins = cactus::mesh(s, c, &g, far),
         _ => wood::mesh(&g, s, &fit, both, &mut woods),
@@ -200,7 +201,8 @@ pub fn make(s: &Spec, far: bool, fetch: Fetch<'_>) -> Result<Plant, String> {
     let wood::Wood { mut foot, bark: mut wood, mut young, mut thin } = woods;
     let ask = green::Ask { far, twig };
     let mut kinds: Vec<(&Leaves, LeafSpec, Vec<grow::Shoot>)> = Vec::new();
-    if let Some(l) = leaf {
+    let bare_wood = s.log.is_some() || s.cactus.is_some() || s.broken > 0.0;
+    if let Some(l) = leaf.filter(|_| !bare_wood) {
         kinds.push((&s.leaf, l, g.shoots.clone()));
     }
     if let Some(f) = &s.flower {

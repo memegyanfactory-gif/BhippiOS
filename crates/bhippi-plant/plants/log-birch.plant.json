@@ -1,0 +1,24 @@
+{
+  "format": "bhippi-plant",
+  "version": 1,
+  "name": "Fallen birch",
+  "kind": "Dead wood",
+  "category": "dead wood",
+  "order": 49210,
+  "about": "White bark on a rotten trunk, bracket fungi in steps along its side.",
+  "habit": "log",
+  "seed": 9,
+  "age": 0.8,
+  "height": 0.4,
+  "crown": {"shape": "ball", "width": 3.4},
+  "trunk": {"r": 0.135, "bend": 8, "flare": 0, "roots": 0, "taper": 0.1},
+  "branches": [
+    {}
+  ],
+  "bark": "log-birch",
+  "leaf": {"kind": "oak", "size": 0.1, "n": 0},
+  "season": "summer",
+  "wind": 0.0,
+  "log": {"long": 3.3, "thin": 0.78, "torn": [true, true], "stubs": 4, "bare": 0.14, "cracks": 4, "weather": 0.5, "wood": "#c9ab80", "heart": "#b08a60"},
+  "fruit": {"kind": "shelf", "n": 26, "size": 0.11, "color": "#8d7763", "second": "#b9a68c", "long": 0.24, "rough": 0.75, "bunch": 4}
+}

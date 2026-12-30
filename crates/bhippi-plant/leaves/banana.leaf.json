@@ -1,0 +1,22 @@
+{
+  "format": "bhippi-leaf",
+  "name": "Banana leaf",
+  "half": [
+    [[0, 0], [0.5, 0], [0.5, 1], [0, 1]]
+  ],
+  "stalk": [0, 0],
+  "fold": 0,
+  "curl": 0,
+  "veins": "feather",
+  "vein_n": 36,
+  "vein_angle": 80,
+  "spring": ["#7fa53c", "#6b9434"],
+  "summer": ["#7aa03a", "#5f8a32"],
+  "autumn": ["#8a9a3a", "#7c8434"],
+  "late": ["#a08a4c", "#7d6438"],
+  "vein": "#a9c268",
+  "through": [0.26, 0.4, 0.07],
+  "under": 0.2,
+  "rough": 0.34,
+  "evergreen": true
+}

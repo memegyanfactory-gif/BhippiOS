@@ -1,0 +1,22 @@
+{
+  "format": "bhippi-plant",
+  "version": 1,
+  "name": "Bamboo",
+  "kind": "Giant grass",
+  "category": "grasses",
+  "order": 47200,
+  "about": "A clump of tall jointed canes that hang over at their tips, narrow leaves in airy clouds.",
+  "habit": "canes",
+  "seed": 3,
+  "age": 0.8,
+  "height": 9.5,
+  "crown": {"shape": "column", "width": 4.6, "from": 0.28},
+  "trunk": {"r": 0.036, "taper": 0.5, "lean": 6, "bend": 24, "flare": 0, "roots": 0, "stems": 30, "fork": 1.0},
+  "branches": [
+    {"angle": [35, 62], "length": 0.95, "up": 0.35}
+  ],
+  "bark": "bamboo",
+  "leaf": {"kind": "bamboo", "size": 0.125, "n": 62000, "per": 9, "shoot": 0.3, "twigs": 0, "way": "alternate", "angle": 48, "droop": 0.55, "sky": 0.1, "fine": 0.05},
+  "season": "summer",
+  "wind": 1.3
+}

@@ -1,0 +1,24 @@
+{
+  "format": "bhippi-plant",
+  "version": 1,
+  "name": "Banana",
+  "kind": "Giant herb",
+  "category": "palms",
+  "order": 42300,
+  "about": "A soft stem of leaf sheaths and huge blades that the wind has torn into ribbons.",
+  "habit": "fronds",
+  "seed": 4,
+  "age": 0.8,
+  "height": 4.6,
+  "crown": {"shape": "ball", "width": 4.4},
+  "trunk": {"r": 0.125, "taper": 0.45, "lean": 4, "bend": 3, "flare": 0.35, "roots": 0, "fork": 0.56},
+  "branches": [
+    {}
+  ],
+  "bark": "banana",
+  "frond": {"n": 13, "long": 2.5, "up": [8, 80], "bow": 72, "bare": 0.15, "pairs": 0, "angle": [0, 0], "lift": 0.4, "r": 0.03, "dead": 3, "stubs": 0, "sheet": 0.62, "tears": 13},
+  "leaf": {"kind": "banana", "size": 0.5, "droop": 0.5},
+  "fruit": {"kind": "ball", "n": 84, "size": 0.038, "color": "#a3b83e", "second": "#c4b23c", "long": 4.2, "rough": 0.45, "bunch": 84},
+  "season": "summer",
+  "wind": 1.2
+}

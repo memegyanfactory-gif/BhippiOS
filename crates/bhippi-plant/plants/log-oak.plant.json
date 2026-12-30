@@ -1,0 +1,23 @@
+{
+  "format": "bhippi-plant",
+  "version": 1,
+  "name": "Fallen oak trunk",
+  "kind": "Dead wood",
+  "category": "dead wood",
+  "order": 49200,
+  "about": "A trunk that has lain in the wood for years: moss on top, bark coming off, one end sawn.",
+  "habit": "log",
+  "seed": 4,
+  "age": 0.8,
+  "height": 0.7,
+  "crown": {"shape": "ball", "width": 4.6},
+  "trunk": {"r": 0.3, "bend": 5, "flare": 0, "roots": 0, "taper": 0.1},
+  "branches": [
+    {}
+  ],
+  "bark": "log-moss",
+  "leaf": {"kind": "oak", "size": 0.1, "n": 0},
+  "season": "summer",
+  "wind": 0.0,
+  "log": {"long": 4.4, "thin": 0.8, "torn": [false, true], "stubs": 5, "bare": 0.4, "cracks": 8, "weather": 0.65}
+}

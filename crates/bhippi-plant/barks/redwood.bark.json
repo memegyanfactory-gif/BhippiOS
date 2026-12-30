@@ -12,13 +12,15 @@
   "bare": 0.14,
   "grain": 0.45,
   "tall": 4,
-  "color": "#8a5f49",
-  "second": "#754a36",
-  "inner": "#331a10",
-  "fresh": "#a5683f",
-  "motley": 0.5,
-  "algae": 0.15,
-  "moss": 0.25,
+  "color": "#836b5e",
+  "second": "#6c4d3f",
+  "inner": "#2c1a13",
+  "fresh": "#93644c",
+  "motley": 0.6,
+  "lichen": 0.1,
+  "algae": 0.22,
+  "moss": 0.35,
   "rough": 0.94,
-  "twig": "#7a5234"
+  "twig": "#7a5a44",
+  "lichen_color": "#a5a697"
 }

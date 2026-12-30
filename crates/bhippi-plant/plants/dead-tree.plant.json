@@ -1,0 +1,25 @@
+{
+  "format": "bhippi-plant",
+  "version": 1,
+  "name": "Dead tree",
+  "kind": "Dead tree",
+  "category": "dead wood",
+  "order": 49000,
+  "about": "A tree that died years ago: grey bare wood, broken limbs, no twigs.",
+  "habit": "spread",
+  "seed": 8,
+  "age": 0.8,
+  "height": 10.5,
+  "crown": {"shape": "dome", "width": 8.5, "from": 0.24, "full": 0.8, "lumps": 1.0, "billows": 16, "shell": 0.6},
+  "trunk": {"r": 0.33, "taper": 0.6, "lean": 5, "bend": 9, "flare": 0.6, "roots": 7, "fork": 0.34},
+  "branches": [
+    {"n": 10, "angle": [30, 78], "length": 0.9, "up": 0.06, "gnarl": 0.55},
+    {"n": 6, "angle": [38, 66], "length": 0.85, "up": 0.05, "gnarl": 0.6},
+    {"up": 0.05, "gnarl": 0.5}
+  ],
+  "bark": "dead",
+  "leaf": {"kind": "oak", "size": 0.1, "n": 60000, "per": 8, "shoot": 0.3, "twigs": 2, "way": "alternate", "angle": 58, "droop": 0.2, "sky": 0.55, "fine": 0.0},
+  "season": "summer",
+  "wind": 0.25,
+  "broken": 0.72
+}

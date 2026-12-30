@@ -68,10 +68,21 @@ fn off(l: &Log, along: f64, round: f64, seed: u64) -> f64 {
 
 /// Splinters of a broken end, in metres along the trunk.
 fn jag(round: f64, deep: f64, r: f64, seed: i64) -> f64 {
-    let n = noise(round / TAU * 7.0, deep * 5.0 + 9.0, 7, 999, seed) * 0.6
-        + noise(round / TAU * 23.0, deep * 11.0 + 9.0, 23, 999, seed + 1).powi(2) * 0.7
-        + noise(round / TAU * 61.0, deep * 23.0 + 9.0, 61, 999, seed + 2) * 0.12;
-    (n - 0.45) * r * 1.5
+    // The break runs up one side of the trunk, splinters stand along it.
+    let slope = 0.5 + 0.5 * (round + hash(seed, 5, 1) * TAU).cos();
+    let one = |n: f64, k: i64| {
+        let x = round / TAU * n + deep * 1.7;
+        let own = hash((x.floor() as i64).rem_euclid(n as i64), (deep * 9.0) as i64, seed + k);
+        // Flat on one side, steep on the other.
+        let f = x.fract();
+        let edge = (f / 0.72).min((1.0 - f) / 0.28);
+        own * own * edge.powf(0.7)
+    };
+    let n = slope * 0.55
+        + one(13.0, 1) * 0.55
+        + one(31.0, 2) * 0.35
+        + noise(round / TAU * 7.0, deep * 4.0 + 9.0, 7, 999, seed) * 0.35;
+    (n - 0.55) * r * 1.35 * (1.0 - 0.45 * deep)
 }
 
 /// Makes the lying trunk: its bark, what is bare, and the outlines of both
@@ -143,17 +154,31 @@ pub fn lie(
         let a = rng.from(-0.9, 0.9);
         let out = (v(0.0, a.cos(), a.sin()) + v(rng.from(0.2, 0.7), 0.0, 0.0)).unit();
         let (r, long) = (b.r[k] * rng.from(0.14, 0.26), rng.from(0.08, 0.42));
+        let end = long + r * 2.0;
         let line = [
             [r * 1.9, 0.0],
             [r * 1.25, r * 0.9],
             [r, r * 2.4],
-            [r * 0.92, long + r * 2.0],
-            [r * 0.60, long + r * 2.35],
-            [r * 0.08, long + r * 2.0],
+            [r * 0.92, end],
+            [r * 0.62, end + r * 0.5],
+            [r * 0.36, end + r * 1.5],
+            [r * 0.05, end + r * 2.1],
         ];
         let from = b.p[k] + out * (b.r[k] * 0.90);
+        let base = stubs.p.len();
         let uv = |x: f64, y: f64| [x, y * (long + r * 3.0) / (TAU * r).max(0.05)];
         turned(stubs, &line, from, out, 1.0, if near { 12 } else { 5 }, uv, Sway::default());
+        // They broke, so no end is like another.
+        let lean = rng.way().across(out) * r;
+        for i in base..stubs.p.len() {
+            let far = ((stubs.p[i] - from).dot(out) - end * 0.96) / (r * 2.0);
+            if far > 0.0 {
+                let p = stubs.p[i];
+                let n =
+                    noise(p.x * 0.9 / r + 60.0, p.z * 0.9 / r + 60.0, 9999, 9999, i as i64 / 40);
+                stubs.p[i] += lean * (far * 0.9) + out * ((n - 0.6) * r * 1.6 * (1.0 - far * 0.5));
+            }
+        }
     }
     vec![
         (all[0].clone(), v(-1.0, 0.0, 0.0), l.torn[0]),
@@ -161,12 +186,20 @@ pub fn lie(
     ]
 }
 
-/// The outline a trunk's mesh ends with.
-pub fn end_of(m: &Mesh) -> Vec<V> {
+/// The outline a trunk's mesh ends with; torn along the break if it broke off
+/// (`torn`: its radius there).
+pub fn end_of(m: &mut Mesh, torn: Option<f64>, seed: i64) -> Vec<V> {
     let last = m.p.len() - 1;
     let mut k = last;
     while k > 0 && m.uv[k - 1][0] < m.uv[k][0] && (m.p[k - 1] - m.p[k]).len() < 0.5 {
         k -= 1;
+    }
+    if let Some(r) = torn {
+        let n = (last - k) as f64;
+        for i in k..=last {
+            let o = ((i - k) as f64 / n * TAU).rem_euclid(TAU);
+            m.p[i] += Y * jag(if i == last { 0.0 } else { o }, 0.0, r, seed);
+        }
     }
     m.p[k..last].to_vec()
 }

@@ -1,0 +1,23 @@
+{
+  "format": "bhippi-plant",
+  "version": 1,
+  "name": "Prickly pear",
+  "kind": "Cactus",
+  "category": "cacti",
+  "order": 48020,
+  "about": "Flat pads that grow on the rims of others, spines in slanting rows.",
+  "habit": "cactus",
+  "seed": 5,
+  "age": 0.8,
+  "height": 1.3,
+  "crown": {"shape": "ball", "width": 1.7},
+  "trunk": {"r": 0.05, "bend": 0, "flare": 0, "roots": 0, "taper": 0.1},
+  "branches": [
+    {}
+  ],
+  "bark": "green",
+  "leaf": {"kind": "oak", "size": 0.1, "n": 0},
+  "season": "summer",
+  "wind": 0.0,
+  "cactus": {"pads": 34, "pad": [0.3, 0.215, 0.026], "spines": 2, "spine": [0.03, 0.0014], "color": "#8aa568", "second": "#5d8148", "felt": "#a58f63", "spine_color": "#e2dcc6"}
+}

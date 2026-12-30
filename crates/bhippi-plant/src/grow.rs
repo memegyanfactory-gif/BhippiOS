@@ -946,8 +946,8 @@ pub fn broken(g: &mut Grown, share: f64, seed: u64) {
         let stay = there && !(thin && a < 0.55 + 0.45 * share);
         let mut end = long;
         if stay && a < share || b.on.is_none() && share > 0.3 {
-            let from = if b.on.is_none() { 0.80 } else { 0.18 };
-            end = ((mix(from, 0.92, c) * long as f64) as usize).clamp(3, long);
+            let part = if b.on.is_none() { mix(0.75, 0.90, c) } else { mix(0.16, 0.80, c * c) };
+            end = ((part * long as f64) as usize).clamp(3, long);
             b.torn = end < long;
             b.p.truncate(end);
             b.r.truncate(end);

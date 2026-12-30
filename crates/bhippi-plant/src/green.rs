@@ -56,6 +56,9 @@ pub fn dressed(
     thin: &mut Mesh,
 ) -> Result<(Vec<Mesh>, Vec<SceneMesh>, usize), String> {
     let paint = leaf::pictures(l, 256)?;
+    // Far off a few large florets stand for many.
+    let few = Leaves { per: (o.per / 5).max(5), size: o.size * 2.1, ..o.clone() };
+    let o = if ask.far && o.card { &few } else { o };
     let mut green = Green::default();
     let mut picture = None;
     if s.habit == "fronds" && !l.petal {

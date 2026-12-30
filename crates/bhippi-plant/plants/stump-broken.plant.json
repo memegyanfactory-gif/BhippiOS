@@ -1,0 +1,24 @@
+{
+  "format": "bhippi-plant",
+  "version": 1,
+  "name": "Broken stump",
+  "kind": "Dead wood",
+  "category": "dead wood",
+  "order": 49110,
+  "about": "A pine that the storm broke off: long splinters, bark that comes away.",
+  "habit": "log",
+  "seed": 6,
+  "age": 0.8,
+  "height": 1.15,
+  "crown": {"shape": "ball", "width": 1.2},
+  "trunk": {"r": 0.24, "taper": 0.2, "lean": 2, "bend": 3, "flare": 0.6, "roots": 7, "fork": 1.0},
+  "branches": [
+    {}
+  ],
+  "bark": "pine",
+  "leaf": {"kind": "oak", "size": 0.1, "n": 0},
+  "season": "summer",
+  "wind": 0.0,
+  "log": {"long": 0, "thin": 0.9, "torn": [false, true], "cracks": 3, "weather": 0.45, "wood": "#cda06a", "heart": "#a8683c"},
+  "fruit": {"kind": "shelf", "n": 9, "size": 0.11, "color": "#6d5846", "second": "#93806a", "long": 0.24, "rough": 0.8, "bunch": 3}
+}

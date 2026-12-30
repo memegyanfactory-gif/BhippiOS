@@ -316,7 +316,9 @@ pub fn mesh(g: &Grown, i: usize, s: &Spec, fit: &Fit<'_>, foot: &mut Mesh, out: 
         let sway = Sway { bough: q.sway, limb: b.limb, leaf: 0.0, own: 0.0 };
         (0..q.p.len())
             .map(|j| {
-                to.point(q.p[j], q.n[j], [q.uv[j][0] * fit.turn, 1.0 - q.uv[j][1] / fit.tall], sway)
+                // Below the ground the picture does not start again.
+                let v = (1.0 - q.uv[j][1] / fit.tall).min(0.995);
+                to.point(q.p[j], q.n[j], [q.uv[j][0] * fit.turn, v], sway)
             })
             .collect()
     };

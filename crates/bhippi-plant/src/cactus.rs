@@ -325,7 +325,8 @@ pub fn paint(c: &Cactus, seed: u64) -> Result<[Picture; 2], String> {
             // Bloom that rubs off, scars gone to cork.
             let wax = smooth(0.45, 0.75, noise(x * 5.0, y * 4.0, 5, 4, seed + 3)) * 0.22;
             p = p.map(|c| mix(c, 0.42, wax * (1.0 - deep)));
-            let scar = smooth(0.78, 0.84, noise(x * 26.0, y * 22.0, 26, 22, seed + 4));
+            let rag = 0.30 * (mid - 0.5) + 0.22 * (fine - 0.5);
+            let scar = smooth(0.80, 0.88, noise(x * 17.0, y * 15.0, 17, 15, seed + 4) + rag);
             p = [0, 1, 2]
                 .map(|k| mix(p[k], [0.24, 0.17, 0.10][k] * (0.7 + 0.6 * fine), scar * 0.8));
             let on = tuft(x, y);
