@@ -206,7 +206,7 @@ stands in `FLEET.md`. 386 pieces now.
 | mrap | Citadel | Mine-proof truck | 204,216 | 6.4 m |
 | scout-car | Whippet | Scout car, 1940s | 130,266 | 5.7 m |
 | half-track | Teamster | Half-track carrier, 1940s | 196,088 | 6.1 m |
-| jeep-field | Terrier | Field car, 1940s | 112,566 | 3.6 m |
+| jeep-field | Wayfarer | Field car, 1940s | 112,576 | 3.6 m |
 | patrol-4x4 | Coyote | Patrol vehicle 4x4 | 161,107 | 5.7 m |
 | robot-scout | Beetle | Scout robot | 58,492 | 1.5 m |
 | army-truck | Mule 6x6 | Army truck 6x6 | 208,055 | 7.6 m |
