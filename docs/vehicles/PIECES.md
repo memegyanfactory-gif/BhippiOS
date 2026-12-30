@@ -7,37 +7,37 @@ stands in `FLEET.md`. 419 pieces now.
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
-| supercar | Vyra R | Mid-engine supercar | 227,047 | 4.5 m |
-| hypercar | Halcyon LMX | Le Mans hypercar | 204,195 | 5.0 m |
+| supercar | Vyra R | Mid-engine supercar | 231,233 | 4.5 m |
+| hypercar | Halcyon LMX | Le Mans hypercar | 207,957 | 5.0 m |
 | gt-coupe | Marlowe GT | Grand tourer coupe | 231,085 | 4.7 m |
-| race-gt | Torrent Cup | GT race car | 226,678 | 4.6 m |
-| formula | Monoposto One | Formula single-seater | 126,216 | 5.2 m |
+| race-gt | Torrent Cup | GT race car | 230,606 | 4.6 m |
+| formula | Monoposto One | Formula single-seater | 129,592 | 5.2 m |
 | muscle | Ironside V8 | Muscle car | 234,264 | 4.8 m |
 | hatch-rally | Pepper Rally | Rally hatchback | 243,068 | 4.2 m |
-| kart | Veloce KZ | Racing kart | 76,954 | 1.9 m |
+| kart | Veloce KZ | Racing kart | 79,302 | 1.9 m |
 | dragster | Quarter Mile 1320 | Dragster | 150,401 | 9.8 m |
 | formula-junior | Aero F4 27 | Junior formula | 125,363 | 4.8 m |
 | racer-1930s | Silver Eight 1934 | Grand Prix racer | 119,707 | 4.0 m |
-| land-speed-car | Salt Arrow 763 | Land speed car | 121,960 | 15.1 m |
+| land-speed-car | Salt Arrow 763 | Land speed car | 122,092 | 15.1 m |
 | hot-rod | Ember 32 | Hot rod | 154,195 | 3.8 m |
 | roadster | Petrel S | Two-seat roadster | 199,564 | 4.0 m |
 | kei-sports | Tansy Spark | Kei sports car | 171,707 | 3.4 m |
 | targa | Calder T | Targa sports car | 198,997 | 4.3 m |
 | gt-1960s | Vellano 300 | Grand tourer of the 1960s | 209,315 | 4.5 m |
 | roadster-1960s | Halden Mk II | Roadster of the 1960s | 186,050 | 4.0 m |
-| wedge-1980s | Cuneo V12 | Wedge of the 1980s | 235,188 | 4.5 m |
-| muscle-open | Ironside Drop Top | Muscle convertible | 235,195 | 4.8 m |
+| wedge-1980s | Cuneo V12 | Wedge of the 1980s | 238,372 | 4.5 m |
+| muscle-open | Ironside Drop Top | Muscle convertible | 238,855 | 4.8 m |
 | stock-car | Thunder 44 | Oval stock car | 187,825 | 5.1 m |
 | drift-coupe | Sideways 24 | Drift coupe | 209,065 | 4.5 m |
-| wide-body | Marlowe Widebody | Wide-body coupe | 241,758 | 4.8 m |
-| time-attack | Hundredth TA | Time-attack car | 200,103 | 4.9 m |
+| wide-body | Marlowe Widebody | Wide-body coupe | 245,338 | 4.8 m |
+| time-attack | Hundredth TA | Time-attack car | 203,577 | 4.9 m |
 | touring-car | Nocturne Cup | Touring car | 204,561 | 4.8 m |
 | spider | Vyra Spider | Open supercar | 213,253 | 4.5 m |
 | hyper-electric | Quiet Storm | Electric hypercar | 232,831 | 4.8 m |
 | track-day | Vyra Paddock | Track-day supercar | 212,909 | 4.8 m |
 | hill-climb | Pepper Unlimited | Hill-climb car | 203,318 | 5.3 m |
 | prototype-lm | Meteor LT | Long-tail endurance prototype | 217,547 | 5.6 m |
-| oval-racer | Halcyon 500 | Oval racer | 126,874 | 4.8 m |
+| oval-racer | Halcyon 500 | Oval racer | 131,604 | 4.8 m |
 | rally-raid | Erg 1000 | Rally-raid car | 259,004 | 5.0 m |
 | club-racer | Wren 160 | Lightweight club racer | 203,850 | 3.4 m |
 
@@ -110,7 +110,6 @@ stands in `FLEET.md`. 419 pieces now.
 | tractor-electric | Meridian E6 | Electric tractor | 266,063 | 6.4 m |
 | truck-6x6 | Mastodon 6x6 | Expedition truck | 463,242 | 9.1 m |
 | garbage-truck | Magpie 26 | Garbage truck | 390,325 | 10.5 m |
-| minivan | Homeward 8 | Minivan, three rows | 298,945 | 5.2 m |
 | truck-fire | Redwing 18 | Fire engine | 475,562 | 8.1 m |
 | garbage-side | Magpie Reach 22 | Garbage truck, side loader | 335,999 | 8.7 m |
 | street-sweeper | Brushtail 15 | Street sweeper | 318,302 | 7.3 m |
@@ -130,6 +129,7 @@ stands in `FLEET.md`. 419 pieces now.
 | trailer-flatbed | Plateau 136 | Flat bed trailer | 221,436 | 13.7 m |
 | trailer-container | Selkirk Box 40 | Container trailer | 175,973 | 12.5 m |
 | trailer-lowboy | Oxbow Low 60 | Low loader | 314,159 | 14.0 m |
+| minivan | Homeward 8 | Minivan, three rows | 299,865 | 5.2 m |
 | van-cargo | Carta 35 | Panel van | 301,221 | 6.0 m |
 | van-service | Carta 35 Workshop | Service van | 335,867 | 6.6 m |
 | ambulance | Carta Medic | Ambulance | 348,710 | 6.3 m |
@@ -199,25 +199,25 @@ stands in `FLEET.md`. 419 pieces now.
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
-| tank-main | Aurochs 120 | Main battle tank | 367,015 | 10.5 m |
+| tank-main | Aurochs 120 | Main battle tank | 364,465 | 10.5 m |
 | tank-medium | Hobnail 75 | Medium tank, 1940s | 308,392 | 6.7 m |
 | ifv | Bulwark 35 | Infantry fighting vehicle | 314,497 | 7.4 m |
 | howitzer | Basalt 155 | Self-propelled howitzer | 338,626 | 11.5 m |
-| air-defence | Hailstone 35 | Anti-aircraft tank | 321,163 | 8.1 m |
-| apc-tracked | Packhorse | Tracked troop carrier | 215,052 | 5.5 m |
+| air-defence | Hailstone 35 | Anti-aircraft tank | 318,613 | 8.1 m |
+| apc-tracked | Packhorse | Tracked troop carrier | 215,902 | 5.5 m |
 | recovery-tank | Anvil | Armoured recovery vehicle | 335,789 | 8.3 m |
 | bridge-layer | Causeway 60 | Armoured bridge layer | 403,486 | 10.0 m |
 | tank-light | Thistle 90 | Light tank | 269,842 | 7.9 m |
-| amphib-carrier | Pelican | Amphibious troop carrier | 310,649 | 8.3 m |
+| amphib-carrier | Pelican | Amphibious troop carrier | 308,087 | 8.3 m |
 | tank-heavy | Bastion 90 | Heavy tank, 1940s | 337,769 | 9.3 m |
-| tank-destroyer | Badger 75 | Tank destroyer, 1940s | 239,545 | 7.3 m |
+| tank-destroyer | Badger 75 | Tank destroyer, 1940s | 239,337 | 7.3 m |
 | tank-1917 | Old Rhino | Heavy tank, 1917 | 299,424 | 7.2 m |
 | gun-towed | Longbow 105 | Field howitzer, 1940s | 48,816 | 5.5 m |
 | apc-wheeled | Vanguard 8x8 | Wheeled carrier 8x8 | 268,169 | 6.9 m |
 | armoured-car | Kestrel 37 | Armoured car, 1940s | 183,002 | 4.7 m |
 | mrap | Citadel | Mine-proof truck | 204,096 | 6.4 m |
 | scout-car | Whippet | Scout car, 1940s | 130,206 | 5.7 m |
-| half-track | Teamster | Half-track carrier, 1940s | 196,028 | 6.1 m |
+| half-track | Teamster | Half-track carrier, 1940s | 197,410 | 6.1 m |
 | jeep-field | Wayfarer | Field car, 1940s | 112,516 | 3.6 m |
 | patrol-4x4 | Coyote | Patrol vehicle 4x4 | 160,987 | 5.7 m |
 | robot-scout | Beetle | Scout robot | 58,492 | 1.5 m |
@@ -466,27 +466,27 @@ stands in `FLEET.md`. 419 pieces now.
 | excavator | Bruin 360 | Crawler excavator | 134,664 | 11.3 m |
 | excavator-mini | Mole 18 | Mini excavator | 107,200 | 4.1 m |
 | dozer | Rhino 500 | Bulldozer | 137,743 | 6.8 m |
-| loader-wheel | Bison 24 | Wheel loader | 201,115 | 8.8 m |
-| backhoe | Stork 90 | Backhoe loader | 190,757 | 7.4 m |
-| skid-steer | Terrier S7 | Skid steer loader | 104,385 | 3.3 m |
-| telehandler | Mantis 17 | Telescopic handler | 122,614 | 6.0 m |
-| forklift | Ox 25 | Forklift | 72,498 | 3.5 m |
-| tractor | Clover 240 | Farm tractor | 150,141 | 5.3 m |
-| combine | Goldfield 900 | Combine harvester | 170,604 | 9.9 m |
-| sprayer | Dragonfly 36 | Field sprayer | 128,716 | 6.7 m |
-| harvester | Lynx H8 | Forest harvester | 154,296 | 11.0 m |
+| loader-wheel | Bison 24 | Wheel loader | 206,135 | 8.8 m |
+| backhoe | Stork 90 | Backhoe loader | 192,979 | 7.4 m |
+| skid-steer | Terrier S7 | Skid steer loader | 106,069 | 3.3 m |
+| telehandler | Mantis 17 | Telescopic handler | 125,922 | 6.1 m |
+| forklift | Ox 25 | Forklift | 74,374 | 3.6 m |
+| tractor | Clover 240 | Farm tractor | 153,629 | 5.3 m |
+| combine | Goldfield 900 | Combine harvester | 173,138 | 9.9 m |
+| sprayer | Dragonfly 36 | Field sprayer | 132,596 | 6.7 m |
+| harvester | Lynx H8 | Forest harvester | 159,780 | 11.0 m |
 | snow-groomer | Alpina 500 | Snow groomer | 146,318 | 8.0 m |
-| crane-mobile | Giraffe 100 | Mobile crane | 227,343 | 12.5 m |
+| crane-mobile | Giraffe 100 | Mobile crane | 233,751 | 12.6 m |
 | crane-crawler | Marabou 250 | Crawler crane | 97,609 | 29.3 m |
-| truck-mining | Mammoth 400 | Mining truck | 188,823 | 13.0 m |
-| dumper | Camel 40 | Articulated dump truck | 171,075 | 11.2 m |
-| roller | Pebble R12 | Road roller | 105,600 | 5.5 m |
-| grader | Levant G14 | Motor grader | 169,590 | 9.7 m |
+| truck-mining | Mammoth 400 | Mining truck | 194,125 | 13.3 m |
+| dumper | Camel 40 | Articulated dump truck | 175,015 | 11.2 m |
+| roller | Pebble R12 | Road roller | 107,108 | 5.5 m |
+| grader | Levant G14 | Motor grader | 174,054 | 9.7 m |
 | paver | Blackroad P8 | Road paver | 48,975 | 6.8 m |
 | drill-rig | Woodpecker 25 | Drilling rig | 98,008 | 16.9 m |
 | road-mill | Granite M2 | Road mill | 47,936 | 12.4 m |
-| airport-tug | Pug 300 | Airport tug | 115,050 | 7.0 m |
-| golf-cart | Fairway 2 | Golf cart | 79,274 | 2.5 m |
+| airport-tug | Pug 300 | Airport tug | 118,910 | 7.0 m |
+| golf-cart | Fairway 2 | Golf cart | 83,300 | 2.5 m |
 | mower | Meadow 107 | Ride-on mower | 66,001 | 2.7 m |
 
 ## ? (`?`): 3
