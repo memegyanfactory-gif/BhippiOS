@@ -146,18 +146,19 @@
   // Driving on the spot: wheels and tracks turn, the ground runs by, mud flies.
   // `v`: how fast a car goes; what has belts goes as much of its own speed.
   class Drive {
-    constructor(app) { this.app = app; this.v = 0; this.t = 0; this.go = this.go.bind(this); }
+    constructor(app) { this.app = app; this.v = 0; this.t = 0; this.hz = 60; this.steps = []; this.go = this.go.bind(this); }
     toggle() { const a = this.app; a.driving = !a.driving; a.brake('drive', !a.driving && a.auto && this.v > 1); if (a.driving) { for (const s of a.slots) if (s.car) s.car.wet = Math.max(s.car.wet, 0.4); a.live.add(a.tools.dry); } a.live.add(this.go); a.tell('state'); a.wake(); }
     go(dt) {
       const a = this.app, want = a.driving ? 13 : 0; this.v += (want - this.v) * (1 - Math.exp(-dt * (a.driving ? 0.9 : 1.6))); if (!a.driving && this.v < 0.15) this.v = 0;
-      this.t += dt; const t = this.t, full = this.v / 13, wave = (f, p) => Math.sin(t * f + p); let turning = false;
+      this.t += dt; if (this.steps.push(dt) >= 24) { const hz = 1.05 / this.steps.sort((p, q) => p - q)[20]; this.hz = [240, 165, 144, 120, 90, 75].find((x) => x <= hz) || 60; this.steps = []; }
+      const t = this.t, full = this.v / 13, wave = (f, p) => Math.sin(t * f + p); let turning = false;
       for (const s of a.slots) {
-        const c = s.car; if (!c) continue; const l = c.level, soft = clamp(c.size[1] / 1.5, 0.7, 1.6) * (c.tracks ? Math.min(1, c.big) : 1), v = full * c.top, h = Math.min(1, v / 13), most = c.pitch ? 0.4 * c.pitch : 1e9, step = Math.min(v * dt, most);
-        c.spin += step; c.far += step; c.slide = (c.slide + step) % 1000; c.pace = v * 0.016;
+        const c = s.car; if (!c) continue; if (c.pitch) c.top += (BV.Belt.pace(c, this.hz) - c.top) * (1 - Math.exp(-dt * 1.5)); const l = c.level, soft = clamp(c.size[1] / 1.5, 0.7, 1.6) * (c.tracks ? Math.min(1, c.big) : 1), v = full * c.top, h = Math.min(1, v / 13), most = c.pitch ? 0.4 * c.pitch : 1e9, step = Math.min(v * dt, most);
+        c.spin += step; c.far += step; c.pace = v * 0.016; c.lane = [(c.lane[0] + step * Math.sin(c.heading)) % 1000, (c.lane[1] + step * Math.cos(c.heading)) % 1000];
         // In a bend the belt outside runs faster, on the spot they run against each other.
         const T = c.tracks; if (T && T.two) {
           const want = T.spins && !a.driving && full < 0.05 ? (0.5 * c.top * c.steer) / (34 * Math.PI / 180) : 0; c.turning += (want - c.turning) * (1 - Math.exp(-dt * 4)); if (!want && Math.abs(c.turning) < 0.01 * c.top) c.turning = 0;
-          const b = v * T.bend * Math.tan(c.steer) + c.turning; c.twist += clamp(b * dt, -most, most); c.bent = b * 0.016; if (want || c.turning) turning = true;
+          const b = v * T.bend * Math.tan(c.steer) + c.turning; const by = clamp(b * dt, -most, most); c.twist += by; c.heading = (c.heading + (2 * by) / T.wide) % (2 * Math.PI); c.bent = b * 0.016; if (want || c.turning) turning = true;
         }
         c.sway = h > 0.004 ? [h * soft * (0.0045 * wave(9.1, 0) * wave(2.3, 1) + 0.0035 * wave(14.7, 2)), h * soft * (0.0022 * wave(6.3, 0.5) + 0.0014 * wave(11.9, 1.7)) + (a.driving ? -0.004 : 0.007) * h * (1 - h) * 4] : null;
         if (a.driving) { l.mud = Math.min(0.92, l.mud + dt * full * 0.045 * (1.05 - l.mud)); l.dust = Math.min(0.55, l.dust + dt * full * 0.006); c.wet = Math.min(1, c.wet + dt * 0.5); }

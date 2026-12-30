@@ -1044,7 +1044,7 @@ in vec3 vW;
 #else
 out vec4 o;
 #endif
-uniform sampler2D tMirror,tDetail,tShineF,tShineG;uniform vec4 uGloss;uniform vec2 uView;uniform vec4 uHead[4],uHeadD[4];uniform float uFlat,uMirrorOn,uPool,uSpill;uniform vec2 uRide,uUvM;
+uniform sampler2D tMirror,tDetail,tShineF,tShineG;uniform vec4 uGloss;uniform vec2 uView;uniform vec4 uHead[4],uHeadD[4];uniform float uFlat,uMirrorOn,uPool,uSpill;uniform vec4 uRide;uniform vec2 uUvM;
 #ifdef WATER
 uniform sampler2D tWaves;uniform mat4 uVP;uniform vec3 uBoxLo,uBoxHi;uniform float uPix,uTide;
 // One size of small waves: their slope here, and how much it differs within
@@ -1079,8 +1079,11 @@ void main(){
  o=vec4(mix(c,b,k)*uOutW,T*(1.-k));}
 #elif ENV>=2
 uniform sampler2D tStones,tMacro;uniform float uWet;
-// The ground runs past while driving, blurred along the way.
-vec4 way(sampler2D t,vec2 p,float k,vec2 off){vec2 a=dFdx(p)*k,b=dFdy(p)*k,r=vec2(0,uRide.y*k);return textureGrad(t,(p+vec2(0,uRide.x))*k+off,a+r*.5,b+r*.5);}
+// The ground runs past while driving, blurred along the way, and turns under
+// what turns on its tracks. (Where the vehicle is on it, how far it goes in a
+// picture, and which way it looks.)
+#define HEAD mat2(cos(uRide.w),-sin(uRide.w),sin(uRide.w),cos(uRide.w))
+vec4 way(sampler2D t,vec2 p,float k,vec2 off){p=HEAD*p;vec2 a=dFdx(p)*k,b=dFdy(p)*k,r=HEAD*vec2(0,uRide.z*k);return textureGrad(t,(p+uRide.xy)*k+off,a+r*.5,b+r*.5);}
 // A painted line: how much of a pixel it covers.
 float line(float x,float half_){float k=max(fwidth(x),.004);return clamp((half_-abs(x))/k+.5,0.,1.)*min(1.,2.*half_/k);}
 void main(){
@@ -1106,7 +1109,7 @@ void main(){
   alb=mix(alb,vec3(.52,.50,.45)*(.80+.3*m.r),w*.86);rough=mix(rough,.5,w);tar*=1.-w;}
 #endif
  alb*=1.-.80*m.g;alb=mix(alb,vec3(.021,.021,.022),tar*.86);rough=mix(rough,.40,tar);
- vec3 n=normalize(vec3((1.-s.b*2.)*1.25*(1.-.7*tar),1.,(1.-s.a*2.)*1.25*(1.-.7*tar)));
+ vec2 tilt=(1.-s.ba*2.)*1.25*(1.-.7*tar)*HEAD;vec3 n=normalize(vec3(tilt.x,1.,tilt.y));
  float pits=mix(1.,.50+.62*s.g,close)*(1.-.45*m.g);
  // Water after the rain: damp everywhere, and standing where it is low.
  float pool=0.,damp=0.;

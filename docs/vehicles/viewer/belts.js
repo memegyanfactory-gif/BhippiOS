@@ -74,11 +74,13 @@
     const wide = 2 * Math.max(...car.belts.map((b) => b.n)); car.links = new Float32Array(wide * gs.length * 4); car.tBelt = g.texture({ w: wide, h: gs.length, format: 'RGBA32F', nearest: true });
     // One belt may go only so far from picture to picture that the eye sees
     // which way it runs: faster, its links would seem to go backwards.
-    car.pitch = Math.min(...car.belts.map((b) => b.pitch)); car.top = Math.min(13, ...car.belts.map((b) => Math.min(b.top, 15 * b.pitch)));
+    car.pitch = Math.min(...car.belts.map((b) => b.pitch)); car.most = Math.min(13, ...car.belts.map((b) => b.top)); car.top = Belt.pace(car, 60);
     const two = car.belts.some((b) => b.side < 0) && car.belts.some((b) => b.side > 0), steered = car.groups.some((q) => q.wheel && q.front) || car.moves.some((m) => m.by === 'steer');
     // `bend`: how much faster and slower the two sides are in a bend; `spins`: it turns on the spot.
     car.tracks = { two, spins: two && !steered, wide: Math.max(...xs) - Math.min(...xs), bend: two ? Math.min(1, (Math.max(...xs) - Math.min(...xs)) / 2 / Math.max(...car.belts.map((b) => b.lies)) * (steered ? 0.4 : 1)) : 0 };
   };
+  // A quarter of a link from picture to picture shows best which way it runs.
+  Belt.pace = (car, hz) => Math.min(car.most, (hz / 4) * car.pitch);
   // All of them to where the way driven has brought them.
   Belt.pull = (car) => {
     let any = false; for (const b of car.belts) { b.d = car.spin + b.side * car.twist; any = b.write(car.links, car.tBelt.w) || any; } if (!any) return;

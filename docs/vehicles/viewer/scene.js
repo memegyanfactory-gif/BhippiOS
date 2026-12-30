@@ -277,7 +277,7 @@
       const cover = g.use(g.program(S.coverV, S.coverF)); gl.bindVertexArray(this.all);
       for (const p of list) { const m = this.mats[p.mat]; if (m.surface) { g.put(cover, { uWear: m.wearUv }); gl.drawElements(gl.TRIANGLES, p.count, gl.UNSIGNED_INT, p.first * 4); } }
       gl.deleteFramebuffer(c);
-      this.level = { mud: 0, dust: 0, scratches: 0, dents: 0, water: 0 }; this.wet = 0; this.slide = 0; this.run = 0;
+      this.level = { mud: 0, dust: 0, scratches: 0, dents: 0, water: 0 }; this.wet = 0; this.lane = [0, 0]; this.heading = 0; this.run = 0;
       { const w = this.groups.find((q) => q.wheel && !q.hub && q.front && q.left); if (w) { let a = 1e9, b = -1e9, r = 0; for (const p of w.prims) for (let i = p.first; i < p.first + p.count; i++) { const o = glb.idx[i] * 3, x = glb.pos[o] - w.at[0]; if (x < a) a = x; if (x > b) b = x; r = Math.max(r, Math.hypot(glb.pos[o + 1] - w.at[1], glb.pos[o + 2] - w.at[2])); } this.house = { at: w.at, r: r + 0.004, a: a - 0.004, b: b + 0.004 }; } }
       if (this.house) {
         // Does the cabin stand in the way of a turned wheel?
@@ -925,7 +925,7 @@
     ground(car, place, { g, gl, sea, blink, values }, defs, turned, mirror = turned !== g.black) {
       const road = place.p.n > 1 && !car.water ? this.shared.road : null; if (car.water) { g.bind('tWaves', this.shared.waves); gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.ONE, gl.SRC_ALPHA, gl.ZERO, gl.ONE); gl.depthMask(true); }
       g.bind('tMirror', turned); g.bind('tShineF', car.floorS[0]); g.bind('tShineG', car.floorS[1]); if (road) { g.bind('tStones', road.stones); g.bind('tMacro', road.macro); }
-      g.use(g.program(S.floorV, S.floorF, { ...defs, ...place.defs, ...sea }), { ...values, uView: [1 / this.w, 1 / this.h], ...car.thrown(place), ...(blink ? { uHead: NONE.subarray(0, 16) } : null), uMirrorOn: mirror ? 1 : 0, ...car.stands(), uRide: [car.slide, car.pace || 0] }); gl.bindVertexArray(g.empty); gl.drawArrays(gl.TRIANGLES, 0, 6); if (car.water) { gl.depthMask(false); gl.disable(gl.BLEND); }
+      g.use(g.program(S.floorV, S.floorF, { ...defs, ...place.defs, ...sea }), { ...values, uView: [1 / this.w, 1 / this.h], ...car.thrown(place), ...(blink ? { uHead: NONE.subarray(0, 16) } : null), uMirrorOn: mirror ? 1 : 0, ...car.stands(), uRide: [...car.lane, car.pace || 0, car.heading] }); gl.bindVertexArray(g.empty); gl.drawArrays(gl.TRIANGLES, 0, 6); if (car.water) { gl.depthMask(false); gl.disable(gl.BLEND); }
     }
 
     wire(car, vp, mode, w) {
