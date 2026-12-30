@@ -14,6 +14,7 @@ mod plan;
 mod roof;
 mod rooms;
 pub mod spec;
+pub mod weather;
 mod work;
 
 use std::collections::BTreeMap;
@@ -58,7 +59,8 @@ fn style(name: &str, fetch: Fetch<'_>, deep: usize) -> Result<Value, String> {
     if deep > 6 {
         return Err(format!("style {name}: styles of styles without end"));
     }
-    let text = fetch(&format!("styles/{name}.style.json")).map_err(|e| format!("style {name}: {e}"))?;
+    let text =
+        fetch(&format!("styles/{name}.style.json")).map_err(|e| format!("style {name}: {e}"))?;
     let mut own = parse(&format!("style {name}"), &text)?;
     let from = own.as_object_mut().and_then(|o| o.remove("from"));
     let Some(from) = from.as_ref().and_then(Value::as_str) else { return Ok(own) };
@@ -107,8 +109,8 @@ pub fn read_with(text: &str, fetch: Fetch<'_>) -> Result<Building, String> {
     }
     let vars = v.get("vars").and_then(Value::as_object).cloned().unwrap_or_default();
     let keys = [
-        "storey", "ground", "base", "bay", "thick", "blocks", "walls", "bays", "bands", "corners", "roof", "parts",
-        "inside", "nodes", "views",
+        "storey", "ground", "base", "bay", "thick", "blocks", "walls", "bays", "bands", "corners",
+        "roof", "parts", "inside", "nodes", "views",
     ];
     for k in keys {
         if let Some(v) = v.get_mut(k) {
@@ -128,7 +130,8 @@ pub fn beside(file: &Path) -> impl Fn(&str) -> Result<String, String> + use<> {
     let here = file.parent().map(Path::to_path_buf).unwrap_or_default();
     let root = here.parent().map(Path::to_path_buf).unwrap_or_default();
     move |name: &str| {
-        let own = [root.join(name), here.join(name), root.join("../bhippi-vehicle/vehicles").join(name)];
+        let own =
+            [root.join(name), here.join(name), root.join("../bhippi-vehicle/vehicles").join(name)];
         for p in &own {
             if p.is_file() {
                 return std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()));
@@ -191,7 +194,8 @@ pub fn settings(b: &Building, fetch: Fetch<'_>) -> Result<Value, String> {
     roof::parapets(&mut work);
     rooms::rooms(&mut work, &usual)?;
     work.out.done();
-    let Out { mut parts, mut inside, mut nodes, mut views, .. } = work.out;
+    let Out { mut parts, mut inside, mut nodes, mut views, mut places, .. } = work.out;
+    places.extend(b.places.iter().cloned());
     parts.extend(b.parts.iter().cloned());
     inside.extend(b.inside.iter().cloned());
     nodes.extend(b.nodes.iter().cloned());
@@ -201,6 +205,7 @@ pub fn settings(b: &Building, fetch: Fetch<'_>) -> Result<Value, String> {
     let mut out = json!({
         "format": "bhippi-vehicle", "version": 1, "name": b.name, "kind": b.kind, "category": b.category,
         "about": b.about, "order": b.order, "parts": parts, "inside": inside, "nodes": nodes, "views": views,
+        "places": places,
         "colors": b.colors, "skin": b.skin, "livery": b.livery,
     });
     // Kits in kits are opened here, so that their materials have names too.
@@ -211,12 +216,13 @@ pub fn settings(b: &Building, fetch: Fetch<'_>) -> Result<Value, String> {
             palette.lay(v)?;
         }
     }
+    out["wear"] = weather::wear(&b.wear, b.seed, &palette.named)?;
     for (k, more) in [("colors", palette.colors), ("skin", palette.skin)] {
         if let Some(o) = out[k].as_object_mut() {
             o.extend(more);
         }
     }
-    for (k, v) in [("wear", &b.wear), ("paint", &b.paint), ("paint2", &b.paint2)] {
+    for (k, v) in [("paint", &b.paint), ("paint2", &b.paint2)] {
         if !v.is_null() {
             out[k] = v.clone();
         }

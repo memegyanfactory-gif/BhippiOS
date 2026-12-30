@@ -102,9 +102,7 @@ pub(crate) fn body(b: &Block, usual: &Usual, i: usize) -> Result<Body, String> {
     let (hw, hd) = (w / 2.0, d / 2.0);
     let local: Vec<P2> = match b.shape.as_str() {
         "" | "rect" => vec![[-hw, hd], [hw, hd], [hw, -hd], [-hw, -hd]],
-        "round" => {
-            (0..32).map(|k| around(hw, hw, (f64::from(k) + 0.5) / 32.0)).collect()
-        }
+        "round" => (0..32).map(|k| around(hw, hw, (f64::from(k) + 0.5) / 32.0)).collect(),
         "octagon" => {
             // As wide from side to side as `size` says.
             let r = 1.0 / (std::f64::consts::PI / 8.0).cos();
@@ -128,7 +126,11 @@ pub(crate) fn body(b: &Block, usual: &Usual, i: usize) -> Result<Body, String> {
             }
             p
         }
-        other => return Err(format!("block {n}: there is no shape {other}; there are rect, round, octagon, poly")),
+        other => {
+            return Err(format!(
+                "block {n}: there is no shape {other}; there are rect, round, octagon, poly"
+            ));
+        }
     };
     let mut out = Body {
         n,
@@ -269,13 +271,7 @@ mod tests {
     const USUAL: Usual = Usual { storey: 3.0, ground: 3.5, base: 0.5, bay: 2.0, thick: 0.3 };
 
     fn block(n: &str, at: P2, size: P2, floors: f64) -> Body {
-        let b = Block {
-            n: n.into(),
-            at,
-            size,
-            floors: Floors::Many(floors),
-            ..Block::default()
-        };
+        let b = Block { n: n.into(), at, size, floors: Floors::Many(floors), ..Block::default() };
         body(&b, &USUAL, 0).unwrap()
     }
 

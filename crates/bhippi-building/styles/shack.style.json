@@ -1,0 +1,46 @@
+{
+  "about": "Shack: rusty corrugated iron, old boards, tarpaulin, everything found somewhere",
+  "storey": 2.5,
+  "ground": 2.5,
+  "base": 0.08,
+  "bay": 1.9,
+  "thick": 0.1,
+  "wear": "ruin",
+  "mats": {
+    "wall": "corrugate_wall #8f8a7f/0.7",
+    "wall2": "clapboard_old #8a7a62/0.93",
+    "stone": "block #a5a096/0.95",
+    "base": "block #9a968c/0.95",
+    "sill": "#6b5a44/0.9",
+    "cornice": "#6b5a44/0.9",
+    "frame": "#6b5a44/0.9",
+    "door": "boards_wide #7a6248/0.9",
+    "joinery": "#6b5a44/0.9",
+    "roof": "tin #8a5a40/0.75",
+    "ridge": "#8a5a40/0.75",
+    "fascia": "#6b5a44/0.9",
+    "barge": "#6b5a44/0.9",
+    "iron": "#4a3a30/0.8",
+    "metal": "#6d5a4a/0.75",
+    "canvas": "#3f6a8c/0.8",
+    "steps": "concrete #a5a29a/0.92",
+    "curtain": "#b5563c/0.95",
+    "lining": "#6b5a44/0.9",
+    "inner": "boards_wide #9a8262/0.9",
+    "ceiling": "tin #8a7a6c/0.8",
+    "floor": "plywood",
+    "floor_wet": "tile #cfd3d1/0.3 #a7aaa8",
+    "door_in": "#6b5a44/0.9",
+    "stairs": "#8a5f3a/0.45",
+    "rail": "#4a2c18/0.35"
+  },
+  "cells": {
+    "window": {"kit": "win_casement", "with": {"w2": 0.8, "h2": 0.8, "sill": 1.0, "n": 1, "deep": 0.03, "head": 2, "drape": 1, "ny": 2}},
+    "door": {"kit": "door_plank", "with": {"w2": 0.85, "deep": 0.03}}
+  },
+  "roof": {"kind": "shed", "pitch": 9, "over": [0.35, 0.2], "fascia": 0.08},
+  "rooms": {
+    "door": "none",
+    "looks": {"*": {"floor": "floor", "wall": "inner", "ceiling": "ceiling", "trim": "lining", "skirting": 0.0, "cornice": 0.0}, "bath": {"floor": "floor_wet", "wall": "#d3dcda/0.8", "dado": [1.4, "metro #f0efe9/0.2"]}, "toilet": {"floor": "floor_wet", "wall": "#d3dcda/0.8", "dado": [1.4, "metro #f0efe9/0.2"]}, "kitchen": {"floor": "floor", "wall": "inner"}, "stairwell": {"floor": "stairs", "wall": "#d8d4c6/0.92", "skirting": 0.1}, "bedroom": {"wall": "inner"}, "living": {"wall": "inner"}, "child": {"wall": "#c9d8dc/0.95"}}
+  }
+}

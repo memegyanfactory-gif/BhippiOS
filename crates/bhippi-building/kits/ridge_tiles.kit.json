@@ -1,0 +1,10 @@
+{
+  "about": "Heavy tiled ridge of a Japanese or Chinese roof: courses of flat tiles and a round cap",
+  "with": {"step": 0.3, "m": "ridge", "w": 0.34, "hh": 0.3},
+  "step": 0.3,
+  "parts": [
+    {"t": "box", "at": [0, "=hh*0.28", 0], "size": ["=step", "=hh*0.6", "=w*0.7"], "r": 0, "m": "$m"},
+    {"t": "repeat", "n": 3, "as": "i", "parts": [{"t": "box", "at": [0, "=hh*(0.1+i*0.2)", 0], "size": ["=step*0.985", 0.018, "=w*(1.0-i*0.08)"], "r": 0, "m": "$m"}]},
+    {"t": "lathe", "at": ["=-step/2", "=hh*0.68", 0], "p": [[0, "=w*0.26"], ["=step*0.9", "=w*0.25"], ["=step*0.9", "=w*0.3"], ["=step*0.985", "=w*0.3"]], "n": 14, "m": "$m"}
+  ]
+}

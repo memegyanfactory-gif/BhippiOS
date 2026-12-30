@@ -1,0 +1,46 @@
+{
+  "about": "Post-war flats of concrete panels: tiled joints, loggias, faded colours",
+  "storey": 2.75,
+  "ground": 2.9,
+  "base": 0.6,
+  "bay": 3.1,
+  "thick": 0.32,
+  "wear": "old",
+  "mats": {
+    "wall": "concrete_panel #b9b5a8/0.92",
+    "wall2": "concrete_panel #c98f62/0.92",
+    "stone": "concrete #a5a29a/0.9",
+    "base": "concrete #8a877e/0.93",
+    "sill": "#8d9499/0.5/0.6",
+    "cornice": "concrete #a5a29a/0.9",
+    "frame": "#e9e7df/0.5",
+    "door": "metal #5d4a3a/0.5",
+    "metal": "#5d4a3a/0.5",
+    "roof": "bitumen #55585a/0.95",
+    "coping": "#8d9499/0.5/0.6",
+    "iron": "#4a5053/0.55",
+    "steps": "concrete #a5a29a/0.92",
+    "curtain": "#d6cfb9/0.95",
+    "cloth": "#5a7f9c/0.95",
+    "cloth2": "#b5563c/0.95",
+    "lining": "#ece8dc/0.5",
+    "inner": "#dfd9ca/0.95",
+    "ceiling": "#f1eee6/0.95",
+    "floor": "parquet #a87b4a/0.45",
+    "floor_wet": "tile #cfd3d1/0.3 #a7aaa8",
+    "door_in": "#ece8dc/0.45",
+    "stairs": "concrete #a5a29a/0.85",
+    "rail": "#7a4a2c/0.5"
+  },
+  "cells": {
+    "window": {"kit": "win_modern", "with": {"w2": 1.75, "h2": 1.4, "sill": 0.85, "n": 2, "drape": 1, "deep": 0.08}},
+    "loggia": {"kit": "win_modern", "with": {"w2": 1.9, "h2": 2.15, "sill": 0.05, "n": 2, "drape": 1, "deep": 0.08}},
+    "door": {"kit": "door_steel", "with": {"light": 1, "w2": 1.15}},
+    "stair": {"kit": "win_modern", "with": {"w2": 1.3, "h2": 0.8, "sill": 1.4, "n": 2, "drape": 0}}
+  },
+  "roof": {"kind": "flat", "parapet": 0.6, "coping": "coping"},
+  "rooms": {
+    "door": "door_flush",
+    "looks": {"*": {"floor": "floor", "wall": "inner", "ceiling": "ceiling", "trim": "lining", "skirting": 0.12, "cornice": 0.0}, "bath": {"floor": "floor_wet", "wall": "#d3dcda/0.8", "dado": [1.4, "metro #f0efe9/0.2"]}, "toilet": {"floor": "floor_wet", "wall": "#d3dcda/0.8", "dado": [1.4, "metro #f0efe9/0.2"]}, "kitchen": {"floor": "floor_wet", "wall": "#e8e2d2/0.9"}, "stairwell": {"floor": "concrete #a5a29a/0.85", "wall": "#c3cbbd/0.9", "dado": [1.4, "#5f8272/0.5"]}, "bedroom": {"wall": "#cfd6d6/0.95"}, "living": {"wall": "#ddd2bc/0.95"}, "child": {"wall": "#c9d8dc/0.95"}}
+  }
+}

@@ -28,14 +28,18 @@ pub(crate) struct Hole {
     pub w: f64,
     pub h: f64,
     pub arch: f64,
+    #[serde(deserialize_with = "bhippi_vehicle::spec::flag")]
     pub point: bool,
+    #[serde(deserialize_with = "bhippi_vehicle::spec::flag")]
     pub round: bool,
     /// What lines it outside, and how deep, up to the frame.
     pub reveal: String,
     pub deep: f64,
     /// It does not go through to the room: a niche, a letter box.
+    #[serde(deserialize_with = "bhippi_vehicle::spec::flag")]
     pub blind: bool,
     /// One can walk through it.
+    #[serde(deserialize_with = "bhippi_vehicle::spec::flag")]
     pub door: bool,
 }
 
@@ -46,6 +50,8 @@ pub(crate) struct Made {
     pub parts: Vec<Value>,
     pub inside: Vec<Value>,
     pub nodes: Vec<Value>,
+    /// For games: `{"n": "loot", "at": [x, y, z], "yaw": 0}`.
+    pub places: Vec<Value>,
     pub with: Map<String, Value>,
 }
 
@@ -60,12 +66,17 @@ impl<'a> Kits<'a> {
         Self { fetch, known: RefCell::default() }
     }
 
-    fn read(&self, name: &str) -> Result<Value, String> {
+    /// Whether there is a kit of this name.
+    pub fn has(&self, name: &str) -> bool {
+        self.read(name).is_ok()
+    }
+
+    pub fn read(&self, name: &str) -> Result<Value, String> {
         if let Some(k) = self.known.borrow().get(name) {
             return Ok(k.clone());
         }
-        let text =
-            (self.fetch)(&format!("kits/{name}.kit.json")).map_err(|e| format!("kit {name}: {e}"))?;
+        let text = (self.fetch)(&format!("kits/{name}.kit.json"))
+            .map_err(|e| format!("kit {name}: {e}"))?;
         let k: Value = serde_json::from_str(&text).map_err(|e| format!("kit {name}: {e}"))?;
         self.known.borrow_mut().insert(name.into(), k.clone());
         Ok(k)
@@ -96,9 +107,10 @@ impl<'a> Kits<'a> {
             _ => Vec::new(),
         };
         let (parts, inside, nodes) = (list("parts"), list("inside"), list("nodes"));
+        let places = list("places");
         let holes = Value::Array(list("holes"));
         let holes = serde_json::from_value(holes).map_err(|e| format!("kit {name}, holes: {e}"))?;
-        Ok(Made { holes, parts, inside, nodes, with })
+        Ok(Made { holes, parts, inside, nodes, places, with })
     }
 }
 
@@ -117,6 +129,10 @@ pub(crate) struct Place<'a> {
 /// How exactly one word of an address names number `i` of `n`; none: not at
 /// all.
 fn counts(word: &str, i: usize, n: usize) -> Option<u32> {
+    // Several: `1,3` or `0,4-`.
+    if word.contains(',') {
+        return word.split(',').filter_map(|w| counts(w.trim(), i, n)).max();
+    }
     let last = n.saturating_sub(1);
     let (hit, score) = match word {
         "*" => (true, 0),
@@ -129,7 +145,7 @@ fn counts(word: &str, i: usize, n: usize) -> Option<u32> {
         _ => match word.split_once('-') {
             Some((a, b)) => {
                 let a: usize = a.parse().ok()?;
-                let b = if b.is_empty() { usize::MAX } else { b.parse().ok()? };
+                let b = if b.is_empty() || b == "*" { usize::MAX } else { b.parse().ok()? };
                 (i >= a && i <= b, 2)
             }
             None => (word.parse() == Ok(i), 4),
@@ -139,7 +155,7 @@ fn counts(word: &str, i: usize, n: usize) -> Option<u32> {
 }
 
 fn named(word: &str, name: &str) -> Option<u32> {
-    if word == "*" { Some(0) } else { (word == name).then_some(4) }
+    if word == "*" { Some(0) } else { word.split(',').any(|w| w.trim() == name).then_some(4) }
 }
 
 impl Place<'_> {
@@ -198,8 +214,16 @@ struct Entry {
 fn entry(v: &Value) -> Result<Entry, String> {
     if let Some(o) = v.as_object() {
         let count = |k: &str| o.get(k).and_then(Value::as_f64).map(|x| x as usize);
-        let times = if o.get("times").is_some_and(|t| t == "*") { None } else { count("times").or(Some(1)) };
-        return Ok(Entry { module: v.clone(), times, span: Some(count("span").unwrap_or(1).max(1)) });
+        let times = if o.get("times").is_some_and(|t| t == "*") {
+            None
+        } else {
+            count("times").or(Some(1))
+        };
+        return Ok(Entry {
+            module: v.clone(),
+            times,
+            span: Some(count("span").unwrap_or(1).max(1)),
+        });
     }
     let word = v.as_str().ok_or_else(|| format!("{v} is no module"))?;
     if let Some((name, n)) = word.split_once('*') {

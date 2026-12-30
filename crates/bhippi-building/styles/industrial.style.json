@@ -1,0 +1,51 @@
+{
+  "about": "Old industry: brick piers, steel windows with many panes, roller doors",
+  "storey": 4.2,
+  "ground": 4.6,
+  "base": 0.3,
+  "bay": 3.6,
+  "thick": 0.4,
+  "wear": "old",
+  "mats": {
+    "wall": "brick_old #8f4a34/0.94 #a99f8e",
+    "wall2": "brick #6f3a2b/0.94",
+    "stone": "concrete #a8a296/0.9",
+    "base": "concrete #8d897f/0.92",
+    "sill": "concrete #a8a296/0.9",
+    "cornice": "brick #7d402e/0.93 #a99f8e",
+    "frame": "#33423d/0.55",
+    "joinery": "#3e5a52/0.55",
+    "door": "#3e5a52/0.55",
+    "metal": "#4a5a5c/0.55",
+    "roof": "corrugate_wall #8d9290/0.6",
+    "ridge": "#8d9290/0.6",
+    "gutter": "#4c5155/0.5/0.5",
+    "iron": "#2a2c2d/0.55",
+    "coping": "concrete #a8a296/0.9",
+    "steps": "concrete #a5a29a/0.9",
+    "sign": "#e6e0cf/0.7",
+    "lining": "#b9b7ae/0.6",
+    "inner": "brick_painted #d9d6cc/0.8",
+    "ceiling": "#c9c7bf/0.9",
+    "floor": "concrete #96938b/0.6",
+    "floor_wet": "tile #cfd3d1/0.3 #a7aaa8",
+    "door_in": "#4a5a5c/0.5",
+    "stairs": "#4a4e50/0.6/0.6",
+    "rail": "#c9a23a/0.5"
+  },
+  "bands": {
+    "plinth": {"on": "foot", "y": 0, "p": [[0, 0], [0.04, 0], [0.04, 0.6], [0, 0.64]], "m": "base", "gap": 0.0},
+    "corb": {"on": "eaves", "y": -0.5, "p": [[0, 0], [0.03, 0.02], [0.03, 0.12], [0.06, 0.14], [0.06, 0.24], [0.09, 0.26], [0.09, 0.36], [0.14, 0.38], [0.14, 0.5], [0, 0.5]], "m": "cornice", "gap": -1}
+  },
+  "corners": {"kit": "pier", "with": {"w2": 0.7}},
+  "cells": {
+    "window": {"kit": "win_steel", "with": {"arch": 0.35, "head": 0}},
+    "door": {"kit": "door_steel", "with": {"light": 1}},
+    "gate": {"kit": "door_garage", "with": {"kind": 1, "w2": "=min(w-0.5, 3.6)", "h2": 3.6, "up": "=if(rnd(3)<0.5, 0.75, 0)"}}
+  },
+  "roof": {"kind": "gable", "pitch": 24, "over": [0.2, 0.1], "fascia": 0.14, "gutter": {"r": 0.07, "pipes": [["front", 0.02], ["back", 0.98]]}},
+  "rooms": {
+    "door": "door_flush",
+    "looks": {"*": {"floor": "floor", "wall": "inner", "ceiling": "ceiling", "trim": "lining", "skirting": 0.12, "cornice": 0.0}, "bath": {"floor": "floor_wet", "wall": "#d3dcda/0.8", "dado": [1.4, "metro #f0efe9/0.2"]}, "toilet": {"floor": "floor_wet", "wall": "#d3dcda/0.8", "dado": [1.4, "metro #f0efe9/0.2"]}, "kitchen": {"floor": "floor_wet", "wall": "#e8e2d2/0.9"}, "stairwell": {"floor": "stairs", "wall": "#d8d4c6/0.92", "skirting": 0.1}, "bedroom": {"wall": "#cfd6d6/0.95"}, "living": {"wall": "#ddd2bc/0.95"}, "child": {"wall": "#c9d8dc/0.95"}}
+  }
+}

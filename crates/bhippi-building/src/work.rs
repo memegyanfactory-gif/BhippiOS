@@ -22,11 +22,7 @@ impl Spot {
     /// A place in the module's own measures, in those of the building.
     pub fn put(&self, p: [f64; 3]) -> [f64; 3] {
         let (s, c) = self.yaw.to_radians().sin_cos();
-        [
-            self.at[0] + p[0] * c + p[2] * s,
-            self.at[1] + p[1],
-            self.at[2] - p[0] * s + p[2] * c,
-        ]
+        [self.at[0] + p[0] * c + p[2] * s, self.at[1] + p[1], self.at[2] - p[0] * s + p[2] * c]
     }
 }
 
@@ -63,6 +59,7 @@ pub(crate) struct Out {
     pub inside: Vec<Value>,
     pub nodes: Vec<Value>,
     pub views: Vec<Value>,
+    pub places: Vec<Value>,
     many: Vec<Alike>,
     /// Where in `many` the same parts are, and whose nodes are the same.
     known: HashMap<(bool, String), usize>,
@@ -74,6 +71,13 @@ impl Out {
     pub fn module(&mut self, name: &str, made: &Made, spot: Spot) -> Result<(), String> {
         self.put(false, &made.parts, spot);
         self.put(true, &made.inside, spot);
+        for p in &made.places {
+            let of = |i: usize| p["at"].get(i).and_then(Value::as_f64).unwrap_or(0.0);
+            let at = spot.put([of(0), of(1), of(2)]);
+            let yaw = spot.yaw + p["yaw"].as_f64().unwrap_or(0.0);
+            let n = p["n"].as_str().unwrap_or("loot");
+            self.places.push(json!({"n": n, "at": three(at), "yaw": num(yaw)}));
+        }
         if made.nodes.is_empty() {
             return Ok(());
         }
@@ -101,13 +105,20 @@ impl Out {
     fn moving(&mut self, name: &str, nodes: &[Value], spot: Spot) -> Result<(), String> {
         let key = Value::from(nodes.to_vec()).to_string();
         let twin = self.twins.get(&key).cloned();
+        let mut had: Vec<String> = Vec::new();
         for n in nodes {
             let Some(o) = n.as_object() else { return Err(format!("{n} is no node")) };
             let word = |k: &str| o.get(k).and_then(Value::as_str).unwrap_or("").to_string();
-            let own = match word("n") {
+            let mut own = match word("n") {
                 n if n.is_empty() => word("kit"),
                 n => n,
             };
+            // Of a repeat every one gets its number.
+            let same = had.iter().filter(|h| **h == own).count();
+            had.push(own.clone());
+            if same > 0 {
+                own = format!("{own}{}", same + 1);
+            }
             let mut n = o.clone();
             n.insert("n".into(), json!(format!("{name}_{own}")));
             if !word("of").is_empty() {
@@ -185,7 +196,10 @@ mod tests {
         assert_eq!(out.parts[0]["at"].as_array().unwrap().len(), 2);
         assert_eq!(out.nodes.len(), 3);
         assert_eq!(out.nodes[1]["of"], "a_leaf");
-        assert_eq!((&out.nodes[2]["like"], &out.nodes[2]["n"]), (&json!("a_leaf"), &json!("b_leaf")));
+        assert_eq!(
+            (&out.nodes[2]["like"], &out.nodes[2]["n"]),
+            (&json!("a_leaf"), &json!("b_leaf"))
+        );
         // One metre to its right is one metre back, as it looks to +x.
         assert_eq!(out.nodes[2]["at"], json!([4.0, 1.0, -1.0]));
         assert_eq!(out.nodes[2]["rot"][1], 90.0);

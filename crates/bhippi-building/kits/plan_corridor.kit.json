@@ -1,0 +1,20 @@
+{
+  "about": "Corridor in the middle, rooms on both sides, stairs at both ends or in the middle: offices, hotels, schools, hospitals, barracks. k: kind of the rooms (kf front, kb back, k0 on the ground). lobby: bays of the entrance hall in the front middle",
+  "with": {"C": 2.1, "rw": 4.6, "n": "=max(3, round(W/rw))", "R": "=W/n", "F": "=(D-C)/2", "kf": "office", "kb": "office", "k0": "office", "last": "office", "entry": "lobby", "lobby": 1, "m": "=floor(n/2)", "stairs": "stairs_plain", "sw": 2.4, "sd": "=min(4.6, F-0.15)", "wc": 1, "say": 1},
+  "rooms": [
+    {"floor": "*", "kind": "corridor", "at": [0, "=F"], "size": ["=W", "=C"], "view": []},
+    {"repeat": "=n", "as": "i", "rooms": [
+      {"if": "=1-(i==m)*lobby", "rooms": [{"floor": 0, "kind": "$k0", "at": ["=i*R", 0], "size": ["=R", "=F"]}, {"floor": 0, "door": ["=i*R+0.75", "=F"]}]},
+      {"if": "=(i==m)*lobby", "rooms": [{"floor": 0, "n": "Entrance", "kind": "$entry", "at": ["=i*R", 0], "size": ["=R", "=F"]}, {"floor": 0, "door": ["=(i+0.5)*R", "=F"], "size": [1.7, 2.2], "kit": "none"}]},
+      {"floor": "1-*", "kind": "$kf", "at": ["=i*R", 0], "size": ["=R", "=F"]},
+      {"floor": "1-*", "door": ["=i*R+0.75", "=F"]},
+      {"if": "=(i>0)*(i<n-1)", "rooms": [
+        {"if": "=1-(i==m)*wc", "rooms": [{"floor": 0, "kind": "$k0", "at": ["=i*R", "=F+C"], "size": ["=R", "=F"]}, {"floor": "1-*", "kind": "$kb", "at": ["=i*R", "=F+C"], "size": ["=R", "=F"]}]},
+        {"if": "=(i==m)*wc", "rooms": [{"floor": "*", "kind": "toilet", "at": ["=i*R", "=F+C"], "size": ["=R", "=F"]}]},
+        {"floor": "*", "door": ["=i*R+0.75", "=F+C"]}]},
+      {"if": "=(i==0)+(i==n-1)", "rooms": [
+        {"floor": "*", "kind": "stairwell", "at": ["=i*R", "=F+C"], "size": ["=R", "=F"], "view": []},
+        {"floor": "*", "if": "=floor<floors-1", "stairs": true, "at": ["=if(i==0, 0.1, W-sw-0.1)", "=F+C+0.1"], "size": ["=sw", "=sd"], "kit": "$stairs"},
+        {"floor": "*", "door": ["=(i+0.5)*R", "=F+C"], "size": [1.2, 2.1], "kit": "none"}]}]}
+  ]
+}

@@ -65,6 +65,11 @@ pub(crate) struct Spot {
     /// How far back along the way water runs something stands out; less than
     /// nothing: nothing near.
     pub below: f64,
+    /// A house: whether what stands out there ends close by, how deep it is,
+    /// and which colour the water has that runs off it.
+    pub end: f64,
+    pub deep: f64,
+    pub bleed: u8,
     /// Metres to the nearest sharp edge of its sheet.
     pub rim: f64,
     pub m: Mat,
@@ -136,6 +141,25 @@ pub(crate) struct Ways {
     traces: Vec<Trace>,
     cells: HashMap<[i32; 2], Vec<u32>>,
     rubs: Vec<Rub>,
+    house: Option<House>,
+}
+
+/// What the weather does to a building, each 0 to 1.
+struct House {
+    tone: f64,
+    damp: f64,
+    moss: f64,
+    salt: f64,
+    cracks: f64,
+    patches: f64,
+    brittle: Vec<Mat>,
+    /// Cloth and leaves: no rain runs down them.
+    spare: Vec<Mat>,
+    /// 1 rust, 2 copper, 3 lead.
+    bleeds: Vec<(Mat, u8)>,
+    foot: f64,
+    /// Its own chance.
+    seed: f64,
 }
 
 const CELL: f64 = 4.0;
@@ -165,7 +189,12 @@ impl Ways {
     pub fn new(spec: &Spec, long: f64, px: f64, smokes: &[(V, V, f64)]) -> Result<Ways, String> {
         let w = &spec.wear;
         let k = w.level.unwrap_or(1.0).clamp(0.0, 1.5);
-        let u = usual(&spec.category);
+        // A house that is looked after, unless its settings say more.
+        let u = if w.house {
+            [0.12, 0.35, 0.42, 0.12, 0.15, 0.22, 0.10, 0.30]
+        } else {
+            usual(&spec.category)
+        };
         let own = [&w.film, &w.grime, &w.streaks, &w.rust, &w.chips, &w.fade, &w.scuffs, &w.soot];
         let [film, grime, streaks, rust, chips, fade, scuffs, soot] =
             [0, 1, 2, 3, 4, 5, 6, 7].map(|i| {
@@ -226,7 +255,41 @@ impl Ways {
             traces: Vec::new(),
             cells: HashMap::new(),
             rubs: Vec::new(),
+            house: None,
         };
+        if w.house {
+            let one = |x: Option<f64>, or: f64| (x.unwrap_or(or) * k).clamp(0.0, 1.0);
+            let mat =
+                |s: &String| Mat::of(s).ok_or_else(|| format!("wear: there is no material {s}"));
+            out.house = Some(House {
+                tone: one(w.tone, 0.55),
+                damp: one(w.damp, 0.40),
+                moss: one(w.moss, 0.25),
+                salt: one(w.salt, 0.20),
+                cracks: one(w.cracks, 0.12),
+                patches: one(w.patches, 0.20),
+                brittle: w.brittle.iter().map(mat).collect::<Result<_, _>>()?,
+                spare: w.spare.iter().map(mat).collect::<Result<_, _>>()?,
+                bleeds: (w.bleeds.iter())
+                    .map(|(m, what)| {
+                        let kind = match what.as_str() {
+                            "rust" => 1,
+                            "copper" => 2,
+                            "lead" => 3,
+                            o => {
+                                return Err(format!(
+                                    "wear: {o} colours no water; rust, copper and lead do"
+                                ));
+                            }
+                        };
+                        Ok((mat(m)?, kind))
+                    })
+                    .collect::<Result<_, String>>()?,
+                foot: w.foot,
+                seed: (w.seed * 7.31).rem_euclid(97.0),
+            });
+            out.none = false;
+        }
         for (at, dir, r) in smokes {
             out.smokes.push(Smoke { at: *at, dir: dir.unit(), r: *r, long: r * 9.0 });
         }
@@ -349,7 +412,12 @@ impl Ways {
 
     /// How far to look for something that streaks start at.
     pub fn run(&self) -> f64 {
-        0.36 * self.unit.powf(1.3)
+        if self.house.is_some() { 2.4 } else { 0.36 * self.unit.powf(1.3) }
+    }
+
+    /// How far off the wall one looks up.
+    fn step(&self) -> f64 {
+        if self.house.is_some() { 0.016 } else { 0.0035 * self.unit.powf(1.2) }
     }
 
     /// Noise of `f` waves a metre, none finer than the picture can show.
@@ -429,8 +497,257 @@ impl Ways {
         most
     }
 
+    /// What years of sun, rain and frost leave of a building's skin.
+    fn weathered(&self, h: &House, s: &Spot, was: Skin) -> Skin {
+        let mut o = was;
+        let (p, n) = (s.p, s.n);
+        let q = p + v(h.seed, h.seed * 0.37, h.seed * 1.7);
+        let kind = mats::base(s.m).surface;
+        let brittle = h.brittle.contains(&s.m);
+        // Brick, stone, plaster, tiles: they drink water.
+        let drinks = brittle || was.rough >= 0.9;
+        let wall = 1.0 - smooth(0.30, 0.62, n.y.abs());
+        let top = smooth(0.25, 0.70, n.y);
+        let huge = self.cloud(q, 0.21, 3, 3.0);
+        let big = self.cloud(q, 0.80, 4, 13.0);
+        let mid = self.cloud(q, 3.3, 4, 31.0);
+        let fine = self.cloud(q, 19.0, 3, 71.0);
+        // Rows of `f` a metre along the wall, drawn out downwards.
+        let col = |f: f64, slow: f64, seed: f64| self.drawn(s, f, slow, seed + h.seed);
+        // Along the wall, whichever way it looks.
+        let t = Y.cross(n);
+        let t = if t.len() > 0.05 { t.unit() } else { X };
+        let along = q.dot(t);
+
+        // No wall is even: clouds, runs, and lifts of the scaffold.
+        let lift = (p.y / 1.9 + 0.3 * (huge - 0.5)).floor();
+        let mut tone = 0.90 * (huge - 0.5)
+            + 0.85 * (big - 0.5)
+            + 0.55 * (mid - 0.5)
+            + 0.20 * (fine - 0.5)
+            + 0.62 * wall * (col(1.3, 0.16, 500.0) - 0.5)
+            + 0.05 * wall * (hash(lift, (n.x * 3.0).round(), (n.z * 3.0).round()) - 0.5)
+            + 0.10 * (s.sheet - 0.5);
+        // Mended places, their edges broken.
+        if h.patches > 0.0 && wall > 0.5 && drinks {
+            let (cw, ch) = (2.3, 1.7);
+            let (a, b) = ((along / cw).floor(), (p.y / ch).floor());
+            let r = |k: f64| hash(a + k * 17.0, b + k * 5.0, (n.x * 2.0).round() + k);
+            if r(1.0) < h.patches * 0.30 {
+                let mid_at = [mix(0.35, 0.65, r(2.0)), mix(0.35, 0.65, r(3.0))];
+                let half = [mix(0.10, 0.34, r(4.0)) * cw, mix(0.10, 0.34, r(5.0)) * ch];
+                let d = [
+                    ((along / cw - a - mid_at[0]) * cw).abs() - half[0],
+                    ((p.y / ch - b - mid_at[1]) * ch).abs() - half[1],
+                ];
+                let edge = d[0].max(d[1]) + 0.16 * (mid - 0.5) + 0.05 * (fine - 0.5);
+                let on = 1.0 - smooth(-self.px, self.px * 1.5 + 0.006, edge);
+                tone += on * h.patches.sqrt() * (0.42 * r(6.0) - 0.14);
+                // A dark line where new meets old.
+                tone -= 0.20 * h.patches * (1.0 - smooth(0.0, self.px + 0.012, edge.abs()));
+            }
+        }
+        let warm = h.tone * (big + huge - 1.0) * 0.30;
+        let k = (1.0 + h.tone * tone).max(0.0);
+        o.color = [
+            o.color[0] * k * (1.0 + warm * 0.35),
+            o.color[1] * k,
+            o.color[2] * k * (1.0 - warm * 0.55),
+        ];
+        o.rough *= 1.0 + 0.25 * h.tone * (mid - 0.5 + 0.6 * (fine - 0.5));
+
+        // The sun bleaches what looks up and paint on the sunny side.
+        if self.fade > 0.0 && kind != "metal" {
+            let sun = top.max(0.45 * smooth(0.2, 0.9, n.z)) * smooth(0.25, 0.75, s.light);
+            let k = self.fade * sun * (0.4 + 1.1 * (big - 0.25)).clamp(0.0, 1.0) * 0.45;
+            let g = 0.2126 * o.color[0] + 0.7152 * o.color[1] + 0.0722 * o.color[2];
+            o.color = mix3(o.color, [g * 1.12 + 0.02, g * 1.11 + 0.02, g * 1.08 + 0.018], k);
+        }
+
+        // Painted wood and iron: worn at the edges.
+        if self.chips > 0.0 && !drinks && kind == "paint" {
+            let width = 0.006f64.max(self.px * 0.9);
+            let out = (-s.rim / width).exp().max(s.edge * 0.7);
+            let foot = 0.25 * (1.0 - smooth(0.0, 0.6, p.y - h.foot));
+            let x = out * 0.62 + foot + (mid - 0.5) * 0.7 + (fine - 0.5) * 0.9
+                - (1.02 - self.chips * 0.72);
+            let dark = was.color[1] < 0.03;
+            let (under, r) = if dark && self.rust > 0.0 {
+                (mix3(RUST[0], RUST[1], fine), 0.9)
+            } else {
+                ([0.235, 0.190, 0.140], 0.85)
+            };
+            // Where a texel is larger than a chip it is only a share of it.
+            let coarse = (self.px / 0.008).clamp(1.0, 5.0);
+            o.under(smooth(0.0, 0.06 * coarse, x) * 0.85 / coarse, under, r, 0.0);
+        }
+
+        // Fine cracks that wander, thicker where it settled.
+        if h.cracks > 0.0 && brittle && wall > 0.3 {
+            let mut most = 0.0f64;
+            for (f, seed, share) in [(0.55, 210.0, 1.0), (1.5, 260.0, 0.6)] {
+                let bend = v(
+                    self.cloud(q, 2.1, 3, seed) - 0.5,
+                    self.cloud(q, 1.9, 3, seed + 9.0) - 0.5,
+                    0.0,
+                );
+                let c = clouds(
+                    (q + t * (bend.x * 0.55) + Y * (bend.y * 0.55)) * f + v(seed, 0.0, seed * 0.3),
+                    2,
+                    0,
+                );
+                let off = (c - 0.5).abs() / (f * 1.25);
+                let real = mix(0.0012, 0.0042, big);
+                let wide = real.max(self.px * 0.62);
+                let here = smooth(
+                    0.60 - 0.34 * h.cracks,
+                    0.70 - 0.22 * h.cracks,
+                    self.cloud(q, 0.37, 2, seed + 40.0),
+                );
+                let line = (1.0 - smooth(wide * 0.35, wide * 1.25, off)) * (real / wide).sqrt();
+                most = most.max(line * here * share);
+            }
+            o.under(most * 0.85 * h.cracks.sqrt(), [0.030, 0.027, 0.023], 0.95, 0.0);
+        }
+
+        // Dirt that no rain reaches, and corners nobody sweeps.
+        let shut = 1.0 - s.near;
+        if self.soot > 0.0 {
+            let dry = smooth(0.42, 0.06, s.light);
+            let k = self.soot * dry * (0.35 + 1.1 * (0.6 * mid + 0.4 * big)).min(1.0);
+            o.under(k * 0.50, [0.040, 0.036, 0.031], 0.93, 0.0);
+        }
+        if self.grime > 0.0 {
+            let k = self.grime * smooth(0.22, 0.95, shut + 0.5 * (mid - 0.5) + 0.3 * (fine - 0.5));
+            o.under(k * 0.66, RUN, 0.90, 0.0);
+        }
+
+        // Rain: it runs off sills, ledges and copings, most at their ends, and
+        // leaves what it carried.
+        let green = h.moss * smooth(0.42, 0.68, huge);
+        if self.streaks > 0.0 && n.y < 0.92 && n.y > -0.3 {
+            // Many thin ones of different length, not a few broad bars.
+            let (a, b, c) = (col(9.0, 0.22, 100.0), col(31.0, 0.45, 120.0), col(83.0, 0.9, 130.0));
+            let lines = (0.62 * smooth(0.46, 0.80, a)
+                + 0.50 * smooth(0.48, 0.82, b)
+                + 0.34 * smooth(0.50, 0.85, c))
+            .min(1.0);
+            let broken = (0.55 + 0.9 * (0.5 * mid + 0.5 * fine)).clamp(0.5, 1.15);
+            let some = smooth(0.34, 0.72, col(1.9, 0.0, 160.0));
+            let mut line = 0.0f64;
+            if s.below >= 0.0 {
+                let long =
+                    (0.10 + 1.10 * col(13.0, 0.0, 140.0).powi(2) + 0.30 * col(3.1, 0.0, 145.0))
+                        .min(1.0);
+                let far = (1.0 - s.below / (self.run() * long)).max(0.0);
+                line = (lines * 0.92 + 0.10 * far)
+                    * far.powf(0.9)
+                    * (0.20 + 0.80 * some)
+                    * (1.0 - 0.8 * s.deep);
+                let ends = (0.30 * far + lines)
+                    * (1.0 - s.below / (self.run() * mix(0.35, 1.0, long))).max(0.0);
+                line = line.max(s.end * ends.min(1.0)) * broken;
+                // The strip close under it stays dry and keeps its dust.
+                line = line.max(smooth(0.15, 0.01, s.below) * (0.25 + 0.5 * mid) * (1.0 - s.deep));
+            }
+            // And faint curtains where nothing is above.
+            let free = lines * broken * smooth(0.44, 0.72, big) * (0.26 + 0.20 * top);
+            let k = self.streaks * line.max(free);
+            let c = match s.bleed {
+                1 if self.rust > 0.0 => mix3(RUN, STAIN, (0.45 + self.rust).min(1.0)),
+                2 => mix3(RUN, [0.115, 0.300, 0.230], 0.75),
+                3 => mix3(RUN, [0.560, 0.570, 0.560], 0.70),
+                _ => mix3(RUN, ALGAE[0], green),
+            };
+            let strong = if s.bleed > 0 { 0.88 } else { 0.80 };
+            o.under(k * strong * if kind == "metal" { 0.4 } else { 1.0 }, c, 0.92, 0.0);
+        }
+
+        // At its foot the ground's water climbs, and rain throws up earth.
+        let y = p.y - h.foot;
+        let high =
+            0.12 + 1.25 * self.cloud(v(along, 0.0, n.x * 9.0 + h.seed), 0.75, 3, 610.0).powf(1.8);
+        if h.damp > 0.0 && drinks && y < 2.6 {
+            let k = (1.0 - smooth(high * 0.30, high, y + 0.16 * (mid - 0.5))) * wall.max(0.35);
+            o.under(
+                k * h.damp * 0.80,
+                mix3([0.052, 0.046, 0.036], ALGAE[0], (0.25 + green).min(0.8)),
+                0.80,
+                0.0,
+            );
+            let near = (1.0 - y / 0.55).clamp(0.0, 1.0);
+            let dots = self.specks(q, 34.0, near * near * h.damp * 0.8, 7.0).max(self.specks(
+                q,
+                14.0,
+                near * h.damp * 0.35,
+                19.0,
+            ));
+            o.under(dots * 0.55, self.dirt.map(|c| c * 0.8), 0.92, 0.0);
+            o.under(
+                near.powi(2) * h.damp * 0.42 * (0.4 + mid),
+                self.dirt.map(|c| c * 0.7),
+                0.92,
+                0.0,
+            );
+        }
+        if h.salt > 0.0 && drinks && wall > 0.3 {
+            // A white line where the damp ends, and bloom here and there.
+            let line =
+                (-((y - high) / 0.10).powi(2)).exp() * h.damp.sqrt() * smooth(0.40, 0.65, mid);
+            let bloom = smooth(0.62, 0.80, 0.6 * big + 0.4 * mid)
+                * smooth(0.45, 0.60, huge)
+                * smooth(0.30, 0.60, fine);
+            o.under((line * 0.55 + bloom * 0.45) * h.salt, [0.62, 0.61, 0.58], 0.96, 0.0);
+        }
+
+        // Moss and lichen: on roofs, sills, copings, steps; first where it is
+        // shaded and dries late.
+        if h.moss > 0.0 && n.y > 0.12 {
+            let late = 0.32 * (1.0 - s.light) + 0.14 * smooth(0.2, -0.8, n.z) + 0.30 * shut;
+            let x = h.moss * 0.62
+                + late
+                + 0.75 * (mid - 0.5)
+                + 0.60 * (big - 0.5)
+                + 0.35 * (fine - 0.5)
+                - 0.62;
+            let c = mix3(ALGAE[0], ALGAE[1], 0.35 + 0.9 * (fine - 0.3));
+            o.under(smooth(0.0, 0.10, x) * smooth(0.12, 0.45, n.y) * 0.80, c, 0.95, 0.0);
+            o.under(smooth(-0.22, 0.02, x) * h.moss * 0.30 * top, ALGAE[0], 0.9, 0.0);
+            if drinks {
+                let spot = self.specks(q, 11.0, h.moss * 0.42 * smooth(0.35, 0.6, big), 41.0);
+                let c = if hash((q.x * 11.0).floor(), 3.0, (q.z * 11.0).floor()) > 0.72 {
+                    [0.42, 0.250, 0.045]
+                } else {
+                    [0.44, 0.45, 0.37]
+                };
+                o.under(spot * 0.55 * smooth(0.12, 0.5, n.y), c, 0.95, 0.0);
+            }
+        }
+        if self.film > 0.0 {
+            let k = self.film * top * (0.25 + 0.8 * mid) * 0.6;
+            o.under(k, self.dirt, 0.92, 0.0);
+        }
+        // Iron rusts through its paint.
+        if self.rust > 0.0 && h.bleeds.contains(&(s.m, 1)) {
+            let x = self.rust * 0.62
+                + 0.30 * s.edge
+                + 0.35 * shut
+                + 0.9 * (mid - 0.5)
+                + 0.7 * (fine - 0.5)
+                - 0.66;
+            o.under(smooth(0.0, 0.10, x), mix3(RUST[0], RUST[1], 0.2 + fine), 0.93, 0.0);
+        }
+        self.touched(s, &mut o, mid, fine);
+        o.rough = o.rough.clamp(0.02, 1.0);
+        o.color = o.color.map(|c| c.clamp(0.0, 1.0));
+        o
+    }
+
     /// What is left of a skin after its years.
     pub fn on(&self, s: &Spot, was: Skin) -> Skin {
+        if let Some(h) = &self.house {
+            return if h.spare.contains(&s.m) { was } else { self.weathered(h, s, was) };
+        }
         let mut o = was;
         let (p, n, u) = (s.p, s.n, self.unit);
         let kind = mats::base(s.m).surface;
@@ -853,12 +1170,19 @@ fn around(
     trees: &[Tree],
     owners: &[Vec<u32>],
     w: &Ways,
-) -> Vec<[f32; 2]> {
+) -> Vec<[f32; 5]> {
     let half = hits.size / 2;
-    let mut out = vec![[1.0f32, -1.0]; half * half];
+    let mut out = vec![[1.0f32, -1.0, 0.0, 0.0, 0.0]; half * half];
+    // Of which material each island is, for what colours the water.
+    let bleeds: HashMap<u32, u8> = match &w.house {
+        Some(h) if !h.bleeds.is_empty() => (sheets.iter())
+            .filter_map(|s| Some((s.own, h.bleeds.iter().find(|b| b.0 == s.m)?.1)))
+            .collect(),
+        _ => HashMap::new(),
+    };
     let near = 0.020 * w.unit.powf(1.45);
     let lift = 0.0010 * w.unit.powf(1.25);
-    let (run, step) = (w.run(), 0.0035 * w.unit.powf(1.2));
+    let (run, step) = (w.run(), w.step());
     let dirs: Vec<V> = (0..8)
         .map(|i| {
             let u = (f64::from(i) + 0.5) / 8.0;
@@ -898,6 +1222,21 @@ fn around(
                 && owners[usize::from(s.tree)][h.tri as usize] != s.own
             {
                 o[1] = h.t as f32;
+                if w.house.is_some() {
+                    let own = owners[usize::from(s.tree)][h.tri as usize];
+                    o[4] = f32::from(bleeds.get(&own).copied().unwrap_or(0));
+                    // Whether it ends close by, and whether it is a roof.
+                    let (up, aside) = (up.unit(), up.cross(n).unit());
+                    let more = h.t + 0.25;
+                    for by in [-0.10, -0.04, 0.04, 0.10] {
+                        if !tree.blocked(p + n * step + aside * by, up, more) {
+                            o[2] = 1.0;
+                        }
+                    }
+                    if tree.blocked(p + n * 0.24, up, more + 0.4) {
+                        o[3] = 1.0;
+                    }
+                }
             }
         }
     });
@@ -942,6 +1281,7 @@ pub(crate) fn paint(
             let k = [0, 1, 2].map(|k| (0..3).map(|j| f64::from(s.k[c[j]][k]) * b[j]).sum::<f64>());
             // Between the places that were looked at.
             let (mut near, mut below, mut sum, mut far) = (0.0, 0.0, 0.0, 0.0);
+            let (mut end, mut deep, mut bleed) = (0.0, 0.0, 0.0f32);
             let (hx, hy) = ((x as f64 - 0.5) / 2.0, (y as f64 - 0.5) / 2.0);
             for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
                 let (a, d) = (hx.floor() as i64 + dx, hy.floor() as i64 + dy);
@@ -961,10 +1301,14 @@ pub(crate) fn paint(
                 sum += w;
                 if r[1] >= 0.0 {
                     below += f64::from(r[1]) * w;
+                    end += f64::from(r[2]) * w;
+                    deep += f64::from(r[3]) * w;
+                    bleed = bleed.max(r[4]);
                     far += w;
                 }
             }
             let near = if sum > 0.0 { near / sum } else { 1.0 };
+            let (end, deep) = if far > 0.0 { (end / far, deep / far) } else { (0.0, 0.0) };
             let below = if far > sum * 0.5 { below / far } else { -1.0 };
             let mut rim = 1e9f64;
             for e in 0..4 {
@@ -983,6 +1327,9 @@ pub(crate) fn paint(
                 mud: k[2],
                 near,
                 below,
+                end,
+                deep,
+                bleed: bleed as u8,
                 rim,
                 m: s.m,
                 sheet: hash(f64::from(s.own % 997), f64::from(s.own / 997), 3.0),

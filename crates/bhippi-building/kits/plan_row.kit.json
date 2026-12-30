@@ -1,0 +1,16 @@
+{
+  "about": "Narrow town house: hall with stairs along one side (the left; the entrance is the first bay), rooms behind each other. A: width of the hall",
+  "with": {"A": 1.95, "z1": "=D*0.36", "z2": "=D*0.68", "sd": 3.4, "sz": "=D*0.36", "stairs": "stairs_dogleg", "k1": "living", "n1": "Living room", "k2": "dining", "n2": "Dining room"},
+  "rooms": [
+    {"floor": 0, "n": "Hall", "kind": "hall", "at": [0, 0], "size": ["=A", "=D"]},
+    {"floor": 0, "n": "$n1", "kind": "$k1", "at": ["=A", 0], "size": ["=W-A", "=z1"]},
+    {"floor": 0, "n": "$n2", "kind": "$k2", "at": ["=A", "=z1"], "size": ["=W-A", "=z2-z1"]},
+    {"floor": 0, "n": "Kitchen", "kind": "kitchen", "at": ["=A", "=z2"], "size": ["=W-A", "=D-z2"]},
+    {"floor": "*", "door": ["=A", "=z1*0.62"]}, {"floor": "*", "door": ["=A", "=min(z2-0.6, sz+sd+0.55)"]}, {"floor": "*", "door": ["=A", "=z2+0.7"]},
+    {"floor": "*", "if": "=floor<floors-1", "stairs": true, "at": [0.03, "=sz"], "size": ["=A-0.1", "=sd"], "kit": "$stairs"},
+    {"floor": "1-*", "n": "Landing", "kind": "corridor", "at": [0, 0], "size": ["=A", "=D"]},
+    {"floor": "1-*", "n": "Bedroom", "kind": "bedroom", "at": ["=A", 0], "size": ["=W-A", "=z1"]},
+    {"floor": "1-*", "n": "Bathroom", "kind": "bath", "at": ["=A", "=z1"], "size": ["=W-A", "=z2-z1"]},
+    {"floor": "1-*", "n": "Back bedroom", "kind": "child", "at": ["=A", "=z2"], "size": ["=W-A", "=D-z2"]}
+  ]
+}

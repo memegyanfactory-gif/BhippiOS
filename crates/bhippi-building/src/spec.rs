@@ -46,6 +46,8 @@ pub struct Building {
     pub vars: Map<String, Value>,
     pub bands: BTreeMap<String, Option<Band>>,
     pub corners: Option<Corner>,
+    /// What hangs on the walls besides: air conditioners, pipes, lamps.
+    pub extras: Vec<Extra>,
     pub roof: Roof,
     pub rooms: Rooms,
 
@@ -63,6 +65,8 @@ pub struct Building {
     pub inside: Vec<Value>,
     pub nodes: Vec<Value>,
     pub views: Vec<Value>,
+    /// Places a game can use: `{"n": "loot", "at": [x, y, z], "yaw": 0}`.
+    pub places: Vec<Value>,
 
     /// What can be turned: `{"n": "Floors", "key": "blocks.0.floors", ...}`.
     pub knobs: Vec<Knob>,
@@ -150,12 +154,33 @@ impl Default for Band {
             sides: Vec::new(),
             blocks: Vec::new(),
             p: Vec::new(),
-            m: "tone2".into(),
+            m: "cornice".into(),
             gap: 0.0,
             kit: None,
             step: 0.6,
             ends: 0.0,
         }
+    }
+}
+
+/// Something more on the walls, wherever its addresses say and by chance.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Extra {
+    pub kit: Value,
+    /// Addresses of cells: `["back.1-.odd"]`.
+    pub on: Vec<String>,
+    /// Which share of them has one, 0 to 1.
+    pub share: f64,
+    /// Another number: others of them.
+    pub seed: f64,
+    /// From the cell's middle: to the right, up, out.
+    pub at: [f64; 3],
+}
+
+impl Default for Extra {
+    fn default() -> Self {
+        Self { kit: Value::Null, on: Vec::new(), share: 1.0, seed: 0.0, at: [0.0; 3] }
     }
 }
 
@@ -228,11 +253,11 @@ impl Default for Roof {
             ridge: String::new(),
             over: [0.4, 0.3],
             thick: 0.16,
-            m: "tone3".into(),
+            m: "roof".into(),
             upper: String::new(),
-            edge: "tone4".into(),
+            edge: "fascia".into(),
             under: String::new(),
-            coping: "tone2".into(),
+            coping: "coping".into(),
             fascia: 0.16,
             barge: 0.2,
             parapet: 0.5,
@@ -262,7 +287,7 @@ pub struct Gutter {
 
 impl Default for Gutter {
     fn default() -> Self {
-        Self { m: "tone4".into(), r: 0.06, pipes: Vec::new() }
+        Self { m: "gutter".into(), r: 0.06, pipes: Vec::new() }
     }
 }
 
@@ -305,6 +330,8 @@ pub struct Rooms {
     /// What rooms are made of, by their kind; `*` is every room.
     pub looks: BTreeMap<String, Finish>,
     pub vars: Map<String, Value>,
+    /// The kit of all doors between rooms that name none of their own.
+    pub door: Option<Value>,
 }
 
 /// What a room is made of.

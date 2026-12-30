@@ -1,0 +1,49 @@
+{
+  "about": "Log cabin: round logs, stone foot, board roof with moss, small windows",
+  "storey": 2.6,
+  "ground": 2.7,
+  "base": 0.45,
+  "bay": 2.4,
+  "thick": 0.3,
+  "wear": "old",
+  "mats": {
+    "wall": "log #7d5a3a/0.88",
+    "stone": "rubble #8f887c/0.94",
+    "base": "rubble #8f887c/0.94",
+    "sill": "#5f452e/0.8",
+    "cornice": "#5f452e/0.8",
+    "frame": "#5f452e/0.75",
+    "door": "boards_wide #6b4a30/0.8",
+    "joinery": "#5f452e/0.8",
+    "shutter": "#3f5a44/0.7",
+    "roof": "shingles #5d5244/0.95",
+    "ridge": "#5d5244/0.95",
+    "fascia": "#5f452e/0.8",
+    "barge": "#5f452e/0.8",
+    "beam": "log #7d5a3a/0.88",
+    "iron": "#1c1e20/0.55",
+    "deck": "boards_wide #7a6248/0.85",
+    "steps": "boards_wide #7a6248/0.85",
+    "chimney": "rubble #8f887c/0.94",
+    "pot": "#6a6257/0.9",
+    "curtain": "#a8433c/0.95",
+    "lining": "#6b4a30/0.7",
+    "inner": "log #a07b52/0.8",
+    "ceiling": "boards_wide #a07b52/0.75",
+    "floor": "boards_wide #8a653f/0.6",
+    "floor_wet": "tile #cfd3d1/0.3 #a7aaa8",
+    "door_in": "#6b4a30/0.7",
+    "stairs": "boards_wide #8a653f/0.6",
+    "rail": "#5f452e/0.7"
+  },
+  "cells": {
+    "window": {"kit": "win_casement", "with": {"w2": 1.0, "h2": 1.0, "sill": 1.0, "head": 2, "shutters": 2, "ny": 2, "deep": 0.05, "stone": "frame", "reveal": "frame"}},
+    "door": {"kit": "door_plank", "with": {"w2": 0.95}}
+  },
+  "corners": {"kit": "log_ends"},
+  "roof": {"kind": "gable", "pitch": 36, "ridge": "x", "over": [0.6, 0.7], "fascia": 0.14, "barge": 0.18},
+  "rooms": {
+    "door": "door_plank_in",
+    "looks": {"*": {"floor": "floor", "wall": "inner", "ceiling": "ceiling", "trim": "lining", "skirting": 0.0, "cornice": 0.0}, "bath": {"floor": "floor_wet", "wall": "#d3dcda/0.8", "dado": [1.4, "metro #f0efe9/0.2"]}, "toilet": {"floor": "floor_wet", "wall": "#d3dcda/0.8", "dado": [1.4, "metro #f0efe9/0.2"]}, "kitchen": {"floor": "floor", "wall": "inner"}, "stairwell": {"floor": "floor", "wall": "inner"}, "bedroom": {"wall": "inner"}, "living": {"wall": "inner"}, "child": {"wall": "inner"}}
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "about": "Blind cell of a timber-framed wall: posts and rails on plaster; boards 1: the lower third boarded",
+  "with": {"w": 1.82, "h": 2.8, "thick": 0.16, "seed": 1, "beam": "beam", "boards": 1, "bm": "wall2", "bh": 0.95},
+  "parts": [
+    {"t": "repeat", "n": 2, "as": "k", "parts": [{"t": "box", "at": ["=(2*k-1)*w/2", "=h/2", 0.012], "size": [0.13, "=h", 0.06], "r": 0.004, "m": "$beam"}]},
+    {"t": "box", "at": [0, "=h-0.09", 0.014], "size": ["=w-0.13", 0.16, 0.058], "r": 0.004, "m": "$beam"},
+    {"t": "box", "at": [0, 0.07, 0.012], "size": ["=w-0.13", 0.14, 0.054], "r": 0.004, "m": "$beam"},
+    {"t": "box", "at": [0, "=h*0.71", 0.008], "size": ["=w-0.13", 0.09, 0.046], "r": 0.003, "m": "$beam"},
+    {"t": "if", "is": "=boards", "parts": [{"t": "wall", "at": ["=-w/2+0.06", 0.13, 0.022], "w": "=w-0.12", "h": "=bh-0.13", "thick": 0.02, "sides": "t", "m": "$bm"}, {"t": "box", "at": [0, "=bh+0.02", 0.016], "size": ["=w-0.13", 0.05, 0.056], "r": 0, "m": "$beam"}]}
+  ]
+}

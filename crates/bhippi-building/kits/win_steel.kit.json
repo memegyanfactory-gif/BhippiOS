@@ -1,0 +1,22 @@
+{
+  "about": "Industrial steel window: many small panes, the middle ones tilt open; broken: share of panes that are painted over or gone",
+  "with": {
+    "w": 3.0, "h": 4.0, "thick": 0.38, "seed": 1, "w2": "=w-0.7", "h2": 2.4, "sill": 1.1, "arch": 0, "nx": "=max(3, round(w2/0.42))", "ny": "=max(3, round(h2/0.46))", "deep": 0.16, "broken": 0.06, "open": 0.5,
+    "frame": "frame", "stone": "sill", "reveal": "wall", "head": 1, "a": "=w2/2", "pw": "=(w2-0.06)/nx", "ph": "=(h2-0.06)/ny", "ox": "=floor(nx/2)-1+mod(nx, 2)*0", "tilt": "=if(rnd(11)<open, 12+rnd(12)*30, 0)", "tx": "=if(nx>3, 2, 1)"
+  },
+  "holes": [{"x": 0, "y": "=sill", "w": "=w2", "h": "=h2", "arch": "=arch", "reveal": "$reveal", "deep": "=deep"}],
+  "parts": [
+    {"t": "rim", "at": [0, "=sill", "=-deep"], "w": "=w2", "h": "=h2", "arch": "=arch", "s": [[-0.045, 0.01], [-0.045, -0.03], [0, -0.03], [0, 0.01]], "m": "$frame"},
+    {"t": "repeat", "n": "=nx-1", "as": "i", "parts": [{"t": "box", "at": ["=-a+0.03+(i+1)*pw", "=sill+(h2+arch*0.8)/2", "=-deep-0.02"], "size": [0.018, "=h2+arch*0.8-0.03", 0.034], "r": 0, "m": "$frame"}]},
+    {"t": "repeat", "n": "=ny-1+if(arch, 1, 0)", "as": "j", "parts": [{"t": "box", "at": [0, "=sill+0.03+(j+1)*ph", "=-deep-0.02"], "size": ["=w2-0.03", 0.018, 0.034], "r": 0, "m": "$frame"}]},
+    {"t": "rim", "at": [0, "=sill", "=-deep-0.018"], "w": "=w2", "h": "=h2", "arch": "=arch", "s": [[-0.006, 0.0], [-0.006, -0.02], [0, -0.02], [0, 0.0]], "fill": "glass", "pane": [-0.003, -0.01], "m": "$frame"},
+    {"t": "repeat", "n": "=ny", "as": "j", "parts": [{"t": "repeat", "n": "=nx", "as": "i", "parts": [{"t": "if", "is": "=rnd(i*13+j*7+50)<broken", "parts": [{"t": "box", "at": ["=-a+0.03+(i+0.5)*pw", "=sill+0.03+(j+0.5)*ph", "=-deep-0.026"], "size": ["=pw-0.02", "=ph-0.02", 0.004], "r": 0, "m": "board"}]}]}]},
+    {"t": "box", "at": [0, "=sill-0.05", "=(0.06-deep)/2"], "size": ["=w2+0.12", 0.1, "=deep+0.06"], "rot": [4, 0, 0], "r": 0.006, "m": "$stone"},
+    {"t": "if", "is": "=head*(arch==0)", "parts": [{"t": "box", "at": [0, "=sill+h2+0.13", -0.06], "size": ["=w2+0.4", 0.26, 0.14], "r": 0.006, "m": "$stone"}]}
+  ],
+  "nodes": [
+    {"n": "vent", "at": ["=-a+0.03+(ox+tx/2)*pw", "=sill+0.03+(floor(ny/2)+1)*ph", "=-deep+0.004"], "local": true, "rot": ["=-tilt", 0, 0], "move": {"kind": "turn", "axis": [1, 0, 0], "range": ["=tilt-45", "=tilt"], "name": "Windows"}, "parts": [
+      {"t": "rim", "at": [0, "=-2*ph*0.5", 0.004], "w": "=tx*pw-0.01", "h": "=ph-0.01", "s": [[-0.012, 0.0], [-0.012, -0.022], [0.012, -0.022], [0.012, 0.0]], "fill": "glass", "pane": [0, -0.018], "m": "$frame"},
+      {"t": "box", "at": [0, "=-ph*0.5", 0.004], "size": [0.018, "=ph-0.03", 0.02], "r": 0, "m": "$frame"}]}
+  ]
+}

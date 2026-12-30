@@ -238,8 +238,27 @@ impl Studio {
 
     /// A view that shows all of it.
     pub fn whole(&self, yaw: f64, pitch: f64) -> View {
-        let far = self.size.len();
-        View { yaw, pitch, dist: far * 1.34, aim: [0.0, self.mid.y * 0.86, self.mid.z], fov: 24.0 }
+        let far = self.size.len() * 1.34;
+        let aim = v(0.0, self.mid.y * 0.86, self.mid.z);
+        let low = View { yaw, pitch, dist: far, aim: [aim.x, aim.y, aim.z], fov: 24.0 };
+        if self.size.y < 0.62 * self.size.x.max(self.size.z) {
+            return low;
+        }
+        // What is tall, a house or a tree, is fitted by its corners.
+        let (sy, cy) = yaw.to_radians().sin_cos();
+        let (sp, cp) = pitch.to_radians().sin_cos();
+        let back = v(sy * cp, sp, cy * cp);
+        let right = (-back).cross(Y).unit();
+        let up = right.cross(-back);
+        let k = (24f64.to_radians() / 2.0).tan() * 0.94;
+        let mut dist: f64 = 0.1;
+        for i in 0..8u8 {
+            let half = |bit: u8, l: f64| if i & bit == 0 { -l / 2.0 } else { l / 2.0 };
+            let c = v(half(1, self.size.x), half(2, self.size.y), half(4, self.size.z));
+            let needs = (c.dot(up).abs() / k).max(c.dot(right).abs() / (k * 1.4));
+            dist = dist.max(needs + c.dot(back));
+        }
+        View { yaw, pitch, dist, aim: [self.mid.x, self.mid.y, self.mid.z], fov: 24.0 }
     }
 
     /// Bytes, three a pixel, row by row.

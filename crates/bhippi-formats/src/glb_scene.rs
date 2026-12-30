@@ -136,7 +136,9 @@ pub struct SceneLight {
     pub dir: [f32; 3],
 }
 
-/// A place to look from, inside a vehicle or out: "Bridge".
+/// A place to look from, inside a vehicle or out: "Bridge". A name that
+/// begins with `@` is a place for games instead: `@loot`, `@sit`; it is
+/// written to the file's list `places`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SceneView {
     pub name: String,
@@ -441,7 +443,8 @@ pub fn write_scene(scene: &Scene) -> Result<Vec<u8>, String> {
             continue;
         }
         if let Some(k) = node.like {
-            let Some(mesh) = nodes.get(k).filter(|_| node.meshes.is_empty()).map(|n: &Value| &n["mesh"])
+            let Some(mesh) =
+                nodes.get(k).filter(|_| node.meshes.is_empty()).map(|n: &Value| &n["mesh"])
             else {
                 return Err(format!("node `{}` is like no earlier one", node.name));
             };
@@ -477,11 +480,23 @@ pub fn write_scene(scene: &Scene) -> Result<Vec<u8>, String> {
         if !all.is_empty() {
             body["extras"]["dynamic"]["lights"] = json!(all);
         }
-        if !scene.views.is_empty() {
-            let views: Vec<Value> = (scene.views.iter())
+        // `@loot` is no place to look from but one a game can use.
+        let (places, views): (Vec<_>, Vec<_>) =
+            scene.views.iter().partition(|v| v.name.starts_with('@'));
+        if !views.is_empty() {
+            let views: Vec<Value> = (views.iter())
                 .map(|v| json!({ "n": v.name, "at": shorts(v.at), "to": shorts(v.to) }))
                 .collect();
             body["extras"]["dynamic"]["views"] = json!(views);
+        }
+        if !places.is_empty() {
+            let places: Vec<Value> = (places.iter())
+                .map(|p| {
+                    let yaw = (p.to[0] - p.at[0]).atan2(p.to[2] - p.at[2]).to_degrees();
+                    json!({ "n": &p.name[1..], "at": shorts(p.at), "yaw": yaw.round() })
+                })
+                .collect();
+            body["extras"]["dynamic"]["places"] = json!(places);
         }
     }
     for (node, own) in nodes.iter_mut().zip(children) {
@@ -542,7 +557,7 @@ fn links(
 ) -> Result<Links, String> {
     let wrong = |what: &str| Err(format!("belt `{}`: {what}", node.name));
     let (n, all) = (belt.links, belt.path.len());
-    if n < 2 || n > 65_535 || all < n || !all.is_multiple_of(n) {
+    if !(2..=65_535).contains(&n) || all < n || !all.is_multiple_of(n) {
         return wrong("its path has the same number of places for each of two links or more");
     }
     if belt.length.is_nan() || belt.length <= 0.0 || !belt.length.is_finite() {
@@ -1354,9 +1369,7 @@ mod tests {
         };
         assert!(belt(&|n| n.motion = None).contains("a belt runs"));
         assert!(belt(&|n| n.belt = None).contains("a belt runs"));
-        let bent = |change: &dyn Fn(&mut SceneBelt)| {
-            belt(&|n| change(n.belt.as_mut().unwrap()))
-        };
+        let bent = |change: &dyn Fn(&mut SceneBelt)| belt(&|n| change(n.belt.as_mut().unwrap()));
         assert!(bent(&|b| b.path.truncate(15)).contains("same number of places"));
         assert!(bent(&|b| b.length = 0.0).contains("no length"));
         assert!(bent(&|b| b.path[3][2] = f32::NAN).contains("not a number"));
@@ -1393,8 +1406,12 @@ mod tests {
             let i = u32::from(k) * 4;
             mesh.indices.extend([i, i + 1, i + 2, i, i + 2, i + 3]);
         }
-        let run =
-            SceneMotion { kind: "run", axis: [1.0, 0.0, 0.0], range: [0.0, 14.0], name: "Track".into() };
+        let run = SceneMotion {
+            kind: "run",
+            axis: [1.0, 0.0, 0.0],
+            range: [0.0, 14.0],
+            name: "Track".into(),
+        };
         SceneNode {
             name: "track_l".into(),
             parent: Some(0),

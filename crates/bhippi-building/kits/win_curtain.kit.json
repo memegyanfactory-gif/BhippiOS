@@ -1,0 +1,13 @@
+{
+  "about": "Curtain wall: glass from slab to slab with fins, for offices and towers; the wall's material is the panel at each floor. fin: how far the fins stand out. blind: share of panes with a blind",
+  "with": {"w": 3.0, "h": 3.6, "thick": 0.3, "seed": 1, "last": 0, "low": 0.5, "high": 0.42, "n": "=max(1, round(w/1.4))", "fin": 0.09, "t": 0.06, "blind": 0.3, "frame": "frame", "pane": "glass", "shade": "shade", "gh": "=h-low-high", "pw": "=w/n"},
+  "holes": [{"x": 0, "y": "=low", "w": "=w-0.05", "h": "=gh", "deep": 0.05}],
+  "parts": [
+    {"t": "rim", "at": [0, "=low", -0.03], "w": "=w-0.05", "h": "=gh", "s": [[-0.05, 0.01], [-0.05, -0.02], [0, -0.02], [0, 0.01]], "fill": "$pane", "pane": [-0.02, -0.018], "m": "$frame"},
+    {"t": "repeat", "n": "=n+last", "as": "i", "parts": [{"t": "box", "at": ["=-w/2+i*pw", "=h/2", "=(fin-0.08)/2"], "size": ["=t", "=h", "=fin+0.08"], "r": 0, "m": "$frame"}]},
+    {"t": "repeat", "n": 2, "as": "k", "parts": [{"t": "box", "at": [0, "=if(k, h-high, low)", 0.0], "size": ["=w", "=t", 0.1], "r": 0, "m": "$frame"}]}
+  ],
+  "inside": [
+    {"t": "repeat", "n": "=n", "as": "i", "parts": [{"t": "if", "is": "=rnd(i+20)<blind", "parts": [{"t": "box", "at": ["=-w/2+(i+0.5)*pw", "=h-high-0.02-gh*(0.15+0.7*rnd(i+30))/2", -0.14], "size": ["=pw-0.1", "=gh*(0.15+0.7*rnd(i+30))", 0.004], "r": 0, "m": "$shade"}]}]}
+  ]
+}

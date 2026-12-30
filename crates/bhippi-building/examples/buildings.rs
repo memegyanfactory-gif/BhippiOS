@@ -4,7 +4,7 @@
 //! cargo run -p bhippi-building --example buildings -- [options] files...
 //!   --out DIR        the .glb files go there
 //!   --look FILE.png  one picture with several views of each file
-//!   --views LIST     q s f r t b: three-quarter, side, front, rear, top,
+//!   --views LIST     v: from its rooms; q s f r t b: three-quarter, side, front, rear, top,
 //!                    back three-quarter; or yaw,pitch,dist,x,y,z
 //!   --style S        full, wire or zebra
 //!   --size WxH       of one view
@@ -120,7 +120,10 @@ fn put(v: &mut Value, key: &str, to: &str) -> Result<(), String> {
                 if at.is_null() {
                     *at = Value::Object(serde_json::Map::new());
                 }
-                at.as_object_mut().ok_or(format!("{key}: {k} is in no object"))?.entry(k).or_insert(Value::Null)
+                at.as_object_mut()
+                    .ok_or(format!("{key}: {k} is in no object"))?
+                    .entry(k)
+                    .or_insert(Value::Null)
             }
         };
     }
@@ -128,9 +131,21 @@ fn put(v: &mut Value, key: &str, to: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// A place in a room as a view: what it looks at, and from where round it.
+fn seen_from(l: &bhippi_vehicle::spec::Look) -> String {
+    let d = [0, 1, 2].map(|k| l.at[k] - l.to[k]);
+    let long = d.iter().map(|x| x * x).sum::<f64>().sqrt().max(1e-6);
+    let (yaw, pitch) = (d[0].atan2(d[2]).to_degrees(), (d[1] / long).asin().to_degrees());
+    let [x, y, z] = l.to;
+    format!("{yaw:.2},{pitch:.2},{long:.3},{x:.3},{y:.3},{z:.3},64")
+}
+
 fn one(f: &std::path::Path, id: &str, o: &Asked, many: bool) -> Res<()> {
     let started = Instant::now();
-    let fetch = beside(f);
+    let own = beside(f);
+    // A file on trial elsewhere still has our modules and styles.
+    let ours = beside(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("buildings/x"));
+    let fetch = |name: &str| own(name).or_else(|_| ours(name));
     let mut text = std::fs::read_to_string(f)?;
     if !o.set.is_empty() {
         let mut v = bhippi_building::whole(&text, &fetch)?;
@@ -182,7 +197,20 @@ fn one(f: &std::path::Path, id: &str, o: &Asked, many: bool) -> Res<()> {
         } else {
             to.clone()
         };
-        page::sheet(&Studio::posed(&v.scene, &o.pose), &o.views, o.size, o.style, &to)?;
+        // `v`: from every place in its rooms; `v3`: from the fourth.
+        let rooms: Vec<String> = spec.views.iter().map(seen_from).collect();
+        let views: Vec<String> = o
+            .views
+            .split(';')
+            .flat_map(|w| match w.trim() {
+                "v" => rooms.clone(),
+                w => {
+                    let one = w.strip_prefix('v').and_then(|n| rooms.get(n.parse::<usize>().ok()?));
+                    vec![one.cloned().unwrap_or_else(|| w.to_string())]
+                }
+            })
+            .collect();
+        page::sheet(&Studio::posed(&v.scene, &o.pose), &views.join(";"), o.size, o.style, &to)?;
     }
     if let Some(dir) = &o.viewer {
         page::pack(dir, id, &spec, &v, "buildings")?;

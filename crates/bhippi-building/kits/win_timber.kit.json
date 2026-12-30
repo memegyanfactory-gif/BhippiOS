@@ -1,0 +1,27 @@
+{
+  "about": "Half-timbered cell: oak posts, rails and braces on plaster, with a leaded casement (window 1), two of them (2), or none (0; brace: 0 none, 1 K, 2 cross, 3 studs)",
+  "with": {"w": 1.8, "h": 2.7, "thick": 0.3, "seed": 1, "window": 1, "w2": "=if(window==2, w-0.5, 0.75)", "h2": 1.05, "sill": 0.95, "last": 0, "brace": "=floor(rnd(9)*4)", "oak": "beam", "frame": "frame", "b": 0.17, "out": 0.035, "drape": 1, "open": 0.2, "shutters": 0, "post": 1},
+  "holes": [{"repeat": "=min(1, window)", "as": "i", "parts": [{"x": 0, "y": "=sill", "w": "=w2", "h": "=h2", "reveal": "$oak", "deep": 0.06}]}],
+  "parts": [
+    {"t": "repeat", "n": "=1+last", "as": "i", "parts": [{"t": "box", "at": ["=-w/2+i*w", "=h/2", "=out/2"], "size": ["=b", "=h", "=out+0.02"], "r": 0.012, "m": "$oak"}]},
+    {"t": "box", "at": [0, "=b/2", "=out/2+0.004"], "size": ["=w+b", "=b", "=out+0.03"], "r": 0.012, "m": "$oak"},
+    {"t": "box", "at": [0, "=h-b/2", "=out/2+0.004"], "size": ["=w+b", "=b", "=out+0.03"], "r": 0.012, "m": "$oak"},
+    {"t": "if", "is": "=window", "parts": [
+      {"t": "box", "at": [0, "=sill-b/2", "=out/2"], "size": ["=w-b", "=b", "=out+0.026"], "r": 0.012, "m": "$oak"},
+      {"t": "box", "at": [0, "=sill+h2+b/2", "=out/2"], "size": ["=w-b", "=b", "=out+0.026"], "r": 0.012, "m": "$oak"},
+      {"t": "repeat", "n": 2, "as": "k", "parts": [{"t": "box", "at": ["=(2*k-1)*(w2/2+b*0.4)", "=sill+h2/2", "=out/2"], "size": ["=b*0.8", "=h2+0.01", "=out+0.02"], "r": 0.01, "m": "$oak"},
+        {"t": "if", "is": "=rnd(k+4)<0.6", "parts": [{"t": "bar", "p": [["=(2*k-1)*(w/2-b*0.8)", "=b+0.02", "=out/2-0.004"], ["=(2*k-1)*(w2/2+0.02)", "=sill-b", "=out/2-0.004"]], "w": "=out+0.01", "h": "=b*0.8", "r": 0.01, "lin": true, "up": [0, 0, 1], "m": "$oak"}]}]},
+      {"t": "rim", "at": [0, "=sill", -0.05], "w": "=w2", "h": "=h2", "s": [[-0.05, 0.01], [-0.05, -0.035], [0, -0.035], [0, 0.01]], "m": "$frame"}],
+     "else": [
+      {"t": "if", "is": "=brace==1", "parts": [{"t": "repeat", "n": 2, "as": "k", "parts": [{"t": "bar", "p": [["=-w/2+b/2", "=if(k, h-b, b)", "=out/2-0.004"], ["=w/2-b/2", "=h*0.5", "=out/2-0.004"]], "w": "=out+0.012", "h": "=b*0.85", "r": 0.01, "lin": true, "up": [0, 0, 1], "m": "$oak"}]}]},
+      {"t": "if", "is": "=brace==2", "parts": [{"t": "repeat", "n": 2, "as": "k", "parts": [{"t": "bar", "p": [["=-w/2+b/2", "=if(k, h-b, b)", "=out/2-0.004+k*0.004"], ["=w/2-b/2", "=if(k, b, h-b)", "=out/2-0.004+k*0.004"]], "w": "=out+0.012", "h": "=b*0.85", "r": 0.01, "lin": true, "up": [0, 0, 1], "m": "$oak"}]}]},
+      {"t": "if", "is": "=brace==3", "parts": [{"t": "repeat", "n": "=max(1, round(w/0.5)-1)", "as": "i", "parts": [{"t": "box", "at": ["=-w/2+(i+1)*w/round(w/0.5)", "=h/2", "=out/2"], "size": ["=b*0.85", "=h-2*b+0.02", "=out+0.016"], "r": 0.01, "m": "$oak"}]}]},
+      {"t": "if", "is": "=brace==0", "parts": [{"t": "box", "at": [0, "=h*0.52", "=out/2"], "size": ["=w-b", "=b", "=out+0.02"], "r": 0.01, "m": "$oak"}]}]}
+  ],
+  "inside": [{"t": "if", "is": "=window*(drape>0)", "parts": [{"t": "group", "kit": "drapes", "at": [0, "=sill", "=-thick"], "with": {"w": "=w2", "h": "=h2", "kind": "=drape", "seed": "=seed", "foot": -0.25}}]}],
+  "nodes": [{"if": "=window", "nodes": [{"repeat": "=if(w2>1, 2, 1)", "as": "k", "nodes": [{"n": "leaf", "at": ["=if(k, 1, -1)*(w2/2-0.035)", "=sill+0.035", -0.1], "local": true, "rot": [0, "=if(k, -1, 1)*if(rnd(11)<open, 60, 0)", 0], "move": {"kind": "turn", "axis": [0, 1, 0], "range": ["=if(k, -95, 0)", "=if(k, 0, 95)"], "name": "Windows"}, "parts": [
+    {"t": "group", "at": ["=if(k, -1, 1)*(w2-0.07)/if(w2>1, 2, 1)/2", 0, 0.045], "parts": [
+      {"t": "rim", "at": [0, 0, 0], "w": "=(w2-0.07)/if(w2>1, 2, 1)-0.004", "h": "=h2-0.07", "s": [[-0.035, 0.0], [-0.035, -0.04], [0, -0.035], [0, 0.0]], "fill": "glass", "pane": [-0.018, -0.032], "m": "$frame"},
+      {"t": "repeat", "n": "=round(h2/0.17)-1", "as": "i", "parts": [{"t": "box", "at": [0, "=(i+1)*(h2-0.07)/round(h2/0.17)", -0.017], "size": ["=(w2-0.07)/if(w2>1, 2, 1)-0.06", 0.008, 0.008], "r": 0, "m": "lead"}]},
+      {"t": "repeat", "n": 3, "as": "i", "parts": [{"t": "box", "at": ["=(i-1)*(w2-0.14)/if(w2>1, 2, 1)/4", "=(h2-0.07)/2", -0.017], "size": [0.008, "=h2-0.14", 0.008], "r": 0, "m": "lead"}]}]}]}]}]}]
+}

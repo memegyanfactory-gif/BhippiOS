@@ -217,7 +217,9 @@ pub fn fill(v: &mut Value, with: &Map<String, Value>) -> Result<(), String> {
             let grows = |e: &Value| {
                 e.get("repeat").is_some()
                     || e.get("if").is_some()
-                    || e.get("t").and_then(Value::as_str).is_some_and(|t| t == "repeat" || t == "if")
+                    || e.get("t")
+                        .and_then(Value::as_str)
+                        .is_some_and(|t| t == "repeat" || t == "if")
             };
             if a.iter().any(grows) {
                 let mut out = Vec::with_capacity(a.len() * 4);
@@ -476,7 +478,8 @@ mod tests {
 
     #[test]
     fn a_file_may_work_out_its_own_numbers() {
-        let own = r#"{"with": {"a": 2, "b": "=a*3"}, "parts": [{"t": "box", "at": ["=b", "=-a", 0]}]}"#;
+        let own =
+            r#"{"with": {"a": 2, "b": "=a*3"}, "parts": [{"t": "box", "at": ["=b", "=-a", 0]}]}"#;
         let v = whole(own, &files).unwrap();
         assert_eq!(v["parts"][0]["at"], json!([6, -2, 0]));
         assert!(v.get("with").is_none());

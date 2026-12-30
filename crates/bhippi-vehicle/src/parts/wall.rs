@@ -75,8 +75,10 @@ pub struct Opening {
     /// How far its arch goes above `h`; half its width is a round arch.
     pub arch: f64,
     /// The arch comes to a point.
+    #[serde(deserialize_with = "crate::spec::flag")]
     pub point: bool,
     /// A round or oval window: `arch` does not count.
+    #[serde(deserialize_with = "crate::spec::flag")]
     pub round: bool,
     /// What it is lined with, and how deep.
     pub m: String,
@@ -395,9 +397,7 @@ pub(crate) fn wall(s: &Wall, mat: &dyn Fn(&str) -> Result<Mat, String>) -> Resul
         s.holes.iter().zip(&frames).any(|(o, f)| {
             let ([a, b], [c, d]) = (o.x(), o.y());
             (!o.round && x > a && x < b && y > c && y < d)
-                || f.as_ref().is_some_and(|f| {
-                    x > f.x[0] && x < f.x[1] && y > f.y[0] && y < f.y[1]
-                })
+                || f.as_ref().is_some_and(|f| x > f.x[0] && x < f.x[1] && y > f.y[0] && y < f.y[1])
         })
     };
     let mut sheet = Sheet { g: Geo::default(), known: HashMap::new(), uv: s.uv };
@@ -548,8 +548,7 @@ pub(crate) fn wall(s: &Wall, mat: &dyn Fn(&str) -> Result<Mat, String>) -> Resul
                 one.quad([2 * i, 2 * i + 2, 2 * i + 3, 2 * i + 1], edge);
             }
             // Pieces without a size go.
-            let sized: Vec<bool> =
-                one.q.iter().map(|q| one.face_normal(*q).len() > 1e-9).collect();
+            let sized: Vec<bool> = one.q.iter().map(|q| one.face_normal(*q).len() > 1e-9).collect();
             one.keep(|i| sized[i]);
             if !one.q.is_empty() {
                 g.add(one);
@@ -590,10 +589,11 @@ pub(crate) fn wall(s: &Wall, mat: &dyn Fn(&str) -> Result<Mat, String>) -> Resul
             let mut other = Sheet { g: Geo::default(), known: HashMap::new(), uv: s.uv };
             // The same quads, seen from the other side.
             let front: Vec<([u32; 4], Mat)> =
-                g.q.iter().copied().zip(g.m.iter().copied()).filter(|(q, _)| {
-                    q.iter().all(|i| g.isl[*i as usize] == 0)
-                })
-                .collect();
+                g.q.iter()
+                    .copied()
+                    .zip(g.m.iter().copied())
+                    .filter(|(q, _)| q.iter().all(|i| g.isl[*i as usize] == 0))
+                    .collect();
             for (q, _) in front {
                 let p = q.map(|i| [g.p[i as usize].x, g.p[i as usize].y]);
                 other.quad([p[3], p[2], p[1], p[0]], back);
@@ -734,7 +734,7 @@ pub(crate) fn mold(s: &Mold, mat: &dyn Fn(&str) -> Result<Mat, String>) -> Resul
             let mut line = ring(i, k);
             line.dedup_by(|b, a| (*b - *a).len() < 1e-6);
             if line.len() > 2 {
-                g.add(crate::mesh::cap_of(&line, m).metred().facing(d));
+                g.add(crate::mesh::plate_of(&line, m).metred().facing(d));
             }
         }
     }
@@ -752,12 +752,15 @@ pub struct Rim {
     pub w: f64,
     pub h: f64,
     pub arch: f64,
+    #[serde(deserialize_with = "crate::spec::flag")]
     pub point: bool,
+    #[serde(deserialize_with = "crate::spec::flag")]
     pub round: bool,
     /// Its section, `[out, away from the opening]`, from the opening's side
     /// round. Below 0 it stands in the opening.
     pub s: Vec<P2>,
     /// Its foot is open: a door's casing.
+    #[serde(deserialize_with = "crate::spec::flag")]
     pub open: bool,
     /// What fills it: glass, wood; empty: nothing. `pane` says where that
     /// begins, as the section does; left out: at the section's first point.
@@ -1012,9 +1015,7 @@ mod tests {
         assert!((face - right).abs() < 0.03, "{face} is not {right}");
         // Sheet and linings are one skin: open only along the wall's own
         // edge and where the linings end.
-        let edge = |p: V| {
-            p.x < 1e-3 || p.x > 5.999 || p.y < 1e-3 || p.y > 2.999 || p.z < -0.0999
-        };
+        let edge = |p: V| p.x < 1e-3 || p.x > 5.999 || p.y < 1e-3 || p.y > 2.999 || p.z < -0.0999;
         assert_eq!(open(&g, edge), 0);
         // Its courses lie at their height.
         for (p, uv) in g.p.iter().zip(&g.uv).filter(|(p, _)| p.z > -1e-6 && p.y < 1.7) {
@@ -1043,7 +1044,14 @@ mod tests {
             top: vec![[0.0, 3.0], [4.0, 6.5], [8.0, 3.0]],
             thick: 0.3,
             sides: "lrtbk".into(),
-            holes: vec![Opening { x: 4.0, y: 3.6, w: 0.9, h: 1.0, deep: 0.3, ..Opening::default() }],
+            holes: vec![Opening {
+                x: 4.0,
+                y: 3.6,
+                w: 0.9,
+                h: 1.0,
+                deep: 0.3,
+                ..Opening::default()
+            }],
             ..Wall::default()
         };
         let g = wall(&s, &mat).unwrap();
@@ -1086,7 +1094,8 @@ mod tests {
             assert!((d - r).abs() < 1e-6);
         }
         // Its two ends meet.
-        let ends: Vec<V> = g.p.iter().zip(&g.uv).filter(|(_, u)| u[0] < 1e-6).map(|a| *a.0).collect();
+        let ends: Vec<V> =
+            g.p.iter().zip(&g.uv).filter(|(_, u)| u[0] < 1e-6).map(|a| *a.0).collect();
         assert!(ends.iter().all(|p| (p.x - mid.x).abs() < 1e-6 && p.z < -r * 1.9));
         let mut flat = s.clone();
         flat.bend = 0.0;
@@ -1156,17 +1165,57 @@ mod tests {
         let glass: f64 = glass.map(|(q, _)| g.face_normal(*q).len() / 2.0).sum();
         assert!((glass - 2.0 * pane).abs() < 0.03, "{glass} is not twice {pane}");
         // Open below: no moulding on the threshold, the pane goes down to it.
-        let g = rim(&arch(vec![[0.0, 0.0], [0.03, 0.0], [0.03, 0.1], [0.0, 0.1]], true), &mat).unwrap();
+        let g =
+            rim(&arch(vec![[0.0, 0.0], [0.03, 0.0], [0.03, 0.1], [0.0, 0.1]], true), &mat).unwrap();
         let (lo, hi) = g.p.iter().fold((9.0f64, -9.0f64), |a, p| (a.0.min(p.x), a.1.max(p.x)));
         assert!((lo + 0.7).abs() < 1e-6 && (hi - 0.7).abs() < 1e-6);
         assert!(g.p.iter().all(|p| p.y > -1e-9));
         // Round and pointed ones close too.
-        for (point, round, a) in [(false, true, 0.0), (true, false, 0.9), (false, false, 0.12), (false, false, 0.0)] {
-            let s = Rim { point, round, arch: a, w: 1.0, h: 1.0, s: vec![[0.0, 0.0], [0.02, 0.0], [0.02, 0.05]], fill: "wood".into(), ..Rim::default() };
+        for (point, round, a) in
+            [(false, true, 0.0), (true, false, 0.9), (false, false, 0.12), (false, false, 0.0)]
+        {
+            let s = Rim {
+                point,
+                round,
+                arch: a,
+                w: 1.0,
+                h: 1.0,
+                s: vec![[0.0, 0.0], [0.02, 0.0], [0.02, 0.05]],
+                fill: "wood".into(),
+                ..Rim::default()
+            };
             let g = rim(&s, &mat).unwrap();
             let n = area(&g, |n| n.z > 0.99);
             let hole = if round { pi / 4.0 } else { 1.0 };
             assert!(n > hole, "{n}");
+        }
+    }
+
+    #[test]
+    fn a_mouldings_end_is_exactly_its_section() {
+        // A cornice that steps in and out.
+        let s = vec![
+            [0.0, 0.0],
+            [0.09, 0.0],
+            [0.1, 0.03],
+            [0.13, 0.05],
+            [0.2, 0.06],
+            [0.2, 0.1],
+            [0.22, 0.11],
+            [0.235, 0.15],
+            [0.0, 0.17],
+        ];
+        let n = s.len();
+        let whole = (0..n)
+            .map(|i| s[i][0] * s[(i + 1) % n][1] - s[(i + 1) % n][0] * s[i][1])
+            .sum::<f64>()
+            .abs()
+            / 2.0;
+        let g =
+            mold(&Mold { p: vec![[0.0; 3], [2.0, 0.0, 0.0]], s, ..Mold::default() }, &mat).unwrap();
+        for way in [1.0, -1.0] {
+            let end = area(&g, |n| n.x * way > 0.99);
+            assert!((end - whole).abs() < 1e-9, "{end} is not {whole}");
         }
     }
 }

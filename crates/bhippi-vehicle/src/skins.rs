@@ -152,9 +152,9 @@ pub const NAMES: &[&str] = &[
 fn kind(name: &str) -> Option<Kind> {
     Some(match name {
         "brick" => stone(1.8, "#b3aa9c", true, |o| brick(o, &[0.225], 0.075, 0.1125, 0.25, false)),
-        "brick_flemish" => stone(2.7, "#b3aa9c", true, |o| {
-            brick(o, &[0.225, 0.1125], 0.075, 0.16875, 0.35, false)
-        }),
+        "brick_flemish" => {
+            stone(2.7, "#b3aa9c", true, |o| brick(o, &[0.225, 0.1125], 0.075, 0.16875, 0.35, false))
+        }
         "brick_english" => stone(1.8, "#aca294", true, english),
         "brick_roman" => {
             stone(1.8, "#a59b8c", true, |o| brick(o, &[0.30], 0.050, 0.10, 0.2, false))
@@ -197,7 +197,9 @@ fn kind(name: &str) -> Option<Kind> {
         "slate_scallop" => {
             stone(1.8, "#3c4046", true, |o| tiles(o, 0.225, 0.15, 0.007, Shape::Scallop))
         }
-        "clay_flat" => stone(1.65, "#4a2a1e", true, |o| tiles(o, 0.165, 0.103125, 0.010, Shape::Old)),
+        "clay_flat" => {
+            stone(1.65, "#4a2a1e", true, |o| tiles(o, 0.165, 0.103125, 0.010, Shape::Old))
+        }
         "clay" => stone(1.8, "#4a2a1e", true, |o| tiles(o, 0.20, 0.15, 0.012, Shape::Old)),
         "pantile" => stone(2.1, "#4a2a1e", true, |o| pantile(o, 0.21, 0.35, 0.045, false)),
         "mission" => stone(2.4, "#4a2a1e", true, |o| pantile(o, 0.24, 0.40, 0.075, true)),
@@ -218,10 +220,16 @@ fn kind(name: &str) -> Option<Kind> {
         "terrazzo" => stone(1.2, "#6d6a66", true, terrazzo),
         "metro" => stone(1.2, "#c9c6bf", false, |o| glaze(o, 0.20, 0.10, 0.5, 0.004, Check::No)),
         "tile" => stone(1.2, "#bdb9b0", false, |o| glaze(o, 0.15, 0.15, 0.0, 0.004, Check::No)),
-        "tile_large" => stone(1.8, "#8d8a84", false, |o| glaze(o, 0.60, 0.30, 0.5, 0.003, Check::No)),
-        "tile_check" => stone(1.2, "#23211f", false, |o| glaze(o, 0.30, 0.30, 0.0, 0.003, Check::Two)),
+        "tile_large" => {
+            stone(1.8, "#8d8a84", false, |o| glaze(o, 0.60, 0.30, 0.5, 0.003, Check::No))
+        }
+        "tile_check" => {
+            stone(1.2, "#23211f", false, |o| glaze(o, 0.30, 0.30, 0.0, 0.003, Check::Two))
+        }
         "tile_hex" => stone(2.4, "#8b8780", true, hex_tile),
-        "mosaic" => stone(0.6, "#a8a49b", false, |o| glaze(o, 0.025, 0.025, 0.0, 0.0025, Check::Mix)),
+        "mosaic" => {
+            stone(0.6, "#a8a49b", false, |o| glaze(o, 0.025, 0.025, 0.0, 0.0025, Check::Mix))
+        }
         "azulejo" => stone(1.2, "#22407e", true, azulejo),
         "parquet" => stone(1.68, "#2c1a0e", true, parquet),
         "boards" => stone(2.4, "#2c1a0e", true, |o| boards(o, 0.10, 0.0010, false)),
@@ -275,10 +283,14 @@ pub(crate) struct Made {
 }
 
 /// Draws a skin in two colours, `most` pixels at most.
-pub(crate) fn make(name: &str, a: [f32; 3], b: Option<[f32; 3]>, most: usize) -> Result<Made, String> {
-    let k = kind(name).ok_or_else(|| {
-        format!("there is no skin {name}; there are: {}", NAMES.join(", "))
-    })?;
+pub(crate) fn make(
+    name: &str,
+    a: [f32; 3],
+    b: Option<[f32; 3]>,
+    most: usize,
+) -> Result<Made, String> {
+    let k = kind(name)
+        .ok_or_else(|| format!("there is no skin {name}; there are: {}", NAMES.join(", ")))?;
     let size = if k.fine { 2048 } else { 1024 }.min(most).max(64);
     let b = b.or_else(|| hex(k.second)).unwrap_or([0.5; 3]).map(f64::from);
     let (color, rough, normal) = draw(&k, a.map(f64::from), b, size);
@@ -314,7 +326,9 @@ pub fn sample(name: &str, a: &str, b: &str, across: f64, size: usize) -> Result<
             let power = 2.0 / rough.powi(4);
             let shine = q.dot(half).max(0.0).powf(power) * (power + 2.0) / 8.0 * 0.04;
             let p = c.px[i];
-            *o = [0, 1, 2].map(|j| (f64::from(p[j]) * light + shine) as f32 * 0.72).into_iter()
+            *o = [0, 1, 2]
+                .map(|j| (f64::from(p[j]) * light + shine) as f32 * 0.72)
+                .into_iter()
                 .chain([1.0])
                 .collect::<Vec<f32>>()
                 .try_into()
@@ -463,13 +477,17 @@ impl On {
             if h(1.0) > share {
                 continue;
             }
-            let at = [u.floor() + dx + mix(0.25, 0.75, h(2.0)), w.floor() + dy + mix(0.25, 0.75, h(3.0))];
+            let at = [
+                u.floor() + dx + mix(0.25, 0.75, h(2.0)),
+                w.floor() + dy + mix(0.25, 0.75, h(3.0)),
+            ];
             let turn = h(4.0) * PI;
             let (s, k) = turn.sin_cos();
             let d = [u - at[0], w - at[1]];
             let d = [d[0] * k + d[1] * s, d[1] * k - d[0] * s];
             let long = mix(r[0], r[1], h(5.0)) / grain;
-            let l = ((d[0] / long).powi(2) + (d[1] / (long * mix(0.5, 1.0, h(6.0)))).powi(2)).sqrt();
+            let l =
+                ((d[0] / long).powi(2) + (d[1] / (long * mix(0.5, 1.0, h(6.0)))).powi(2)).sqrt();
             let near = 1.0 - l;
             if near > best.0 {
                 best = (near, h(7.0));
@@ -669,7 +687,11 @@ fn block(o: &On) -> Px {
     let k = 0.86 + 0.20 * u.r(1.0) + 0.24 * (grain - 0.5) + 0.16 * (o.n(0.14, 0.10, 3, 2.0) - 0.5);
     let c = mul(o.a, k * (1.0 - 0.5 * hole));
     let m = mul(o.b, 0.85 + 0.3 * o.g(0.003, 9.0));
-    px(on * (0.004 + (grain - 0.5) * 0.0018 - 0.0035 * hole + u.tilt(0.0015)), blend(m, c, on), 0.94)
+    px(
+        on * (0.004 + (grain - 0.5) * 0.0018 - 0.0035 * hole + u.tilt(0.0015)),
+        blend(m, c, on),
+        0.94,
+    )
 }
 
 /// The face of cut stone: colour and height of what a chisel or a saw left.
@@ -732,16 +754,19 @@ fn castle(o: &On) -> Px {
     let u = random_bond(o, 0.62, 0.32, [0.72, 0.42], 7.0);
     let d = u.edge(0.022) + (o.n(0.09, 0.08, 3, 1.0) - 0.5) * 0.034;
     // Corners are gone from most stones.
-    let corner = ((u.x.abs() / u.w * 2.0).powi(6) + (u.y.abs() / u.h * 2.0).powi(6)).powf(1.0 / 6.0);
+    let corner =
+        ((u.x.abs() / u.w * 2.0).powi(6) + (u.y.abs() / u.h * 2.0).powi(6)).powf(1.0 / 6.0);
     let d = d - 0.022 * smooth(0.86, 1.12, corner);
     let on = smooth(-0.004, 0.016, d);
     let round = smooth(0.0, 0.085, d);
     let (c, f) = cut_stone(o, &u, 3.0);
     let lump = o.n(0.12, 0.10, 4, 31.0);
-    let c = blend(c, warm(mul(o.a, 0.70), 0.6), smooth(0.55, 0.80, o.n(0.24, 0.20, 3, 37.0)) * 0.45);
+    let c =
+        blend(c, warm(mul(o.a, 0.70), 0.6), smooth(0.55, 0.80, o.n(0.24, 0.20, 3, 37.0)) * 0.45);
     let m = mul(o.b, 0.72 + 0.50 * o.g(0.0045, 12.0));
     let grit = (o.g(0.006, 14.0) - 0.5) * 0.0030;
-    let h = on * (0.008 + 0.014 * round + 0.026 * (lump - 0.5) + (u.r(5.0) - 0.5) * 0.012 + u.tilt(0.018));
+    let h = on
+        * (0.008 + 0.014 * round + 0.026 * (lump - 0.5) + (u.r(5.0) - 0.5) * 0.012 + u.tilt(0.018));
     px(h + f * 2.2 * on + grit * (1.0 - on), blend(m, mul(c, 0.86 + 0.30 * lump), on), 0.94)
 }
 
@@ -752,11 +777,16 @@ fn rubble(o: &On, gx: f64, gy: f64, gap: f64, out: f64) -> Px {
     let d = d - gap / 2.0 + (o.n(0.028, 0.028, 2, 1.0) - 0.5) * 0.008;
     let on = smooth(-0.002, 0.012, d);
     let round = 1.0 - (1.0 - (d / (gy * 0.42)).clamp(0.0, 1.0)).powi(2);
-    let u = Unit { id: [(id * 997.0).floor(), 3.0], x: q.x - mid[0], y: q.y - mid[1], w: gx, h: gy };
+    let u =
+        Unit { id: [(id * 997.0).floor(), 3.0], x: q.x - mid[0], y: q.y - mid[1], w: gx, h: gy };
     let (c, f) = cut_stone(o, &u, 3.0);
     // Every stone from another place of the quarry.
     let t = (id * 53.0).fract();
-    let c = blend(mul(c, 0.66 + 0.62 * t), mul([0.42, 0.40, 0.38], 0.6 + t), 0.30 * (id * 17.0).fract());
+    let c = blend(
+        mul(c, 0.66 + 0.62 * t),
+        mul([0.42, 0.40, 0.38], 0.6 + t),
+        0.30 * (id * 17.0).fract(),
+    );
     let lump = o.n(0.060, 0.050, 3, 31.0);
     let m = mul(o.b, 0.70 + 0.52 * o.g(0.0045, 12.0));
     let h = on * (0.004 + out * round * (0.6 + 0.6 * t) + 0.012 * (lump - 0.5) + u.tilt(0.020));
@@ -804,7 +834,11 @@ fn marble(o: &On, tiles: bool) -> Px {
         q.y = (o.y + hash(k[0], k[1], 2.0) * 2.4).rem_euclid(o.wide);
     }
     let w = [q.n(0.55, 0.55, 4, 1.0) - 0.5, q.n(0.55, 0.55, 4, 5.0) - 0.5];
-    let r = On { x: (q.x + w[0] * 0.75).rem_euclid(o.wide), y: (q.y + w[1] * 0.75).rem_euclid(o.wide), ..*o };
+    let r = On {
+        x: (q.x + w[0] * 0.75).rem_euclid(o.wide),
+        y: (q.y + w[1] * 0.75).rem_euclid(o.wide),
+        ..*o
+    };
     let line = |g: f64, seed: f64, thin: f64| {
         let n = r.n(g, g, 3, seed) - 0.5;
         (1.0 - (n.abs() / thin).min(1.0)).powf(1.7)
@@ -836,7 +870,8 @@ fn plaster(o: &On, k: f64) -> Px {
     let w = o.n(0.30, 0.30, 2, 5.0) * 6.0;
     let arc = o.at(o.x + w.sin() * 0.03, o.y + w.cos() * 0.03, 0.12, 0.010, 2, 7.0);
     let fine = o.g(0.0040, 9.0);
-    let h = (big - 0.5) * 0.010 + (mid - 0.5) * 0.0030 + (arc - 0.5) * 0.0011 + (fine - 0.5) * 0.0004;
+    let h =
+        (big - 0.5) * 0.010 + (mid - 0.5) * 0.0030 + (arc - 0.5) * 0.0011 + (fine - 0.5) * 0.0004;
     let c = 0.95 + 0.14 * (big - 0.5) + 0.12 * (mid - 0.5) + 0.05 * (arc - 0.5);
     let crack = {
         let n = o.at(o.x + (mid - 0.5) * 0.06, o.y, 0.9, 0.9, 4, 21.0) - 0.5;
@@ -871,7 +906,9 @@ fn plaster_old(o: &On) -> Px {
 
 fn stucco(o: &On, deep: f64) -> Px {
     let (a, b) = (o.n(0.013, 0.013, 3, 1.0), o.n(0.0050, 0.0050, 2, 5.0));
-    let h = smooth(0.30, 0.72, a) * deep + (b - 0.5) * deep * 0.55 + (o.n(0.6, 0.6, 3, 9.0) - 0.5) * 0.008;
+    let h = smooth(0.30, 0.72, a) * deep
+        + (b - 0.5) * deep * 0.55
+        + (o.n(0.6, 0.6, 3, 9.0) - 0.5) * 0.008;
     let k = 0.92 + 0.16 * (a - 0.5) + 0.10 * (o.n(0.4, 0.4, 3, 11.0) - 0.5) + 0.08 * (b - 0.5);
     px(h, mul(o.a, k), 0.93)
 }
@@ -881,7 +918,8 @@ fn adobe(o: &On) -> Px {
     let straw = o.at(o.x + (mid - 0.5) * 0.08, o.y + (big - 0.5) * 0.10, 0.030, 0.0022, 2, 5.0);
     let straw = smooth(0.72, 0.86, straw);
     let pit = o.bits(0.030, 0.30, [0.002, 0.007], 7.0).0.max(0.0);
-    let c = mul(o.a, 0.92 + 0.26 * (big - 0.5) + 0.22 * (mid - 0.5) + 0.10 * (o.g(0.004, 9.0) - 0.5));
+    let c =
+        mul(o.a, 0.92 + 0.26 * (big - 0.5) + 0.22 * (mid - 0.5) + 0.10 * (o.g(0.004, 9.0) - 0.5));
     let c = blend(c, [0.62, 0.48, 0.26], 0.45 * straw);
     let h = (big - 0.5) * 0.026 + (mid - 0.5) * 0.008 + 0.0008 * straw - 0.004 * pit;
     px(h, mul(c, 1.0 - 0.35 * pit), 0.95)
@@ -958,7 +996,8 @@ fn shingles(o: &On, high: f64, mean: f64, thick: f64) -> Px {
     let grey_ = mix(0.75, 1.30, hash(k, r, 17.0));
     let c = blend(mul(o.a, grey_), mul(o.b, grey_), 0.55 * g + 0.15 * pore);
     let shade = 1.0 - 0.45 * smooth(1.0 - 0.020 / high, 1.0, f) - 0.10 * (1.0 - on);
-    let h = thick * (1.0 - f.max(0.0)) * (0.8 + 0.5 * own) * on + (g - 0.5) * 0.0018 - 0.008 * (1.0 - side);
+    let h = thick * (1.0 - f.max(0.0)) * (0.8 + 0.5 * own) * on + (g - 0.5) * 0.0018
+        - 0.008 * (1.0 - side);
     px(h, mul(c, shade * (0.35 + 0.65 * side)), 0.92)
 }
 
@@ -995,7 +1034,8 @@ fn bark(o: &On) -> Px {
     let q = o.at(o.x + w, o.y, 0.040, 0.20, 3, 3.0);
     let ridge = 1.0 - ((q - 0.5).abs() * 7.0).min(1.0);
     let plate = o.n(0.030, 0.050, 3, 7.0);
-    let h = 0.020 * (1.0 - ridge.powf(1.4)) + 0.006 * (plate - 0.5) + 0.002 * (o.g(0.004, 9.0) - 0.5);
+    let h =
+        0.020 * (1.0 - ridge.powf(1.4)) + 0.006 * (plate - 0.5) + 0.002 * (o.g(0.004, 9.0) - 0.5);
     let c = blend(mul(o.a, 0.80 + 0.45 * plate), o.b, 0.85 * ridge);
     px(h, c, 0.95)
 }
@@ -1053,7 +1093,8 @@ fn tiles(o: &On, w: f64, high: f64, thick: f64, shape: Shape) -> Px {
         let side = smooth(0.0006, 0.0028, w / 2.0 - x.abs());
         let (grain, big) = (o.g(0.0034, 5.0), o.n(0.060, 0.050, 3, 7.0));
         let old = shape == Shape::Old;
-        let layers = if old { 0.0 } else { (o.n(0.10, 0.035, 3, 9.0 + own(8.0) * 3.0) * 5.0).fract() };
+        let layers =
+            if old { 0.0 } else { (o.n(0.10, 0.035, 3, 9.0 + own(8.0) * 3.0) * 5.0).fract() };
         let k = 0.70 + 0.56 * own(1.0) + 0.24 * (big - 0.5) + 0.14 * (grain - 0.5);
         let mut c = warm(mul(o.a, k), (own(2.0) - 0.5) * if old { 1.8 } else { 1.0 });
         if own(6.0) > 0.86 {
@@ -1086,7 +1127,11 @@ fn pantile(o: &On, w: f64, high: f64, deep: f64, half_round: bool) -> Px {
     // Covers over troughs, or one wave.
     let wave = if half_round {
         let c = (t * 2.0 - 1.0).abs();
-        if c < 0.62 { (1.0 - (c / 0.62).powi(2)).sqrt() } else { -0.35 * (1.0 - ((1.0 - c) / 0.38).powi(2)).max(0.0) }
+        if c < 0.62 {
+            (1.0 - (c / 0.62).powi(2)).sqrt()
+        } else {
+            -0.35 * (1.0 - ((1.0 - c) / 0.38).powi(2)).max(0.0)
+        }
     } else {
         0.5 - 0.5 * (t * 2.0 * PI).cos() + 0.18 * (t * 4.0 * PI).sin()
     };
@@ -1115,7 +1160,11 @@ fn glazed(o: &On) -> Px {
     let f = o.y / 0.30 - row;
     let c = (t * 2.0 - 1.0).abs();
     let rib = c < 0.42;
-    let wave = if rib { (1.0 - (c / 0.42).powi(2)).sqrt() } else { -0.25 * (1.0 - ((1.0 - c) / 0.58).powi(2)).max(0.0) };
+    let wave = if rib {
+        (1.0 - (c / 0.42).powi(2)).sqrt()
+    } else {
+        -0.25 * (1.0 - ((1.0 - c) / 0.58).powi(2)).max(0.0)
+    };
     let lip = 0.007 * (1.0 - f) * smooth(0.0, 0.010, f * 0.30);
     let base = mul(o.a, 0.78 + 0.40 * own(1.0) + 0.25 * (o.n(0.06, 0.05, 3, 7.0) - 0.5));
     let c = blend(blend(mul(base, 0.58), o.b, 0.25), base, smooth(-0.2, 0.35, wave));
@@ -1137,7 +1186,11 @@ fn asphalt_shingle(o: &On) -> Px {
     let on = smooth(0.0, 0.020, f);
     let grit = o.g(0.0026, 5.0);
     let own = hash(k, r, 3.0);
-    let c = blend(mul(o.a, 0.72 + 0.55 * own), o.b, smooth(0.45, 0.85, o.n(0.0040, 0.0040, 2, 9.0)) * 0.55);
+    let c = blend(
+        mul(o.a, 0.72 + 0.55 * own),
+        o.b,
+        smooth(0.45, 0.85, o.n(0.0040, 0.0040, 2, 9.0)) * 0.55,
+    );
     let shade = (1.0 - 0.40 * smooth(0.90, 1.0, f)) * mix(1.0, 0.82, f64::from(u8::from(!up)));
     let h = 0.004 * (1.0 - f) * on + if up { 0.004 * side } else { 0.0 } + (grit - 0.5) * 0.0011;
     px(h, mul(c, shade * (0.82 + 0.36 * grit)), 0.95)
@@ -1204,7 +1257,10 @@ fn thatch(o: &On) -> Px {
     let foot = 1.0 - smooth(0.0, 0.16, f);
     let c = blend(mul(o.a, 0.66 + 0.72 * straw), o.b, 0.42 * (1.0 - bundle) + 0.18 * foot * end);
     let shade = 1.0 - 0.50 * smooth(0.86, 1.0, f);
-    let h = 0.020 * (1.0 - f) + (bundle - 0.5) * 0.022 + (straw - 0.5) * 0.0060 + foot * (end - 0.5) * 0.006;
+    let h = 0.020 * (1.0 - f)
+        + (bundle - 0.5) * 0.022
+        + (straw - 0.5) * 0.0060
+        + foot * (end - 0.5) * 0.006;
     px(h, mul(c, shade), 0.94)
 }
 
@@ -1212,7 +1268,11 @@ fn gravel(o: &On, big: f64, out: f64) -> Px {
     let (d, id, _) = o.stones(big, big, 0.95, 3.0);
     let round = 1.0 - (1.0 - (d / (big * 0.45)).clamp(0.0, 1.0)).powi(2);
     let t = (id * 31.0).fract();
-    let c = blend(mul(o.a, 0.60 + 0.80 * id), mul(o.b, 0.6 + 0.8 * t), if t > 0.6 { 0.75 } else { 0.15 });
+    let c = blend(
+        mul(o.a, 0.60 + 0.80 * id),
+        mul(o.b, 0.6 + 0.8 * t),
+        if t > 0.6 { 0.75 } else { 0.15 },
+    );
     let c = warm(c, ((id * 71.0).fract() - 0.5) * 1.4);
     px(round * out * (0.6 + 0.7 * id), mul(c, 0.30 + 0.70 * round.sqrt()), 0.88)
 }
@@ -1246,7 +1306,11 @@ fn concrete(o: &On) -> Px {
     let hole = smooth(0.05, 0.35, hole);
     let k = 0.94 + 0.34 * (big - 0.5) + 0.14 * (mid - 0.5) + 0.06 * (o.g(0.004, 9.0) - 0.5);
     let c = blend(mul(o.a, k), o.b, 0.16 * smooth(0.55, 0.8, big));
-    px((big - 0.5) * 0.0030 + (mid - 0.5) * 0.0010 - 0.0026 * hole, mul(c, 1.0 - 0.55 * hole), 0.80 + 0.12 * mid)
+    px(
+        (big - 0.5) * 0.0030 + (mid - 0.5) * 0.0010 - 0.0026 * hole,
+        mul(c, 1.0 - 0.55 * hole),
+        0.80 + 0.12 * mid,
+    )
 }
 
 fn concrete_board(o: &On) -> Px {
@@ -1259,7 +1323,8 @@ fn concrete_board(o: &On) -> Px {
     let gap = smooth(0.0006, 0.0030, w / 2.0 - y.abs());
     let end = o.x + own * o.wide;
     let butt = smooth(0.0006, 0.0024, from(end, o.wide));
-    let h = base.h + (own - 0.5) * 0.0042 + (g - 0.5) * 0.0021 - pore * 0.0008 + 0.0030 * (1.0 - gap.min(butt));
+    let h = base.h + (own - 0.5) * 0.0042 + (g - 0.5) * 0.0021 - pore * 0.0008
+        + 0.0030 * (1.0 - gap.min(butt));
     let c = mul(base.c, 0.90 + 0.20 * own + 0.12 * (g - 0.5));
     px(h, mul(c, 0.86 + 0.14 * gap), 0.86)
 }
@@ -1277,7 +1342,10 @@ fn concrete_panel(o: &On) -> Px {
     let ring = 1.0 - smooth(0.0135, 0.030, hole);
     let own = hash((o.x / 1.80).floor(), (o.y / 1.20).floor(), 5.0);
     let run = smooth(0.50, 0.75, o.n(0.05, 0.9, 3, 31.0)) * 0.12;
-    let c = mul(base.c, (0.91 + 0.18 * own - run) * (0.30 + 0.70 * gap) * (1.0 - 0.72 * deep) * (1.0 - 0.10 * ring));
+    let c = mul(
+        base.c,
+        (0.91 + 0.18 * own - run) * (0.30 + 0.70 * gap) * (1.0 - 0.72 * deep) * (1.0 - 0.10 * ring),
+    );
     px(base.h + 0.010 * gap - 0.014 * deep, c, base.r)
 }
 
@@ -1405,7 +1473,9 @@ fn azulejo(o: &On) -> Px {
         1.0 - smooth(0.010, 0.022, (r - leaf).abs()),
         1.0 - smooth(0.010, 0.020, (r - 0.24).abs()),
         smooth(0.0, 0.02, 0.10 - ((1.0 - x).powi(2) + (1.0 - y).powi(2)).sqrt()),
-        (1.0 - smooth(0.05, 0.075, (t - PI / 4.0).abs() * r)) * smooth(0.30, 0.34, r) * (1.0 - smooth(0.50, 0.55, r)),
+        (1.0 - smooth(0.05, 0.075, (t - PI / 4.0).abs() * r))
+            * smooth(0.30, 0.34, r)
+            * (1.0 - smooth(0.50, 0.55, r)),
         1.0 - smooth(0.008, 0.018, ((1.0 - x).max(1.0 - y) - 0.93).abs()),
     ];
     let blue = f.iter().fold(0.0f64, |a, b| a.max(*b));
@@ -1523,7 +1593,10 @@ fn cobble(o: &On) -> Px {
     let on = smooth(-0.001, 0.006, d);
     let round = 1.0 - (1.0 - (d / 0.042).clamp(0.0, 1.0)).powi(3);
     let t = (id * 53.0).fract();
-    let c = warm(mul(o.a, 0.62 + 0.66 * t + 0.20 * (o.g(0.004, 3.0) - 0.5)), ((id * 19.0).fract() - 0.5) * 1.2);
+    let c = warm(
+        mul(o.a, 0.62 + 0.66 * t + 0.20 * (o.g(0.004, 3.0) - 0.5)),
+        ((id * 19.0).fract() - 0.5) * 1.2,
+    );
     let m = mul(o.b, 0.6 + 0.6 * o.g(0.005, 12.0));
     let h = on * (0.003 + 0.017 * round + (id - 0.5) * 0.008) + (o.g(0.006, 14.0) - 0.5) * 0.002;
     px(h, blend(m, mul(c, 0.55 + 0.45 * round), on), 0.78 - 0.22 * smooth(0.7, 1.0, round))
@@ -1554,7 +1627,11 @@ fn sand(o: &On) -> Px {
     let wave = 0.5 + 0.5 * (q / 0.12 * 2.0 * PI).sin();
     let grain = o.g(0.0026, 5.0);
     let c = blend(mul(o.a, 0.92 + 0.12 * wave), o.b, 0.20 * (1.0 - wave) + 0.18 * grain);
-    px(wave.powf(1.5) * 0.012 + (grain - 0.5) * 0.0010 + (o.n(0.8, 0.8, 2, 7.0) - 0.5) * 0.03, c, 0.93)
+    px(
+        wave.powf(1.5) * 0.012 + (grain - 0.5) * 0.0010 + (o.n(0.8, 0.8, 2, 7.0) - 0.5) * 0.03,
+        c,
+        0.93,
+    )
 }
 
 fn snow(o: &On) -> Px {
@@ -1573,7 +1650,11 @@ fn tatami(o: &On) -> Px {
     let tint = o.at(o.x, o.y + kx, 0.8, 0.010, 3, 3.0);
     let c = mul(o.a, (0.72 + 0.32 * reed) * (0.86 + 0.18 * weave) * (0.90 + 0.22 * tint));
     let cloth = mul(o.b, 0.8 + 0.4 * ((o.x + o.y) / 0.0024 * PI).sin().abs());
-    px(0.0010 * reed + 0.0005 * weave + 0.0012 * band - 0.004 * (1.0 - end), mul(blend(c, cloth, band), 0.3 + 0.7 * end), 0.84)
+    px(
+        0.0010 * reed + 0.0005 * weave + 0.0012 * band - 0.004 * (1.0 - end),
+        mul(blend(c, cloth, band), 0.3 + 0.7 * end),
+        0.84,
+    )
 }
 
 fn shoji(o: &On) -> Px {
@@ -1603,10 +1684,19 @@ fn paper_damask(o: &On) -> Px {
     let outer = lens * 0.92 * (0.80 + 0.20 * (t * 11.0).cos().abs());
     let ring = |r: f64, s: f64| 1.0 - smooth(s * 0.6, s, (u - r).abs());
     let vein = ring(0.0, 0.05) * smooth(0.0, 0.1, lens - 0.12);
-    let ribs = 1.0 - smooth(0.10, 0.22, ((t - u * 0.85) * 7.0).rem_euclid(1.0).min(1.0 - ((t - u * 0.85) * 7.0).rem_euclid(1.0)));
+    let ribs = 1.0
+        - smooth(
+            0.10,
+            0.22,
+            ((t - u * 0.85) * 7.0)
+                .rem_euclid(1.0)
+                .min(1.0 - ((t - u * 0.85) * 7.0).rem_euclid(1.0)),
+        );
     let body = smooth(0.0, 0.03, outer - u) * smooth(0.0, 0.02, lens - 0.02);
     let core = smooth(0.0, 0.03, lens * 0.42 - u);
-    let on = (body * (1.0 - 0.9 * ribs * (1.0 - core)) * (1.0 - core) + core * (1.0 - ring(lens * 0.26, 0.05))).max(vein);
+    let on = (body * (1.0 - 0.9 * ribs * (1.0 - core)) * (1.0 - core)
+        + core * (1.0 - ring(lens * 0.26, 0.05)))
+    .max(vein);
     let corner = {
         let (cx, cy) = (1.0 - u, 1.0 - t.abs());
         let r = (cx * cx + (cy * 1.5).powi(2)).sqrt();
@@ -1629,7 +1719,9 @@ fn paper_small(o: &On) -> Px {
     let a = y.atan2(x);
     let bloom = smooth(0.0, 0.02, 0.13 + 0.05 * (a * 5.0).cos() - r);
     let heart = smooth(0.0, 0.015, 0.045 - r);
-    let stalk = (1.0 - smooth(0.008, 0.018, (x - 0.25 * (y + 0.1).powi(2)).abs())) * smooth(0.0, 0.02, -y - 0.1) * smooth(0.0, 0.02, y + 0.42);
+    let stalk = (1.0 - smooth(0.008, 0.018, (x - 0.25 * (y + 0.1).powi(2)).abs()))
+        * smooth(0.0, 0.02, -y - 0.1)
+        * smooth(0.0, 0.02, y + 0.42);
     let leaf = {
         let (lx, ly) = (x.abs() - 0.10, y + 0.28 + 0.4 * (x.abs() - 0.10));
         smooth(0.0, 0.02, 0.085 - (lx * lx + (ly * 2.4).powi(2)).sqrt())
@@ -1647,7 +1739,11 @@ fn ceiling_tile(o: &On) -> Px {
     let worm = smooth(0.66, 0.72, o.n(0.020, 0.012, 3, 7.0));
     let c = mul(o.a, 1.0 - 0.45 * smooth(0.0, 0.3, hole) - 0.22 * worm);
     let edge = smooth(0.0120, 0.0180, d);
-    px(mix(-0.004 - 0.0015 * worm - 0.002 * hole, 0.004, rail), mul(blend(c, o.a, rail), 0.70 + 0.30 * edge.max(rail)), mix(0.92, 0.45, rail))
+    px(
+        mix(-0.004 - 0.0015 * worm - 0.002 * hole, 0.004, rail),
+        mul(blend(c, o.a, rail), 0.70 + 0.30 * edge.max(rail)),
+        mix(0.92, 0.45, rail),
+    )
 }
 
 fn ceiling_tin(o: &On) -> Px {
@@ -1677,7 +1773,11 @@ fn carpet_loop(o: &On) -> Px {
 fn carpet_square(o: &On) -> Px {
     let mut p = carpet_loop(o);
     let k = [(o.x / 0.5).floor(), (o.y / 0.5).floor()];
-    let line = from(o.x * if (k[0] + k[1]).rem_euclid(2.0) == 1.0 { 1.0 } else { 0.0 } + o.y * if (k[0] + k[1]).rem_euclid(2.0) == 1.0 { 0.0 } else { 1.0 }, 0.0625);
+    let line = from(
+        o.x * if (k[0] + k[1]).rem_euclid(2.0) == 1.0 { 1.0 } else { 0.0 }
+            + o.y * if (k[0] + k[1]).rem_euclid(2.0) == 1.0 { 0.0 } else { 1.0 },
+        0.0625,
+    );
     p.c = mul(p.c, 0.88 + 0.16 * smooth(0.010, 0.014, line));
     let gap = smooth(0.0, 0.0012, from(o.x, 0.5).min(from(o.y, 0.5)));
     p.c = mul(p.c, 0.6 + 0.4 * gap);
@@ -1697,7 +1797,11 @@ fn rug(o: &On) -> Px {
     let c = if ring(0.92, 0.035) || ring(0.36, 0.03) {
         dark
     } else if d > 0.955 {
-        if (u - 1.0).abs() + (t - 0.0).abs() < 0.10 || u + (t - 1.0).abs() < 0.10 { o.b } else { mul(o.a, 0.55) }
+        if (u - 1.0).abs() + (t - 0.0).abs() < 0.10 || u + (t - 1.0).abs() < 0.10 {
+            o.b
+        } else {
+            mul(o.a, 0.55)
+        }
     } else if d > 0.62 {
         if d > 0.74 + 0.10 * teeth * 2.0 { o.b } else { o.a }
     } else if d > 0.39 {
@@ -1726,7 +1830,12 @@ fn corrugate(o: &On, step: f64, high: f64) -> Px {
         let (x, y) = (from(o.x - step / 2.0, step), row);
         1.0 - smooth(0.006, 0.0075, (x * x + y * y).sqrt())
     };
-    Px { h: high * on + 0.004 * screw, c: mul(c, 1.0 - 0.25 * screw), r: 0.44 + 0.12 * fine, m: 0.0 }
+    Px {
+        h: high * on + 0.004 * screw,
+        c: mul(c, 1.0 - 0.25 * screw),
+        r: 0.44 + 0.12 * fine,
+        m: 0.0,
+    }
 }
 
 fn cassette(o: &On) -> Px {
@@ -1736,7 +1845,12 @@ fn cassette(o: &On) -> Px {
     let own = hash((o.x / 1.20).floor(), (o.y / 0.60).floor(), 3.0);
     let c = mul(o.a, 0.95 + 0.08 * own);
     let bow = (o.n(1.2, 0.6, 2, 5.0) - 0.5) * 0.002;
-    Px { h: 0.014 * on + bow, c: blend(mul(o.b, 0.4), c, on), r: mix(0.9, 0.36 + 0.05 * own, on), m: 0.0 }
+    Px {
+        h: 0.014 * on + bow,
+        c: blend(mul(o.b, 0.4), c, on),
+        r: mix(0.9, 0.36 + 0.05 * own, on),
+        m: 0.0,
+    }
 }
 
 fn hull_hex(o: &On) -> Px {
@@ -1744,7 +1858,12 @@ fn hull_hex(o: &On) -> Px {
     let on = smooth(0.006, 0.012, d);
     let ring = 1.0 - smooth(0.004, 0.007, (d - 0.060).abs());
     let c = blend(o.b, mul(o.a, 0.86 + 0.24 * id), on);
-    Px { h: 0.012 * on - 0.003 * ring + (id - 0.5) * 0.004, c: mul(c, 1.0 - 0.20 * ring), r: 0.38 + 0.18 * id, m: 0.0 }
+    Px {
+        h: 0.012 * on - 0.003 * ring + (id - 0.5) * 0.004,
+        c: mul(c, 1.0 - 0.20 * ring),
+        r: 0.38 + 0.18 * id,
+        m: 0.0,
+    }
 }
 
 fn hull_plate(o: &On) -> Px {
@@ -1807,10 +1926,7 @@ mod tests {
             let (mut worst, e) = (0.0f64, 1e-6);
             for i in 0..97 {
                 let t = (f64::from(i) + 0.37) / 97.0 * k.wide;
-                for (p, q) in [
-                    (at(e, t), at(k.wide - e, t)),
-                    (at(t, e), at(t, k.wide - e)),
-                ] {
+                for (p, q) in [(at(e, t), at(k.wide - e, t)), (at(t, e), at(t, k.wide - e))] {
                     worst = worst.max((p.h - q.h).abs() / 0.03);
                     worst = worst.max((0..3).map(|c| (p.c[c] - q.c[c]).abs()).fold(0.0, f64::max));
                 }

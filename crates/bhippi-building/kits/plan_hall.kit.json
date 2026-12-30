@@ -1,0 +1,18 @@
+{
+  "about": "One big room to the front, a strip of small ones at the back: shops, cafes, workshops, warehouses. k: kind of the big room, k1: on the floors above. bd: depth of the strip",
+  "with": {"k": "shop", "n1": "", "k1": "office", "store": "store", "bd": "=min(3.2, D*0.36)", "sw": 2.2, "wcw": 1.8, "stairs": "stairs_plain", "sd": "=min(4.4, D-0.3)", "sx": "=W-sw-0.08"},
+  "rooms": [
+    {"floor": 0, "n": "$n1", "kind": "$k", "at": [0, 0], "size": ["=W", "=D-bd"]},
+    {"floor": 0, "kind": "$store", "at": [0, "=D-bd"], "size": ["=W-sw-0.2-wcw", "=bd"]},
+    {"floor": 0, "kind": "toilet", "at": ["=W-sw-0.2-wcw", "=D-bd"], "size": ["=wcw", "=bd"]},
+    {"floor": 0, "kind": "stairwell", "at": ["=W-sw-0.2", "=D-bd"], "size": ["=sw+0.2", "=bd"], "view": []},
+    {"floor": 0, "door": ["=(W-sw-0.2-wcw)*0.8", "=D-bd"]}, {"floor": 0, "door": ["=W-sw-0.2-wcw*0.5", "=D-bd"]}, {"floor": 0, "door": ["=W-sw/2-0.1", "=D-bd"]},
+    {"if": "=floors>1", "rooms": [
+      {"floor": "*", "if": "=floor<floors-1", "stairs": true, "at": ["=sx", "=D-bd+0.08"], "size": ["=sw", "=bd-0.12"], "kit": "$stairs"},
+      {"floor": "1-*", "kind": "$k1", "at": [0, 0], "size": ["=W", "=D-bd"]},
+      {"floor": "1-*", "kind": "kitchen", "at": [0, "=D-bd"], "size": ["=W-sw-0.2-wcw", "=bd"]},
+      {"floor": "1-*", "kind": "bath", "at": ["=W-sw-0.2-wcw", "=D-bd"], "size": ["=wcw", "=bd"]},
+      {"floor": "1-*", "kind": "stairwell", "at": ["=W-sw-0.2", "=D-bd"], "size": ["=sw+0.2", "=bd"], "view": []},
+      {"floor": "1-*", "door": ["=(W-sw-0.2-wcw)*0.8", "=D-bd"]}, {"floor": "1-*", "door": ["=W-sw-0.2-wcw*0.5", "=D-bd"]}, {"floor": "1-*", "door": ["=W-sw/2-0.1", "=D-bd"]}]}
+  ]
+}

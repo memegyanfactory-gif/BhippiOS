@@ -1,0 +1,8 @@
+{
+  "about": "Corner stones, long and short by turns",
+  "with": {"h": 3.0, "out": 0.03, "a": 0.62, "b": 0.38, "m": "stone", "n": "=round(h/0.36)", "sh": "=h/n"},
+  "parts": [
+    {"t": "repeat", "n": "=n", "as": "i", "parts": [
+      {"t": "box", "at": ["=if(mod(i, 2), a, b)/2*0-if(mod(i, 2), a, b)/2+out", "=(i+0.5)*sh", "=-if(mod(i, 2), b, a)/2+out"], "size": ["=if(mod(i, 2), a, b)", "=sh-0.014", "=if(mod(i, 2), b, a)"], "r": 0.012, "m": "$m"}]}
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "about": "Church window: pointed (point 1) or round-headed, deep splay, lead lights in diamonds, coloured borders, a stone mullion when wide",
+  "with": {
+    "w": 3.0, "h": 6.0, "thick": 0.7, "seed": 1, "w2": 1.1, "h2": 2.8, "sill": 1.8, "point": 1, "arch": "=w2*if(point, 0.87, 0.5)", "deep": 0.3, "mull": "=if(w2>1.5, 1, 0)", "stone": "sill", "reveal": "stone", "lead": "lead", "hood": 1,
+    "a": "=w2/2", "g": 0.21, "nd": "=ceil((h2+arch+w2)/g)"
+  },
+  "holes": [{"x": 0, "y": "=sill", "w": "=w2", "h": "=h2", "arch": "=arch", "point": "=point", "reveal": "$reveal", "deep": "=deep"}],
+  "parts": [
+    {"t": "rim", "at": [0, "=sill", 0], "w": "=w2", "h": "=h2", "arch": "=arch", "point": "=point", "s": [["=-deep", -0.07], ["=-deep+0.06", -0.07], ["=-deep+0.10", -0.03], ["=-deep+0.16", 0.0], [-0.02, 0.0], [0.012, 0.03], [0.012, 0.2], [0, 0.2]], "m": "$stone"},
+    {"t": "if", "is": "=hood", "parts": [{"t": "rim", "at": [0, "=sill+h2-0.12", 0], "w": "=w2+0.4", "h": 0.12, "arch": "=arch*(w2+0.4)/w2", "point": "=point", "open": true, "s": [[0, 0], [0.05, 0], [0.09, 0.03], [0.09, 0.07], [0.03, 0.1], [0, 0.1]], "m": "$stone"}]},
+    {"t": "rim", "at": [0, "=sill", "=-deep"], "w": "=w2", "h": "=h2", "arch": "=arch", "point": "=point", "s": [[-0.02, -0.06], [-0.02, -0.09], [0, -0.09], [0, -0.06]], "fill": "glass", "pane": [-0.01, -0.08], "m": "$lead"},
+    {"t": "rim", "at": [0, "=sill", "=-deep-0.004"], "w": "=w2-0.18", "h": "=h2-0.09", "arch": "=arch*(w2-0.18)/w2", "point": "=point", "s": [[-0.006, 0.0], [-0.006, -0.07], [0, -0.07], [0, 0.0]], "m": "lens_red"},
+    {"t": "rim", "at": [0, "=sill", "=-deep-0.004"], "w": "=w2-0.33", "h": "=h2-0.16", "arch": "=arch*(w2-0.33)/w2", "point": "=point", "s": [[-0.006, 0.0], [-0.006, -0.03], [0, -0.03], [0, 0.0]], "m": "lens_amber"},
+    {"t": "if", "is": "=mull", "parts": [{"t": "box", "at": [0, "=sill+(h2+arch*0.55)/2", "=-deep+0.03"], "size": [0.1, "=h2+arch*0.55", 0.14], "r": 0.02, "m": "$stone"}]},
+    {"t": "repeat", "n": "=nd", "as": "i", "parts": [
+      {"t": "if", "is": "=(i*g<h2+w2*0.3)", "parts": [
+        {"t": "bar", "p": [["=-a+0.1+max(0, i*g-h2)*0.6", "=sill+max(0.08, min(h2, i*g))", "=-deep+0.004"], ["=min(a-0.1, -a+0.1+(i*g))", "=sill+max(0.08, i*g-w2+0.2)", "=-deep+0.004"]], "w": 0.008, "h": 0.006, "r": 0, "lin": true, "m": "$lead"},
+        {"t": "bar", "p": [["=a-0.1-max(0, i*g-h2)*0.6", "=sill+max(0.08, min(h2, i*g))", "=-deep+0.004"], ["=max(-a+0.1, a-0.1-(i*g))", "=sill+max(0.08, i*g-w2+0.2)", "=-deep+0.004"]], "w": 0.008, "h": 0.006, "r": 0, "lin": true, "m": "$lead"}]}]},
+    {"t": "repeat", "n": "=floor(h2/0.7)", "as": "i", "parts": [{"t": "box", "at": [0, "=sill+(i+1)*0.7", "=-deep+0.012"], "size": ["=w2-0.1", 0.014, 0.014], "r": 0, "m": "iron"}]},
+    {"t": "box", "at": [0, "=sill-0.06", "=(0.1-deep)/2"], "size": ["=w2+0.2", 0.12, "=deep+0.1"], "rot": [16, 0, 0], "r": 0.01, "m": "$stone"}
+  ],
+  "inside": [
+    {"t": "rim", "at": [0, "=sill", "=-thick"], "rot": [0, 180, 0], "w": "=w2", "h": "=h2", "arch": "=arch", "point": "=point", "s": [[0, 0], [0.02, 0.0], [0.02, 0.12], [0, 0.12]], "m": "$stone"}
+  ]
+}

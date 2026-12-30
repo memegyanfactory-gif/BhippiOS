@@ -1,0 +1,20 @@
+{
+  "about": "House with a hall and stairs in the middle, rooms left and right. L: width of the side rooms, zl and zr: depth of the front rooms",
+  "with": {"L": "=(W-3.3)/2", "zl": "=D*0.45", "zr": "=D*0.52", "sw": 1.9, "sd": "=min(3.5, D*0.45)", "stairs": "stairs_dogleg", "a": "Study", "ak": "study", "c": "Dining room", "ck": "dining"},
+  "rooms": [
+    {"floor": 0, "n": "$a", "kind": "$ak", "at": [0, 0], "size": ["=L", "=zl"]},
+    {"floor": 0, "n": "Living room", "kind": "living", "at": [0, "=zl"], "size": ["=L", "=D-zl"]},
+    {"floor": 0, "n": "Hall", "kind": "hall", "at": ["=L", 0], "size": ["=W-2*L", "=D"]},
+    {"floor": 0, "n": "$c", "kind": "$ck", "at": ["=W-L", 0], "size": ["=L", "=zr"]},
+    {"floor": 0, "n": "Kitchen", "kind": "kitchen", "at": ["=W-L", "=zr"], "size": ["=L", "=D-zr"]},
+    {"floor": 0, "door": ["=L", "=zl*0.5"]}, {"floor": 0, "door": ["=L", "=zl+0.65"]}, {"floor": 0, "door": ["=W-L", "=zr*0.5"]}, {"floor": 0, "door": ["=W-L", "=zr+0.7"]},
+    {"if": "=floors>1", "rooms": [{"floor": "*", "if": "=floor<floors-1", "stairs": true, "at": ["=L+0.05", "=D-sd-0.05"], "size": ["=sw", "=sd"], "kit": "$stairs"}]},
+    {"if": "=floors>1", "rooms": [
+      {"floor": "1-*", "n": "Child's room", "kind": "child", "at": [0, 0], "size": ["=L", "=zl"]},
+      {"floor": "1-*", "n": "Bedroom", "kind": "bedroom", "at": [0, "=zl"], "size": ["=L", "=D-zl"]},
+      {"floor": "1-*", "n": "Landing", "kind": "corridor", "at": ["=L", 0], "size": ["=W-2*L", "=D"]},
+      {"floor": "1-*", "n": "Guest room", "kind": "bedroom", "at": ["=W-L", 0], "size": ["=L", "=zr"]},
+      {"floor": "1-*", "n": "Bathroom", "kind": "bath", "at": ["=W-L", "=zr"], "size": ["=L", "=D-zr"]},
+      {"floor": "1-*", "door": ["=L", "=zl*0.5"]}, {"floor": "1-*", "door": ["=L", "=zl+0.65"]}, {"floor": "1-*", "door": ["=W-L", "=zr*0.5"]}, {"floor": "1-*", "door": ["=W-L", "=zr+0.7"]}]}
+  ]
+}

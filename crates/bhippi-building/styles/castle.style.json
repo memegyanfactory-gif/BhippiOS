@@ -1,0 +1,56 @@
+{
+  "about": "Castle: rough stone, battlements, loopholes, oak gates",
+  "storey": 4.0,
+  "ground": 4.6,
+  "base": 0.0,
+  "bay": 3.4,
+  "thick": 1.1,
+  "wear": "old",
+  "mats": {
+    "wall": "castle #a39a88/0.94",
+    "wall2": "rockface #968d7c/0.95",
+    "stone": "#b3a994/0.9",
+    "base": "rockface #8a8172/0.95",
+    "sill": "#b3a994/0.9",
+    "cornice": "#b3a994/0.9",
+    "frame": "#3b2b1f/0.75",
+    "door": "#4a3524/0.8",
+    "joinery": "#4a3524/0.8",
+    "roof": "slate #4f545a/0.75",
+    "ridge": "#5d6064/0.6",
+    "fascia": "#3b2b1f/0.8",
+    "iron": "#1c1b1a/0.6",
+    "lead": "#5d6064/0.6",
+    "beam": "beam #3b2b1f/0.85",
+    "deck": "flags #8d8373/0.92",
+    "coping": "#b3a994/0.9",
+    "steps": "flags #8d8373/0.92",
+    "canvas": "#8a2f2a/0.9",
+    "lining": "#4a3524/0.8",
+    "inner": "rubble #b3a994/0.94",
+    "ceiling": "boards_wide #6b4d33/0.85",
+    "floor": "flags #9a907f/0.85",
+    "floor_wet": "tile #cfd3d1/0.3 #a7aaa8",
+    "door_in": "#4a3524/0.8",
+    "stairs": "flags #9a907f/0.85",
+    "rail": "#1c1b1a/0.6",
+    "rug": "rug #6b2f2a/0.95 #b59a62"
+  },
+  "cells": {
+    "window": {"kit": "win_lancet", "with": {"w2": 0.7, "h2": 1.4, "sill": 1.4, "hood": 0}},
+    "slit": "win_slit",
+    "cross": {"kit": "win_slit", "with": {"cross": 1}},
+    "door": {"kit": "door_gate", "with": {"w2": 1.4, "h2": 1.7}},
+    "gate": {"kit": "door_gate", "with": {"w2": 3.0, "h2": 2.4}}
+  },
+  "bands": {
+    "foot": {"on": "foot", "y": 0, "p": [[0, 0], [0.35, 0], [0.12, 0.9], [0, 1.3]], "m": "base", "gap": 0.0},
+    "top": {"on": "top", "y": -0.55, "kit": "merlon", "step": 1.7, "gap": -1}
+  },
+  "roof": {"kind": "flat", "parapet": 0.5, "coping": "coping"},
+  "rooms": {
+    "door": "door_plank_in",
+    "slab": 0.4,
+    "looks": {"*": {"floor": "floor", "wall": "inner", "ceiling": "ceiling", "trim": "lining", "skirting": 0.0, "cornice": 0.0}, "bath": {"floor": "floor_wet", "wall": "#d3dcda/0.8", "dado": [1.4, "metro #f0efe9/0.2"]}, "toilet": {"floor": "floor_wet", "wall": "#d3dcda/0.8", "dado": [1.4, "metro #f0efe9/0.2"]}, "kitchen": {"floor": "floor", "wall": "inner"}, "stairwell": {"floor": "floor", "wall": "inner"}, "bedroom": {"wall": "inner"}, "living": {"wall": "inner"}, "child": {"wall": "#c9d8dc/0.95"}}
+  }
+}

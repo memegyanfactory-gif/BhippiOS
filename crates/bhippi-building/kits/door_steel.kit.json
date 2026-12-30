@@ -1,0 +1,19 @@
+{
+  "about": "Plain steel door for back yards, plant rooms, stairs and flats; light: a small pane; lamp above",
+  "with": {"w": 2.4, "h": 3.0, "thick": 0.34, "seed": 1, "w2": 1.0, "h2": 2.1, "deep": 0.1, "light": 0, "lamp": 1, "frame": "metal", "door": "metal", "steps": 1, "base": 0, "step": "concrete", "ns": "=max(1, round(base/0.17))", "ajar": "=if(rnd(3)<0.25, 40, 0)", "a": "=w2/2"},
+  "holes": [{"x": 0, "y": 0, "w": "=w2", "h": "=h2", "deep": "=deep", "door": true}],
+  "parts": [
+    {"t": "rim", "at": [0, 0, "=-deep"], "w": "=w2", "h": "=h2", "open": true, "s": [[-0.08, 0.01], [-0.08, -0.045], ["=deep+0.012", -0.045], ["=deep+0.012", 0.05], ["=deep", 0.05]], "m": "$frame"},
+    {"t": "if", "is": "=lamp", "parts": [{"t": "group", "at": [0, "=h2+0.28", 0], "parts": [{"t": "box", "at": [0, 0, 0.04], "size": [0.24, 0.12, 0.08], "r": 0.02, "m": "iron"}, {"t": "box", "at": [0, -0.02, 0.08], "size": [0.2, 0.07, 0.03], "r": 0.012, "m": "lamp_window"}]}]},
+    {"t": "if", "is": "=steps*(base>0.05)", "parts": [{"t": "repeat", "n": "=ns", "as": "i", "parts": [{"t": "box", "at": [0, "=-base+(i+0.5)*base/ns-0.01", "=(1.0+(ns-1-i)*0.3)/2"], "size": [1.5, "=base/ns+0.02", "=1.0+(ns-1-i)*0.3"], "r": 0.008, "m": "$step"}]}]}
+  ],
+  "nodes": [{"n": "leaf", "at": ["=-a+0.045", 0.01, "=-deep-0.03"], "local": true, "rot": [0, "=-ajar", 0], "move": {"kind": "turn", "axis": [0, 1, 0], "range": ["=ajar-105", "=ajar"], "name": "Back doors"}, "parts": [
+    {"t": "group", "at": ["=(w2-0.09)/2", 0, 0.02], "parts": [
+      {"t": "wall", "at": ["=-(w2-0.1)/2", 0, 0], "w": "=w2-0.1", "h": "=h2-0.06", "thick": 0.045, "sides": "lrtbk", "m": "$door", "holes": [{"repeat": "=light", "as": "i", "parts": [{"x": "=w2*0.62", "y": 1.35, "w": 0.18, "h": 0.5, "m": "$door", "deep": 0.02}]}]},
+      {"t": "repeat", "n": "=light", "as": "i", "parts": [{"t": "box", "at": ["=w2*0.62-(w2-0.1)/2", 1.6, -0.022], "size": [0.19, 0.51, 0.008], "r": 0, "m": "glass"}]},
+      {"t": "box", "at": [0, 0.14, 0.002], "size": ["=w2-0.16", 0.24, 0.003], "r": 0, "m": "satin"},
+      {"t": "repeat", "n": 2, "as": "s", "parts": [
+        {"t": "box", "at": ["=w2/2-0.13", 1.0, "=if(s, 0.006, -0.051)"], "size": [0.045, 0.17, 0.01], "r": 0.003, "m": "satin"},
+        {"t": "tube", "p": [["=w2/2-0.13", 1.03, "=if(s, 0.01, -0.055)"], ["=w2/2-0.13", 1.03, "=if(s, 0.05, -0.095)"], ["=w2/2-0.25", 1.03, "=if(s, 0.05, -0.095)"]], "r": 0.009, "n": 8, "m": "satin"}]},
+      {"t": "repeat", "n": 3, "as": "i", "parts": [{"t": "tube", "p": [["=-w2/2+0.05", "=0.25+i*0.78", 0.006], ["=-w2/2+0.05", "=0.36+i*0.78", 0.006]], "r": 0.009, "n": 8, "lin": true, "m": "satin"}]}]}]}]
+}

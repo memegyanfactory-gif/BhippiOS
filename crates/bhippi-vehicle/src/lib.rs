@@ -115,6 +115,9 @@ pub struct Facts {
     pub waterline: Option<f64>,
     /// Places to look from that the settings name: "Bridge".
     pub views: Vec<spec::Look>,
+    /// Places a game can use.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub places: Vec<spec::PlaceAt>,
     /// Its moving parts: node, how, the ends, what it is called.
     pub moves: Vec<Move>,
 }
@@ -804,8 +807,7 @@ fn shape_of(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
         Part::Rim(w) => pair(parts::wall::rim(w, &m)?, w.both),
         Part::Many { parts, at, scale } => {
             let ways = |a: &[f64; 4]| [X, Y, Z].map(|w| turn(w, Y, a[3].to_radians()));
-            let places: Vec<Stand> =
-                at.iter().map(|a| (v(a[0], a[1], a[2]), ways(a))).collect();
+            let places: Vec<Stand> = at.iter().map(|a| (v(a[0], a[1], a[2]), ways(a))).collect();
             copies(shop, spec, parts, &places, *scale, false, false)?
         }
         Part::House(h) => {
@@ -2314,6 +2316,12 @@ pub fn make_at(spec: &Spec, most: u32) -> Result<Vehicle, String> {
     made.scene.views = (made.facts.views.iter())
         .map(|w| SceneView { name: w.n.clone(), at: V::of(w.at).f32(), to: V::of(w.to).f32() })
         .collect();
+    made.scene.views.extend(spec.places.iter().map(|p| {
+        let (at, turn) = (V::of(p.at), p.yaw.to_radians());
+        let to = at + v(turn.sin(), 0.0, turn.cos());
+        SceneView { name: format!("@{}", p.n), at: at.f32(), to: to.f32() }
+    }));
+    made.facts.places = spec.places.clone();
     Ok(made)
 }
 
@@ -2989,6 +2997,7 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>, limit: u32) -> Result<Vehicle, St
         name: spec.name.clone(),
         category: spec.category.clone(),
         views: spec.views.clone(),
+        places: Vec::new(),
         waterline: spec
             .water
             .or_else(|| matches!(spec.category.as_str(), "boats" | "ships").then_some(0.0)),

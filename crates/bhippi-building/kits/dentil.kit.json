@@ -1,0 +1,1 @@
+{"about": "A dentil under a cornice", "with": {"w": 0.1, "h": 0.1, "d": 0.07, "m": "cornice"}, "parts": [{"t": "box", "at": [0, "=h/2", "=d/2"], "size": ["=w", "=h", "=d"], "r": 0, "m": "$m"}]}

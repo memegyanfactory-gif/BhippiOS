@@ -1,0 +1,39 @@
+{
+  "about": "Glass and steel tower: curtain walls with fins, dark panels at the floors",
+  "storey": 3.7,
+  "ground": 5.2,
+  "base": 0.1,
+  "bay": 3.0,
+  "thick": 0.3,
+  "wear": "new",
+  "mats": {
+    "wall": "#26313a/0.12",
+    "wall2": "granite #3a3d40/0.25",
+    "stone": "granite #55585a/0.3",
+    "base": "granite #3a3d40/0.3",
+    "sill": "#8d9499/0.3/1",
+    "cornice": "#8d9499/0.3/1",
+    "frame": "#9aa2a7/0.32/1",
+    "joinery": "#4a4f53/0.3/1",
+    "door": "#4a4f53/0.3/1",
+    "metal": "#9aa2a7/0.32/1",
+    "roof": "gravel #a7a39b/0.95",
+    "coping": "#8d9499/0.32/1",
+    "iron": "#3a3f43/0.4/0.8",
+    "shade": "#e6e4dd/0.95",
+    "lining": "#d9dbdb/0.4",
+    "inner": "#ecebe7/0.95",
+    "ceiling": "ceiling_tile #f0efeb/0.95",
+    "floor": "carpet_square #5b6468/0.95 #525b5f",
+    "floor_wet": "tile_large #8f9496/0.35 #7b7f80",
+    "door_in": "#b98c5c/0.4",
+    "stairs": "concrete #a5a29a/0.85",
+    "rail": "#3a3f43/0.4/0.8"
+  },
+  "cells": {"window": "win_curtain", "door": "door_glass"},
+  "roof": {"kind": "flat", "parapet": 1.1, "coping": "coping"},
+  "rooms": {
+    "door": "door_flush",
+    "looks": {"*": {"floor": "floor", "wall": "inner", "ceiling": "ceiling", "trim": "lining", "skirting": 0.12, "cornice": 0.0}, "bath": {"floor": "floor_wet", "wall": "#d3dcda/0.8", "dado": [1.4, "metro #f0efe9/0.2"]}, "toilet": {"floor": "floor_wet", "wall": "#d3dcda/0.8", "dado": [1.4, "metro #f0efe9/0.2"]}, "kitchen": {"floor": "floor_wet", "wall": "#e8e2d2/0.9"}, "stairwell": {"floor": "stairs", "wall": "#d8d4c6/0.92", "skirting": 0.1}, "bedroom": {"wall": "#cfd6d6/0.95"}, "living": {"wall": "#ddd2bc/0.95"}, "child": {"wall": "#c9d8dc/0.95"}, "lobby": {"floor": "marble_tiles #c9c4b8/0.12", "wall": "marble #ddd8cc/0.15"}, "corridor": {"floor": "tile_large #a7a8a4/0.3"}, "empty": {"floor": "concrete #9b9890/0.9", "skirting": 0, "trim": "ceiling"}}
+  }
+}

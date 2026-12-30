@@ -1,0 +1,1 @@
+{"about": "End of a round roof beam that sticks out of a mud wall", "with": {"r": 0.1, "len": 0.45, "m": "beam"}, "parts": [{"t": "lathe", "at": [0, 0, -0.05], "rot": [0, -90, 0], "p": [[0, "=r*1.02"], ["=len", "=r"], ["=len+0.02", "=r*0.94"], ["=len+0.02", 0.0005]], "n": 14, "m": "$m"}]}

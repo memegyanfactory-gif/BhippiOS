@@ -1,0 +1,51 @@
+{
+  "about": "Japanese: dark timber, white plaster, sliding paper screens, veranda, curved tiles",
+  "storey": 2.8,
+  "ground": 3.0,
+  "base": 0.55,
+  "bay": 1.82,
+  "thick": 0.16,
+  "wear": "kept",
+  "mats": {
+    "wall": "plaster #e9e4d6/0.92",
+    "wall2": "weatherboard #4a3527/0.75",
+    "stone": "fieldstone #8d8a82/0.92",
+    "base": "#4a3527/0.8",
+    "sill": "#4a3527/0.7",
+    "cornice": "#4a3527/0.7",
+    "frame": "#3f2d20/0.6",
+    "beam": "#3f2d20/0.7",
+    "joinery": "#3f2d20/0.6",
+    "door": "#3f2d20/0.6",
+    "roof": "glazed #3d444b/0.45",
+    "ridge": "#3d444b/0.5",
+    "fascia": "#4a3527/0.7",
+    "soffit": "boards_wide #6b4c34/0.75",
+    "gutter": "copper #7c5a3c/0.5",
+    "iron": "#1c1e20/0.5",
+    "paper": "shoji #f3eee0/0.9",
+    "steps": "fieldstone #8d8a82/0.92",
+    "deck": "boards #6f4f36/0.6",
+    "curtain": "#e6dfce/0.95",
+    "lining": "#4a3527/0.6",
+    "inner": "plaster #ddd3ba/0.95",
+    "ceiling": "boards_wide #a98660/0.7",
+    "floor": "tatami #b8ad78/0.92 #3a4a3c",
+    "floor_wet": "tile #cfd3d1/0.3 #a7aaa8",
+    "door_in": "#4a3527/0.6",
+    "stairs": "boards #6f4f36/0.5",
+    "rail": "#4a3527/0.5"
+  },
+  "cells": {
+    "window": {"kit": "win_shoji", "with": {"sill": 0.75, "h2": 1.25}},
+    "door": {"kit": "win_shoji", "with": {"door": 1}},
+    "screen": {"kit": "win_shoji", "with": {"door": 1}},
+    "lattice": {"kit": "win_lattice"},
+    "blank": {"kit": "timber_post"}
+  },
+  "roof": {"kind": "hip", "pitch": 30, "over": [1.05, 1.05], "fascia": 0.12, "ridge_kit": "ridge_tiles"},
+  "rooms": {
+    "door": "door_slide",
+    "looks": {"*": {"floor": "floor", "wall": "inner", "ceiling": "ceiling", "trim": "lining", "skirting": 0.06, "cornice": 0.06}, "bath": {"floor": "floor_wet", "wall": "#d3dcda/0.8", "dado": [1.4, "metro #f0efe9/0.2"]}, "toilet": {"floor": "floor_wet", "wall": "#d3dcda/0.8", "dado": [1.4, "metro #f0efe9/0.2"]}, "kitchen": {"floor": "deck", "wall": "inner"}, "stairwell": {"floor": "deck", "wall": "inner"}, "bedroom": {"wall": "inner"}, "living": {"wall": "inner"}, "child": {"wall": "inner"}, "hall": {"floor": "deck"}, "corridor": {"floor": "deck"}}
+  }
+}

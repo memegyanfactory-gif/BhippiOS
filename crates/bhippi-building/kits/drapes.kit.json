@@ -1,0 +1,18 @@
+{
+  "about": "What hangs in a window: 1 curtains on a rail, 2 roller blind, 3 venetian blind, some way down by chance. Origin: middle of the opening's foot on the wall's inner face",
+  "with": {"w": 1.2, "h": 1.5, "seed": 1, "kind": 1, "foot": -0.8, "deep": 0.1, "curtain": "curtain", "shade": "shade", "iron": "iron", "casing": "lining", "cw": "=0.22+0.12*rnd(4)", "down": "=h*min(0.95, 0.1+0.9*rnd(6)*rnd(7))", "a": "=w/2"},
+  "parts": [
+    {"t": "if", "is": "=kind==1", "parts": [
+      {"t": "tube", "p": [["=-a-0.32", "=h+0.12", -0.11], ["=a+0.32", "=h+0.12", -0.11]], "r": 0.011, "n": 8, "lin": true, "m": "$iron"},
+      {"t": "repeat", "n": 2, "as": "k", "parts": [
+        {"t": "bar", "p": [["=(2*k-1)*(a+0.25)", "=h+0.12", 0], ["=(2*k-1)*(a+0.25)", "=h+0.12", -0.115]], "w": 0.014, "h": 0.02, "r": 0.002, "lin": true, "m": "$iron"},
+        {"t": "mold", "p": [{"repeat": 22, "as": "q", "parts": [["=(2*k-1)*(a+0.28)+if(k, -cw, 0)+q*cw/21", "=foot", "=-0.11+(0.022+0.008*sin(q*47))*sin(q*68)"]]}], "s": [[0.003, 0], [0.003, "=h+0.11-foot"], [-0.003, "=h+0.11-foot"], [-0.003, 0]], "caps": false, "sharp": 75, "m": "$curtain"}]}]},
+    {"t": "if", "is": "=kind==2", "parts": [
+      {"t": "box", "at": [0, "=h-0.035", "=deep*0.6"], "size": ["=w-0.02", 0.07, 0.07], "r": 0.008, "m": "$casing"},
+      {"t": "box", "at": [0, "=h-0.05-down/2", "=deep*0.6"], "size": ["=w-0.06", "=down", 0.002], "r": 0, "m": "$shade"},
+      {"t": "box", "at": [0, "=h-0.05-down", "=deep*0.6"], "size": ["=w-0.06", 0.022, 0.012], "r": 0, "m": "$casing"}]},
+    {"t": "if", "is": "=kind==3", "parts": [
+      {"t": "box", "at": [0, "=h-0.025", "=deep*0.6"], "size": ["=w-0.02", 0.05, 0.05], "r": 0.004, "m": "$casing"},
+      {"t": "repeat", "n": "=round(down/0.055)", "as": "i", "parts": [{"t": "box", "at": [0, "=h-0.075-i*0.055", "=deep*0.6"], "size": ["=w-0.05", 0.002, 0.045], "rot": ["=if(rnd(8)<0.5, 50, 12)", 0, 0], "r": 0, "m": "$casing"}]}]}
+  ]
+}

@@ -1,0 +1,52 @@
+{
+  "about": "New York tenement: brick, stone lintels, fire escapes, shops below, water tanks above",
+  "storey": 3.0,
+  "ground": 3.8,
+  "base": 0.15,
+  "bay": 2.5,
+  "thick": 0.4,
+  "wear": "old",
+  "mats": {
+    "wall": "brick #8c4a38/0.93 #b3a690",
+    "stone": "#c3b79c/0.86",
+    "base": "#8d8676/0.9",
+    "sill": "#c3b79c/0.86",
+    "cornice": "#4a5a52/0.55",
+    "frame": "#3d423f/0.5",
+    "sash": "#3d423f/0.5",
+    "door": "#2a3a34/0.35",
+    "iron": "#1c1d1e/0.55",
+    "roof": "bitumen #55585a/0.95",
+    "coping": "#a39a85/0.88",
+    "rubbed": "#c3b79c/0.88",
+    "mortar": "#a39a85/0.95",
+    "sign": "#23372f/0.4",
+    "gold": "#d6b25a/0.35",
+    "awning": "#2f5a45/0.9",
+    "joinery": "#2a3a34/0.45",
+    "wall2": "brick #7a4031/0.93",
+    "lining": "#ece8dc/0.5",
+    "inner": "#dfd9ca/0.95",
+    "ceiling": "#f1eee6/0.95",
+    "floor": "boards #9a7047/0.45",
+    "floor_wet": "tile #cfd3d1/0.3 #a7aaa8",
+    "door_in": "#ece8dc/0.45",
+    "stairs": "#8a5f3a/0.45",
+    "rail": "#4a2c18/0.35"
+  },
+  "bands": {
+    "shop": {"on": "floor1", "y": -0.25, "p": [[0, 0], [0.06, 0.0], [0.08, 0.1], [0.2, 0.16], [0.22, 0.26], [0, 0.3]], "m": "cornice", "gap": -1, "sides": ["front"]},
+    "corn": {"on": "eaves", "y": -0.6, "p": [[0, 0], [0.05, 0.02], [0.07, 0.2], [0.12, 0.4], [0.4, 0.46], [0.46, 0.6], [0.52, 0.66], [0.52, 0.74], [0, 0.78]], "m": "cornice", "gap": -1, "sides": ["front"]},
+    "brk": {"on": "eaves", "y": -0.42, "kit": "bracket", "step": 0.8, "gap": -1, "sides": ["front"]}
+  },
+  "cells": {
+    "window": {"kit": "win_sash", "with": {"head": 1, "nx": 1, "ny": 1, "w2": 1.0, "h2": 1.65, "sill": 0.75}},
+    "door": {"kit": "door_panel", "with": {"surround": 2, "steps": 1, "w2": 1.05}},
+    "shop": {"kit": "shopfront", "with": {"awning": 1}}
+  },
+  "roof": {"kind": "flat", "parapet": 0.9, "coping": "coping"},
+  "rooms": {
+    "door": "door_flush",
+    "looks": {"*": {"floor": "floor", "wall": "inner", "ceiling": "ceiling", "trim": "lining", "skirting": 0.12, "cornice": 0.0}, "bath": {"floor": "floor_wet", "wall": "#d3dcda/0.8", "dado": [1.4, "metro #f0efe9/0.2"]}, "toilet": {"floor": "floor_wet", "wall": "#d3dcda/0.8", "dado": [1.4, "metro #f0efe9/0.2"]}, "kitchen": {"floor": "floor_wet", "wall": "#e8e2d2/0.9"}, "stairwell": {"floor": "stairs", "wall": "#d8d4c6/0.92", "skirting": 0.1}, "bedroom": {"wall": "#cfd6d6/0.95"}, "living": {"wall": "#ddd2bc/0.95"}, "child": {"wall": "#c9d8dc/0.95"}}
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "about": "Big arched double door of oak with iron bands: castles, churches, town halls. point 1 for a pointed arch",
+  "with": {"w": 4.0, "h": 5.0, "thick": 0.8, "seed": 1, "w2": 2.4, "h2": 2.4, "point": 0, "arch": "=w2*if(point, 0.87, 0.5)", "deep": 0.35, "stone": "stone", "wood": "door", "iron": "iron", "ajar": "=if(rnd(2)<0.5, 55, 0)", "a": "=w2/2", "steps": 1, "base": 0, "ns": "=max(1, round(base/0.17))", "np": 6, "bands": 3, "R": "=(a^2+arch^2)/(2*a)"},
+  "holes": [{"x": 0, "y": 0, "w": "=w2", "h": "=h2", "arch": "=arch", "point": "=point", "reveal": "$stone", "deep": "=deep", "door": true}],
+  "parts": [
+    {"t": "repeat", "n": 3, "as": "i", "parts": [{"t": "rim", "at": [0, 0, "=-deep+0.02+i*0.11"], "w": "=w2+i*0.16", "h": "=h2", "arch": "=arch+i*0.08*if(point, 1.6, 1)", "point": "=point", "open": true, "s": [[-0.02, 0.0], [0.05, 0.0], [0.085, 0.025], [0.09, 0.05], [0.09, 0.085], [-0.02, 0.085]], "m": "$stone"}]},
+    {"t": "rim", "at": [0, 0, 0], "w": "=w2+0.44", "h": "=h2", "arch": "=arch+0.22*if(point, 1.6, 1)", "point": "=point", "open": true, "s": [[-0.05, 0.0], [0.05, 0.0], [0.05, 0.24], [0, 0.24]], "m": "$stone"},
+    {"t": "if", "is": "=steps*(base>0.05)", "parts": [{"t": "repeat", "n": "=ns", "as": "i", "parts": [{"t": "box", "at": [0, "=-base+(i+0.5)*base/ns-0.01", "=(0.7+(ns-1-i)*0.34)/2"], "size": ["=w2+1.4+(ns-1-i)*0.5", "=base/ns+0.02", "=0.7+(ns-1-i)*0.34"], "r": 0.015, "m": "steps"}]}]}
+  ],
+  "nodes": [{"repeat": 2, "as": "k", "nodes": [{"n": "leaf", "at": ["=(2*k-1)*a", 0.015, "=-deep-0.09"], "local": true, "rot": [0, "=if(k, -ajar, 0)", 0], "move": {"kind": "turn", "axis": [0, 1, 0], "range": ["=if(k, ajar-95, 0)", "=if(k, ajar, 95)"], "name": "Gates"}, "parts": [
+    {"t": "repeat", "n": "=np", "as": "i", "parts": [{"t": "wall", "at": ["=if(k, -(i+1), i)*a/np+0.002", 0, 0.08], "w": "=a/np-0.004", "h": "=h2+arch", "top": [[0, "=h2-0.012+sqrt(max(0, R^2-(a-if(k, i+1, i)*a/np+R-a)^2))"], ["=a/np-0.004", "=h2-0.012+sqrt(max(0, R^2-(a-if(k, i, i+1)*a/np+R-a)^2))"]], "thick": 0.07, "sides": "lrtbk", "m": "$wood"}]},
+    {"t": "repeat", "n": "=bands", "as": "i", "parts": [
+      {"t": "box", "at": ["=(1-2*k)*a*0.46", "=0.35+i*(h2-0.4)/(bands-1)", 0.085], "size": ["=a*0.88", 0.06, 0.012], "r": 0.003, "m": "$iron"},
+      {"t": "repeat", "n": "=np", "as": "j", "parts": [{"t": "lathe", "at": ["=(1-2*k)*(j+0.5)*a/np*0.93", "=0.35+i*(h2-0.4)/(bands-1)", 0.091], "rot": [0, -90, 0], "p": [[0, 0.016], [0.008, 0.012], [0.012, 0.0005]], "n": 8, "m": "$iron"}]}]},
+    {"t": "tube", "p": [["=(1-2*k)*(a-0.16)", 1.22, 0.095], ["=(1-2*k)*(a-0.24)", 1.13, 0.11], ["=(1-2*k)*(a-0.16)", 1.04, 0.115], ["=(1-2*k)*(a-0.08)", 1.13, 0.11], ["=(1-2*k)*(a-0.16)", 1.22, 0.095]], "r": 0.012, "n": 8, "m": "$iron"}]}]}]
+}

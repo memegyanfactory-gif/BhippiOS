@@ -1,0 +1,45 @@
+{
+  "about": "Art deco: pale stone piers that run up, dark spandrels with zigzags, stepped top",
+  "storey": 3.6,
+  "ground": 5.4,
+  "base": 0.2,
+  "bay": 2.8,
+  "thick": 0.45,
+  "wear": "kept",
+  "mats": {
+    "wall": "ashlar_large #d3c6a8/0.86",
+    "wall2": "#2f3b3a/0.4",
+    "stone": "#d9cdb0/0.84",
+    "base": "granite #3a3d40/0.3",
+    "sill": "#d9cdb0/0.84",
+    "cornice": "#d9cdb0/0.84",
+    "frame": "#2b2f30/0.4/0.6",
+    "joinery": "#a5823c/0.3/1",
+    "door": "#a5823c/0.3/1",
+    "metal": "#b8954a/0.28/1",
+    "gold": "#c7a24e/0.25/1",
+    "sign": "#14181a/0.3",
+    "iron": "#1c1e20/0.45",
+    "roof": "bitumen #55585a/0.95",
+    "coping": "#d9cdb0/0.84",
+    "shade": "#e2dcc9/0.95",
+    "lining": "#ece8dc/0.5",
+    "inner": "#dfd9ca/0.95",
+    "ceiling": "#f1eee6/0.95",
+    "floor": "parquet #8a6238/0.35",
+    "floor_wet": "tile #cfd3d1/0.3 #a7aaa8",
+    "door_in": "#ece8dc/0.45",
+    "stairs": "marble #ddd6c8/0.25",
+    "rail": "#a5823c/0.3/1"
+  },
+  "bands": {
+    "base": {"on": "foot", "y": 0, "p": [[0, 0], [0.06, 0], [0.06, 0.9], [0.03, 0.95], [0, 0.95]], "m": "base", "gap": 0.0},
+    "top": {"on": "top", "y": -0.2, "p": [[0, 0], [0.05, 0], [0.05, 0.25], [0, 0.28]], "m": "gold", "gap": -1}
+  },
+  "cells": {"window": {"kit": "win_deco"}, "door": "door_glass"},
+  "roof": {"kind": "flat", "parapet": 1.0, "coping": "coping"},
+  "rooms": {
+    "door": "door_flush",
+    "looks": {"*": {"floor": "floor", "wall": "inner", "ceiling": "ceiling", "trim": "lining", "skirting": 0.12, "cornice": 0.0}, "bath": {"floor": "floor_wet", "wall": "#d3dcda/0.8", "dado": [1.4, "metro #f0efe9/0.2"]}, "toilet": {"floor": "floor_wet", "wall": "#d3dcda/0.8", "dado": [1.4, "metro #f0efe9/0.2"]}, "kitchen": {"floor": "floor_wet", "wall": "#e8e2d2/0.9"}, "stairwell": {"floor": "stairs", "wall": "#d8d4c6/0.92", "skirting": 0.1}, "bedroom": {"wall": "#cfd6d6/0.95"}, "living": {"wall": "#ddd2bc/0.95"}, "child": {"wall": "#c9d8dc/0.95"}, "lobby": {"floor": "marble_tiles #c9b98f/0.12", "wall": "marble #cdbb93/0.15"}}
+  }
+}

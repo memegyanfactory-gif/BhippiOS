@@ -1,0 +1,15 @@
+{
+  "about": "Window behind a dark wooden lattice of close upright bars, as on Japanese town houses",
+  "with": {"w": 1.82, "h": 2.8, "thick": 0.16, "seed": 1, "sill": 0.55, "h2": 1.55, "frame": "frame", "beam": "beam", "w2": "=w-0.26", "gap": 0.085},
+  "holes": [{"x": 0, "y": "=sill", "w": "=w2", "h": "=h2", "deep": 0.03}],
+  "parts": [
+    {"t": "repeat", "n": 2, "as": "k", "parts": [{"t": "box", "at": ["=(2*k-1)*w/2", "=h/2", 0.012], "size": [0.13, "=h", 0.06], "r": 0.004, "m": "$beam"}]},
+    {"t": "box", "at": [0, "=h-0.09", 0.014], "size": ["=w-0.13", 0.16, 0.058], "r": 0.004, "m": "$beam"},
+    {"t": "box", "at": [0, 0.07, 0.012], "size": ["=w-0.13", 0.14, 0.054], "r": 0.004, "m": "$beam"},
+    {"t": "repeat", "n": 2, "as": "k", "parts": [{"t": "box", "at": [0, "=sill+k*h2", 0.05], "size": ["=w-0.13", 0.09, 0.13], "r": 0.004, "m": "$frame"}]},
+    {"t": "box", "at": [0, "=sill+h2*0.62", 0.062], "size": ["=w2", 0.05, 0.03], "r": 0, "m": "$frame"},
+    {"t": "repeat", "n": "=round(w2/gap)", "as": "i", "parts": [{"t": "box", "at": ["=-w2/2+(i+0.5)*w2/round(w2/gap)", "=sill+h2/2", 0.09], "size": [0.034, "=h2-0.05", 0.034], "r": 0, "m": "$frame"}]},
+    {"t": "rim", "at": [0, "=sill+0.03", -0.05], "w": "=w2", "h": "=h2-0.06", "s": [[-0.04, 0.0], [-0.04, -0.035], [0, -0.035], [0, 0.0]], "fill": "glass", "pane": [-0.02, -0.03], "m": "$frame"}
+  ],
+  "inside": [{"t": "rim", "at": [0, "=sill", "=-thick"], "rot": [0, 180, 0], "w": "=w2", "h": "=h2", "s": [[0, 0.0], [0.014, 0.0], [0.014, 0.05], [0, 0.05]], "m": "$frame"}]
+}

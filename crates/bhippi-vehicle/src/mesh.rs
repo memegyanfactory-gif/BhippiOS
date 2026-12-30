@@ -508,6 +508,84 @@ pub(crate) fn loft(rings: &[Vec<V>], caps: [bool; 2], m: Mat) -> Geo {
     g
 }
 
+/// An outline of any form closed with a flat face: the end of a moulding. Its
+/// ears are cut one after the other and put together two by two.
+pub(crate) fn plate_of(ring: &[V], m: Mat) -> Geo {
+    let mut g = Geo::default();
+    let n = ring.len();
+    if n < 3 {
+        return g;
+    }
+    let twice = |a: V, b: V, c: V| (b - a).cross(c - a);
+    let normal =
+        (1..n - 1).fold(V::default(), |s, i| s + twice(ring[0], ring[i], ring[i + 1])).unit();
+    let u = (0..n).map(|i| ring[(i + 1) % n] - ring[i]).max_by(|a, b| a.len().total_cmp(&b.len()));
+    let u = u.unwrap_or_default().unit();
+    let w = normal.cross(u);
+    for p in ring {
+        g.vert(*p, [(*p - ring[0]).dot(u), (*p - ring[0]).dot(w)], 0);
+    }
+    let area = |a: u32, b: u32, c: u32| {
+        twice(ring[a as usize], ring[b as usize], ring[c as usize]).dot(normal)
+    };
+    let mut left: Vec<u32> = (0..n as u32).collect();
+    let mut cut: Vec<[u32; 3]> = Vec::with_capacity(n - 2);
+    while left.len() > 3 {
+        let k = left.len();
+        // The fattest ear, so that no needle is left over.
+        let ear = (0..k)
+            .filter_map(|i| {
+                let (a, b, c) = (left[(i + k - 1) % k], left[i], left[(i + 1) % k]);
+                let big = area(a, b, c);
+                let free = left.iter().filter(|p| ![a, b, c].contains(p)).all(|p| {
+                    area(a, b, *p) < 1e-12 || area(b, c, *p) < 1e-12 || area(c, a, *p) < 1e-12
+                });
+                (big > 1e-12 && free).then(|| {
+                    let long = (ring[c as usize] - ring[a as usize]).len();
+                    (i, big / (long * long).max(1e-12), [a, b, c])
+                })
+            })
+            .max_by(|a, b| a.1.total_cmp(&b.1));
+        match ear {
+            Some((i, _, t)) => {
+                cut.push(t);
+                left.remove(i);
+            }
+            // Points in one line, or a line that crosses itself.
+            None => {
+                left.remove(0);
+            }
+        }
+    }
+    cut.push([left[0], left[1], left[2]]);
+    // Two that share a side make a quad where it does not fold in.
+    let mut done = vec![false; cut.len()];
+    for i in 0..cut.len() {
+        if done[i] {
+            continue;
+        }
+        done[i] = true;
+        let found = (i + 1..cut.len()).filter(|j| !done[*j]).find_map(|j| {
+            (0..3).find_map(|k| {
+                let (a, b, c) = (cut[i][k], cut[i][(k + 1) % 3], cut[i][(k + 2) % 3]);
+                let d = *cut[j].iter().find(|p| ![a, b].contains(p))?;
+                let same = cut[j].contains(&a) && cut[j].contains(&b);
+                let good =
+                    same && area(a, d, b) > 0.0 && area(c, a, d) > 1e-12 && area(d, b, c) > 1e-12;
+                good.then_some((j, [a, d, b, c]))
+            })
+        });
+        match found {
+            Some((j, q)) => {
+                done[j] = true;
+                g.quad(q, m);
+            }
+            None => g.quad([cut[i][0], cut[i][1], cut[i][2], cut[i][2]], m),
+        }
+    }
+    g
+}
+
 /// A ring closed with a grid of quads; its points run anticlockwise as seen
 /// from the side it faces. Needs an even number of points.
 pub(crate) fn cap_of(ring: &[V], m: Mat) -> Geo {

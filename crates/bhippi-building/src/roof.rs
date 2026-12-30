@@ -68,7 +68,17 @@ pub(crate) struct Slope {
 impl Slope {
     fn of(side: &Side, i: usize, inset: f64, y: f64, pitch: f64, to: f64) -> Slope {
         let (a, _) = side.place(0.0, -inset);
-        Slope { side: i, a, way: side.way, yaw: side.yaw, len: side.len, y, pitch, far: side.far, to }
+        Slope {
+            side: i,
+            a,
+            way: side.way,
+            yaw: side.yaw,
+            len: side.len,
+            y,
+            pitch,
+            far: side.far,
+            to,
+        }
     }
     /// Out of the wall, seen from above.
     fn out(&self) -> P2 {
@@ -108,12 +118,18 @@ pub(crate) fn crown(body: &Body, roof: &Roof) -> Result<Crowns, String> {
     let level = |h: f64| vec![Crown::Level(h); body.sides.len()];
     let (span, tan) = (if along_x { d } else { w }, roof.pitch.to_radians().tan());
     let needs = |what: &str| {
-        if rect { Ok(()) } else { Err(format!("block {}: a {what} roof needs a rect block", body.n)) }
+        if rect {
+            Ok(())
+        } else {
+            Err(format!("block {}: a {what} roof needs a rect block", body.n))
+        }
     };
     // Gables stand on the sides across the ridge.
     let gables = |line: Vec<P2>| -> Vec<Crown> {
         (0..4)
-            .map(|i| if (i % 2 == 1) == along_x { Crown::Line(line.clone()) } else { Crown::Level(0.0) })
+            .map(|i| {
+                if (i % 2 == 1) == along_x { Crown::Line(line.clone()) } else { Crown::Level(0.0) }
+            })
             .collect()
     };
     let half = span / 2.0;
@@ -132,10 +148,19 @@ pub(crate) fn crown(body: &Body, roof: &Roof) -> Result<Crowns, String> {
             needs("gambrel")?;
             let a = roof.knee / roof.pitch2.to_radians().tan();
             if a >= half {
-                return Err(format!("block {}: the lower slopes of its roof meet each other", body.n));
+                return Err(format!(
+                    "block {}: the lower slopes of its roof meet each other",
+                    body.n
+                ));
             }
             let top = roof.knee + (half - a) * tan;
-            gables(vec![[0.0, 0.0], [a, roof.knee], [half, top], [span - a, roof.knee], [span, 0.0]])
+            gables(vec![
+                [0.0, 0.0],
+                [a, roof.knee],
+                [half, top],
+                [span - a, roof.knee],
+                [span, 0.0],
+            ])
         }
         "barrel" => {
             needs("barrel")?;
@@ -169,7 +194,12 @@ pub(crate) fn crown(body: &Body, roof: &Roof) -> Result<Crowns, String> {
                     })
                     .collect()
             };
-            vec![Crown::Line(line(false)), Crown::Level(0.0), Crown::Line(line(true)), Crown::Level(step * tan)]
+            vec![
+                Crown::Line(line(false)),
+                Crown::Level(0.0),
+                Crown::Line(line(true)),
+                Crown::Level(step * tan),
+            ]
         }
         other => {
             return Err(format!(
@@ -196,7 +226,9 @@ fn shed_side(roof: &Roof) -> Result<usize, String> {
         "front" => Ok(0),
         "right" => Ok(1),
         "left" => Ok(3),
-        other => Err(format!("a shed roof's `ridge` is its high side: front right back left, not {other}")),
+        other => Err(format!(
+            "a shed roof's `ridge` is its high side: front right back left, not {other}"
+        )),
     }
 }
 
@@ -220,7 +252,9 @@ fn slopes(body: &Body, c: &Crowns) -> Vec<Slope> {
             .filter(|i| eaves(*i))
             .map(|i| one(i, 0.0, y, roof.pitch, half / cos(roof.pitch)))
             .collect(),
-        "hip" => (0..4).map(|i| one(i, 0.0, y, roof.pitch, half.min(w.min(d) / 2.0) / cos(roof.pitch))).collect(),
+        "hip" => (0..4)
+            .map(|i| one(i, 0.0, y, roof.pitch, half.min(w.min(d) / 2.0) / cos(roof.pitch)))
+            .collect(),
         "gambrel" => {
             let a = roof.knee / roof.pitch2.to_radians().tan();
             let y2 = body.top() + upright(roof, roof.pitch2);
@@ -270,7 +304,11 @@ fn end(work: &Work<'_>, at: usize, side: &Side, rise: f64, over: f64) -> End {
     let body = &work.bodies[at];
     let (p, _) = side.place(side.len / 2.0, 0.06);
     for (i, b) in work.bodies.iter().enumerate() {
-        if i == at || !plan::holds(&b.outline, p) || b.top() < body.top() - 0.4 || b.foot > body.top() {
+        if i == at
+            || !plan::holds(&b.outline, p)
+            || b.top() < body.top() - 0.4
+            || b.foot > body.top()
+        {
             continue;
         }
         if b.top() >= body.top() + rise * 0.8 {
@@ -311,7 +349,10 @@ pub(crate) fn roofs(work: &mut Work<'_>) -> Result<(), String> {
         let lines = roof(work, i, &body, &crowns).map_err(|e| format!("roof of {n}: {e}"))?;
         for (y, pitch, line) in lines {
             let r = &crowns.roof;
-            let key = ((y * 1000.0).round() as i64, format!("{pitch:.2} {:?} {} {}", r.over, r.fascia, r.edge));
+            let key = (
+                (y * 1000.0).round() as i64,
+                format!("{pitch:.2} {:?} {} {}", r.over, r.fascia, r.edge),
+            );
             let e = eaves.entry(key).or_insert_with(|| (Vec::new(), r.clone(), pitch));
             e.0.extend(line.into_iter().map(|l| [l.a, l.b]));
         }
@@ -340,14 +381,23 @@ fn eaves_box(work: &mut Work<'_>, way: &[P2], closed: bool, y: f64, pitch: f64, 
     let under = if r.under.is_empty() { r.edge.clone() } else { r.under.clone() };
     let mut mold = |s: &[P2], m: &str, caps: bool| {
         let s: Vec<Value> = s.iter().map(|q| json!([num(q[0]), num(q[1])])).collect();
-        work.out.parts.push(json!({"t": "mold", "p": p, "s": s, "closed": closed, "caps": caps && !closed, "m": m}));
+        work.out.parts.push(
+            json!({"t": "mold", "p": p, "s": s, "closed": closed, "caps": caps && !closed, "m": m}),
+        );
     };
     if e > 0.04 {
         mold(&[[-0.01, foot + 0.02], [e, foot + 0.02]], &under, false);
     }
     // Shut at its ends as the box it is.
     mold(
-        &[[-0.01, foot], [e, foot], [x, foot], [x, top], [e + 0.066, outer(e + 0.066) - 0.030], [-0.01, top.max(foot + 0.05)]],
+        &[
+            [-0.01, foot],
+            [e, foot],
+            [x, foot],
+            [x, top],
+            [e + 0.066, outer(e + 0.066) - 0.030],
+            [-0.01, top.max(foot + 0.05)],
+        ],
         &r.edge,
         true,
     );
@@ -481,7 +531,8 @@ fn pitched(work: &mut Work<'_>, i: usize, body: &Body, c: &Crowns) -> Result<Lin
             End::Free(o) => *o,
             _ => 0.0,
         };
-        let reach = if lower { -(r.over[0].max(0.0) + 0.07) / s.pitch.to_radians().cos() } else { 0.0 };
+        let reach =
+            if lower { -(r.over[0].max(0.0) + 0.07) / s.pitch.to_radians().cos() } else { 0.0 };
         let (u0, u1) = (-over(le), s.len + over(re));
         let free = if lower { open(work, i, side) } else { vec![[0.0, s.len]] };
         // Its lower edge goes over the eaves where they are free.
@@ -568,7 +619,14 @@ fn pitched(work: &mut Work<'_>, i: usize, body: &Body, c: &Crowns) -> Result<Lin
 }
 
 /// The board that closes a roof over a gable, and the soffit behind it.
-fn verge(work: &mut Work<'_>, body: &Body, side: &Side, line: &[P2], o: f64, r: &Roof) -> Result<(), String> {
+fn verge(
+    work: &mut Work<'_>,
+    body: &Body,
+    side: &Side,
+    line: &[P2],
+    o: f64,
+    r: &Roof,
+) -> Result<(), String> {
     // On over the eaves at both ends.
     let e = r.over[0].max(0.0) + 0.066;
     let mut l: Vec<P2> = line.to_vec();
@@ -592,14 +650,23 @@ fn verge(work: &mut Work<'_>, body: &Body, side: &Side, line: &[P2], o: f64, r: 
     let (t, b) = (r.thick, r.barge.max(r.thick * 0.5));
     let mut mold = |s: &[P2], m: &str, caps: bool| {
         let s: Vec<Value> = s.iter().map(|q| json!([num(q[0]), num(q[1])])).collect();
-        work.out.parts.push(json!({"t": "mold", "p": p, "s": s, "face": face, "caps": caps, "m": m}));
+        work.out
+            .parts
+            .push(json!({"t": "mold", "p": p, "s": s, "face": face, "caps": caps, "m": m}));
     };
     let under = if r.under.is_empty() { &r.edge } else { &r.under };
     if o > 0.05 {
         mold(&[[-0.01, 0.0], [o - 0.024, 0.0]], under, false);
     }
     mold(
-        &[[o - 0.026, t - b], [o + 0.004, t - b], [o + 0.004, t + 0.012], [o - 0.050, t + 0.012], [o - 0.050, t - 0.01], [o - 0.026, t - 0.01]],
+        &[
+            [o - 0.026, t - b],
+            [o + 0.004, t - b],
+            [o + 0.004, t + 0.012],
+            [o - 0.050, t + 0.012],
+            [o - 0.050, t - 0.01],
+            [o - 0.026, t - 0.01],
+        ],
         &r.edge,
         true,
     );
@@ -616,7 +683,13 @@ fn verge(work: &mut Work<'_>, body: &Body, side: &Side, line: &[P2], o: f64, r: 
 }
 
 /// Modules along the lower edge of a slope, lying in it.
-fn row_on(work: &mut Work<'_>, s: &Slope, kit: Option<&Value>, u: P2, v: f64) -> Result<(), String> {
+fn row_on(
+    work: &mut Work<'_>,
+    s: &Slope,
+    kit: Option<&Value>,
+    u: P2,
+    v: f64,
+) -> Result<(), String> {
     if kit.is_none() || u[1] - u[0] < 0.1 {
         return Ok(());
     }
@@ -673,7 +746,13 @@ fn along(
 }
 
 /// What covers a ridge or a hip: tiles of its own, or a plain round cap.
-fn cap(work: &mut Work<'_>, kit: Option<&Value>, a: [f64; 3], b: [f64; 3], r: &Roof) -> Result<(), String> {
+fn cap(
+    work: &mut Work<'_>,
+    kit: Option<&Value>,
+    a: [f64; 3],
+    b: [f64; 3],
+    r: &Roof,
+) -> Result<(), String> {
     if kit.is_some() {
         return along(work, kit, a, b, None);
     }
@@ -718,7 +797,9 @@ fn pipes(work: &mut Work<'_>, body: &Body, s: &Slope, r: &Roof, u: P2, wall: &P2
         }
         let foot = body.foot.max(0.0);
         p.extend([at(near, foot + 0.20), at(near + 0.09, foot + 0.06)]);
-        work.out.parts.push(json!({"t": "tube", "p": p, "r": num(k), "m": g.m, "n": 12, "lin": true}));
+        work.out
+            .parts
+            .push(json!({"t": "tube", "p": p, "r": num(k), "m": g.m, "n": 12, "lin": true}));
         // Its clips.
         let high = lip - 0.6 - foot;
         let n = (high / 1.9).ceil().max(1.0);
@@ -728,8 +809,10 @@ fn pipes(work: &mut Work<'_>, body: &Body, s: &Slope, r: &Roof, u: P2, wall: &P2
             work.out.parts.push(json!({"t": "lathe", "at": three([q[0], y, q[1]]), "rot": [0, 0, 90], "n": 14, "m": g.m,
                 "p": [[-0.018, num(k)], [-0.018, num(k + 0.007)], [0.018, num(k + 0.007)], [0.018, num(k)]]}));
             let (q, _) = side.place(along, near / 2.0 - 0.01);
-            work.out.parts.push(json!({"t": "box", "at": three([q[0], y, q[1]]), "rot": three([0.0, yaw, 0.0]),
-                "size": [0.022, 0.026, num(near)], "r": 0, "m": g.m}));
+            work.out.parts.push(
+                json!({"t": "box", "at": three([q[0], y, q[1]]), "rot": three([0.0, yaw, 0.0]),
+                "size": [0.022, 0.026, num(near)], "r": 0, "m": g.m}),
+            );
         }
     }
 }
@@ -767,7 +850,11 @@ fn shed(work: &mut Work<'_>, i: usize, body: &Body, c: &Crowns) -> Result<Lines,
         let more = over(&back) + 0.02;
         let n = line.len() - 1;
         let k = (line[n][1] - line[0][1]) / (line[n][0] - line[0][0]);
-        if k > 0.0 { line[n] = [line[n][0] + more, line[n][1] + k * more] } else { line[0] = [line[0][0] - more, line[0][1] - k * more] }
+        if k > 0.0 {
+            line[n] = [line[n][0] + more, line[n][1] + k * more]
+        } else {
+            line[0] = [line[0][0] - more, line[0][1] - k * more]
+        }
         verge(work, body, &body.sides[*g], &line, *o, r)?;
     }
     if let End::Free(o) = back {
@@ -868,7 +955,12 @@ fn mansard(work: &mut Work<'_>, i: usize, body: &Body, c: &Crowns) -> Result<Lin
     if !r.upper.is_empty() {
         low.m.clone_from(&r.upper);
     }
-    let crowns = Crowns { slopes: Vec::new(), roof: low, sides: vec![Crown::Level(0.0); 4], along_x: up.size[0] >= up.size[1] };
+    let crowns = Crowns {
+        slopes: Vec::new(),
+        roof: low,
+        sides: vec![Crown::Level(0.0); 4],
+        along_x: up.size[0] >= up.size[1],
+    };
     let crowns = Crowns { slopes: slopes(&up, &crowns), ..crowns };
     let e = low_hip(work, &up, &crowns)?;
     eaves_box(work, &e, true, up.y[n], crowns.roof.pitch, &crowns.roof);
@@ -1010,7 +1102,10 @@ fn barrel(work: &mut Work<'_>, body: &Body, c: &Crowns) -> Result<Lines, String>
     let sect: Vec<Value> = sect.iter().map(|q| json!([num(q[0]), num(q[1])])).collect();
     work.out.parts.push(json!({"t": "mold", "p": p, "s": sect, "face": three([s, 0.0, k]), "sharp": 40, "m": r.m, "caps": true}));
     if o > 0.02 {
-        for s in [json!([[-0.01, 0.0], [num(o), 0.0]]), json!([[num(-long - o), 0.0], [num(-long + 0.01), 0.0]])] {
+        for s in [
+            json!([[-0.01, 0.0], [num(o), 0.0]]),
+            json!([[num(-long - o), 0.0], [num(-long + 0.01), 0.0]]),
+        ] {
             work.out.parts.push(json!({"t": "mold", "p": p, "s": s, "face": three([side.yaw.to_radians().sin(), 0.0, side.yaw.to_radians().cos()]), "sharp": 40,
                 "m": if r.under.is_empty() { &r.edge } else { &r.under }}));
         }
@@ -1033,11 +1128,19 @@ fn saw(work: &mut Work<'_>, body: &Body, c: &Crowns) -> Result<Lines, String> {
         let inset = (n - 1 - k) as f64 * step;
         let s = Slope::of(side, 1, inset, body.top() + tv, r.pitch, step / cos);
         let low = if k + 1 == n { -0.08 } else { 0.0 };
-        sheet(work, &s, &[[-0.05, low], [d + 0.05, low]], &[[-0.05, step / cos], [d + 0.05, step / cos]], r, &[]);
+        sheet(
+            work,
+            &s,
+            &[[-0.05, low], [d + 0.05, low]],
+            &[[-0.05, step / cos], [d + 0.05, step / cos]],
+            r,
+            &[],
+        );
         // The glazed side looks to the left.
         if let Some(kit) = &r.eaves_kit {
             let left = &body.sides[3];
-            let (a, b) = (left.place(0.0, -(k as f64) * step).0, left.place(left.len, -(k as f64) * step).0);
+            let (a, b) =
+                (left.place(0.0, -(k as f64) * step).0, left.place(left.len, -(k as f64) * step).0);
             let kit = module(work, kit, 0)?;
             let count = (d / 2.4).round().max(1.0);
             let mut given = work.b.vars.clone();
@@ -1062,7 +1165,8 @@ fn flat(work: &mut Work<'_>, i: usize, body: &Body, r: &Roof) -> Result<(), Stri
         .filter(|(j, b)| *j != i && b.top() > y + 0.05 && b.foot <= y + 0.05)
         .map(|(j, b)| (j, b.clone()))
         .collect();
-    let straight = |b: &Body| b.shape == "rect" && ((b.turn - body.turn) / 90.0).fract().abs() < 1e-6;
+    let straight =
+        |b: &Body| b.shape == "rect" && ((b.turn - body.turn) / 90.0).fract().abs() < 1e-6;
     if body.shape == "rect" && others.iter().all(|(_, b)| straight(b)) {
         // Strip by strip, as what stands on it leaves room.
         let [w, d] = body.size;
@@ -1118,7 +1222,9 @@ fn flat(work: &mut Work<'_>, i: usize, body: &Body, r: &Roof) -> Result<(), Stri
                     three([mid[0] - radius * t.sin(), y + high, mid[1] - radius * t.cos()])
                 })
                 .collect();
-            work.out.parts.push(json!({"t": "mold", "p": p, "s": s, "closed": true, "m": r.coping}));
+            work.out
+                .parts
+                .push(json!({"t": "mold", "p": p, "s": s, "closed": true, "m": r.coping}));
             continue;
         }
         // Blocks as high as this one, or higher, have no parapet between.
@@ -1126,13 +1232,26 @@ fn flat(work: &mut Work<'_>, i: usize, body: &Body, r: &Roof) -> Result<(), Stri
             all.push([side.place(f[0], 0.0).0, side.place(f[1], 0.0).0]);
         }
     }
-    work.parapets.entry((y * 1000.0).round() as i64).or_insert_with(|| (Vec::new(), r.clone())).0.extend(all);
+    work.parapets
+        .entry((y * 1000.0).round() as i64)
+        .or_insert_with(|| (Vec::new(), r.clone()))
+        .0
+        .extend(all);
     Ok(())
 }
 
 fn coping(r: &Roof) -> Value {
     let (o, t, w) = (0.035, 0.055, r.wall);
-    let s = [[-0.004, 0.0], [o, 0.0], [o, t * 0.8], [o - 0.012, t], [-w - o + 0.012, t * 0.86], [-w - o, t * 0.7], [-w - o, 0.0], [-w + 0.004, 0.0]];
+    let s = [
+        [-0.004, 0.0],
+        [o, 0.0],
+        [o, t * 0.8],
+        [o - 0.012, t],
+        [-w - o + 0.012, t * 0.86],
+        [-w - o, t * 0.7],
+        [-w - o, 0.0],
+        [-w + 0.004, 0.0],
+    ];
     s.iter().map(|q| json!([num(q[0]), num(q[1])])).collect()
 }
 
@@ -1141,10 +1260,13 @@ pub(crate) fn parapets(work: &mut Work<'_>) {
     for (y, (all, r)) in std::mem::take(&mut work.parapets) {
         let y = y as f64 / 1000.0;
         for w in ways(all) {
-            let at = |h: f64| -> Vec<Value> { w.p.iter().map(|p| three([p[0], y + h, p[1]])).collect() };
+            let at =
+                |h: f64| -> Vec<Value> { w.p.iter().map(|p| three([p[0], y + h, p[1]])).collect() };
             if r.parapet > 0.02 {
                 let inner = r.edge.clone();
-                work.out.parts.push(json!({"t": "mold", "p": at(0.0), "closed": w.closed, "m": inner,
+                work.out
+                    .parts
+                    .push(json!({"t": "mold", "p": at(0.0), "closed": w.closed, "m": inner,
                     "s": [[num(-r.wall), num(r.parapet + 0.002)], [num(-r.wall), 0.0]]}));
             }
             work.out.parts.push(json!({"t": "mold", "p": at(r.parapet), "s": coping(&r), "closed": w.closed, "caps": !w.closed, "m": r.coping}));
@@ -1184,7 +1306,8 @@ fn dormers(work: &Work<'_>, body: &Body, c: &Crowns) -> Result<Vec<Dormer>, Stri
         let mut places: Vec<f64> = d.at.clone();
         if !d.bay.is_empty() {
             for (i, b) in bays.iter().enumerate() {
-                let place = Place { block: "", side: "x", floor: 0, floors: 1, bay: i, bays: bays.len() };
+                let place =
+                    Place { block: "", side: "x", floor: 0, floors: 1, bay: i, bays: bays.len() };
                 if place.fits(&format!("x.0.{}", d.bay), 3).is_some() {
                     places.push((b[0] + b[1]) / 2.0);
                 }
@@ -1322,7 +1445,10 @@ mod tests {
     #[test]
     fn every_roof_is_known_and_others_are_told() {
         let b = block([9.0, 6.0], [0.0, 0.0]);
-        for k in ["flat", "gable", "hip", "shed", "mansard", "gambrel", "pyramid", "cone", "dome", "barrel", "saw", "none"] {
+        for k in [
+            "flat", "gable", "hip", "shed", "mansard", "gambrel", "pyramid", "cone", "dome",
+            "barrel", "saw", "none",
+        ] {
             let r = Roof { kind: k.into(), pitch: 25.0, knee: 2.0, ..Roof::default() };
             assert!(crown(&b, &r).is_ok(), "{k}");
         }

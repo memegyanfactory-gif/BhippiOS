@@ -68,7 +68,7 @@ fn stone(walls: &[&Walls], body: &Body, side: &str, floor: usize) -> String {
             return m.clone();
         }
     }
-    "tone1".into()
+    "wall".into()
 }
 
 fn one_word(walls: &[&Walls], word: &str) -> Option<String> {
@@ -84,12 +84,13 @@ fn chance(seed: f64, words: [&str; 2], floor: usize, bay: usize) -> f64 {
     (seed * 13.0 + f64::from(h % 9973) + floor as f64 * 131.0 + bay as f64 * 17.0).rem_euclid(1e5)
 }
 
+fn is_side(w: &str) -> bool {
+    ["front", "right", "back", "left", "*"].contains(&w)
+        || w.strip_prefix('s').is_some_and(|n| n.parse::<usize>().is_ok())
+}
+
 /// A row's address may leave out its floor: `front` is `front.*`.
 fn widened(all: &BTreeMap<String, crate::spec::Floors>) -> BTreeMap<String, crate::spec::Floors> {
-    let is_side = |w: &str| {
-        ["front", "right", "back", "left", "*"].contains(&w)
-            || w.strip_prefix('s').is_some_and(|n| n.parse::<usize>().is_ok())
-    };
     (all.iter())
         .map(|(k, v)| {
             let short = k.rsplit('.').next().is_some_and(is_side) && k.split('.').count() < 3;
@@ -172,20 +173,75 @@ pub(crate) fn walls(work: &mut Work<'_>, at: usize) -> Result<(), String> {
                 ] {
                     given.insert(k.into(), num(v));
                 }
-                let made = work.kits.make(&what, &given).map_err(|e| {
-                    format!("{}.{}.{f}.{first}: {e}", body.n, side.name)
-                })?;
+                let made = work
+                    .kits
+                    .make(&what, &given)
+                    .map_err(|e| format!("{}.{}.{f}.{first}: {e}", body.n, side.name))?;
                 for h in &made.holes {
                     cut.push((mid + h.x, y0 + h.y, h.clone()));
                     if !h.blind {
                         let hole = Hole { x: 0.0, ..h.clone() };
-                        work.through.push(Through { body: at, side: si, floor: f, x: mid + h.x, hole });
+                        work.through.push(Through {
+                            body: at,
+                            side: si,
+                            floor: f,
+                            x: mid + h.x,
+                            hole,
+                        });
                     }
                 }
                 let (p, yaw) = side.place(mid, 0.0);
                 let spot = Spot { at: [p[0], y0, p[1]], yaw };
                 let name = format!("{}_{}_{f}_{first}", body.n, side.name);
                 work.out.module(&name, &made, spot)?;
+            }
+            // What hangs there besides: air conditioners, pipes, lamps, signs.
+            for (k, e) in work.b.extras.iter().enumerate() {
+                for (i, x) in bays.iter().enumerate() {
+                    let place = Place { bay: i, bays: bays.len(), ..place };
+                    let here = |on: &String| {
+                        // Side and floor alone are all their bays.
+                        let short = on.split('.').count() < 3;
+                        let first = on.split('.').next().unwrap_or("");
+                        let on =
+                            if short && is_side(first) { format!("{on}.*") } else { on.clone() };
+                        place.fits(&on, 3).is_some()
+                    };
+                    if !e.on.iter().any(here) {
+                        continue;
+                    }
+                    let shown = free.iter().any(|s| s[0] < x[0] + 0.03 && s[1] > x[1] - 0.03);
+                    let seed =
+                        chance(work.b.seed + e.seed + k as f64 * 13.7, [&body.n, &side.name], f, i);
+                    if !shown || (seed * 7.31).fract() >= e.share {
+                        continue;
+                    }
+                    let what = module(work, &e.kit, 0)?;
+                    let mid = (x[0] + x[1]) / 2.0;
+                    let mut given = work.b.vars.clone();
+                    for (k, v) in [
+                        ("w", x[1] - x[0]),
+                        ("h", y1 - y0),
+                        ("thick", body.thick),
+                        ("floor", f as f64),
+                        ("floors", floors as f64),
+                        ("bay", i as f64),
+                        ("bays", bays.len() as f64),
+                        ("base", y0),
+                        ("seed", seed),
+                    ] {
+                        given.insert(k.into(), num(v));
+                    }
+                    let name = format!("{}_{}_{f}_{i}_x{k}", body.n, side.name);
+                    let mut made =
+                        work.kits.make(&what, &given).map_err(|e| format!("{name}: {e}"))?;
+                    if !made.holes.is_empty() {
+                        return Err(format!("{name}: an extra cannot have an opening"));
+                    }
+                    made.holes.clear();
+                    let (p, yaw) = side.place(mid + e.at[0], e.at[2]);
+                    work.out.module(&name, &made, Spot { at: [p[0], y0 + e.at[1], p[1]], yaw })?;
+                }
             }
             let m = if gable {
                 one_word(&materials, "gable")
@@ -254,7 +310,9 @@ impl Work<'_> {
             Crown::Line(line) if r.gable => {
                 let below = body.top() - r.y[0];
                 let mut xs: Vec<f64> = vec![r.x[0], r.x[1]];
-                xs.extend(line.iter().map(|p| p[0]).filter(|x| *x > r.x[0] + 1e-4 && *x < r.x[1] - 1e-4));
+                xs.extend(
+                    line.iter().map(|p| p[0]).filter(|x| *x > r.x[0] + 1e-4 && *x < r.x[1] - 1e-4),
+                );
                 xs.sort_by(f64::total_cmp);
                 h = below;
                 for x in xs {
@@ -339,7 +397,8 @@ pub(crate) fn ways(mut all: Vec<[P2; 2]>) -> Vec<Way> {
             let (a, b, c) = (p[(i + n - 1) % n], p[i], p[(i + 1) % n]);
             let (u, v) = ([b[0] - a[0], b[1] - a[1]], [c[0] - b[0], c[1] - b[1]]);
             let l = u[0].hypot(u[1]) * v[0].hypot(v[1]);
-            (u[0] * v[1] - u[1] * v[0]).abs() < 1e-6 * l.max(1e-9) && u[0] * v[0] + u[1] * v[1] > 0.0
+            (u[0] * v[1] - u[1] * v[0]).abs() < 1e-6 * l.max(1e-9)
+                && u[0] * v[0] + u[1] * v[1] > 0.0
         };
         let p = (0..n).filter(|i| !straight(*i)).map(|i| p[i]).collect();
         out.push(Way { p, closed });
@@ -381,7 +440,8 @@ fn band_of(work: &mut Work<'_>, band: &Band) -> Result<(), String> {
     if band.on == "gable" {
         return gable_band(work, band);
     }
-    let (lo, hi) = (band.p.iter()).fold((f64::MAX, f64::MIN), |a, p| (a.0.min(p[1]), a.1.max(p[1])));
+    let (lo, hi) =
+        (band.p.iter()).fold((f64::MAX, f64::MIN), |a, p| (a.0.min(p[1]), a.1.max(p[1])));
     let (lo, hi) = if band.p.is_empty() { (0.0, 0.1) } else { (lo, hi) };
     // Height by height, so that blocks as high as each other share one way.
     let mut levels: BTreeMap<i64, Vec<[P2; 2]>> = BTreeMap::new();
@@ -420,7 +480,9 @@ fn band_of(work: &mut Work<'_>, band: &Band) -> Result<(), String> {
                     }
                 }
                 let list = levels.entry((y * 1000.0).round() as i64).or_default();
-                list.extend(free.iter().map(|f| [side.place(f[0], 0.0).0, side.place(f[1], 0.0).0]));
+                list.extend(
+                    free.iter().map(|f| [side.place(f[0], 0.0).0, side.place(f[1], 0.0).0]),
+                );
             }
         }
     }
@@ -429,7 +491,9 @@ fn band_of(work: &mut Work<'_>, band: &Band) -> Result<(), String> {
         if band.p.len() > 1 {
             for w in ways(all.clone()) {
                 let p: Vec<Value> = w.p.iter().map(|p| three([p[0], y, p[1]])).collect();
-                work.out.parts.push(json!({"t": "mold", "p": p, "s": points(&band.p), "closed": w.closed,
+                work.out
+                    .parts
+                    .push(json!({"t": "mold", "p": p, "s": points(&band.p), "closed": w.closed,
                     "caps": !w.closed, "m": band.m, "uv": [0, num(y)]}));
             }
         }
@@ -449,7 +513,9 @@ fn band_of(work: &mut Work<'_>, band: &Band) -> Result<(), String> {
                     three([mid[0] - r * t.sin(), y, mid[1] - r * t.cos()])
                 })
                 .collect();
-            work.out.parts.push(json!({"t": "mold", "p": p, "s": points(&band.p), "closed": true, "m": band.m}));
+            work.out.parts.push(
+                json!({"t": "mold", "p": p, "s": points(&band.p), "closed": true, "m": band.m}),
+            );
         }
         if let Some(kit) = &band.kit {
             let n = (std::f64::consts::TAU * r / band.step.max(0.05)).round().max(3.0);
@@ -528,8 +594,10 @@ fn gable_band(work: &mut Work<'_>, band: &Band) -> Result<(), String> {
                 .collect();
             let (s, c) = side.yaw.to_radians().sin_cos();
             if band.p.len() > 1 {
-                work.out.parts.push(json!({"t": "mold", "p": p, "s": points(&band.p), "face": three([s, 0.0, c]),
-                    "caps": true, "m": band.m}));
+                work.out.parts.push(
+                    json!({"t": "mold", "p": p, "s": points(&band.p), "face": three([s, 0.0, c]),
+                    "caps": true, "m": band.m}),
+                );
             }
         }
     }

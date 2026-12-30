@@ -1,0 +1,14 @@
+{
+  "about": "Plain inner door in a steel or wooden frame; glass: a pane in it; it opens into the room",
+  "with": {"w": 0.86, "h": 2.05, "thick": 0.12, "seed": 1, "casing": "lining", "door": "door_in", "metal": "satin", "glass": 0, "ajar": "=if(rnd(2)>0.5, 35+rnd(5)*50, 0)", "lw": "=w-0.06", "lh": "=h-0.032"},
+  "parts": [
+    {"t": "rim", "at": [0, 0, 0], "w": "=w", "h": "=h", "open": true, "s": [["=-thick-0.012", 0.045], ["=-thick-0.012", -0.027], [-0.052, -0.027], [-0.052, -0.042], [-0.045, -0.042], [-0.045, -0.027], [0.012, -0.027], [0.012, 0.045]], "m": "$casing"}
+  ],
+  "nodes": [{"n": "leaf", "at": ["=-w/2+0.03", 0.006, 0.0], "local": true, "rot": [0, "=-ajar", 0], "move": {"kind": "turn", "axis": [0, 1, 0], "range": ["=ajar-100", "=ajar"], "name": "Doors"}, "parts": [
+    {"t": "group", "at": ["=lw/2", 0, 0], "parts": [
+      {"t": "wall", "at": ["=-lw/2", 0, 0], "w": "=lw", "h": "=lh", "thick": 0.042, "sides": "lrtbk", "m": "$door", "holes": [{"repeat": "=glass", "as": "i", "parts": [{"x": "=lw*0.5", "y": 0.9, "w": "=lw*0.55", "h": 0.95, "m": "$door", "deep": 0.018}]}]},
+      {"t": "repeat", "n": "=glass", "as": "i", "parts": [{"t": "box", "at": [0, 1.375, -0.021], "size": ["=lw*0.55+0.01", 0.96, 0.008], "r": 0, "m": "glass"}]},
+      {"t": "repeat", "n": 2, "as": "k", "parts": [
+        {"t": "lathe", "at": ["=lw/2-0.065", 1.02, "=if(k, -0.042, 0)"], "rot": [0, "=if(k, 90, -90)", 0], "p": [[0, 0.026], [0.006, 0.025], [0.008, 0.0005]], "n": 14, "m": "$metal"},
+        {"t": "tube", "p": [["=lw/2-0.065", 1.02, "=if(k, -0.045, 0.003)"], ["=lw/2-0.065", 1.02, "=if(k, -0.092, 0.05)"], ["=lw/2-0.18", 1.02, "=if(k, -0.092, 0.05)"]], "r": 0.009, "n": 8, "m": "$metal"}]}]}]}]
+}

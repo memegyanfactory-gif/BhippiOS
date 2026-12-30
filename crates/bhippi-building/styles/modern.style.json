@@ -1,0 +1,48 @@
+{
+  "about": "Modern house: white render, warm timber, big panes, flat roofs",
+  "storey": 3.0,
+  "ground": 3.1,
+  "base": 0.12,
+  "bay": 3.2,
+  "thick": 0.36,
+  "wear": "new",
+  "mats": {
+    "wall": "plaster #efeeea/0.9",
+    "wall2": "batten #8a5a35/0.6",
+    "stone": "#d9d7d0/0.7",
+    "base": "concrete #8f8d88/0.9",
+    "sill": "#3a3e41/0.4/0.7",
+    "cornice": "#efeeea/0.85",
+    "frame": "#24282b/0.4/0.6",
+    "joinery": "#6a4427/0.5",
+    "door": "#6a4427/0.45",
+    "roof": "gravel #b3aea6/0.95",
+    "coping": "#3a3e41/0.4/0.7",
+    "fascia": "#3a3e41/0.4/0.7",
+    "gutter": "#3a3e41/0.4/0.7",
+    "iron": "#24282b/0.45/0.6",
+    "paving": "paving #b9b6af/0.85",
+    "steps": "concrete #a7a49d/0.85",
+    "curtain": "#e7e4dc/0.95",
+    "shade": "#e9e6de/0.95",
+    "lining": "#f4f3ef/0.5",
+    "inner": "#f1f0ec/0.95",
+    "ceiling": "#f1eee6/0.95",
+    "floor": "parquet #b98c5c/0.4",
+    "floor_wet": "tile_large #8f9496/0.35 #7b7f80",
+    "door_in": "#f2f1ed/0.4",
+    "stairs": "#b98c5c/0.4",
+    "rail": "#24282b/0.4/0.6"
+  },
+  "cells": {
+    "window": {"kit": "win_modern", "with": {"h2": 1.4, "sill": 0.95, "drape": 2}},
+    "wide": {"kit": "win_modern", "with": {"w2": "=w-0.4", "h2": 2.35, "sill": 0.05, "n": "=max(2, round(w/1.4))", "drape": 1, "open": 0.5}},
+    "slot": {"kit": "win_modern", "with": {"w2": 0.5, "h2": 2.0, "sill": 0.5, "n": 1, "drape": 0}},
+    "door": {"kit": "door_modern"}
+  },
+  "roof": {"kind": "flat", "parapet": 0.35, "coping": "coping"},
+  "rooms": {
+    "door": "door_flush",
+    "looks": {"*": {"floor": "floor", "wall": "inner", "ceiling": "ceiling", "trim": "lining", "skirting": 0.12, "cornice": 0.0}, "bath": {"floor": "floor_wet", "wall": "#d3dcda/0.8", "dado": [1.4, "metro #f0efe9/0.2"]}, "toilet": {"floor": "floor_wet", "wall": "#d3dcda/0.8", "dado": [1.4, "metro #f0efe9/0.2"]}, "kitchen": {"floor": "floor_wet", "wall": "#e8e2d2/0.9"}, "stairwell": {"floor": "stairs", "wall": "#d8d4c6/0.92", "skirting": 0.1}, "bedroom": {"wall": "#d9dcd9/0.95"}, "living": {"wall": "#f1f0ec/0.95"}, "child": {"wall": "#d7e3e6/0.95"}}
+  }
+}

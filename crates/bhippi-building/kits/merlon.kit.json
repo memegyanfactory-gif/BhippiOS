@@ -1,0 +1,12 @@
+{
+  "about": "Battlement for the top of a wall: put along it with a step. gap: share that is open; swallow: 1 for forked tops",
+  "with": {"step": 1.7, "gap": 0.42, "low": 0.55, "high": 1.0, "t": 0.45, "m": "wall", "cap": "stone", "swallow": 0, "corbel": 1},
+  "parts": [
+    {"t": "box", "at": ["=step/2", "=low/2", "=-t/2+0.1"], "size": ["=step+0.002", "=low", "=t"], "r": 0, "m": "$m"},
+    {"t": "box", "at": ["=step/2", "=low+0.03", "=-t/2+0.1"], "size": ["=step+0.002", 0.06, "=t+0.08"], "r": 0.01, "m": "$cap"},
+    {"t": "box", "at": ["=step/2", "=low+high/2", "=-t/2+0.1"], "size": ["=step*(1-gap)", "=high", "=t"], "r": 0.02, "m": "$m"},
+    {"t": "if", "is": "=swallow", "parts": [{"t": "repeat", "n": 2, "as": "k", "parts": [{"t": "slab", "v": "f", "p": [["=step/2+(k-0.5)*step*(1-gap)", "=low+high"], ["=step/2+(k-0.5)*step*(1-gap)", "=low+high+0.55"], ["=step/2+(k-0.5)*step*(1-gap)*0.45", "=low+high+0.4"], ["=step/2", "=low+high"]], "at": 0.08, "thick": "=t-0.04", "r": 0.01, "m": "$m"}]}],
+     "else": [{"t": "slab", "v": "s", "p": [[0.16, "=low+high"], ["=-t/2+0.1", "=low+high+0.16"], ["=-t+0.04", "=low+high"]], "at": "=step/2+step*(1-gap)/2+0.04", "thick": "=step*(1-gap)+0.08", "r": 0.01, "m": "$cap"}]},
+    {"t": "if", "is": "=corbel", "parts": [{"t": "repeat", "n": 2, "as": "k", "parts": [{"t": "slab", "v": "s", "p": [[0, 0], [0.1, 0], [0.1, -0.12], [0.05, -0.2], [0.05, -0.32], [0, -0.4]], "at": "=step*(0.25+0.5*k)+0.12", "thick": 0.24, "r": 0.01, "m": "$cap"}]}]}
+  ]
+}

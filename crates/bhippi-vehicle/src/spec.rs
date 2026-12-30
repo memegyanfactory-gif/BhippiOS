@@ -70,6 +70,8 @@ pub struct Spec {
     pub skin: BTreeMap<String, String>,
     /// Places to look from, inside and out.
     pub views: Vec<Look>,
+    /// Places a game can use: `loot`, `sit`, `lie`, `cover`, `climb`.
+    pub places: Vec<PlaceAt>,
     /// How high the water reaches; boats and ships are drawn with it at 0.
     pub water: Option<f64>,
     /// It stands on its tail wheel: drawn level, and at the end turned nose
@@ -235,6 +237,28 @@ pub struct Look {
     pub at: P3,
     /// What it looks at.
     pub to: P3,
+}
+
+/// Yes or no, also as what a formula gives: 1 or 0.
+pub fn flag<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Flag {
+        Word(bool),
+        Number(f64),
+    }
+    Ok(match Flag::deserialize(d)? {
+        Flag::Word(b) => b,
+        Flag::Number(n) => n != 0.0,
+    })
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PlaceAt {
+    pub n: String,
+    pub at: P3,
+    pub yaw: f64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -1605,6 +1629,31 @@ pub struct Wear {
     /// the outlet is, how far it reaches.
     pub smoke: Vec<[f64; 8]>,
     pub marks: Vec<Mark>,
+
+    /// It is a building and has stood in the rain for years: `streaks`,
+    /// `soot`, `grime`, `rust`, `fade`, `film` and `chips` are then those of a
+    /// house, and there are these besides, each 0 to 1.
+    pub house: bool,
+    /// Uneven all over: clouds of lighter and darker, warmer and colder.
+    pub tone: Option<f64>,
+    /// Damp and splashed earth at the foot of its walls.
+    pub damp: Option<f64>,
+    /// Moss and lichen on what looks up and dries late.
+    pub moss: Option<f64>,
+    /// White bloom that dries out of brick and stone.
+    pub salt: Option<f64>,
+    pub cracks: Option<f64>,
+    /// Places mended with something newer.
+    pub patches: Option<f64>,
+    /// Materials that crack: plaster, concrete.
+    pub brittle: Vec<String>,
+    /// Materials that stay as they are: cloth, leaves.
+    pub spare: Vec<String>,
+    /// What colours the water that runs off it: a material, and `rust`,
+    /// `copper` or `lead`.
+    pub bleeds: Vec<(String, String)>,
+    /// How high the ground lies at its foot.
+    pub foot: f64,
 }
 
 /// Marks on what looks up: decks, ramps, roofs, load beds.

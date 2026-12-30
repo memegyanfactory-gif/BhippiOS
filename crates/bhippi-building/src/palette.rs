@@ -40,6 +40,12 @@ pub const USUAL: &[(&str, &str)] = &[
     ("gold", "#c79a4b/0.3/1"),
     ("plant", "#4d6b35/0.75"),
     ("soil", "earth #5b4634"),
+    ("concrete", "concrete #a5a29a/0.9"),
+    ("board", "#a88a60/0.9"),
+    ("beam", "beam #3b2b1f/0.85"),
+    ("rust", "#6b3a22/0.95"),
+    ("plywood", "#b08d5c/0.85"),
+    ("canvas", "#77745f/0.95"),
     // Inside.
     ("floor", "boards #a3754a/0.42"),
     ("floor_wet", "tile_check #e9e5da #3a3b3c"),
@@ -69,12 +75,13 @@ pub const USUAL: &[(&str, &str)] = &[
 
 /// Keys whose words are materials.
 const KEYS: &[&str] = &[
-    "m", "m2", "m3", "frame_m", "edge", "back", "cover", "house", "plate_m", "under", "boot", "deck", "wall", "cap",
-    "rail_m", "door_m", "roof", "lining", "ceiling", "floor", "ring", "case",
+    "m", "m2", "m3", "frame_m", "edge", "back", "cover", "house", "plate_m", "under", "boot",
+    "deck", "wall", "cap", "rail_m", "door_m", "roof", "lining", "ceiling", "floor", "ring",
+    "case", "fill", "reveal",
 ];
 
-/// The tones that are free: 19 to 64.
-const TONES: std::ops::RangeInclusive<usize> = 19..=64;
+/// The tones that are free: 19 to 160.
+const TONES: std::ops::RangeInclusive<usize> = 19..=160;
 
 pub(crate) struct Palette<'a> {
     own: &'a BTreeMap<String, String>,
@@ -82,11 +89,34 @@ pub(crate) struct Palette<'a> {
     given: BTreeMap<String, usize>,
     pub colors: Map<String, Value>,
     pub skin: Map<String, Value>,
+    /// Each name that was asked for, its tone and its surface.
+    pub named: Vec<(String, String, String)>,
+}
+
+/// A plain colour `#rrggbb/rough/metal`: red, green, blue, rough, metal.
+fn plain(what: &str) -> Option<[f64; 5]> {
+    let mut w = what.strip_prefix('#')?.split('/');
+    let c = w.next().filter(|c| c.len() == 6 && !what.contains(' '))?;
+    let part =
+        |i: usize| u8::from_str_radix(c.get(i..i + 2)?, 16).ok().map(|v| f64::from(v) / 255.0);
+    let rough = w.next().map_or(Some(0.7), |v| v.parse().ok())?;
+    let metal = w.next().map_or(Some(0.0), |v| v.parse().ok())?;
+    Some([part(0)?, part(2)?, part(4)?, rough, metal])
+}
+
+fn near(a: [f64; 5], b: [f64; 5]) -> bool {
+    (0..3).all(|i| (a[i] - b[i]).abs() < 0.026) && (a[3] - b[3]).abs() < 0.06 && a[4] == b[4]
 }
 
 impl<'a> Palette<'a> {
     pub fn new(own: &'a BTreeMap<String, String>) -> Self {
-        Self { own, given: BTreeMap::new(), colors: Map::new(), skin: Map::new() }
+        Self {
+            own,
+            given: BTreeMap::new(),
+            colors: Map::new(),
+            skin: Map::new(),
+            named: Vec::new(),
+        }
     }
 
     /// What a name stands for in the end.
@@ -111,14 +141,29 @@ impl<'a> Palette<'a> {
         if !what.contains('#') {
             return Ok(Some(what));
         }
+        let surface = what.split_whitespace().next().filter(|w| !w.starts_with('#')).unwrap_or("");
+        let named = |k: usize| (name.to_string(), format!("tone{k}"), surface.to_string());
         if let Some(k) = self.given.get(&what) {
+            let one = named(*k);
+            if !self.named.contains(&one) {
+                self.named.push(one);
+            }
             return Ok(Some(format!("tone{k}")));
         }
-        let k = *TONES.start() + self.given.len();
+        // Two plain colours that no eye tells apart are one material.
+        if let Some(k) = plain(&what).and_then(|a| {
+            self.given.iter().find(|(b, _)| plain(b).is_some_and(|b| near(a, b))).map(|g| *g.1)
+        }) {
+            self.named.push(named(k));
+            self.given.insert(what, k);
+            return Ok(Some(format!("tone{k}")));
+        }
+        let k = self.given.values().max().map_or(*TONES.start(), |k| k + 1);
         if !TONES.contains(&k) {
             return Err(format!("{name}: more than {} materials", TONES.count()));
         }
         let tone = format!("tone{k}");
+        self.named.push(named(k));
         let (mut skin, mut color, mut second, mut size) = ("", "", "", "1");
         for word in what.split_whitespace() {
             if word.starts_with('#') {
@@ -183,7 +228,10 @@ mod tests {
             {"m": "#102030"}, {"m": "trunk"}]}, {"t": "text", "text": "wall"}]);
         p.lay(&mut v).unwrap();
         assert_eq!(v[0]["m"], "tone19");
-        assert_eq!((&p.colors["tone19"], &p.skin["tone19"]), (&json!("#8a4632/0.85/0"), &json!("brick:1.2:#b9b1a5")));
+        assert_eq!(
+            (&p.colors["tone19"], &p.skin["tone19"]),
+            (&json!("#8a4632/0.85/0"), &json!("brick:1.2:#b9b1a5"))
+        );
         // The same thing has one tone, whatever it is called.
         assert_eq!(v[1]["parts"][0]["m"], v[1]["parts"][1]["m"]);
         assert_eq!(v[1]["parts"][2]["m"], "glass");

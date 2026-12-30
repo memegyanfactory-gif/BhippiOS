@@ -1,0 +1,40 @@
+{
+  "format": "bhippi-building", "version": 1,
+  "name": "Alder House", "kind": "Georgian house", "category": "homes", "order": 100,
+  "about": "Red-brick family house with five bays, a hall with stairs, eight furnished rooms and an attic.",
+  "style": "georgian", "seed": 11,
+  "blocks": [{"n": "main", "at": [0, 0], "size": [12.6, 9.2], "floors": [3.2, 3.0]}],
+  "rows": {
+    "front.0": ["window*2", "door", "window*2"], "front.1": ["window1*5"],
+    "back.0": ["doorback", "window", "blank", "french", "french"], "back.1": ["window1", "window1", "window1", "window1", "window1"],
+    "left.0": ["blank", "window", "blank"], "left.1": ["window1", "blank", "window1"], "right.0": ["window", "blank", "blank"], "right.1": ["blank", "window1", "blank"]
+  },
+  "cells": {
+    "window": {"kit": "win_sash", "with": {"h2": 1.75, "sill": 0.78}}, "window1": {"kit": "win_sash", "with": {"h2": 1.5, "sill": 0.8}},
+    "french": {"kit": "win_sash", "with": {"h2": 1.75, "sill": 0.78, "drape": 1}},
+    "doorback": {"kit": "door_panel", "with": {"surround": 0, "fan": 0.4, "steps": 1, "w2": 0.95}}
+  },
+  "roof": {
+    "dormers": [{"kit": {"kit": "dormer", "with": {"w": 1.45}}, "side": "front", "bay": "1,3", "up": 0.85}],
+    "things": [{"kit": "chimney", "at": [-5.6, 0], "turn": 90}, {"kit": "chimney", "at": [5.6, 0], "turn": 90}]
+  },
+  "rooms": {
+    "kind": "home",
+    "vars": {"L": 4.5, "zl": 3.75, "zr": 4.3},
+    "plan": [
+      {"floor": 0, "n": "Study", "kind": "study", "at": [0, 0], "size": ["=L", "=zl"]},
+      {"floor": 0, "n": "Living room", "kind": "living", "at": [0, "=zl"], "size": ["=L", "=D-zl"]},
+      {"floor": 0, "n": "Hall", "kind": "hall", "at": ["=L", 0], "size": ["=W-2*L", "=D"]},
+      {"floor": 0, "n": "Dining room", "kind": "dining", "at": ["=W-L", 0], "size": ["=L", "=zr"]},
+      {"floor": 0, "n": "Kitchen", "kind": "kitchen", "at": ["=W-L", "=zr"], "size": ["=L", "=D-zr"]},
+      {"floor": 0, "door": ["=L", 1.9]}, {"floor": 0, "door": ["=L", 4.35]}, {"floor": 0, "door": ["=W-L", 2.0]}, {"floor": 0, "door": ["=W-L", 5.1]},
+      {"floor": 0, "stairs": true, "at": ["=L+0.05", "=D-3.45"], "size": [1.9, 3.4], "kit": "stairs_dogleg"},
+      {"floor": 1, "n": "Child's room", "kind": "bedroom", "at": [0, 0], "size": ["=L", "=zl"]},
+      {"floor": 1, "n": "Bedroom", "kind": "bedroom", "at": [0, "=zl"], "size": ["=L", "=D-zl"]},
+      {"floor": 1, "n": "Landing", "kind": "hall", "at": ["=L", 0], "size": ["=W-2*L", "=D"]},
+      {"floor": 1, "n": "Guest room", "kind": "bedroom", "at": ["=W-L", 0], "size": ["=L", "=zr"]},
+      {"floor": 1, "n": "Bathroom", "kind": "bath", "at": ["=W-L", "=zr"], "size": ["=L", "=D-zr"]},
+      {"floor": 1, "door": ["=L", 1.9]}, {"floor": 1, "door": ["=L", 4.35]}, {"floor": 1, "door": ["=W-L", 2.0]}, {"floor": 1, "door": ["=W-L", 5.1]}
+    ]
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "about": "Inner plank door with strap hinges in a plain wooden frame; it opens into the room",
+  "with": {"w": 0.86, "h": 2.05, "thick": 0.12, "seed": 1, "casing": "lining", "door": "door_in", "iron": "iron", "ajar": "=if(rnd(2)>0.5, 35+rnd(5)*50, 0)", "lw": "=w-0.07", "lh": "=h-0.045", "np": 5},
+  "parts": [
+    {"t": "rim", "at": [0, 0, 0], "w": "=w", "h": "=h", "open": true, "s": [["=-thick-0.02", 0.11], ["=-thick-0.02", -0.032], [-0.052, -0.032], [-0.052, -0.045], [-0.045, -0.045], [-0.045, -0.032], [0.02, -0.032], [0.02, 0.11]], "m": "$casing"}
+  ],
+  "nodes": [{"n": "leaf", "at": ["=-w/2+0.034", 0.008, 0.0], "local": true, "rot": [0, "=-ajar", 0], "move": {"kind": "turn", "axis": [0, 1, 0], "range": ["=ajar-100", "=ajar"], "name": "Doors"}, "parts": [
+    {"t": "group", "at": ["=lw/2", 0, 0], "parts": [
+      {"t": "repeat", "n": "=np", "as": "i", "parts": [{"t": "box", "at": ["=-lw/2+(i+0.5)*lw/np", "=lh/2", -0.02], "size": ["=lw/np-0.003", "=lh", 0.04], "r": 0.003, "m": "$door"}]},
+      {"t": "repeat", "n": 3, "as": "j", "parts": [{"t": "box", "at": [0, "=0.22+j*(lh-0.44)/2", -0.052], "size": ["=lw-0.04", 0.11, 0.024], "r": 0.004, "m": "$door"}]},
+      {"t": "repeat", "n": 2, "as": "j", "parts": [{"t": "box", "at": ["=-lw*0.16", "=0.22+j*(lh-0.44)", 0.004], "size": ["=lw*0.66", 0.036, 0.007], "r": 0.001, "m": "$iron"}]},
+      {"t": "box", "at": ["=lw/2-0.1", 1.0, 0.006], "size": [0.12, 0.03, 0.01], "r": 0.002, "m": "$iron"},
+      {"t": "tube", "p": [["=lw/2-0.09", 0.88, 0.002], ["=lw/2-0.09", 0.9, 0.04], ["=lw/2-0.09", 1.06, 0.04], ["=lw/2-0.09", 1.08, 0.002]], "r": 0.008, "n": 8, "m": "$iron"}]}]}]
+}

@@ -169,6 +169,102 @@ mats! {
     Tone62 = "tone62",
     Tone63 = "tone63",
     Tone64 = "tone64",
+    Tone65 = "tone65",
+    Tone66 = "tone66",
+    Tone67 = "tone67",
+    Tone68 = "tone68",
+    Tone69 = "tone69",
+    Tone70 = "tone70",
+    Tone71 = "tone71",
+    Tone72 = "tone72",
+    Tone73 = "tone73",
+    Tone74 = "tone74",
+    Tone75 = "tone75",
+    Tone76 = "tone76",
+    Tone77 = "tone77",
+    Tone78 = "tone78",
+    Tone79 = "tone79",
+    Tone80 = "tone80",
+    Tone81 = "tone81",
+    Tone82 = "tone82",
+    Tone83 = "tone83",
+    Tone84 = "tone84",
+    Tone85 = "tone85",
+    Tone86 = "tone86",
+    Tone87 = "tone87",
+    Tone88 = "tone88",
+    Tone89 = "tone89",
+    Tone90 = "tone90",
+    Tone91 = "tone91",
+    Tone92 = "tone92",
+    Tone93 = "tone93",
+    Tone94 = "tone94",
+    Tone95 = "tone95",
+    Tone96 = "tone96",
+    Tone97 = "tone97",
+    Tone98 = "tone98",
+    Tone99 = "tone99",
+    Tone100 = "tone100",
+    Tone101 = "tone101",
+    Tone102 = "tone102",
+    Tone103 = "tone103",
+    Tone104 = "tone104",
+    Tone105 = "tone105",
+    Tone106 = "tone106",
+    Tone107 = "tone107",
+    Tone108 = "tone108",
+    Tone109 = "tone109",
+    Tone110 = "tone110",
+    Tone111 = "tone111",
+    Tone112 = "tone112",
+    Tone113 = "tone113",
+    Tone114 = "tone114",
+    Tone115 = "tone115",
+    Tone116 = "tone116",
+    Tone117 = "tone117",
+    Tone118 = "tone118",
+    Tone119 = "tone119",
+    Tone120 = "tone120",
+    Tone121 = "tone121",
+    Tone122 = "tone122",
+    Tone123 = "tone123",
+    Tone124 = "tone124",
+    Tone125 = "tone125",
+    Tone126 = "tone126",
+    Tone127 = "tone127",
+    Tone128 = "tone128",
+    Tone129 = "tone129",
+    Tone130 = "tone130",
+    Tone131 = "tone131",
+    Tone132 = "tone132",
+    Tone133 = "tone133",
+    Tone134 = "tone134",
+    Tone135 = "tone135",
+    Tone136 = "tone136",
+    Tone137 = "tone137",
+    Tone138 = "tone138",
+    Tone139 = "tone139",
+    Tone140 = "tone140",
+    Tone141 = "tone141",
+    Tone142 = "tone142",
+    Tone143 = "tone143",
+    Tone144 = "tone144",
+    Tone145 = "tone145",
+    Tone146 = "tone146",
+    Tone147 = "tone147",
+    Tone148 = "tone148",
+    Tone149 = "tone149",
+    Tone150 = "tone150",
+    Tone151 = "tone151",
+    Tone152 = "tone152",
+    Tone153 = "tone153",
+    Tone154 = "tone154",
+    Tone155 = "tone155",
+    Tone156 = "tone156",
+    Tone157 = "tone157",
+    Tone158 = "tone158",
+    Tone159 = "tone159",
+    Tone160 = "tone160",
 }
 
 type Gives = &'static [(&'static str, [f32; 3])];
@@ -512,9 +608,103 @@ pub(crate) fn base(m: Mat) -> SceneMaterial {
         | Mat::Tone61
         | Mat::Tone62
         | Mat::Tone63
-        | Mat::Tone64 => {
-            flat(m, [0.50, 0.49, 0.47], 0.0, 0.60, "paint")
-        }
+        | Mat::Tone64
+        | Mat::Tone65
+        | Mat::Tone66
+        | Mat::Tone67
+        | Mat::Tone68
+        | Mat::Tone69
+        | Mat::Tone70
+        | Mat::Tone71
+        | Mat::Tone72
+        | Mat::Tone73
+        | Mat::Tone74
+        | Mat::Tone75
+        | Mat::Tone76
+        | Mat::Tone77
+        | Mat::Tone78
+        | Mat::Tone79
+        | Mat::Tone80
+        | Mat::Tone81
+        | Mat::Tone82
+        | Mat::Tone83
+        | Mat::Tone84
+        | Mat::Tone85
+        | Mat::Tone86
+        | Mat::Tone87
+        | Mat::Tone88
+        | Mat::Tone89
+        | Mat::Tone90
+        | Mat::Tone91
+        | Mat::Tone92
+        | Mat::Tone93
+        | Mat::Tone94
+        | Mat::Tone95
+        | Mat::Tone96
+        | Mat::Tone97
+        | Mat::Tone98
+        | Mat::Tone99
+        | Mat::Tone100
+        | Mat::Tone101
+        | Mat::Tone102
+        | Mat::Tone103
+        | Mat::Tone104
+        | Mat::Tone105
+        | Mat::Tone106
+        | Mat::Tone107
+        | Mat::Tone108
+        | Mat::Tone109
+        | Mat::Tone110
+        | Mat::Tone111
+        | Mat::Tone112
+        | Mat::Tone113
+        | Mat::Tone114
+        | Mat::Tone115
+        | Mat::Tone116
+        | Mat::Tone117
+        | Mat::Tone118
+        | Mat::Tone119
+        | Mat::Tone120
+        | Mat::Tone121
+        | Mat::Tone122
+        | Mat::Tone123
+        | Mat::Tone124
+        | Mat::Tone125
+        | Mat::Tone126
+        | Mat::Tone127
+        | Mat::Tone128
+        | Mat::Tone129
+        | Mat::Tone130
+        | Mat::Tone131
+        | Mat::Tone132
+        | Mat::Tone133
+        | Mat::Tone134
+        | Mat::Tone135
+        | Mat::Tone136
+        | Mat::Tone137
+        | Mat::Tone138
+        | Mat::Tone139
+        | Mat::Tone140
+        | Mat::Tone141
+        | Mat::Tone142
+        | Mat::Tone143
+        | Mat::Tone144
+        | Mat::Tone145
+        | Mat::Tone146
+        | Mat::Tone147
+        | Mat::Tone148
+        | Mat::Tone149
+        | Mat::Tone150
+        | Mat::Tone151
+        | Mat::Tone152
+        | Mat::Tone153
+        | Mat::Tone154
+        | Mat::Tone155
+        | Mat::Tone156
+        | Mat::Tone157
+        | Mat::Tone158
+        | Mat::Tone159
+        | Mat::Tone160 => flat(m, [0.50, 0.49, 0.47], 0.0, 0.60, "paint"),
         Mat::Brass => flat(m, [0.890, 0.690, 0.340], 1.0, 0.26, "metal"),
         Mat::Copper => flat(m, [0.926, 0.721, 0.504], 1.0, 0.28, "metal"),
         // Insulation of a spacecraft: gold behind clear film, all creases.
