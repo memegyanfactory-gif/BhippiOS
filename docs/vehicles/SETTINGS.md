@@ -232,7 +232,7 @@ master seen from `v`, or in space with `up`. Balconies, lifeboats, track links, 
   same points along their common edge and the same `q`, or the gap between them is uneven.
 - `sheet` with `row` goes through a net too: bent plates, funnels, heaps of gravel.
 - `wheels`: `heavy` is a work machine's wheel (broad rim, lock ring, a deep disc on its nuts, the case of the final
-  drive). `tread` knows `slick sport road all mud truck rain tractor loader rock turf solid`. `cover` with `ribs` is a
+  drive). `tread` knows `slick sport road all mud truck tractor loader rock turf solid` (any other word is `road`). `cover` with `ribs` is a
   pressed cap, `white` a band on the tyre, `nuts: 0` with `lock: true` a single nut in the middle.
 - `wear.alloy` names materials that never rust: aluminium, stainless steel, carbon.
 
