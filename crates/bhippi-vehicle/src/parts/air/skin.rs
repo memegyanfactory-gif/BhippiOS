@@ -5,7 +5,7 @@ use std::f64::consts::{PI, TAU};
 
 use super::foil::half;
 use super::{rod, round_box, slab, stick};
-use crate::air::{Aerial, Bay, Door, End, Light, Pane, Reveal};
+use crate::air::{Aerial, Bay, Door, End, Light, Pane, Reveal, Stowed};
 use crate::master::Master;
 use crate::math::*;
 use crate::mats::Mat;
@@ -413,9 +413,38 @@ pub(crate) fn bay(shop: &Shop, b: &Bay) -> Result<Geo, String> {
     let look = -straight(dir);
     let sides = quarters(c, on, look)?;
     let cloth = Cloth::new(&sides, on);
-    let deep = b.deep;
     let n = 64;
     let mid = cloth.at(0.5, 0.5).0;
+    // Its measures: `u` along the longer way.
+    let (mut u, mut w) = (Z - dir * Z.dot(dir), dir.cross(Z));
+    if u.len() < 0.3 {
+        (u, w) = (X, Y);
+    }
+    let (u, w) = (u.unit(), w.unit());
+    let inside = |a: f64, b: f64| -> bool {
+        // Within the outline, as it is seen.
+        let mut hit = false;
+        let l = &c.line.p;
+        let seen: Vec<[f64; 2]> =
+            l.iter().map(|q| [(*q - mid).dot(u), (*q - mid).dot(w)]).collect();
+        for k in 0..seen.len() {
+            let (p, q) = (seen[k], seen[(k + 1) % seen.len()]);
+            if (p[1] > b) != (q[1] > b) && a < (q[0] - p[0]) * (b - p[1]) / (q[1] - p[1]) + p[0] {
+                hit = !hit;
+            }
+        }
+        hit
+    };
+    // Deep enough for what folds into it.
+    let need = |s: &Stowed| {
+        let (a, b) = (V::of(s.a), V::of(s.b));
+        let lean = (b - a).unit().dot(dir);
+        let up = s.r * (1.0 - lean * lean).max(0.0).sqrt() + 0.02;
+        let over = |p: &V| inside((*p - mid).dot(u), (*p - mid).dot(w));
+        let ends = [a, a.lerp(b, 0.5), b].into_iter().filter(over);
+        ends.map(|p| (p - mid).dot(dir) + up).fold(0.0, f64::max)
+    };
+    let deep = b.stowed.iter().map(need).fold(b.deep, f64::max).min(b.deep * 1.35);
     let mut p: Vec<V> = (0..=n).map(|k| c.line.get(k as f64 / n as f64)).collect();
     if c.closed {
         p.pop();
@@ -455,12 +484,6 @@ pub(crate) fn bay(shop: &Shop, b: &Bay) -> Result<Geo, String> {
         end(q + o.unit() * 0.004)
     });
     g.add(roof.facing(-dir).shaded(40.0));
-    // Its measures: `u` along the longer way.
-    let (mut u, mut w) = (Z - dir * Z.dot(dir), dir.cross(Z));
-    if u.len() < 0.3 {
-        (u, w) = (X, Y);
-    }
-    let (u, w) = (u.unit(), w.unit());
     let ext = |d: V| {
         let s: Vec<f64> = c.line.p.iter().map(|q| (*q - mid).dot(d)).collect();
         (s.iter().fold(f64::MAX, |a, b| a.min(*b)), s.iter().fold(f64::MIN, |a, b| a.max(*b)))
@@ -474,20 +497,6 @@ pub(crate) fn bay(shop: &Shop, b: &Bay) -> Result<Geo, String> {
     // Ribs across the ceiling and down the walls.
     let ribs = (((u1 - u0) / 0.32).round() as usize).clamp(2, 12);
     let e = (deep * 0.05).clamp(0.012, 0.045);
-    let inside = |a: f64, b: f64| -> bool {
-        // Within the outline, as it is seen.
-        let mut hit = false;
-        let l = &c.line.p;
-        let seen: Vec<[f64; 2]> =
-            l.iter().map(|q| [(*q - mid).dot(u), (*q - mid).dot(w)]).collect();
-        for k in 0..seen.len() {
-            let (p, q) = (seen[k], seen[(k + 1) % seen.len()]);
-            if (p[1] > b) != (q[1] > b) && a < (q[0] - p[0]) * (b - p[1]) / (q[1] - p[1]) + p[0] {
-                hit = !hit;
-            }
-        }
-        hit
-    };
     let width = |a: f64| -> Option<(f64, f64)> {
         let s: Vec<f64> =
             (0..=60).map(|k| mix(w0, w1, f64::from(k) / 60.0)).filter(|b| inside(a, *b)).collect();
@@ -496,12 +505,19 @@ pub(crate) fn bay(shop: &Shop, b: &Bay) -> Result<Geo, String> {
     for k in 0..ribs {
         let a = mix(u0, u1, (k as f64 + 0.5) / ribs as f64);
         let Some((b0, b1)) = width(a) else { continue };
-        let line = [at(a, b0, e * 0.4), at(a, b1, e * 0.4)];
         let ups = [-dir; 2];
-        g.add(sweep(&line, Some(&ups), &bar_section(e * 0.6, e * 1.4, e * 0.2), m).shaded(45.0));
-        for b in [b0, b1] {
-            let s = if b == b0 { 1.0 } else { -1.0 };
-            let line = [at(a, b + s * e * 0.2, 0.0), at(a, b + s * e * 0.2, deep * 0.86)];
+        let line = (at(a, b0, e * 0.4), at(a, b1, e * 0.4));
+        for (p, q) in Stowed::clear(&b.stowed, line.0, line.1, 0.012 + e * 0.8, e * 3.0) {
+            g.add(
+                sweep(&[p, q], Some(&ups), &bar_section(e * 0.6, e * 1.4, e * 0.2), m).shaded(45.0),
+            );
+        }
+        for side in [b0, b1] {
+            let s = if side == b0 { 1.0 } else { -1.0 };
+            let line = [at(a, side + s * e * 0.2, 0.0), at(a, side + s * e * 0.2, deep * 0.86)];
+            if Stowed::clear(&b.stowed, line[0], line[1], 0.010 + e * 0.5, 0.0).len() != 1 {
+                continue;
+            }
             let ups = [w * s; 2];
             g.add(
                 sweep(&line, Some(&ups), &bar_section(e * 0.6, e * 0.9, e * 0.2), m).shaded(45.0),
@@ -510,8 +526,16 @@ pub(crate) fn bay(shop: &Shop, b: &Bay) -> Result<Geo, String> {
     }
     // Pipes and boxes: what makes it work.
     let mut chance = Chance((u1 * 1000.0) as u64 + (deep * 977.0) as u64);
-    for k in 0..5 {
-        let b = mix(w0, w1, 0.18 + 0.64 * chance.next());
+    let stowed = &b.stowed;
+    // Where something folds in, a pipe looks for a way past it.
+    let tries = if stowed.is_empty() { 5 } else { 24 };
+    let mut laid = 0;
+    for k in 0..tries {
+        if laid == 5 {
+            break;
+        }
+        let wide = if k < 5 { [0.18, 0.64] } else { [0.05, 0.90] };
+        let b = mix(w0, w1, wide[0] + wide[1] * chance.next());
         let r = mix(0.005, 0.013, chance.next()) * (deep / 0.5).clamp(0.7, 1.6);
         let h = e * 1.9 + r + 0.012 * f64::from(k % 3);
         let mut q = Vec::new();
@@ -523,18 +547,28 @@ pub(crate) fn bay(shop: &Shop, b: &Bay) -> Result<Geo, String> {
                 q.push(at(a, b, h));
             }
         }
-        if q.len() < 3 {
+        let past = |s: &[V]| Stowed::clear(stowed, s[0], s[1], r + 0.012, 0.0).len() == 1;
+        if q.len() < 3 || !q.windows(2).all(past) {
             continue;
         }
+        laid += 1;
         let stuff = [Mat::Steel, Mat::Tone2, Mat::Copper, Mat::Rubber, Mat::Satin][k as usize % 5];
         g.add(tube(&spline(&q, &[], false, 2), r, 6, stuff).shaded(60.0));
     }
-    for _ in 0..3 {
+    let mut laid = 0;
+    for _ in 0..if stowed.is_empty() { 3 } else { 16 } {
+        if laid == 3 {
+            break;
+        }
         let a = mix(u0, u1, 0.2 + 0.6 * chance.next());
         let Some((b0, b1)) = width(a) else { continue };
         let s = (b1 - b0) * 0.16;
         let b = mix(b0 + s, b1 - s, chance.next());
         let size = [s * 0.9, e * 2.4, s * 1.3];
+        if Stowed::holds(stowed, at(a, b, e * 1.6), s * 0.8 + 0.01) {
+            continue;
+        }
+        laid += 1;
         let g2 = rbox(size, e * 0.25, Mat::Tone2).shaded(45.0);
         let o = at(a, b, e * 1.6);
         g.add(g2.moved(|p| o + w * p.x - dir * p.y + u * p.z).shaded_again());

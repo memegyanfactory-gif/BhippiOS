@@ -2,7 +2,7 @@
 //! flaps, ailerons and slats cut out as pieces of their own.
 
 use super::rod;
-use crate::air::{Foil, Hatch, Surf};
+use crate::air::{Foil, Hatch, Stowed, Surf};
 use crate::math::*;
 use crate::mats::Mat;
 use crate::mesh::*;
@@ -901,20 +901,46 @@ fn room(shape: &Shape, h: &Hatch) -> Result<Geo, String> {
             let u = (k as f64 + 0.5) / ribs as f64;
             let line: Vec<V> =
                 (0..=4).map(|j| at(u, f64::from(j) / 4.0, 1.0) + out * (e * 0.5)).collect();
-            let ups = [out; 5];
-            g.add(sweep(&line, Some(&ups), &bar_section(e * 0.6, e * 1.3, e * 0.2), m));
+            let free = |p: &&V| !Stowed::holds(&h.stowed, **p, 0.012 + e * 0.8);
+            if h.stowed.is_empty() || line.iter().filter(free).count() == line.len() {
+                let ups = [out; 5];
+                g.add(sweep(&line, Some(&ups), &bar_section(e * 0.6, e * 1.3, e * 0.2), m));
+                continue;
+            }
+            // Only beside what folds in.
+            for s in line.windows(2) {
+                for (p, q) in Stowed::clear(&h.stowed, s[0], s[1], 0.012 + e * 0.8, e * 2.0) {
+                    g.add(sweep(
+                        &[p, q],
+                        Some(&[out; 2]),
+                        &bar_section(e * 0.6, e * 1.3, e * 0.2),
+                        m,
+                    ));
+                }
+            }
         }
         for (w, r, m) in
             [(0.28, 0.35, Mat::Steel), (0.35, 0.24, Mat::Copper), (0.70, 0.42, Mat::Rubber)]
         {
             let r = e * r;
-            let line: Vec<V> = (0..=8)
-                .map(|j| {
-                    let u = 0.03 + 0.94 * f64::from(j) / 8.0;
-                    at(u, w + 0.02 * (u * 9.0).sin(), 1.0) + out * (e * 1.2 + r)
-                })
-                .collect();
-            g.add(tube(&line, r, 7, m));
+            let line = |w: f64| -> Vec<V> {
+                (0..=8)
+                    .map(|j| {
+                        let u = 0.03 + 0.94 * f64::from(j) / 8.0;
+                        at(u, w + 0.02 * (u * 9.0).sin(), 1.0) + out * (e * 1.2 + r)
+                    })
+                    .collect()
+            };
+            // Where something folds in, it looks for a way past that.
+            let past = |l: &Vec<V>| {
+                let free =
+                    |s: &[V]| Stowed::clear(&h.stowed, s[0], s[1], r + 0.010, 0.0).len() == 1;
+                l.windows(2).all(free)
+            };
+            let ways = [w, w + 0.24, w - 0.18, 0.06 + w * 0.1, 0.95 - w * 0.1];
+            if let Some(line) = ways.into_iter().map(line).find(past) {
+                g.add(tube(&line, r, 7, m));
+            }
         }
     }
     Ok(g)
@@ -938,6 +964,18 @@ pub(crate) fn hangs(f: &Foil, k: usize) -> Result<(V, V), String> {
     let o = p.lerp(q, 0.5);
     let turned = axis.cross(at(t, x) - o).dot(shape.out(t, x, h.top)) < 0.0;
     Ok((o, if turned { -axis } else { axis }))
+}
+
+/// Places all over the cover of an opening, shut: its skin and its inside.
+pub(crate) fn spread(shape: &Shape, h: &Hatch) -> Vec<V> {
+    let spots = (0..=9).flat_map(|i| (0..=14).map(move |k| (i, k)));
+    spots
+        .flat_map(|(i, k)| {
+            let t = mix(h.a[0], h.a[1], f64::from(i) / 9.0);
+            let x = mix(h.c[0], h.c[1], f64::from(k) / 14.0);
+            [shape.at(t, x, h.top, 0.0), shape.at(t, x, h.top, h.thick)]
+        })
+        .collect()
 }
 
 /// The cover of an opening, shut.

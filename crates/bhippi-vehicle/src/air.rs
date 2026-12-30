@@ -549,6 +549,9 @@ pub struct Hatch {
     pub m: Option<String>,
     pub back: String,
     pub gap: f64,
+    /// What folds into the room behind it: found by itself.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub stowed: Vec<Stowed>,
 }
 
 impl Default for Hatch {
@@ -570,6 +573,7 @@ impl Default for Hatch {
             m: None,
             back: "tone1".into(),
             gap: 0.003,
+            stowed: Vec::new(),
         }
     }
 }
@@ -1326,6 +1330,56 @@ pub struct Bay {
     pub dir: P3,
     pub m: String,
     pub both: bool,
+    /// What folds into it: found by itself.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub stowed: Vec<Stowed>,
+}
+
+/// What needs space in a room once the landing gear is up: a tyre or a leg,
+/// as a round bar from one end to the other.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Stowed {
+    pub a: P3,
+    pub b: P3,
+    pub r: f64,
+}
+
+impl Stowed {
+    /// Whether a place lies in one of them, or nearer than that.
+    pub(crate) fn holds(all: &[Self], p: V, near: f64) -> bool {
+        all.iter().any(|s| {
+            let (a, b) = (V::of(s.a), V::of(s.b));
+            let (way, long) = ((b - a).unit(), (b - a).len());
+            let t = (p - a).dot(way);
+            t > -near && t < long + near && (p - a - way * t).len() < s.r + near
+        })
+    }
+
+    /// The stretches of a line from `a` to `b` that keep clear of all.
+    pub(crate) fn clear(all: &[Self], a: V, b: V, near: f64, least: f64) -> Vec<(V, V)> {
+        if all.is_empty() {
+            return vec![(a, b)];
+        }
+        let n = ((b - a).len() / 0.015).ceil().max(2.0) as usize;
+        let mut out = Vec::new();
+        let mut from: Option<V> = None;
+        for k in 0..=n {
+            let p = a.lerp(b, k as f64 / n as f64);
+            let free = !Self::holds(all, p, near);
+            match (free, from) {
+                (true, None) => from = Some(p),
+                (false, Some(f)) => {
+                    out.push((f, a.lerp(b, (k as f64 - 1.0) / n as f64)));
+                    from = None;
+                }
+                _ => {}
+            }
+        }
+        out.extend(from.map(|f| (f, b)));
+        out.retain(|s| (s.1 - s.0).len() > least);
+        out
+    }
 }
 
 /// An aircraft's wheel, its axle along x.

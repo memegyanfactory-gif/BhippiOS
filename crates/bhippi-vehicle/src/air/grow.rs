@@ -276,6 +276,8 @@ struct Grow {
     hulls: BTreeMap<String, Hull>,
     /// The file has places of its own to look from.
     own_views: bool,
+    /// Where wheels and legs are: how far up they are, both ends, radius.
+    gears: Vec<(f64, V, V, f64)>,
 }
 
 /// The settings with their aircraft pieces worked out.
@@ -288,7 +290,8 @@ pub(crate) fn expanded(spec: &Spec) -> Result<Spec, String> {
     }
     // Cockpits come first among the places to look from, the file's own last.
     let own = s.views.len();
-    let mut g = Grow { s, hulls: BTreeMap::new(), own_views: own > 0 };
+    let gears = ways(&list);
+    let mut g = Grow { s, hulls: BTreeMap::new(), own_views: own > 0, gears };
     for (step, a) in (0..4).flat_map(|k| list.iter().map(move |a| (k, a))) {
         let when = match a {
             Air::Hull(_) => 0,
@@ -301,6 +304,7 @@ pub(crate) fn expanded(spec: &Spec) -> Result<Spec, String> {
         }
     }
     g.s.views.rotate_left(own);
+    g.stow();
     // What is fixed to another node comes after it.
     let mut left = std::mem::take(&mut g.s.nodes);
     while !left.is_empty() {
@@ -390,6 +394,41 @@ fn named(a: &Air) -> String {
 fn motion(kind: &str, axis: V, range: P2, name: &str) -> Motion {
     let axis = [axis.x, axis.y, axis.z];
     Motion { kind: kind.into(), axis, range, name: name.into(), shut: 0.0 }
+}
+
+/// Where the wheels and legs of all landing gears are, standing (0) and on
+/// their way up (1), on both sides: round bars from one end to the other.
+fn ways(list: &[Air]) -> Vec<(f64, V, V, f64)> {
+    let mut all = Vec::new();
+    for g in list.iter().filter_map(|a| if let Air::Gear(g) = a { Some(g) } else { None }) {
+        let (at, to, axis) = (V::of(g.at), V::of(g.to), V::of(g.axis).unit());
+        let far = if g.range[0].abs() > g.range[1].abs() { g.range[0] } else { g.range[1] };
+        let (axles, wheels) = (g.axles.max(1), g.wheels.max(1));
+        let from = all.len();
+        for share in [0.0, 0.15, 0.3, 0.45, 0.6, 0.7, 0.8, 0.9, 1.0] {
+            let folded = |p: V| at + turn(p - at, axis, (far * share).to_radians());
+            let [head, foot] = [gear::head(g), gear::foot(g)].map(folded);
+            all.push((share, head.lerp(foot, 0.25), foot, g.r));
+            for (i, k) in (0..wheels).flat_map(|i| (0..axles).map(move |k| (i, k))) {
+                let x = (i as f64 - (wheels as f64 - 1.0) / 2.0) * gear::apart(g);
+                let z = (k as f64 - (axles as f64 - 1.0) / 2.0) * g.pace;
+                let [a, b] = [-0.5, 0.5].map(|s| {
+                    let o = v(x + g.tyre[1] * s, 0.0, z);
+                    folded(to + turn(o, axis, (g.trim * share).to_radians()))
+                });
+                all.push((share, a, b, g.tyre[0]));
+            }
+            if far == 0.0 {
+                break;
+            }
+        }
+        if g.both {
+            let other: Vec<_> =
+                all[from..].iter().map(|w| (w.0, w.1.mirrored(), w.2.mirrored(), w.3)).collect();
+            all.extend(other);
+        }
+    }
+    all
 }
 
 /// Turns something that is drawn `open`, from where it would be shut.
@@ -564,6 +603,9 @@ impl Grow {
         let t = Tube::of(&self.s, &h.on)?;
         if h.rings.len() < 2 {
             return Err("it needs two rings or more".into());
+        }
+        if self.hulls.contains_key(&h.n) {
+            return Err(format!("there are two hulls called {}", h.n));
         }
         let name = |s: String| format!("{}_{s}", h.n);
         for (i, z) in h.rings.iter().enumerate() {
@@ -911,7 +953,9 @@ impl Grow {
         let flip = only == Some("r");
         if let Some((deep, m)) = &l.bay {
             let both = only.is_none() && (l.both || half);
-            let bay = Bay { c: l.n.clone(), on: on.clone(), deep: *deep, dir, m: m.clone(), both };
+            let stowed = Vec::new();
+            let (c, on, m) = (l.n.clone(), on.clone(), m.clone());
+            let bay = Bay { c, on, deep: *deep, dir, m, both, stowed };
             let bay = Part::Air(Air::Bay(bay));
             let bay = if flip { flipped(bay) } else { bay };
             if l.open == 0.0 && !l.bare {
@@ -968,6 +1012,23 @@ impl Grow {
             axis = -axis;
         }
         let both = only.is_none() && if half { halves } else { l.both };
+        // The landing gear needs its room beside it.
+        let opened;
+        let l = if l.open > 0.0 && l.slide.is_none() {
+            let spots = (0..=9).flat_map(|i| (0..=14).map(move |k| (i, k)));
+            let shut: Vec<V> = spots
+                .flat_map(|(i, k)| {
+                    let (a, b) = (f64::from(i) / 9.0, f64::from(k) / 14.0);
+                    let q = place(&[mix(lo[0], hi[0], a), mix(lo[1], hi[1], b)]);
+                    [q, q + V::of(dir) * l.thick]
+                })
+                .collect();
+            let open = self.past(&shut, at, axis, l.open);
+            opened = Lid { open, range: [l.range[0], l.range[1].max(open)], ..l.clone() };
+            &opened
+        } else {
+            l
+        };
         // Drawn shut, what is inside of it stands by itself: it has no shade.
         let apart = !l.name.is_empty() && l.open == 0.0;
         let one = |part: &str| {
@@ -1217,6 +1278,18 @@ impl Grow {
 
     fn foil(&mut self, w: &Foil) -> Result<(), String> {
         let shape = foil::Shape::new(w)?;
+        // The landing gear needs its room beside open covers.
+        let mut w = w.clone();
+        for k in 0..w.lids.len() {
+            let l = &w.lids[k];
+            if l.open > 0.0 && !l.name.is_empty() {
+                let (at, axis) = foil::hangs(&w, k)?;
+                let open = self.past(&foil::spread(&shape, l), at, axis, l.open);
+                let l = &mut w.lids[k];
+                (l.open, l.range[1]) = (open, l.range[1].max(open));
+            }
+        }
+        let w = &w;
         self.part(Air::Foil(w.clone()));
         for (k, s) in w.surf.iter().enumerate() {
             if foil::clear(s) {
@@ -1262,7 +1335,7 @@ impl Grow {
         let (at, axis) = (V::of(g.at), V::of(g.axis).unit());
         let far = if g.range[0].abs() > g.range[1].abs() { g.range[0] } else { g.range[1] };
         let folds = |p: V| crate::math::turn(p, axis, far.to_radians());
-        let arm = (gear::foot(g) - at) * share;
+        let arm = gear::head(g).lerp(gear::foot(g), share) - at;
         let hold = at + arm + axis * beside;
         let end = at + folds(arm) + axis * beside;
         let elbow = hold.lerp(end, 0.5);
@@ -1289,6 +1362,60 @@ impl Grow {
         };
         link(format!("{}_stay{}", g.n, k + 1), String::new(), end, -folds(arm));
         link(format!("{}_link{}", g.n, k + 1), g.n.clone(), hold, -arm);
+    }
+
+    /// Tells every room what folds into it, so that nothing in it stands in
+    /// the way.
+    fn stow(&mut self) {
+        let up = self.gears.iter().filter(|w| w.0 >= 0.7);
+        let all: Vec<Stowed> =
+            up.map(|(_, a, b, r)| Stowed { a: p3(*a), b: p3(*b), r: *r }).collect();
+        if all.is_empty() {
+            return;
+        }
+        let nodes = self.s.nodes.iter_mut().flat_map(|n| n.parts.iter_mut());
+        for part in self.s.parts.iter_mut().chain(nodes) {
+            match part {
+                Part::Air(Air::Bay(b)) => b.stowed.clone_from(&all),
+                Part::Air(Air::Foil(f)) => {
+                    f.lids.iter_mut().for_each(|l| l.stowed.clone_from(&all));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// How far a cover that stands open turns, so that the landing gear has
+    /// room beside it, standing and while it folds: not less than it says.
+    /// `p` are places on the cover while it is shut.
+    fn past(&self, p: &[V], at: V, axis: V, open: f64) -> f64 {
+        if open <= 0.0 || self.gears.is_empty() {
+            return open;
+        }
+        let room = |deg: f64| {
+            let q: Vec<V> = p.iter().map(|p| at + turn(*p - at, axis, deg.to_radians())).collect();
+            let mut least = f64::MAX;
+            for (_, a, b, r) in &self.gears {
+                let (way, long) = ((*b - *a).unit(), (*b - *a).len());
+                for q in &q {
+                    let t = (*q - *a).dot(way);
+                    let along = (-t).max(t - long);
+                    let beside = (*q - *a - way * t).len() - r;
+                    let gap = if along > 0.0 && beside > 0.0 {
+                        along.hypot(beside)
+                    } else {
+                        along.max(beside)
+                    };
+                    least = least.min(gap);
+                }
+            }
+            least
+        };
+        let tries: Vec<(f64, f64)> =
+            (0..=32).map(|k| open + 2.0 * f64::from(k)).map(|d| (d, room(d))).collect();
+        let best = tries.iter().fold(f64::MIN, |a, t| a.max(t.1));
+        let want = (best - 0.004).min(0.028);
+        tries.into_iter().find(|t| t.1 >= want).map_or(open, |t| t.0)
     }
 
     fn gear(&mut self, g: &Gear) {
@@ -1333,7 +1460,7 @@ impl Grow {
             let n = g.wheels.max(1);
             let parts = (0..n)
                 .map(|i| {
-                    let x = (i as f64 - (n as f64 - 1.0) / 2.0) * g.apart;
+                    let x = (i as f64 - (n as f64 - 1.0) / 2.0) * gear::apart(g);
                     let side = if n == 1 { 1.0 } else { x.signum() };
                     let at = p3(to + v(x, 0.0, 0.0));
                     Part::Air(Air::Wheel(Tyre { at, size: g.tyre, m: g.rim.clone(), side }))

@@ -167,19 +167,52 @@ fn link(a: V, b: V, across: V, wide: [f64; 2], thick: f64, m: Mat) -> Geo {
     g
 }
 
+/// The room between a tyre and what stands beside it.
+fn room(g: &Gear) -> f64 {
+    (g.tyre[0] * 0.10).clamp(0.020, 0.034)
+}
+
+/// How far the middles of a pair of wheels are apart: the leg passes between
+/// their tyres.
+pub(crate) fn apart(g: &Gear) -> f64 {
+    if g.wheels < 2 { 0.0 } else { g.apart.max(g.tyre[1] + (g.r * 0.85 + room(g)) * 2.0) }
+}
+
+/// The leg's radius where it passes a pair of tyres.
+fn slim(g: &Gear) -> f64 {
+    if g.wheels < 2 {
+        return g.r;
+    }
+    let wide = if g.axles > 1 { 1.50 } else { 1.14 };
+    g.r.min(((apart(g) - g.tyre[1]) / 2.0 - room(g)) / wide)
+}
+
 /// Where the leg meets the axle.
 pub(crate) fn foot(g: &Gear) -> V {
     let (to, r) = (V::of(g.to), g.r);
     let [big, wide, _] = g.tyre;
+    let up = if g.axles > 1 { Y * (slim(g) * 1.5) } else { V::default() };
     if g.kind == "fork" {
         to + Y * (big * 1.10 + r)
     } else if g.wheels <= 1 {
-        to - X * (wide * 0.5 + r * 1.30)
-    } else if g.axles > 1 {
-        to + Y * (r * 1.5)
+        let half = if g.axles > 1 { 1.30 } else { 1.14 };
+        to - X * (wide * 0.5 + room(g) + r * half) + up
     } else {
-        to
+        to + up
     }
+}
+
+/// Where its cylinder begins. Beside a single wheel it comes down on the
+/// inside of the tyre, on a crank when it hangs over that.
+pub(crate) fn head(g: &Gear) -> V {
+    let (at, foot) = (V::of(g.at), foot(g));
+    if g.kind == "oleo" && g.wheels <= 1 { v(at.x.min(foot.x), at.y, at.z) } else { at }
+}
+
+/// Where the leg with a trailing arm has its joint: ahead of the tyre.
+fn knee(g: &Gear) -> V {
+    let big = g.tyre[0];
+    v(foot(g).x, g.to[1] + big * 0.30, g.to[2] + big * 1.15)
 }
 
 /// Half of a brace that folds: an eye at one end, a fork at the other.
@@ -204,9 +237,10 @@ pub(crate) fn stay(l: &Link) -> Result<Geo, String> {
 /// that.
 pub(crate) fn leg(g: &Gear, truck: Option<bool>) -> Result<Geo, String> {
     let m = mat(&g.m)?;
-    let (at, to) = (V::of(g.at), V::of(g.to));
+    let (hinge, at, to) = (V::of(g.at), head(g), V::of(g.to));
     let [big, wide, _] = g.tyre;
     let r = g.r;
+    let thin = slim(g);
     let single = g.wheels <= 1;
     let fork = g.kind == "fork";
     let foot = foot(g);
@@ -216,7 +250,10 @@ pub(crate) fn leg(g: &Gear, truck: Option<bool>) -> Result<Geo, String> {
     let axis = V::of(g.axis).unit();
     let back = (-Z + d * Z.dot(d)).unit();
     let bogie = |out: &mut Geo| {
-        let half = g.apart * (g.wheels.max(1) as f64 - 1.0) / 2.0;
+        let half = apart(g) * (g.wheels.max(1) as f64 - 1.0) / 2.0;
+        // Beside single wheels, or between pairs.
+        let mid = if single { v(foot.x, to.y, to.z) } else { to };
+        let r = thin;
         let axles = g.axles.max(1);
         for k in 0..axles {
             let z = (k as f64 - (axles as f64 - 1.0) / 2.0) * -g.pace;
@@ -240,7 +277,7 @@ pub(crate) fn leg(g: &Gear, truck: Option<bool>) -> Result<Geo, String> {
             (1.0, 1.0),
             (1.10, 0.75),
         ] {
-            let o = to + Z * (l * t);
+            let o = mid + Z * (l * t);
             rings.push(
                 round_box(r * 1.9 * k, r * 1.9 * k, r * 0.7, 3)
                     .iter()
@@ -249,10 +286,10 @@ pub(crate) fn leg(g: &Gear, truck: Option<bool>) -> Result<Geo, String> {
             );
         }
         out.add(outward(loft(&rings, [true, true], m)).shaded(42.0));
-        out.add(stick(to - X * (r * 1.5), to + X * (r * 1.5), r * 0.62, 16, Mat::Steel));
+        out.add(stick(mid - X * (r * 1.5), mid + X * (r * 1.5), r * 0.62, 16, Mat::Steel));
         for s in [1.0, -1.0] {
-            let o = X * (s * r * 1.05) - Y * (r * 0.95);
-            out.add(brace(to + o + Z * (l * 0.92), to + o - Z * (l * 0.92), r * 0.20, Mat::Steel));
+            let o = mid + X * (s * r * 1.05) - Y * (r * 0.95);
+            out.add(brace(o + Z * (l * 0.92), o - Z * (l * 0.92), r * 0.20, Mat::Steel));
         }
     };
     if truck == Some(true) {
@@ -261,10 +298,16 @@ pub(crate) fn leg(g: &Gear, truck: Option<bool>) -> Result<Geo, String> {
     }
     match g.kind.as_str() {
         "oleo" | "fork" => {
+            // Between a pair of tyres it is as thin as it has to be.
+            let low = long - (big * 1.04 + r * 0.5);
+            let slimmed = |p: &[(f64, f64, Mat)]| -> Vec<(f64, f64, Mat)> {
+                let k = thin / r;
+                p.iter().map(|q| (q.0, if q.0 > low { q.1 * k } else { q.1 }, q.2)).collect()
+            };
             out.add(rod(
                 at,
                 foot,
-                &[
+                &slimmed(&[
                     (-r * 0.9, 0.0, m),
                     (-r * 0.9, r * 0.85, m),
                     (-r * 0.6, r * 1.12, m),
@@ -279,43 +322,65 @@ pub(crate) fn leg(g: &Gear, truck: Option<bool>) -> Result<Geo, String> {
                     (long * 0.56, r * 1.18, Mat::Steel),
                     (long * 0.565, r * 0.80, Mat::Dark),
                     (long * 0.57, r * 0.70, Mat::Chrome),
+                    (low.clamp(long * 0.571, long - r), r * 0.70, Mat::Chrome),
                     (long - r * 0.9, r * 0.70, m),
-                ],
+                ]),
                 24,
             ));
             out.add(rod(
-                foot - d * (r * 1.25),
+                foot - d * (thin * 1.25),
                 foot + d,
                 &[
                     (0.0, 0.0, m),
-                    (0.0, r * 0.86, m),
-                    (r * 0.3, r * 1.05, m),
-                    (r * 1.9, r * 1.02, m),
-                    (r * 2.2, r * 0.8, m),
-                    (r * 2.25, 0.0, m),
+                    (0.0, thin * 0.86, m),
+                    (thin * 0.3, thin * 1.05, m),
+                    (thin * 1.9, thin * 1.02, m),
+                    (thin * 2.2, thin * 0.8, m),
+                    (thin * 2.25, 0.0, m),
                 ],
                 20,
             ));
             // Torque links behind the piston.
             let a = at + d * (long * 0.535) + back * (r * 1.15);
-            let b = foot - d * (r * 0.7) + back * (r * 1.0);
+            let b = foot - d * (thin * 0.7) + back * thin;
             let apex = a.lerp(b, 0.5) + back * ((b - a).len() * 0.40);
             let side = d.cross(back).unit();
-            out.add(link(a, apex, side, [r * 2.0, r * 0.85], r * 0.30, m));
-            out.add(link(b, apex, side, [r * 2.0, r * 0.85], r * 0.30, m));
-            // The bearing it folds in.
-            let w = r * 2.6;
+            let wide = [thin * 2.0, thin * 0.85];
+            out.add(link(a, apex, side, wide, r * 0.30, m));
+            out.add(link(b, apex, side, wide, r * 0.30, m));
+            // The bearing it folds in, out to its hinge; a crank where it
+            // folds to the side.
+            let off = hinge - at;
+            let cross = off.len() > 1e-6 && axis.x.abs() < 0.7;
+            let mid = if cross { hinge } else { at };
+            if cross {
+                let l = off.len();
+                out.add(rod(
+                    at,
+                    hinge,
+                    &[
+                        (-r * 1.05, 0.0, m),
+                        (-r * 1.05, r * 0.80, m),
+                        (-r * 0.8, r * 1.0, m),
+                        (l + r * 0.8, r * 1.0, m),
+                        (l + r * 1.05, r * 0.80, m),
+                        (l + r * 1.05, 0.0, m),
+                    ],
+                    20,
+                ));
+            }
             let arm = |k: f64| {
+                let more = if cross { 0.0 } else { (off.dot(axis) * k).max(0.0) };
                 rod(
-                    at + axis * (r * 0.9 * k),
-                    at + axis * (w * k),
+                    mid + axis * (r * 0.9 * k),
+                    mid + axis * (r * 2.6 * k),
                     &[
                         (0.0, r * 0.80, m),
-                        (r * 0.9, r * 0.66, m),
-                        (r * 1.0, r * 0.78, Mat::Steel),
-                        (r * 1.55, r * 0.78, Mat::Steel),
-                        (r * 1.6, r * 0.5, Mat::Steel),
-                        (r * 1.7, 0.0, Mat::Steel),
+                        (r * 0.9 + more, r * 0.66, m),
+                        (r * 1.0 + more, r * 0.78, Mat::Steel),
+                        (r * 1.55 + more, r * 0.78, Mat::Steel),
+                        (r * 1.6 + more, r * 0.5, Mat::Steel),
+                        (r * 1.7 + more, 0.0, Mat::Steel),
                     ],
                     16,
                 )
@@ -324,7 +389,7 @@ pub(crate) fn leg(g: &Gear, truck: Option<bool>) -> Result<Geo, String> {
             out.add(arm(-1.0));
         }
         "lever" => {
-            let ahead = v(foot.x, to.y + big * 0.30, to.z + big * 1.15);
+            let ahead = knee(g);
             let d = (ahead - at).unit();
             let l = (ahead - at).len();
             out.add(rod(
@@ -419,7 +484,7 @@ pub(crate) fn leg(g: &Gear, truck: Option<bool>) -> Result<Geo, String> {
     // The axle, or the beam with several.
     if fork {
         let crown = foot;
-        let w = wide * 0.5 + r * 0.9;
+        let w = wide * 0.5 + (r * 0.9).max(room(g) + r * 0.4);
         out.add(slab(&round_box(w * 2.0 + r, r * 2.4, r * 0.8, 3), crown, X, -Z, r * 1.1, m));
         for s in [1.0, -1.0] {
             let (a, b) = (crown + X * (s * w), to + X * (s * w));
@@ -458,22 +523,51 @@ pub(crate) fn leg(g: &Gear, truck: Option<bool>) -> Result<Geo, String> {
     }
     // Hoses down to the brake, held by clips.
     if !matches!(g.kind.as_str(), "strut") {
-        let side = d.cross(back).unit();
-        for (k, s) in [(0, 1.0), (1, -1.0)] {
-            let o =
-                |t: f64, b: f64, w: f64| at + d * (long * t) + back * (r * b) + side * (r * s * w);
-            let p = [
-                o(0.05, 0.9, 0.75),
-                o(0.30, 0.95, 0.80),
-                o(0.50, 1.05, 0.95),
-                o(0.68, 1.75 + 0.25 * f64::from(k), 1.0),
-                o(0.86, 1.35, 0.95),
-                o(0.985, 0.7, 0.9),
-            ];
-            let e = (r * 0.13).clamp(0.003, 0.012);
+        // Beside a single wheel both keep to the side away from its tyre.
+        let way = d;
+        let sides = if single && !fork { [-0.30, -1.0] } else { [1.0, -1.0] };
+        let e = (r * 0.13).clamp(0.003, 0.012);
+        for (k, s) in sides.into_iter().enumerate() {
+            let more = 0.25 * k as f64;
+            let (d, p, clips);
+            if g.kind == "lever" {
+                // Down the leg, then along its arm.
+                let joint = knee(g);
+                let l = (joint - at).len();
+                d = (joint - at).unit();
+                let back = (-Z + d * Z.dot(d)).unit();
+                let o = |t: f64, b: f64| at + d * (l * t) + back * (r * b) + X * (r * s);
+                let arm = |t: f64, h: f64| joint.lerp(foot, t) + Y * (r * h) + X * (r * s);
+                p = vec![
+                    o(0.06, 1.02),
+                    o(0.34, 0.95),
+                    o(0.66, 1.0),
+                    o(0.88, 1.25 + more),
+                    arm(0.22, 1.35 + more),
+                    arm(0.55, 1.12),
+                    arm(0.94, 0.95),
+                ];
+                clips = [o(0.20, 0.97), o(0.50, 0.95)];
+            } else {
+                let side = way.cross(back).unit();
+                d = way;
+                let low = long - (big * 1.04 + r * 0.5);
+                let o = |t: f64, b: f64, w: f64| {
+                    let r2 = if long * t > low { thin } else { r };
+                    at + d * (long * t) + back * (r * b) + side * (r2 * s * w)
+                };
+                p = vec![
+                    o(0.05, 0.9, 0.75),
+                    o(0.30, 0.95, 0.80),
+                    o(0.50, 1.05, 0.95),
+                    o(0.68, 1.75 + more, 1.0),
+                    o(0.86, 1.35, 0.95),
+                    o(0.985, 0.7, 0.9),
+                ];
+                clips = [o(0.18, 0.92, 0.78), o(0.42, 0.92, 0.78)];
+            }
             out.add(tube(&spline(&p, &[], false, 7), e, 7, Mat::Rubber).shaded(60.0));
-            for t in [0.18, 0.42] {
-                let c = o(t, 0.92, 0.78);
+            for c in clips {
                 out.add(stick(c - d * (e * 1.6), c + d * (e * 1.6), e * 1.7, 8, Mat::Steel));
             }
         }
@@ -540,33 +634,49 @@ pub(crate) fn leg(g: &Gear, truck: Option<bool>) -> Result<Geo, String> {
         }
     }
     if let Some(name) = &g.spat {
-        out.add(spat(to, g.tyre, mat(name)?));
+        out.add(spat(g, mat(name)?));
     }
     Ok(out)
 }
 
-/// A streamlined cover over a wheel, open below.
-fn spat(at: V, t: [f64; 3], m: Mat) -> Geo {
-    let [r, w, _] = t;
+/// A streamlined cover over a wheel: a thin shell with a slot below that the
+/// tyre comes out of, with room all round it.
+fn spat(g: &Gear, m: Mat) -> Geo {
+    let at = V::of(g.to);
+    let [r, w, _] = g.tyre;
     let (long, high) = (r * 3.3, r * 1.10);
-    let (n, k) = (18, 18);
+    let (n, k) = (30, 24);
+    let gap = room(g) * 0.75;
+    let reach = r + gap * 1.4;
+    let e = |t: f64| t.signum() * t.abs().powf(0.78);
     let rings: Vec<Vec<V>> = (0..=n)
         .map(|j| {
-            let s = j as f64 / n as f64;
-            let s = 1.0 - (s * std::f64::consts::FRAC_PI_2).cos();
-            let s = mix(s, j as f64 / n as f64, 0.55);
-            let fat = (2.05 * half("sym", s) / 0.5 * 0.5).clamp(0.015, 1.05);
+            let s = f64::from(j) / f64::from(n);
+            let s = mix(1.0 - (s * std::f64::consts::FRAC_PI_2).cos(), s, 0.55);
+            let fat = (2.05 * half("sym", s)).clamp(0.015, 1.05);
             let z = at.z + long * (0.40 - s);
             let y = at.y + r * 0.16 - s * r * 0.10;
-            (0..k)
-                .map(|i| {
-                    let a = i as f64 / k as f64 * TAU;
-                    let (c, q) = (a.cos(), a.sin());
-                    let e = |t: f64| t.signum() * t.abs().powf(0.78);
-                    let low = if q < 0.0 { 0.62 } else { 1.0 };
-                    v(at.x + e(c) * (w * 0.5 + r * 0.17) * fat, y + e(q) * high * low * fat, z)
-                })
-                .collect()
+            let side = (w * 0.5 + (r * 0.17).max(gap + 0.006)) * fat;
+            // Half the slot's width here, rounded at its ends.
+            let far = ((z - at.z).abs() / reach).min(1.0);
+            let slot = ((w * 0.5 + gap) * (1.0 - far.powi(5)).powf(0.30)).min(side * 0.985);
+            let from = (slot / side).powf(1.0 / 0.78).clamp(0.0, 1.0).asin();
+            let arc = |thick: f64| -> Vec<V> {
+                let (a, b) =
+                    ((side - thick).max(side * 0.5), (high * fat - thick).max(high * fat * 0.5));
+                (0..=k)
+                    .map(|i| {
+                        // From the slot's one edge over the top to the other.
+                        let t = mix(from, TAU - from, f64::from(i) / f64::from(k));
+                        let (c, q) = (t.sin(), -t.cos());
+                        let low = if q < 0.0 { 0.62 } else { 1.0 };
+                        v(at.x + e(c) * a, y + e(q) * b * low, z)
+                    })
+                    .collect()
+            };
+            let mut ring = arc(0.0);
+            ring.extend(arc(0.005).into_iter().rev());
+            ring
         })
         .collect();
     outward(loft(&rings, [true, true], m)).shaded(48.0)
