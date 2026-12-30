@@ -115,7 +115,7 @@ stands in `FLEET.md`. 419 pieces now.
 | garbage-side | Magpie Reach 22 | Garbage truck, side loader | 335,999 | 8.7 m |
 | street-sweeper | Brushtail 15 | Street sweeper | 318,302 | 7.3 m |
 | truck-ladder | Redwing Reach 32 | Turntable ladder | 346,807 | 10.0 m |
-| truck-fridge | Meridian Frost | Refrigerated truck | 465,982 | 10.4 m |
+| truck-fridge | Meridian Frost | Refrigerated truck | 459,336 | 10.4 m |
 | truck-tanker | Meridian Lumena | Fuel tanker | 335,691 | 10.2 m |
 | truck-mixer | Meridian Site 32 | Concrete mixer | 363,049 | 10.2 m |
 | truck-dump | Meridian Site 41 | Dump truck | 477,499 | 8.8 m |
@@ -146,7 +146,7 @@ stands in `FLEET.md`. 419 pieces now.
 | bus-city | Cityline 12 | City bus | 384,720 | 12.1 m |
 | bus-bendy | Cityline Long | Articulated bus | 588,253 | 18.1 m |
 | bus-double | Cityline Two | Double-decker bus | 444,628 | 11.0 m |
-| bus-school | Schoolmaster 72 | School bus | 332,619 | 11.4 m |
+| bus-school | Schoolmaster 72 | School bus | 332,414 | 11.4 m |
 | bus-coach | Horizon 13 | Touring coach | 446,982 | 13.1 m |
 | bus-sleeper | Nightliner | Sleeper bus | 422,508 | 12.1 m |
 
@@ -289,7 +289,7 @@ stands in `FLEET.md`. 419 pieces now.
 | jet-wing | Nocturne B3 | Stealth bomber | 192,023 | 40.0 m |
 | jet-drone | Revenant X2 | Carrier-borne combat drone | 91,882 | 15.8 m |
 | jet-sixth | Aether NX | Sixth-generation prototype | 229,845 | 20.9 m |
-| jet-strike | Drake 34 | Side-by-side strike fighter | 332,487 | 23.0 m |
+| jet-strike | Drake 34 | Side-by-side strike fighter | 332,547 | 23.0 m |
 
 ## Helicopters (`helicopters`): 20
 
@@ -327,7 +327,7 @@ stands in `FLEET.md`. 419 pieces now.
 | rocket-heavy | Albatross 9 | Heavy launcher with three cores | 269,176 | 63.3 m |
 | rocket-moon | Tarn 5 | Three-stage moon rocket | 335,059 | 124.9 m |
 | capsule | Kestrel C2 | Crew capsule with service part | 101,756 | 13.1 m |
-| lander-moon | Moth 1 | Moon lander | 60,736 | 9.0 m |
+| lander-moon | Moth 1 | Moon lander | 60,780 | 9.0 m |
 | satellite-comms | Heron 3 | Communications satellite | 38,686 | 24.2 m |
 | satellite-earth | Skua W | Weather and earth observer | 31,134 | 11.0 m |
 | satellite-nav | Plover G | Navigation satellite | 32,958 | 15.5 m |
@@ -336,7 +336,7 @@ stands in `FLEET.md`. 419 pieces now.
 | probe-deep | Petrel 2 | Deep space probe | 30,874 | 11.8 m |
 | rover-moon | Pebble | Open car for the moon | 40,285 | 3.4 m |
 | rover-mars | Sandpiper | Six-wheeled Mars rover | 37,692 | 4.0 m |
-| station | Perihelion | Space station | 415,674 | 43.5 m |
+| station | Perihelion | Space station | 416,122 | 43.5 m |
 | starfreighter | Drayman K-90 | Star freighter with a hold and a ramp | 243,095 | 33.0 m |
 | gunship | Hammer 21 | Gunship | 188,008 | 18.6 m |
 | racer-space | Firefinch 88 | Racing ship | 119,034 | 14.5 m |
@@ -349,7 +349,7 @@ stands in `FLEET.md`. 419 pieces now.
 | carrier-space | Continent | Space carrier | 360,821 | 290.8 m |
 | miner | Mole 7 | Mining ship | 175,338 | 17.4 m |
 | explorer | Far Look | Exploration ship | 203,487 | 62.8 m |
-| pod-work | Bobbin 05 | Work pod | 53,231 | 4.2 m |
+| pod-work | Bobbin 05 | Work pod | 50,063 | 4.2 m |
 | pod-escape | Lifeboat 9 | Escape pod | 65,122 | 5.8 m |
 | yacht-space | Soprano | Space yacht | 124,116 | 26.5 m |
 | space-plane | Tern 3 | Space plane | 161,702 | 26.8 m |
@@ -457,7 +457,7 @@ stands in `FLEET.md`. 419 pieces now.
 | ship-liner | Empress Aurelia | Ocean liner of 1912 | 536,635 | 271.0 m |
 | paddle-steamer | Magnolia Belle | Paddle steamer | 285,164 | 80.2 m |
 | tall-ship | Windhover | Full-rigged tall ship | 165,845 | 94.6 m |
-| cruise-ship | Aurora Serenade | Cruise ship | 1,066,199 | 334.5 m |
+| cruise-ship | Aurora Serenade | Cruise ship | 1,067,580 | 334.5 m |
 
 ## Work machines (`machines`): 25
 
