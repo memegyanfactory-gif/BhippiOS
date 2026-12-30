@@ -1,6 +1,6 @@
 {
   "about": "Window behind a dark wooden lattice of close upright bars, as on Japanese town houses",
-  "with": {"w": 1.82, "h": 2.8, "thick": 0.16, "seed": 1, "sill": 0.55, "h2": 1.55, "frame": "frame", "beam": "beam", "w2": "=w-0.26", "gap": 0.085},
+  "with": {"free": 99, "w": 1.82, "h": 2.8, "thick": 0.16, "seed": 1, "sill": 0.55, "h2": 1.55, "frame": "frame", "beam": "beam", "w2": "=min(w-0.26, free)", "gap": 0.085},
   "holes": [{"x": 0, "y": "=sill", "w": "=w2", "h": "=h2", "deep": 0.03}],
   "parts": [
     {"t": "repeat", "n": 2, "as": "k", "parts": [{"t": "box", "at": ["=(2*k-1)*w/2", "=h/2", 0.012], "size": [0.13, "=h", 0.06], "r": 0.004, "m": "$beam"}]},

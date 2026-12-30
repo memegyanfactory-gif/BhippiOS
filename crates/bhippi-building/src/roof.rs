@@ -8,7 +8,7 @@ use serde_json::{Map, Value, json};
 use crate::front::{module, ways, without};
 use crate::module::{Hole, Place, num, three};
 use crate::plan::{self, Body, Side};
-use crate::spec::{P2, Roof};
+use crate::spec::{P2, Roof, Thing};
 use crate::work::{Spot, Work};
 
 /// How a wall ends at its top: so much above the last floor, or along a line
@@ -1373,7 +1373,12 @@ fn over(body: &Body, c: &Crowns, p: P2) -> f64 {
 /// Chimneys, tanks, lights: whatever stands on a roof.
 fn things(work: &mut Work<'_>, body: &Body, c: &Crowns) -> Result<(), String> {
     let peak = c.slopes.iter().map(|s| s.at(0.0, s.to)[1]).fold(body.top(), f64::max);
-    for (i, t) in c.roof.things.iter().enumerate() {
+    let here = work.b.blocks.iter().position(|b| b.n == body.n);
+    let own = here.is_none_or(|k| k == 0 || work.b.blocks[k].roof.is_some());
+    let stands = |t: &Thing| {
+        if t.on.is_empty() { own } else { t.on.iter().any(|n| n == "*" || *n == body.n) }
+    };
+    for (i, t) in c.roof.things.iter().enumerate().filter(|(_, t)| stands(t)) {
         let p = body.world(t.at);
         let y = over(body, c, p);
         let kit = module(work, &t.kit, 0)?;

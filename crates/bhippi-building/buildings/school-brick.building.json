@@ -1,0 +1,44 @@
+{
+  "format": "bhippi-building",
+  "version": 1,
+  "name": "Ashgrove School",
+  "kind": "School",
+  "category": "public",
+  "order": 410,
+  "style": "industrial",
+  "seed": 61,
+  "wear": "kept",
+  "about": "Two floors of classrooms along a corridor, a hall, tall windows, a clock over the door",
+  "mats": {"roof": "slate #59616b", "ridge": "#6a5148/0.8", "frame": "#efece4/0.42", "door": "#2f5f7a/0.4", "joinery": "#efece4/0.45"},
+  "storey": 3.7,
+  "ground": 3.8,
+  "corners": null,
+  "thick": 0.4,
+  "blocks": [
+    {"n": "main", "at": [0, 0], "size": [38.0, 13.0], "floors": 2, "roof": {"kind": "hip", "pitch": 32}},
+    {"n": "entry", "at": [0, 7.4], "size": [8.4, 2.6], "floors": 2, "roof": {"kind": "gable", "ridge": "z", "pitch": 38}},
+    {"n": "gym", "at": [25.5, -0.5], "size": [13.0, 18.0], "floors": [6.4], "roof": {"kind": "gable", "ridge": "z", "pitch": 24}}
+  ],
+  "bay": 3.2,
+  "rows": {
+    "entry.front.0": ["door"],
+    "entry.front.1": ["window"],
+    "entry.*.*": "blank*",
+    "gym.front.0": ["blank", "gymdoor", "blank"],
+    "gym.right.0": "tall*",
+    "gym.left.0": "blank*",
+    "gym.back.0": "blank*"
+  },
+  "bays": {"entry.front.*": [8.4], "gym.front.0": [3.5, 6.0, 3.5]},
+  "cells": {
+    "window": {"kit": "win_sash", "with": {"w2": 1.5, "h2": 2.3, "sill": 0.8, "nx": 4, "ny": 3, "head": 1}},
+    "door": {"kit": "door_glass", "with": {"w2": 2.6, "frame": "door"}},
+    "tall": {"kit": "win_steel", "with": {"w2": 2.0, "h2": 2.6, "sill": 2.6, "broken": 0}},
+    "gymdoor": {"kit": "door_steel", "with": {"w2": 1.8}}
+  },
+  "roof": {"things": []},
+  "rooms": {
+    "kind": "class",
+    "plan": [{"block": "main", "plan": "corridor", "with": {"kf": "class", "kb": "class", "k0": "class", "rw": 7.4, "lobby": 1}}, {"kind": "lobby", "at": [0, 0], "size": ["=W", "=D"], "block": "entry"}, {"kind": "gym", "at": [0, 0], "size": ["=W", "=D"], "block": "gym"}]
+  }
+}

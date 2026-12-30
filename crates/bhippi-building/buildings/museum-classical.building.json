@@ -1,0 +1,48 @@
+{
+  "format": "bhippi-building",
+  "version": 1,
+  "name": "City Museum",
+  "kind": "Museum",
+  "category": "public",
+  "order": 450,
+  "style": "georgian",
+  "seed": 89,
+  "about": "Pale stone, eight columns under a pediment, wide steps, a glass dome over the hall",
+  "storey": 5.2,
+  "ground": 5.6,
+  "base": 1.6,
+  "thick": 0.5,
+  "mats": {
+    "wall": "ashlar #d9cfb8/0.88",
+    "stone": "#e0d6c0/0.84",
+    "sill": "#e0d6c0/0.84",
+    "cornice": "#e0d6c0/0.84",
+    "base": "rustic #c9bda2/0.9",
+    "roof": "copper #6f9485/0.6",
+    "door": "#4a2f1f/0.4",
+    "frame": "#4a4038/0.45",
+    "sash": "#4a4038/0.45",
+    "steps": "#d0c5ac/0.85"
+  },
+  "blocks": [
+    {"n": "main", "at": [0, 0], "size": [34.0, 18.0], "floors": [5.6], "roof": {"kind": "flat", "parapet": 1.1}},
+    {"n": "drum", "at": [0, -1.0], "shape": "round", "size": [11.0, 11.0], "y": 7.2, "floors": [3.2], "roof": {"kind": "dome"}}
+  ],
+  "bays": {"main.front.0": [4.4, 4.4, 4.4, 7.6, 4.4, 4.4, 4.4], "main.back.0": [4.4, 4.4, 4.4, 7.6, 4.4, 4.4, 4.4], "main.left.0": 4, "main.right.0": 4},
+  "rows": {
+    "main.front.0": ["window", "window", "blank", "door", "blank", "window", "window"],
+    "main.back.0": "window*7",
+    "main.left.0": ["window", "window", "window", "window"],
+    "main.right.0": ["window", "window", "window", "window"]
+  },
+  "cells": {
+    "window": {"kit": "win_sash", "with": {"w2": 1.5, "h2": 2.9, "sill": 1.1, "nx": 2, "ny": 3, "head": 3}},
+    "door": {"kit": "door_gate", "with": {"w2": 2.4, "h2": 3.6, "arch": 0, "steps": 0}}
+  },
+  "extras": [{"kit": {"kit": "portico", "with": {"pw": 16.0, "d": 4.6, "h2": 6.2, "n": 8, "r": 0.42, "kind": 2, "ped": 1}}, "on": ["main.front.0.3"]}],
+  "rooms": {
+    "kind": "museum",
+    "slab": 0.4,
+    "plan": [{"block": "main", "kind": "museum", "at": [0, 0], "size": [12.7, "=D"]}, {"block": "main", "kind": "lobby", "at": [12.7, 0], "size": ["=W-25.4", "=D"]}, {"block": "main", "kind": "museum", "at": ["=W-12.7", 0], "size": [12.7, "=D"]}]
+  }
+}

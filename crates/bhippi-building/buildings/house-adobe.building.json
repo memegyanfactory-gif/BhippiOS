@@ -1,0 +1,33 @@
+{
+  "format": "bhippi-building",
+  "version": 1,
+  "name": "Casa Ocotillo",
+  "kind": "Mud brick house",
+  "category": "homes",
+  "order": 150,
+  "style": "adobe",
+  "seed": 23,
+  "about": "Thick mud walls, round roof beams, blue shutters, a flat roof one can climb to",
+  "blocks": [
+    {"n": "main", "at": [0, 0], "size": [10.6, 7.6], "floors": [3.1]},
+    {"n": "up", "at": [2.4, -1.0], "size": [5.6, 5.2], "y": 3.15, "floors": [2.8]},
+    {"n": "side", "at": [-6.9, 0.8], "size": [4.6, 5.6], "floors": [2.8]}
+  ],
+  "rows": {
+    "main.front.0": ["window", "door", "window", "window"],
+    "main.back.0": ["window", "blank", "window"],
+    "main.right.0": ["window", "blank"],
+    "up.front.0": ["window", "up"],
+    "up.back.0": ["window", "window"],
+    "up.left.0": ["blank"],
+    "up.right.0": ["window"],
+    "side.front.0": ["door"],
+    "side.left.0": ["window", "blank"],
+    "side.back.0": ["window"]
+  },
+  "cells": {"up": {"kit": "door_plank", "with": {"w2": 0.9, "deep": 0.25}}},
+  "nodes": [],
+  "roof": {"things": []},
+  "extras": [{"kit": "roof_ladder", "on": ["main.left.0.0"]}],
+  "rooms": {"kind": "home", "plan": [{"plan": "house"}]}
+}

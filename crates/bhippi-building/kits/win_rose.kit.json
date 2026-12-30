@@ -1,7 +1,7 @@
 {
   "about": "Rose window of a church: ring of stone, petals and stained glass",
   "with": {"w": 6.0, "h": 9.0, "thick": 0.8, "seed": 1, "d": 3.4, "y": 4.2, "deep": 0.28, "stone": "stone", "n": 12, "r": "=d/2", "g1": "#2f4f8f/0.25", "g2": "#a02a30/0.25", "g3": "#d3a23a/0.25"},
-  "holes": [{"x": 0, "y": "=y", "w": "=d", "h": 0.02, "round": true, "deep": "=deep", "m": "$stone"}],
+  "holes": [{"x": 0, "y": "=y", "w": "=d", "h": 0.02, "round": true, "deep": "=deep"}],
   "parts": [
     {"t": "group", "at": [0, "=y+0.01", 0], "parts": [
       {"t": "lathe", "at": [0, 0, 0], "rot": [0, -90, 0], "p": [["=-deep", "=r-0.16"], [-0.06, "=r-0.1"], [0.0, "=r-0.02"], [0.05, "=r+0.02"], [0.09, "=r+0.1"], [0.09, "=r+0.2"], [0.03, "=r+0.26"], [0.0, "=r+0.27"]], "n": 72, "m": "$stone"},

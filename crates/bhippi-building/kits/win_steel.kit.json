@@ -1,7 +1,7 @@
 {
   "about": "Industrial steel window: many small panes, the middle ones tilt open; broken: share of panes that are painted over or gone",
   "with": {
-    "w": 3.0, "h": 4.0, "thick": 0.38, "seed": 1, "w2": "=w-0.7", "h2": 2.4, "sill": 1.1, "arch": 0, "nx": "=max(3, round(w2/0.42))", "ny": "=max(3, round(h2/0.46))", "deep": 0.16, "broken": 0.06, "open": 0.5,
+    "free": 99, "w": 3.0, "h": 4.0, "thick": 0.38, "seed": 1, "w2": "=min(w-0.7, free)", "h2": 2.4, "sill": 1.1, "arch": 0, "nx": "=max(3, round(w2/0.42))", "ny": "=max(3, round(h2/0.46))", "deep": 0.16, "broken": 0.06, "open": 0.5,
     "frame": "frame", "stone": "sill", "reveal": "wall", "head": 1, "a": "=w2/2", "pw": "=(w2-0.06)/nx", "ph": "=(h2-0.06)/ny", "ox": "=floor(nx/2)-1+mod(nx, 2)*0", "tilt": "=if(rnd(11)<open, 12+rnd(12)*30, 0)", "tx": "=if(nx>3, 2, 1)"
   },
   "holes": [{"x": 0, "y": "=sill", "w": "=w2", "h": "=h2", "arch": "=arch", "reveal": "$reveal", "deep": "=deep"}],

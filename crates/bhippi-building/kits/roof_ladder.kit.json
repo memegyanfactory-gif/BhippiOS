@@ -1,0 +1,9 @@
+{
+  "about": "Wooden ladder that leans on the edge of a roof",
+  "with": {"w": 2.4, "h": 3.1, "base": 0, "top": 0, "x": 0, "reach": 0.9, "out": 0.75, "m": "beam", "wide": 0.42, "n": "=round((h+reach)/0.32)"},
+  "parts": [
+    {"t": "repeat", "n": 2, "as": "k", "parts": [{"t": "tube", "p": [["=x+(2*k-1)*wide/2", "=-base", "=out"], ["=x+(2*k-1)*wide*0.42", "=h+reach", 0.06]], "r": 0.034, "n": 8, "lin": true, "m": "$m"}]},
+    {"t": "repeat", "n": "=n", "as": "i", "parts": [{"t": "tube", "p": [["=x-wide/2-0.05", "=-base+(i+0.8)*(h+reach+base)/n", "=out-(out-0.06)*(i+0.8)/n+0.03"], ["=x+wide/2+0.05", "=-base+(i+0.8)*(h+reach+base)/n", "=out-(out-0.06)*(i+0.8)/n+0.03"]], "r": 0.022, "n": 7, "lin": true, "m": "$m"}]}
+  ],
+  "places": [{"n": "climb", "at": ["=x", "=-base", "=out+0.3"], "yaw": 180}]
+}

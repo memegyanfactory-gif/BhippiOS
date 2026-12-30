@@ -1,7 +1,7 @@
 {
-  "about": "Brick or stone pier up a corner, storey by storey",
+  "about": "Pier up a corner, storey by storey",
   "with": {"h": 3.0, "w2": 0.6, "out": 0.1, "m": "wall2", "angle": 90, "floor": 0, "base": 0},
   "parts": [
-    {"t": "box", "at": [0, "=h/2-if(floor, 0, base/2)", "=-w2/2+out"], "size": ["=w2", "=h+if(floor, 0, base)", "=w2"], "r": 0, "m": "$m"}
+    {"t": "box", "at": ["=w2/2-out", "=h/2", "=out-w2/2"], "size": ["=w2", "=h", "=w2"], "r": 0, "m": "$m"}
   ]
 }

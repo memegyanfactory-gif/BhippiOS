@@ -200,6 +200,14 @@ fn spread(
     if deep > 8 {
         return Err("plans in plans without end".into());
     }
+    // What stands for many rooms may say for all of them which block it means.
+    let within = |r: &Value| -> Value {
+        let mut r = r.clone();
+        if let (Some(block), Some(o)) = (e.get("block"), r.as_object_mut()) {
+            o.entry("block").or_insert_with(|| block.clone());
+        }
+        r
+    };
     let own = |with: Option<&Value>| -> Result<Map<String, Value>, String> {
         let mut all = given.clone();
         if let Some(with) = with.and_then(Value::as_object) {
@@ -215,7 +223,7 @@ fn spread(
         with.extend(e.get("with").and_then(Value::as_object).cloned().unwrap_or_default());
         let all = own(Some(&Value::Object(with))).map_err(|e| format!("plan {name}: {e}"))?;
         for r in kit["rooms"].as_array().into_iter().flatten() {
-            spread(work, r, &all, out, deep + 1)?;
+            spread(work, &within(r), &all, out, deep + 1)?;
         }
         return Ok(());
     }
@@ -240,7 +248,7 @@ fn spread(
             one.insert(name.into(), json!(i));
         }
         for r in rooms {
-            spread(work, r, &one, out, deep + 1)?;
+            spread(work, &within(r), &one, out, deep + 1)?;
         }
     }
     Ok(())
@@ -299,7 +307,13 @@ pub(crate) fn rooms(work: &mut Work<'_>, usual: &Usual) -> Result<(), String> {
                     // `none`: an opening without a door.
                     let kit = r.kit.clone().or_else(|| work.b.rooms.door.clone());
                     let kit = kit.filter(|k| *k != json!("none"));
-                    gates.push(Gate { y, at: from_corner(&body, at), w, h, kit, done: false });
+                    // Two plans may ask for the same door.
+                    let at = from_corner(&body, at);
+                    let near =
+                        |g: &Gate| (g.y - y).abs() < 0.1 && (g.at[0] - at[0]).hypot(g.at[1] - at[1]) < 0.6;
+                    if !gates.iter().any(near) {
+                        gates.push(Gate { y, at, w, h, kit, done: false });
+                    }
                 } else if r.stairs {
                     stairs(work, &body, f, &r, h + slab, slab)?;
                     let (lo, hi) = (r.at, [r.at[0] + r.size[0], r.at[1] + r.size[1]]);
@@ -407,7 +421,7 @@ fn walls_find_room(
             stairs.extend(
                 wells.iter().filter(|w| w.body == i && w.floor + 1 == f).map(|w| (w.lo, w.hi)),
             );
-            stairs.retain(|(lo, hi)| hi[side] > from + NEAR && lo[side] < to - NEAR);
+            stairs.retain(|(lo, hi)| along.iter().any(|r| hi[side] > r.0[side] + NEAR && lo[side] < r.1[side] - NEAR));
             let free =
                 |e: f64, beside: f64| !shut.iter().any(|o| e > o[0] - beside && e < o[1] + beside);
             if free(line, 0.07) {
@@ -697,6 +711,18 @@ fn openings(
             if u + half < 0.01 || u - half > face.len - 0.01 {
                 continue;
             }
+            // In front of a wide pane, or a wall all of glass, an inner wall just
+            // ends at the glass; at a window it would look wrong.
+            let (lo, hi) = ((u - half).max(0.02), (u + half).min(face.len - 0.02));
+            let wide = t.hole.w > 2.1 && t.hole.arch == 0.0 && !t.hole.round && !t.hole.door;
+            if (u - half < 0.0 || u + half > face.len) && wide {
+                if hi - lo > 0.25 {
+                    let mut h = t.hole.clone();
+                    (h.w, h.h) = (hi - lo, h.h.min(c.h - 0.01 - h.y));
+                    out.push(((lo + hi) / 2.0, h, (body.thick - t.hole.deep).max(0.02)));
+                }
+                continue;
+            }
             if u - half < 0.0 || u + half > face.len {
                 return Err(format!(
                     "a wall of room {:?} ends in an opening of {}.{}.{} at {:.2} m: move the wall or the opening",
@@ -974,7 +1000,7 @@ fn furnished(
             let q = [p[0] - c.mid[0], p[1] - c.mid[1]];
             [q[0] * turn.cos() - q[1] * turn.sin(), q[0] * turn.sin() + q[1] * turn.cos()]
         };
-        let mut doors = [99.0f64; 4];
+        let mut doors = [[99.0f64; 3]; 4];
         for (y, at) in ways {
             if (y - c.y).abs() > 0.3 {
                 continue;
@@ -988,14 +1014,20 @@ fn furnished(
             ];
             let k = (0..4).min_by(|a, b| off[*a].total_cmp(&off[*b])).unwrap_or(0);
             let (x, long) = if k % 2 == 0 { (q[0], w) } else { (q[1], d) };
+            // Up to three in one wall; the same one is told of by both its rooms.
             if off[k] < 0.2 && x.abs() < long / 2.0 {
-                doors[k] = x;
+                let free = doors[k].iter().position(|o| *o > 90.0 || (*o - x).abs() < 0.05);
+                if let Some(i) = free {
+                    doors[k][i] = x;
+                }
             }
         }
         for (k, name) in ["front", "right", "back", "left"].iter().enumerate() {
-            given.insert(format!("door_{name}"), num(doors[k]));
+            given.insert(format!("door_{name}"), num(doors[k][0]));
+            given.insert(format!("door2_{name}"), num(doors[k][1]));
+            given.insert(format!("door3_{name}"), num(doors[k][2]));
         }
-        let first = [1, 0, 2, 3].into_iter().find(|k| doors[*k] < 90.0).unwrap_or(1);
+        let first = [1, 0, 2, 3].into_iter().find(|k| doors[*k][0] < 90.0).unwrap_or(1);
         given.insert("door".into(), num(first as f64));
         // Stairs in it: the place they take, as its middle and size.
         let mut well = [99.0, 99.0, 0.0, 0.0];
@@ -1017,8 +1049,10 @@ fn furnished(
             work.kits.make(&kit, &given).map_err(|e| format!("room {:?}: {e}", c.r.n))?;
         let own = std::mem::take(&mut made.parts);
         made.inside.splice(0..0, own);
+        // Blocks may stand on each other.
+        let block = if c.body > 0 { c.body.to_string() } else { String::new() };
         let name = format!(
-            "room_{}_{}_{}",
+            "room{block}_{}_{}_{}",
             c.floor,
             (c.mid[0] * 10.0).round() as i64,
             (c.mid[1] * 10.0).round() as i64

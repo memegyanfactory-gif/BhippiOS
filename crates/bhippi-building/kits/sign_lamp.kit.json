@@ -1,0 +1,11 @@
+{
+  "about": "Sign with letters that shine, on a dark board with an edge. text, wide, high, face: colour of the board",
+  "with": {"text": "POLICE", "wide": 3.0, "high": 0.62, "d": 0.12, "face": "#16263f/0.35", "edge": "metal", "letters": "lamp_window", "w": 3.0, "h": 3.0, "seed": 1},
+  "parts": [
+    {"t": "group", "at": [0, "=h+0.02", 0], "parts": [
+      {"t": "box", "at": [0, 0, "=0.03+d/2"], "size": ["=wide", "=high", "=d"], "r": 0.006, "m": "$face"},
+      {"t": "rim", "at": [0, "=-high/2", "=0.03+d"], "w": "=wide", "h": "=high", "s": [[-0.01, -0.02], [0.012, -0.02], [0.012, 0.018], [-0.01, 0.018]], "m": "$edge"},
+      {"t": "repeat", "n": 2, "as": "i", "parts": [{"t": "box", "at": ["=(i-0.5)*wide*0.7", 0, 0.015], "size": [0.05, "=high*0.7", 0.03], "r": 0.003, "m": "$edge"}]},
+      {"t": "text", "text": "$text", "at3": [0, "=-high*0.27", "=0.03+d+0.012"], "h": "=high*0.54", "m": "$letters", "d": 0.012, "wide": 0.95, "flat": true}]}
+  ]
+}

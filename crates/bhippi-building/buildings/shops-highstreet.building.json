@@ -1,0 +1,45 @@
+{
+  "format": "bhippi-building",
+  "version": 1,
+  "name": "High Street 12–18",
+  "kind": "Row of shops",
+  "category": "shops",
+  "order": 310,
+  "style": "victorian",
+  "seed": 17,
+  "about": "Four shops under old brick fronts, flats above, a bakery with a red awning",
+  "blocks": [
+    {"n": "a", "at": [-9.9, 0], "size": [6.6, 11.0], "floors": [3.7, 3.0, 2.8]},
+    {"n": "b", "at": [-3.3, 0], "size": [6.6, 11.0], "floors": [3.9, 3.2]},
+    {"n": "c", "at": [3.3, 0], "size": [6.6, 11.0], "floors": [3.7, 3.0, 2.8]},
+    {"n": "d", "at": [9.9, 0], "size": [6.6, 11.0], "floors": [3.6, 3.1]}
+  ],
+  "walls": {"sides": {"b": "wall3", "c": "wall4", "d": "wall2"}},
+  "mats": {"wall3": "brick_painted #d8d3c4/0.75", "wall4": "stucco #7f97a3/0.85"},
+  "bays": {"*.front.0": [6.6]},
+  "rows": {
+    "a.front.0": [{"is": "shop", "with": {"sign": "BAKERY", "awning": 1}}],
+    "b.front.0": [{"is": "shop", "with": {"sign": "BOOKS", "door": 1}}],
+    "c.front.0": [{"is": "shop", "with": {"sign": "CAFÉ", "door": 2, "awning": 1}}],
+    "d.front.0": [{"is": "shop", "with": {"sign": "FLOWERS", "door": 1}}],
+    "*.front.*": ["window", "window"],
+    "*.back.0": ["back", "window"],
+    "*.back.*": ["window", "window"],
+    "*.*.*": "blank*"
+  },
+  "cells": {"back": {"kit": "door_steel", "with": {"lamp": 1}}, "shop": "shopfront"},
+  "extras": [
+    {"kit": "ac_unit", "on": ["*.back.*"], "share": 0.35, "at": [1.15, 0.3, 0]},
+    {"kit": "vent_box", "on": ["*.back.*"], "share": 0.3, "at": [0, 0, 0]}
+  ],
+  "roof": {
+    "kind": "gable",
+    "ridge": "x",
+    "pitch": 38,
+    "things": [{"kit": "chimney", "at": [-2.85, 0], "turn": 90, "on": ["a", "c"]}, {"kit": "chimney", "at": [2.85, 0], "turn": 90, "on": ["b", "c", "d"]}]
+  },
+  "rooms": {
+    "kind": "home",
+    "plan": [{"block": "a", "plan": "over_shop", "with": {"shop": "bakery"}}, {"block": "b", "plan": "over_shop", "with": {"shop": "bookshop"}}, {"block": "c", "plan": "over_shop", "with": {"shop": "cafe"}}, {"block": "d", "plan": "over_shop", "with": {"shop": "shop"}}]
+  }
+}

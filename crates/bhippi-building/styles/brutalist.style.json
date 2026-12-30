@@ -32,8 +32,8 @@
     "rail": "#2a2d2f/0.4"
   },
   "cells": {
-    "window": {"kit": "win_modern", "with": {"w2": "=w-0.5", "h2": 1.45, "sill": 0.95, "n": 3, "deep": 0.32, "drape": 3}},
-    "french": {"kit": "win_modern", "with": {"w2": "=w-1.2", "h2": 2.3, "sill": 0.03, "n": 2, "deep": 0.3, "drape": 1}},
+    "window": {"kit": "win_modern", "with": {"w2": "=min(w-0.5, free)", "h2": 1.45, "sill": 0.95, "n": 3, "deep": 0.32, "drape": 3}},
+    "french": {"kit": "win_modern", "with": {"w2": "=min(w-1.2, free)", "h2": 2.3, "sill": 0.03, "n": 2, "deep": 0.3, "drape": 1}},
     "door": "door_glass"
   },
   "roof": {"kind": "flat", "parapet": 0.9, "coping": "coping"},

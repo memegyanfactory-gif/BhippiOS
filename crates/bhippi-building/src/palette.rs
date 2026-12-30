@@ -46,6 +46,10 @@ pub const USUAL: &[(&str, &str)] = &[
     ("rust", "#6b3a22/0.95"),
     ("plywood", "#b08d5c/0.85"),
     ("canvas", "#77745f/0.95"),
+    ("mortar", "#b3aa9b/0.95"),
+    ("rubbed", "#a8543c/0.9"),
+    ("cheek", "lead #777b80"),
+    ("paper", "shoji #f3eee0/0.9"),
     // Inside.
     ("floor", "boards #a3754a/0.42"),
     ("floor_wet", "tile_check #e9e5da #3a3b3c"),

@@ -1,0 +1,35 @@
+{
+  "format": "bhippi-building",
+  "version": 1,
+  "name": "St Clare Hospital",
+  "kind": "Hospital",
+  "category": "public",
+  "order": 420,
+  "style": "modern",
+  "seed": 71,
+  "about": "Six floors of wards, a wide entrance for ambulances, a landing place for helicopters on the roof",
+  "mats": {"wall2": "cassette #e9ecec/0.4", "joinery": "#c2362f/0.45"},
+  "blocks": [
+    {"n": "main", "at": [0, 0], "size": [42.0, 15.0], "floors": 6},
+    {"n": "wing", "at": [-15.0, 14.0], "size": [12.0, 13.0], "floors": 4},
+    {"n": "entry", "at": [5.0, 9.6], "size": [15.0, 4.2], "floors": [3.8]}
+  ],
+  "walls": {"sides": {"main.left": "wall2", "main.right": "wall2"}},
+  "rows": {
+    "main.front.*": "ward*",
+    "main.back.*": "ward*",
+    "main.*.*": "blank*",
+    "wing.*.*": "ward*",
+    "entry.front.0": ["wide", "door", "wide"],
+    "entry.*.0": "blank*"
+  },
+  "cells": {
+    "ward": {"kit": "win_modern", "with": {"w2": 2.1, "h2": 1.6, "sill": 0.85, "n": 2, "drape": 2}},
+    "door": {"kit": "door_glass", "with": {"w2": 2.8}}
+  },
+  "roof": {"things": [{"kit": "helipad", "at": [8, 0]}, {"kit": "roof_ac", "at": [-14, 0]}, {"kit": "stair_head", "at": [-6, 0]}]},
+  "rooms": {
+    "kind": "ward",
+    "plan": [{"block": "main", "plan": "corridor", "with": {"kf": "ward", "kb": "ward", "k0": "office", "rw": 5.2}}, {"kind": "lobby", "at": [0, 0], "size": ["=W", "=D"], "block": "entry"}, {"block": "wing", "floor": "*", "kind": "ward", "at": [0, 0], "size": ["=W", "=D"]}]
+  }
+}

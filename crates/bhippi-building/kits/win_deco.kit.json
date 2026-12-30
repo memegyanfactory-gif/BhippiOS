@@ -1,7 +1,7 @@
 {
   "about": "Art deco window between stone piers that run up: steel panes, a dark panel with a zigzag above",
-  "with": {"w": 2.8, "h": 3.6, "thick": 0.45, "seed": 1, "pw": 0.34, "pd": 0.24, "sp": 0.95, "stone": "stone", "panel": "wall2", "gold": "gold", "frame": "frame", "n": 3, "ny": 3, "deep": 0.18, "pane": "glass", "last": 0, "w2": "=w-2*pw-0.1", "sill": 0.55, "h2": "=h-sill-sp+0.0", "blind": "=floor(rnd(7)*3)", "bd": "=if(rnd(8)<0.6, rnd(9)*0.8, 0)", "shade": "shade"},
-  "holes": [{"x": 0, "y": "=sill", "w": "=w2", "h": "=h2", "deep": "=deep", "m": "$stone"}],
+  "with": {"free": 99, "w": 2.8, "h": 3.6, "thick": 0.45, "seed": 1, "pw": 0.34, "pd": 0.24, "sp": 0.95, "stone": "stone", "panel": "wall2", "gold": "gold", "frame": "frame", "n": 3, "ny": 3, "deep": 0.18, "pane": "glass", "last": 0, "w2": "=min(w-2*pw-0.1, free)", "sill": 0.55, "h2": "=h-sill-sp+0.0", "blind": "=floor(rnd(7)*3)", "bd": "=if(rnd(8)<0.6, rnd(9)*0.8, 0)", "shade": "shade"},
+  "holes": [{"x": 0, "y": "=sill", "w": "=w2", "h": "=h2", "deep": "=deep"}],
   "parts": [
     {"t": "repeat", "n": 2, "as": "k", "parts": [{"t": "group", "at": ["=(2*k-1)*(w/2-pw/2)", 0, 0], "parts": [
       {"t": "wall", "at": ["=-pw/2", 0, "=pd"], "w": "=pw", "h": "=h", "thick": "=pd", "sides": "lr", "m": "$stone"},

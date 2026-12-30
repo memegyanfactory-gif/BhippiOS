@@ -35,7 +35,7 @@
   "cells": {
     "window": {"kit": "win_port"},
     "door": {"kit": "door_air"},
-    "strip": {"kit": "win_modern", "with": {"w2": "=w-0.5", "h2": 0.9, "sill": 1.2, "n": 1, "drape": 0, "open": 0}}
+    "strip": {"kit": "win_modern", "with": {"w2": "=min(w-0.5, free)", "h2": 0.9, "sill": 1.2, "n": 1, "drape": 0, "open": 0}}
   },
   "corners": {"kit": "pier", "with": {"w2": 0.55, "m": "wall2"}},
   "bands": {

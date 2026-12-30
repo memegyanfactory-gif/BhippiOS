@@ -1,0 +1,38 @@
+{
+  "format": "bhippi-building",
+  "version": 1,
+  "name": "Red Barn",
+  "kind": "Barn",
+  "category": "farm",
+  "order": 810,
+  "style": "farm",
+  "seed": 101,
+  "wear": "old",
+  "about": "Red boards, a gambrel roof, big sliding doors with white crosses, a hay door with a beam",
+  "mats": {
+    "wall": "batten #8c2f26/0.8",
+    "roof": "tin #8d9296/0.6",
+    "ridge": "#8d9296/0.6",
+    "joinery": "#ece8dc/0.6",
+    "door": "batten #8c2f26/0.8",
+    "floor": "boards_wide #8a6f4c/0.85",
+    "inner": "boards_wide #9a7a52/0.9",
+    "ceiling": "boards_wide #9a7a52/0.9"
+  },
+  "blocks": [{"n": "main", "at": [0, 0], "size": [11.0, 16.0], "floors": [4.0]}],
+  "bays": {"front.0": [3.0, 5.0, 3.0], "front.gable": [11.0], "back.0": [3.0, 5.0, 3.0]},
+  "rows": {
+    "front.0": ["small", "gate", "small"],
+    "front.gable": ["hay"],
+    "back.0": ["blank", "gate", "blank"],
+    "left.0": ["small", "small", "small", "small", "small"],
+    "right.0": ["small", "small", "small", "small", "small"]
+  },
+  "cells": {
+    "small": {"kit": "win_casement", "with": {"w2": 0.8, "h2": 0.8, "sill": 1.5, "shutters": 0, "drape": 0, "head": 2, "ny": 2}},
+    "gate": {"kit": "door_barn", "with": {"w2": 3.4, "h2": 3.2}},
+    "hay": {"kit": "door_hay", "with": {}}
+  },
+  "roof": {"kind": "gambrel", "pitch": 62, "pitch2": 28, "ridge": "z", "over": [0.4, 0.5]},
+  "rooms": {"kind": "barn", "plan": [{"kind": "barn", "at": [0, 0], "size": ["=W", "=D"]}]}
+}

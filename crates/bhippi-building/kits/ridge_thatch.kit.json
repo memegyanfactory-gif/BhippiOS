@@ -1,0 +1,4 @@
+{"about": "Thick cut ridge of a straw roof", "with": {"step": 0.6, "m": "ridge", "w": 0.95, "pitch": 50, "t": 0.12}, "step": 0.6, "parts": [
+  {"t": "repeat", "n": 2, "as": "k", "parts": [{"t": "box", "at": [0, "=0.06-sin(pitch)*w/4", "=(2*k-1)*cos(pitch)*w/4"], "size": ["=step+0.002", "=t", "=w/2+0.1"], "rot": ["=(2*k-1)*pitch", 0, 0], "r": 0, "m": "$m"}]},
+  {"t": "repeat", "n": 2, "as": "k", "parts": [{"t": "repeat", "n": 3, "as": "j", "parts": [{"t": "box", "at": ["=(j-1)*step/3", "=0.1-sin(pitch)*w*0.38+0.02", "=(2*k-1)*cos(pitch)*w*0.38"], "size": [0.02, 0.14, 0.05], "rot": ["=(2*k-1)*pitch", 0, 0], "r": 0, "m": "beam"}]}]}
+]}

@@ -1,0 +1,30 @@
+{
+  "format": "bhippi-building",
+  "version": 1,
+  "name": "Palisade Building",
+  "kind": "Art deco skyscraper",
+  "category": "offices",
+  "order": 520,
+  "style": "artdeco",
+  "seed": 13,
+  "about": "Stone piers that run up past dark panels with golden zigzags, three steps back, a crown with a spire",
+  "blocks": [
+    {"n": "main", "at": [0, 0], "size": [28.0, 22.4], "floors": [5.4, 3.6, 3.6, 3.6, 3.6, 3.6, 3.6, 3.6]},
+    {"n": "mid", "at": [0, 0], "size": [19.6, 16.8], "y": 30.8, "floors": [3.6, 3.6, 3.6, 3.6, 3.6, 3.6]},
+    {"n": "top", "at": [0, 0], "size": [11.2, 11.2], "y": 52.4, "floors": [3.6, 3.6, 3.6]},
+    {"n": "crown", "at": [0, 0], "size": [7.0, 7.0], "y": 63.2, "floors": [3.0], "roof": {"kind": "pyramid", "pitch": 66, "m": "copper"}}
+  ],
+  "mats": {"copper": "copper #5f8f7f/0.55"},
+  "rows": {
+    "main.front.0": ["window", "window", "window", "window", "door", "door", "window", "window", "window", "window"],
+    "crown.*.*": ["window", "window"]
+  },
+  "cells": {"door": {"kit": "door_glass", "with": {"w2": 1.8}}},
+  "roof": {
+    "things": [{"kit": {"kit": "roof_ac", "with": {"nf": 2}}, "at": [-11.5, 0]}, {"kit": {"kit": "roof_ac", "with": {"nf": 2}}, "at": [11.5, 0]}]
+  },
+  "rooms": {
+    "kind": "office",
+    "plan": [{"block": "main", "plan": "tower", "with": {"full": 1}}, {"block": "mid", "plan": "tower", "with": {"full": 0, "k0": "office"}}, {"block": "top", "plan": "tower", "with": {"full": 0, "k0": "office"}}]
+  }
+}

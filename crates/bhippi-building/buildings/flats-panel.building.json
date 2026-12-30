@@ -1,0 +1,31 @@
+{
+  "format": "bhippi-building",
+  "version": 1,
+  "name": "Block 7",
+  "kind": "Panel flats",
+  "category": "apartments",
+  "order": 240,
+  "style": "panel",
+  "seed": 52,
+  "about": "Nine floors of concrete panels with loggias, faded colours, washing and a door for each stairwell",
+  "blocks": [{"n": "main", "at": [0, 0], "size": [42.6, 11.6], "floors": 9}],
+  "bays": {"front.*": [3.192, 2.872, 2.5, 2.872, 2.872, 2.872, 2.872, 2.5, 2.872, 2.872, 2.872, 2.872, 2.5, 2.872, 3.188], "back.*": [4.113, 1.95, 2.5, 1.95, 3.793, 3.793, 1.95, 2.5, 1.95, 3.793, 3.793, 1.95, 2.5, 1.95, 4.115], "left.*": 3, "right.*": 3},
+  "cells": {"bath": {"kit": "win_modern", "with": {"w2": 0.7, "h2": 0.7, "sill": 1.45, "n": 1, "drape": 0}}},
+  "rows": {
+    "front.0": ["window", "window", "door", "window", "window", "window", "window", "door", "window", "window", "window", "window", "door", "window", "window"],
+    "front.*": ["window", "loggia", "stair", "loggia", "window", "window", "loggia", "stair", "loggia", "window", "window", "loggia", "stair", "loggia", "window"],
+    "back.*": ["window", "bath", "blank", "bath", "window", "window", "bath", "blank", "bath", "window", "window", "bath", "blank", "bath", "window"],
+    "back.0": ["window", "bath", "blank", "bath", "window", "window", "bath", "blank", "bath", "window", "window", "bath", "blank", "bath", "window"],
+    "left.*": ["blank", "window", "blank"],
+    "right.*": ["blank", "blank", "blank"]
+  },
+  "walls": {"m": {"0": "base"}},
+  "extras": [
+    {"kit": {"kit": "balcony", "with": {"rail": 3, "d": 1.15, "wide": 2.7, "rh": 1.0, "brackets": 0}}, "on": ["front.1-*.1,3,6,8,11,13"], "share": 1.0},
+    {"kit": "ac_unit", "on": ["front.*", "back.*"], "share": 0.22, "at": [1.15, 0, 0]}
+  ],
+  "roof": {
+    "things": [{"kit": "stair_head", "at": [-14, 0]}, {"kit": "stair_head", "at": [0, 0]}, {"kit": "stair_head", "at": [14, 0]}, {"kit": {"kit": "antenna", "with": {"h": 4.0}}, "at": [-8, 2]}, {"kit": {"kit": "antenna", "with": {"h": 4.0}}, "at": [7, 2]}, {"kit": {"kit": "antenna", "with": {"h": 9.0, "tall": 1}}, "at": [18, -2]}]
+  },
+  "rooms": {"kind": "home", "plan": [{"plan": "flats", "with": {"units": 3, "C": 2.5}}]}
+}

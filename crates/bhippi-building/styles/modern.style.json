@@ -36,7 +36,7 @@
   },
   "cells": {
     "window": {"kit": "win_modern", "with": {"h2": 1.4, "sill": 0.95, "drape": 2}},
-    "wide": {"kit": "win_modern", "with": {"w2": "=w-0.4", "h2": 2.35, "sill": 0.05, "n": "=max(2, round(w/1.4))", "drape": 1, "open": 0.5}},
+    "wide": {"kit": "win_modern", "with": {"w2": "=min(w-0.4, free)", "h2": 2.35, "sill": 0.05, "n": "=max(2, round(w/1.4))", "drape": 1, "open": 0.5}},
     "slot": {"kit": "win_modern", "with": {"w2": 0.5, "h2": 2.0, "sill": 0.5, "n": 1, "drape": 0}},
     "door": {"kit": "door_modern"}
   },

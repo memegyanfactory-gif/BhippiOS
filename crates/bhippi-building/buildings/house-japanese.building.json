@@ -1,0 +1,27 @@
+{
+  "format": "bhippi-building",
+  "version": 1,
+  "name": "Kiku House",
+  "kind": "Japanese house",
+  "category": "homes",
+  "order": 160,
+  "style": "japanese",
+  "seed": 19,
+  "about": "Sliding paper screens, mats, a veranda round two sides, heavy tiles",
+  "blocks": [
+    {"n": "main", "at": [0, 0], "size": [12.74, 8.19], "floors": [3.0]}
+  ],
+  "rows": {
+    "main.front.0": ["lattice", "door", "screen", "screen", "screen", "screen", "blank"],
+    "main.right.0": ["blank", "window", "screen", "screen", "blank"],
+    "main.back.0": ["window", "blank", "window", "window", "blank", "window", "blank"],
+    "main.left.0": ["blank", "window", "blank", "lattice"]
+  },
+  "extras": [{"kit": {"kit": "engawa", "with": {"pw": 9.0, "d": 1.1}}, "on": ["main.front.0.4"]}],
+  "rooms": {"kind": "home", "plan": [
+    {"n": "Entrance", "kind": "hall", "at": [0, 0], "size": [3.48, 3.6]}, {"n": "Kitchen", "kind": "kitchen", "at": [0, 3.6], "size": [3.48, "=D-3.6"]},
+    {"n": "Tatami room", "kind": "living", "at": [3.48, 0], "size": [3.64, 4.75]}, {"n": "Dining room", "kind": "dining", "at": [7.12, 0], "size": ["=W-7.12", 4.75]},
+    {"n": "Bath", "kind": "bath", "at": [3.48, 4.75], "size": [1.98, "=D-4.75"]}, {"n": "Bedroom", "kind": "bedroom", "at": [5.46, 4.75], "size": ["=W-5.46", "=D-4.75"]},
+    {"door": [3.48, 1.8], "size": [1.7, 1.9], "kit": "door_slide"}, {"door": [7.12, 2.4], "size": [1.7, 1.9], "kit": "door_slide"}, {"door": [2.0, 3.6], "kit": "door_slide"},
+    {"door": [3.48, 6.4], "kit": "door_slide"}, {"door": [6.3, 4.75], "kit": "door_slide"}, {"door": [9.6, 4.75], "size": [1.7, 1.9], "kit": "door_slide"}]}
+}

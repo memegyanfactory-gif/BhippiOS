@@ -1,0 +1,24 @@
+{
+  "format": "bhippi-building",
+  "version": 1,
+  "name": "Otter Lake Cabin",
+  "kind": "Log cabin",
+  "category": "homes",
+  "order": 140,
+  "style": "log",
+  "seed": 6,
+  "about": "Round logs crossed at the corners, a stone chimney, a deep roof over a porch",
+  "blocks": [{"n": "main", "at": [0, 0], "size": [8.4, 6.4], "floors": [2.7]}],
+  "rows": {
+    "front.0": ["window", "door", "window"],
+    "back.0": ["window", "blank", "window"],
+    "left.0": ["window", "blank"],
+    "right.0": ["window", "window"]
+  },
+  "extras": [{"kit": {"kit": "porch", "with": {"pw": 7.4, "d": 2.0, "h2": 2.3, "rise": 0.4, "rail": 1}}, "on": ["front.0.1"]}],
+  "roof": {"things": [{"kit": {"kit": "chimney", "with": {"w": 1.0, "d": 0.8, "h": 1.5, "pots": 0}}, "at": [3.4, -0.6], "turn": 90}]},
+  "rooms": {
+    "kind": "home",
+    "plan": [{"floor": 0, "kind": "living", "at": [0, 0], "size": ["=W*0.6", "=D"]}, {"floor": 0, "kind": "bedroom", "at": ["=W*0.6", 0], "size": ["=W*0.4", "=D*0.62"]}, {"floor": 0, "kind": "bath", "at": ["=W*0.6", "=D*0.62"], "size": ["=W*0.4", "=D*0.38"]}]
+  }
+}

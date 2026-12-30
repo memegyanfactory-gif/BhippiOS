@@ -1,8 +1,8 @@
 {
   "about": "Modern window: large panes in thin metal frames, the last one opens. drape: 0 none, 1 curtains, 2 roller blind, 3 venetian",
   "with": {
-    "w": 2.4, "h": 3.0, "thick": 0.34, "seed": 1,
-    "w2": "=w-0.9", "h2": 1.5, "sill": 0.9, "n": 2, "deep": 0.14, "t": 0.05, "drape": 2, "open": 0.25,
+    "free": 99, "w": 2.4, "h": 3.0, "thick": 0.34, "seed": 1,
+    "w2": "=min(w-0.9, free)", "h2": 1.5, "sill": 0.9, "n": 2, "deep": 0.14, "t": 0.05, "drape": 2, "open": 0.25,
     "reveal": "wall", "frame": "frame", "stone": "sill", "casing": "lining", "curtain": "curtain", "shade": "shade", "pane": "glass",
     "a": "=w2/2", "pw": "=(w2-t)/n", "ajar": "=if(rnd(11)<open, 20+rnd(12)*65, 0)"
   },

@@ -1,0 +1,30 @@
+{
+  "format": "bhippi-building",
+  "version": 1,
+  "name": "Rue des Lilas 21",
+  "kind": "Paris apartment house",
+  "category": "apartments",
+  "order": 215,
+  "style": "haussmann",
+  "seed": 27,
+  "about": "Pale limestone, long iron balconies on the second and fifth floors, a zinc roof with dormers, a carriage door",
+  "blocks": [{"n": "main", "at": [0, 0], "size": [19.0, 13.0], "floors": [4.2, 3.3, 3.5, 3.3, 3.2]}],
+  "rows": {
+    "front.0": [{"is": "shop", "with": {"sign": "CAFÉ", "awning": 1}}, {"is": "shop", "with": {"sign": "FLEURS"}}, "door", {"is": "shop", "with": {"sign": "LIVRES"}}, {"is": "shop", "with": {"sign": "PAIN", "awning": 1}}],
+    "front.1": "window*7",
+    "front.2": "tall*7",
+    "front.3": "window*7",
+    "front.4": "tall*7",
+    "back.0": ["window", "back", "window", "window", "back", "window"],
+    "back.*": "window*6",
+    "*.*": "blank*"
+  },
+  "bays": {"front.0": [4.0, 4.0, 3.0, 4.0, 4.0]},
+  "cells": {"shop": "shopfront", "back": {"kit": "door_steel", "with": {}}},
+  "extras": [{"kit": {"kit": "balcony", "with": {"wide": 18.2, "d": 0.85, "rail": 1, "things": 0}}, "on": ["front.2.3", "front.4.3"]}],
+  "roof": {
+    "dormers": [{"kit": {"kit": "dormer", "with": {"w": 1.3}}, "side": "front", "bay": "*", "up": 0.55}, {"kit": {"kit": "dormer", "with": {"w": 1.2}}, "side": "back", "bay": "*", "up": 0.55}],
+    "things": [{"kit": {"kit": "chimney", "with": {"w": 2.6, "d": 0.6, "h": 1.8, "pots": 7}}, "at": [9.0, 0], "turn": 90}, {"kit": {"kit": "chimney", "with": {"w": 2.6, "d": 0.6, "h": 1.8, "pots": 7}}, "at": [-9.0, 0], "turn": 90}]
+  },
+  "rooms": {"kind": "home", "plan": [{"plan": "flats", "with": {"units": 1, "shops": 1, "C": 3.0, "stairs": "stairs_dogleg"}}]}
+}

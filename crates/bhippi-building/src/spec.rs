@@ -189,6 +189,7 @@ impl Default for Extra {
 #[serde(default, deny_unknown_fields)]
 pub struct Corner {
     pub kit: Value,
+    pub with: Value,
     /// Only on these floors: `"1-"`.
     pub floors: String,
     pub blocks: Vec<String>,
@@ -314,6 +315,9 @@ pub struct Thing {
     /// front. It stands as deep in the roof as its kit says.
     pub at: P2,
     pub turn: f64,
+    /// The blocks it stands on, `*` for all of them. Without it that is the
+    /// first block, or the one whose own roof it is written in.
+    pub on: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]

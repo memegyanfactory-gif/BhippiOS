@@ -159,6 +159,7 @@ pub(crate) fn walls(work: &mut Work<'_>, at: usize) -> Result<(), String> {
                 let high = if gable { gable_room(&crown, mid) } else { y1 - y0 };
                 for (k, v) in [
                     ("w", x[1] - x[0]),
+                    ("free", clear(&body, &side, x)),
                     ("h", high),
                     ("thick", body.thick),
                     ("floor", f as f64),
@@ -604,10 +605,24 @@ fn gable_band(work: &mut Work<'_>, band: &Band) -> Result<(), String> {
     Ok(())
 }
 
+/// How wide an opening in the middle of a cell may be: it keeps clear of the
+/// next cells and of the wall that comes in at the corner.
+fn clear(body: &Body, side: &Side, x: [f64; 2]) -> f64 {
+    let corner = if side.round.is_some() { 0.2 } else { body.thick + 0.16 };
+    let (lo, hi) = ((x[0] + 0.12).max(corner), (x[1] - 0.12).min(side.len - corner));
+    let mid = (x[0] + x[1]) / 2.0;
+    (2.0 * (mid - lo).min(hi - mid)).max(0.3)
+}
+
 /// What stands on the outer corners.
 pub(crate) fn corners(work: &mut Work<'_>) -> Result<(), String> {
     let Some(corner) = work.b.corners.clone() else { return Ok(()) };
-    let kit = module(work, &corner.kit, 0)?;
+    let kit = if corner.with.is_object() {
+        json!({"kit": corner.kit, "with": corner.with})
+    } else {
+        corner.kit.clone()
+    };
+    let kit = module(work, &kit, 0)?;
     if kit.is_null() {
         return Ok(());
     }

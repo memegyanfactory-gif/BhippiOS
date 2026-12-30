@@ -1,0 +1,42 @@
+{
+  "format": "bhippi-building",
+  "version": 1,
+  "name": "Birch House",
+  "kind": "Modern villa",
+  "category": "homes",
+  "order": 120,
+  "style": "modern",
+  "seed": 5,
+  "about": "White boxes that slide over each other, timber cladding, walls of glass, a roof terrace",
+  "blocks": [
+    {"n": "main", "at": [0, 0], "size": [14.4, 8.6], "floors": [3.1]},
+    {"n": "up", "at": [-1.8, 0.5], "size": [10.4, 8.0], "y": 3.22, "floors": [3.0]},
+    {"n": "garage", "at": [10.4, -0.6], "size": [6.2, 6.6], "floors": [2.8]}
+  ],
+  "walls": {"sides": {"garage.front": "wall2", "garage.right": "wall2"}},
+  "rows": {
+    "main.front.0": ["slot", "door", "wide", "wide"],
+    "main.back.0": ["wide", "wide", "window", "blank"],
+    "main.left.0": ["wide", "blank", "window"],
+    "main.right.0": "blank*",
+    "up.front.0": ["wide", "wide", "slot"],
+    "up.back.0": ["window", "wide", "window"],
+    "up.left.0": ["blank", "window"],
+    "up.right.0": ["window", "blank"],
+    "garage.front.0": ["gate"],
+    "garage.back.0": ["blank", "back"],
+    "garage.right.0": "blank*",
+    "garage.left.0": "blank*"
+  },
+  "bays": {"garage.front.0": [6.2], "garage.back.0": [3.1, 3.1]},
+  "cells": {
+    "gate": {"kit": "door_garage", "with": {"w2": 5.0, "h2": 2.3, "kind": 0, "door": "wall2"}},
+    "back": {"kit": "door_steel", "with": {"lamp": 1}}
+  },
+  "extras": [{"kit": {"kit": "balcony", "with": {"rail": 2, "d": 1.5, "wide": 6.2, "things": 1}}, "on": ["up.front.0.0"], "at": [1.7, 0, 0]}],
+  "roof": {"things": []},
+  "rooms": {
+    "kind": "home",
+    "plan": [{"block": "main", "plan": "house", "with": {"stairs": "stairs_plain"}}, {"block": "garage", "kind": "garage", "at": [0, 0], "size": ["=W", "=D"]}]
+  }
+}

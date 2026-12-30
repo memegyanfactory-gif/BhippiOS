@@ -1,0 +1,34 @@
+{
+  "format": "bhippi-building",
+  "version": 1,
+  "name": "Clover Farm",
+  "kind": "Farmhouse",
+  "category": "homes",
+  "order": 130,
+  "style": "farm",
+  "seed": 12,
+  "about": "White boards, green shutters, a porch with a swing along the front, a fieldstone chimney",
+  "blocks": [
+    {"n": "main", "at": [0, 0], "size": [12.6, 8.4], "floors": [2.95, 2.7]},
+    {"n": "wing", "at": [-1.5, -6.6], "size": [6.4, 4.9], "floors": [2.7]}
+  ],
+  "rows": {
+    "main.front.0": ["window", "window", "door", "window", "window"],
+    "main.front.*": ["window", "window", "window", "window", "window"],
+    "main.back.0": ["window", "blank", "blank", "blank", "window"],
+    "main.back.*": ["window", "window", "window", "window"],
+    "main.left.*": ["window", "window"],
+    "main.right.*": ["window", "window"],
+    "wing.back.0": ["window", "back"],
+    "wing.left.0": ["window", "window"],
+    "wing.right.0": ["window", "blank"]
+  },
+  "cells": {"back": {"kit": "door_panel", "with": {"surround": 0, "steps": 1, "w2": 0.9, "fan": 0}}},
+  "nodes": [],
+  "extras": [{"kit": {"kit": "porch", "with": {"pw": 11.6, "d": 2.3, "h2": 2.6, "rise": 0.45, "rail": 1, "swing": 1}}, "on": ["main.front.0.2"]}],
+  "roof": {
+    "dormers": [{"kit": {"kit": "dormer", "with": {"w": 1.3, "wh": 1.1}}, "side": "front", "bay": "1,3", "up": 0.35}],
+    "things": [{"kit": {"kit": "chimney", "with": {"h": 1.6, "pots": 1}}, "at": [5.6, 0], "turn": 90}]
+  },
+  "rooms": {"kind": "home", "plan": [{"plan": "house", "with": {"stairs": "stairs_plain"}}]}
+}

@@ -1,0 +1,23 @@
+{
+  "format": "bhippi-building",
+  "version": 1,
+  "name": "Meridian Tower",
+  "kind": "Glass office tower",
+  "category": "offices",
+  "order": 510,
+  "style": "glass",
+  "seed": 9,
+  "about": "Eighteen floors of glass round a core of lifts and stairs, a lobby, plant and a mast on top",
+  "vars": {"storeys": 18},
+  "blocks": [
+    {"n": "main", "at": [0, 0], "size": [27.0, 21.0], "floors": "=storeys"},
+    {"n": "crown", "at": [0, 0], "size": [15.0, 11.0], "y": "=5.3+(storeys-1)*3.7", "floors": [4.2]}
+  ],
+  "rows": {"main.front.0": ["window", "window", "window", "window", "door", "window", "window", "window", "window"], "crown.*.*": "panel*"},
+  "cells": {"panel": {"kit": "win_curtain", "with": {"pane": "wall", "blind": 0}}, "door": {"kit": "door_glass", "with": {"w2": 2.6}}},
+  "roof": {
+    "things": [{"kit": {"kit": "roof_ac", "with": {"nf": 2}}, "at": [-10, 6]}, {"kit": {"kit": "roof_ac", "with": {"nf": 2}}, "at": [-10, -6]}, {"kit": {"kit": "roof_ac", "with": {"nf": 2}}, "at": [10, 6]}, {"kit": {"kit": "roof_ac", "with": {"nf": 2}}, "at": [10, -6]}, {"kit": {"kit": "antenna", "with": {"h": 12, "tall": 1}}, "at": [0, 0]}]
+  },
+  "rooms": {"kind": "office", "plan": [{"block": "main", "plan": "tower"}]},
+  "knobs": [{"n": "Floors", "key": "vars.storeys", "min": 6, "max": 40, "step": 1}]
+}

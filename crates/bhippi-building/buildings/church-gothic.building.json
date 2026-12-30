@@ -1,0 +1,41 @@
+{
+  "format": "bhippi-building",
+  "version": 1,
+  "name": "St Alban's Church",
+  "kind": "Gothic church",
+  "category": "churches",
+  "order": 710,
+  "style": "gothic",
+  "seed": 97,
+  "about": "Nave with pointed windows and buttresses, a tower with a spire, a rose window, oak doors",
+  "blocks": [
+    {"n": "nave", "at": [0, 0], "size": [12.0, 26.0], "floors": [9.0]},
+    {"n": "tower", "at": [0, 15.6], "size": [7.4, 7.0], "floors": [9.0, 6.0, 6.5], "roof": {"kind": "pyramid", "pitch": 74, "over": [0.2, 0.2]}},
+    {"n": "choir", "at": [0, -16.0], "size": [8.4, 7.0], "floors": [7.4]}
+  ],
+  "bays": {"tower.*.*": [7.4], "nave.left.0": [4.3, 4.3, 4.3, 4.3, 4.3, 4.5], "nave.right.0": [4.5, 4.3, 4.3, 4.3, 4.3, 4.3]},
+  "rows": {
+    "tower.front.0": ["door"],
+    "tower.front.1": ["rose"],
+    "tower.*.2": ["belfry"],
+    "tower.*.*": "blank*",
+    "nave.front.0": ["blank", "blank", "blank"],
+    "nave.back.0": "blank*",
+    "choir.back.0": ["window"],
+    "choir.*.0": ["window", "window"]
+  },
+  "cells": {
+    "rose": {"kit": "win_rose", "with": {"d": 3.0, "y": 2.6}},
+    "belfry": {"kit": "win_lancet", "with": {"w2": 1.6, "h2": 2.6, "sill": 1.4, "louvre": 1}},
+    "blank": {}
+  },
+  "extras": [
+    {"kit": {"kit": "buttress", "with": {"h2": 7.0}}, "on": ["nave.left.0", "nave.right.0", "choir.left.0", "choir.right.0"], "at": [2.15, 0, 0]}
+  ],
+  "roof": {"things": [{"kit": {"kit": "cross_iron", "with": {"h": 1.8}}, "at": [0, 15.6]}]},
+  "rooms": {
+    "kind": "church",
+    "slab": 0.4,
+    "plan": [{"kind": "church", "at": [0, 0], "size": ["=W", "=D"], "block": "nave"}, {"kind": "empty", "at": [0, 0], "size": ["=W", "=D"], "block": "tower"}, {"kind": "altar", "at": [0, 0], "size": ["=W", "=D"], "block": "choir"}]
+  }
+}

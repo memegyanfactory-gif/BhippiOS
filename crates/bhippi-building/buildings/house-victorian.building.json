@@ -1,0 +1,31 @@
+{
+  "format": "bhippi-building",
+  "version": 1,
+  "name": "Wisteria Terrace",
+  "kind": "Victorian terraced house",
+  "category": "homes",
+  "order": 110,
+  "style": "victorian",
+  "seed": 21,
+  "about": "Narrow town house: hall and stairs on one side, front room with a bay, kitchen at the back",
+  "blocks": [{"n": "main", "at": [0, 0], "size": [6.4, 10.2], "floors": [3.2, 3.0, 2.7]}],
+  "bays": {"front.0": [2.2, 4.2], "front.*": [2.2, 2.1, 2.1]},
+  "rows": {
+    "front.0": ["door", "bay"],
+    "front.1": ["window", "window", "window"],
+    "front.2": ["window", "window", "window"],
+    "back.0": ["window", "doorback"],
+    "back.*": ["window", "window"],
+    "*.*": "blank*"
+  },
+  "cells": {
+    "bay": {"kit": "bay_window", "with": {}},
+    "pair": {"kit": "win_sash", "with": {"w2": 1.05, "h2": 1.6, "sill": 0.75, "head": 1, "nx": 2, "ny": 1, "arch": 0.12}},
+    "doorback": {"kit": "door_panel", "with": {"surround": 0, "fan": 0.35, "steps": 1, "w2": 0.95}}
+  },
+  "roof": {
+    "dormers": [{"kit": {"kit": "dormer", "with": {"w": 1.4}}, "side": "back", "bay": "0", "up": 0.9}],
+    "things": [{"kit": "chimney", "at": [2.8, 1.5], "turn": 90}, {"kit": "chimney", "at": [2.8, -2.5], "turn": 90}]
+  },
+  "rooms": {"kind": "home", "plan": [{"plan": "row"}]}
+}

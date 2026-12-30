@@ -1,6 +1,6 @@
 {
-  "about": "Flats left and right of a stairwell; wide blocks have several such houses side by side. ground: flats, or a kind of one big room there",
-  "with": {"units": "=max(1, round(W/15.5))", "U": "=W/units", "C": 2.75, "L": "=(U-C)/2", "zf": "=D*0.52", "bw": "=max(1.7, L*0.26)", "kw": "=(L-bw)*0.46", "sd": "=min(4.6, D*0.5)", "stairs": "stairs_plain", "shops": 0, "shop": "shop"},
+  "about": "Flats left and right of a stairwell; wide blocks have several such houses side by side. shops 1: a shop on the ground instead, of the kind `shop`",
+  "with": {"units": "=max(1, floor(W/13.4+0.12))", "U": "=W/units", "C": 2.75, "L": "=(U-C)/2", "zf": "=D*0.52", "bw": "=max(1.7, L*0.26)", "kw": "=(L-bw)*0.46", "sd": "=min(4.6, D*0.5)", "zb": "=min(4.0, D*0.38)", "kd": 2.4, "stairs": "stairs_plain", "shops": 0, "shop": "shop"},
   "rooms": [
     {"repeat": "=units", "as": "u", "rooms": [
       {"with": {"X": "=u*U"}, "rooms": [
@@ -8,17 +8,29 @@
         {"floor": "1-*", "kind": "stairwell", "at": ["=X+L", 0], "size": ["=C", "=D"], "view": []},
         {"floor": "*", "if": "=floor<floors-1", "stairs": true, "at": ["=X+L+0.08", "=D-sd-0.1"], "size": ["=C-0.3", "=sd"], "kit": "$stairs"},
         {"repeat": 2, "as": "k", "rooms": [
-          {"with": {"x0": "=X+k*(L+C)", "say": "=(u==0)*(k==0)"}, "rooms": [
+          {"with": {"x0": "=X+k*(L+C)"}, "rooms": [
             {"if": "=shops", "rooms": [{"floor": 0, "n": "Shop", "kind": "$shop", "at": ["=x0", 0], "size": ["=L", "=D"]}]},
             {"if": "=1-shops", "rooms": [
-              {"floor": 0, "kind": "living", "at": ["=x0", 0], "size": ["=L", "=zf"]},
-              {"floor": 0, "kind": "kitchen", "at": ["=x0+k*(L-kw)", "=zf"], "size": ["=kw", "=D-zf"]},
-              {"floor": 0, "kind": "bath", "at": ["=x0+if(k, L-kw-bw, kw)", "=zf"], "size": ["=bw", "=D-zf"]},
-              {"floor": 0, "kind": "bedroom", "at": ["=x0+if(k, 0, kw+bw)", "=zf"], "size": ["=L-kw-bw", "=D-zf"]}]},
-            {"floor": "1-*", "kind": "living", "at": ["=x0", 0], "size": ["=L", "=zf"]},
-            {"floor": "1-*", "kind": "kitchen", "at": ["=x0+k*(L-kw)", "=zf"], "size": ["=kw", "=D-zf"]},
-            {"floor": "1-*", "kind": "bath", "at": ["=x0+if(k, L-kw-bw, kw)", "=zf"], "size": ["=bw", "=D-zf"]},
-            {"floor": "1-*", "kind": "bedroom", "at": ["=x0+if(k, 0, kw+bw)", "=zf"], "size": ["=L-kw-bw", "=D-zf"]}
+              {"if": "=L>7", "rooms": [
+                {"floor": 0, "kind": "living", "at": ["=x0", 0], "size": ["=L", "=zf"]},
+                {"floor": 0, "kind": "kitchen", "at": ["=x0+k*(L-kw)", "=zf"], "size": ["=kw", "=D-zf"]},
+                {"floor": 0, "kind": "bath", "at": ["=x0+if(k, L-kw-bw, kw)", "=zf"], "size": ["=bw", "=D-zf"]},
+                {"floor": 0, "kind": "bedroom", "at": ["=x0+if(k, 0, kw+bw)", "=zf"], "size": ["=L-kw-bw", "=D-zf"]}]},
+              {"if": "=L<=7", "rooms": [
+                {"floor": 0, "kind": "living", "at": ["=x0", 0], "size": ["=L", "=D-zb-kd"]},
+                {"floor": 0, "kind": "kitchen", "at": ["=x0", "=D-zb-kd"], "size": ["=L", "=kd"]},
+                {"floor": 0, "kind": "bedroom", "at": ["=x0+k*1.95", "=D-zb"], "size": ["=L-1.95", "=zb"]},
+                {"floor": 0, "kind": "bath", "at": ["=x0+(1-k)*(L-1.95)", "=D-zb"], "size": [1.95, "=zb"]}]}]},
+            {"if": "=L>7", "rooms": [
+              {"floor": "1-*", "kind": "living", "at": ["=x0", 0], "size": ["=L", "=zf"]},
+              {"floor": "1-*", "kind": "kitchen", "at": ["=x0+k*(L-kw)", "=zf"], "size": ["=kw", "=D-zf"]},
+              {"floor": "1-*", "kind": "bath", "at": ["=x0+if(k, L-kw-bw, kw)", "=zf"], "size": ["=bw", "=D-zf"]},
+              {"floor": "1-*", "kind": "bedroom", "at": ["=x0+if(k, 0, kw+bw)", "=zf"], "size": ["=L-kw-bw", "=D-zf"]}]},
+            {"if": "=L<=7", "rooms": [
+              {"floor": "1-*", "kind": "living", "at": ["=x0", 0], "size": ["=L", "=D-zb-kd"]},
+              {"floor": "1-*", "kind": "kitchen", "at": ["=x0", "=D-zb-kd"], "size": ["=L", "=kd"]},
+              {"floor": "1-*", "kind": "bedroom", "at": ["=x0+k*1.95", "=D-zb"], "size": ["=L-1.95", "=zb"]},
+              {"floor": "1-*", "kind": "bath", "at": ["=x0+(1-k)*(L-1.95)", "=D-zb"], "size": [1.95, "=zb"]}]}
           ]}]}
       ]}]}
   ]

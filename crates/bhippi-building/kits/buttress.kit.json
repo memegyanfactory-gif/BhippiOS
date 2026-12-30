@@ -1,0 +1,11 @@
+{
+  "about": "Stepped buttress of a church: two set-offs with sloping tops. h2: height, out: how far it stands out at the foot",
+  "with": {"h2": 7.0, "out": 1.15, "bw": 0.85, "stone": "wall", "cap": "stone", "w": 4, "h": 9, "seed": 1},
+  "parts": [
+    {"t": "wall", "at": ["=-bw/2", -0.5, "=out"], "w": "=bw", "h": "=h2*0.5+0.5", "thick": "=out", "sides": "lr", "m": "$stone"},
+    {"t": "wall", "at": ["=-bw/2+0.06", "=h2*0.5", "=out*0.62"], "w": "=bw-0.12", "h": "=h2*0.36", "thick": "=out*0.62", "sides": "lr", "m": "$stone"},
+    {"t": "slab", "v": "s", "p": [["=out+0.05", "=h2*0.5-0.02"], ["=out+0.05", "=h2*0.5+0.08"], ["=out*0.6", "=h2*0.5+0.52"], ["=out*0.6", "=h2*0.5-0.02"]], "at": 0, "thick": "=bw+0.08", "r": 0.008, "m": "$cap"},
+    {"t": "slab", "v": "s", "p": [["=out*0.62+0.05", "=h2*0.86-0.02"], ["=out*0.62+0.05", "=h2*0.86+0.08"], [-0.02, "=h2"], [-0.02, "=h2*0.86-0.02"]], "at": 0, "thick": "=bw-0.04", "r": 0.008, "m": "$cap"},
+    {"t": "wall", "at": ["=-bw/2-0.06", -0.5, "=out+0.08"], "w": "=bw+0.12", "h": 1.0, "thick": "=out+0.08", "sides": "lrt", "m": "$cap"}
+  ]
+}

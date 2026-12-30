@@ -1,7 +1,7 @@
 {
   "about": "Sliding paper screens between dark posts, for a window or (door 1) down to the floor; one of them stands open",
-  "with": {"w": 1.82, "h": 2.8, "thick": 0.16, "seed": 1, "door": 0, "sill": 0.75, "h2": 1.25, "frame": "frame", "paper": "paper", "beam": "beam",
-    "y0": "=if(door, 0.02, sill)", "hh": "=if(door, 1.9, h2)", "w2": "=w-0.24", "sl": "=w2/2+0.02", "ajar": "=if(rnd(3)<0.45, 0.3+0.6*rnd(4), 0)", "open": 0.4, "k0": "=floor(rnd(5)*2)"},
+  "with": {"free": 99, "w": 1.82, "h": 2.8, "thick": 0.16, "seed": 1, "door": 0, "sill": 0.75, "h2": 1.25, "frame": "frame", "paper": "paper", "beam": "beam",
+    "y0": "=if(door, 0.02, sill)", "hh": "=if(door, 1.9, h2)", "w2": "=min(w-0.24, free)", "sl": "=w2/2+0.02", "ajar": "=if(rnd(3)<0.45, 0.3+0.6*rnd(4), 0)", "open": 0.4, "k0": "=floor(rnd(5)*2)"},
   "holes": [{"x": 0, "y": "=if(door, 0, sill)", "w": "=w2", "h": "=hh+0.02", "deep": 0.02, "door": "=door"}],
   "parts": [
     {"t": "repeat", "n": 2, "as": "k", "parts": [{"t": "box", "at": ["=(2*k-1)*w/2", "=h/2", 0.012], "size": [0.13, "=h", 0.06], "r": 0.004, "m": "$beam"}]},

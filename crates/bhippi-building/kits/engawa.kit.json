@@ -1,0 +1,15 @@
+{
+  "about": "Veranda of a Japanese house: a deck on short posts under the eaves, a stone to step up",
+  "with": {"w": 1.82, "h": 3.0, "base": 0.55, "pw": 7.0, "d": 1.05, "deck": "deck", "beam": "beam", "stone": "stone", "n": "=max(2, round(pw/1.82))", "posts": 1, "ph": "=h-0.35"},
+  "parts": [
+    {"t": "repeat", "n": "=round(d/0.13)", "as": "i", "parts": [{"t": "box", "at": [0, -0.04, "=0.07+i*0.13+0.02"], "size": ["=pw", 0.035, 0.122], "r": 0, "m": "$deck"}]},
+    {"t": "box", "at": [0, -0.11, "=d-0.02"], "size": ["=pw", 0.11, 0.05], "r": 0, "m": "$beam"},
+    {"t": "repeat", "n": "=n+1", "as": "i", "parts": [
+      {"t": "box", "at": ["=-pw/2+0.06+i*(pw-0.12)/n", "=-(base+0.05)/2-0.04", "=d-0.09"], "size": [0.1, "=base-0.05", 0.1], "r": 0, "m": "$beam"},
+      {"t": "box", "at": ["=-pw/2+0.06+i*(pw-0.12)/n", "=-base+0.03", "=d-0.09"], "size": [0.24, 0.08, 0.24], "r": 0, "m": "$stone"},
+      {"t": "if", "is": "=posts*(mod(i, 2)==0)", "parts": [{"t": "box", "at": ["=-pw/2+0.06+i*(pw-0.12)/n", "=ph/2-0.03", "=d-0.09"], "size": [0.1, "=ph", 0.1], "r": 0, "m": "$beam"}]}]},
+    {"t": "if", "is": "=posts", "parts": [{"t": "box", "at": [0, "=ph-0.05", "=d-0.09"], "size": ["=pw", 0.14, 0.09], "r": 0, "m": "$beam"}]},
+    {"t": "box", "at": ["=pw*0.12", "=-base+0.12", "=d+0.32"], "size": [1.0, 0.24, 0.45], "r": 0.03, "m": "$stone"}
+  ],
+  "places": [{"n": "sit", "at": ["=-pw*0.2", -0.02, "=d-0.1"], "yaw": 0}]
+}
