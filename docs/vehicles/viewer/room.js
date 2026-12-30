@@ -9,32 +9,36 @@
 (() => {
   const BV = window.BV, { V, S } = BV, LUM = [0.2126, 0.7152, 0.0722], lum = (c) => c[0] * LUM[0] + c[1] * LUM[1] + c[2] * LUM[2], PLACES = 6000, STOREYS = 18000;
 
-  const HEAD = BV.TREE + BV.S.VOL + `
-uniform vec3 uD,uN,uFloorL;uniform vec4 uC;uniform float uW,uRowsP;uniform samplerCube tEnv;uniform sampler2D tPts;
+  // Many rays in one go: `uA` holds, three to a ray, where it goes or comes from
+  // and how wide that is, which way it faces, and how bright it is.
+  const MANY = 32, HEAD = BV.TREE + BV.S.VOL + `
+uniform vec4 uA[${MANY * 3}];uniform int uMany;uniform vec3 uFloorL;uniform float uRowsP;uniform samplerCube tEnv;uniform sampler2D tPts;
 layout(location=0)out vec4 o0;layout(location=1)out vec4 o1;layout(location=2)out vec4 o2;layout(location=3)out vec4 o3;layout(location=4)out vec4 o4;layout(location=5)out vec4 o5;layout(location=6)out vec4 o6;
 vec4 pt(int v,int k){return texelFetch(tPts,ivec2(v&1023,(v>>10)+int(uRowsP)*k),0);}
 // This pixel's place in the room.
 vec3 place(){ivec2 i=ivec2(gl_FragCoord.xy);int n=int(uVolN.x);return uVolLo+(vec3(i.x%n,i.y,i.x/n)+.5)*uVolC;}
-void give(vec3 d,vec4 l){o0=l*max(d.x,0.);o1=l*max(-d.x,0.);o2=l*max(d.y,0.);o3=l*max(-d.y,0.);o4=l*max(d.z,0.);o5=l*max(-d.z,0.);o6=vec4(0);}
+void give(vec3 d,vec4 l){o0+=l*max(d.x,0.);o1+=l*max(-d.x,0.);o2+=l*max(d.y,0.);o3+=l*max(-d.y,0.);o4+=l*max(d.z,0.);o5+=l*max(-d.z,0.);}
 vec4 back(Hit h,out vec3 n){vec3 k=vec3(1.-h.b.x-h.b.y,h.b),a=vec3(0);n=vec3(0);for(int j=0;j<3;j++){n+=pt(h.v[j],0).xyz*k[j];a+=pt(h.v[j],1).rgb*k[j];}n=normalize(n);return vec4(a,dot(a,vec3(.2126,.7152,.0722)));}
 vec3 outside(Hit h){vec3 k=vec3(1.-h.b.x-h.b.y,h.b),e=vec3(0);for(int j=0;j<3;j++)e+=pt(h.v[j],2).rgb*k[j];return e;}
 vec3 sky(vec3 d){return mix(textureLod(tEnv,d,3.5).rgb,uFloorL,smoothstep(.02,-.10,d.y));}
+void ray(vec3 p,vec3 D,float W,vec3 N,vec4 C);
+void main(){o0=o1=o2=o3=o4=o5=o6=vec4(0);vec3 p=place();for(int i=0;i<uMany;i++)ray(p,uA[i*3].xyz,uA[i*3].w,uA[i*3+1].xyz,uA[i*3+2]);}
 `;
   // Is the way to the next place free?
-  S.roomLinkF = HEAD + `void main(){vec3 p=place();Hit h;vec3 c;bool shut=meet(p,normalize(uD),length(uD),true,h,c);o0=shut||min(c.r,min(c.g,c.b))<.999?vec4(0):uC;o1=o2=o3=o4=o5=o6=vec4(0);}`;
+  S.roomLinkF = HEAD + `void ray(vec3 p,vec3 D,float W,vec3 N,vec4 C){Hit h;vec3 c;bool shut=meet(p,normalize(D),length(D),true,h,c);if(!shut&&min(c.r,min(c.g,c.b))>=.999)o0+=C;}`;
   // From one place that shines, a lamp or a spot the sun has lit.
-  S.roomLampF = HEAD + `void main(){vec3 p=place(),q=uD-p;float l=dot(q,q),t=sqrt(l);q/=t;float s=uN==vec3(0)?1.:-dot(uN,q);if(s<=.004)discard;Hit h;vec3 c;if(meet(p,q,t-.02,true,h,c))discard;give(q,uC*vec4(c,c.g)*(s/(l+uW)));}`;
+  S.roomLampF = HEAD + `void ray(vec3 p,vec3 D,float W,vec3 N,vec4 C){vec3 q=D-p;float l=dot(q,q),t=sqrt(l);q/=t;float s=N==vec3(0)?1.:-dot(N,q);if(s<=.004)return;Hit h;vec3 c;if(meet(p,q,t-.02,true,h,c))return;give(q,C*vec4(c,c.g)*(s/(l+W)));}`;
   // Through a place on a window: what one sees there, the sky or what the
   // vehicle itself shows in the sun.
-  S.roomPaneF = HEAD + `void main(){vec3 p=place(),q=uD-p;float l=dot(q,q),t=sqrt(l);q/=t;float s=-dot(uN,q);if(s<=.004)discard;Hit h;vec3 c,n;bool got=meet(p,q,1e9,false,h,c);if(got&&h.t<t-.02)discard;
- vec3 e;if(got){vec4 a=back(h,n);e=a.rgb*outside(h)/3.14159;}else e=sky(q);give(q,vec4(e*c,0.)*(s*uW/(l+.5*uW)));}`;
+  S.roomPaneF = HEAD + `void ray(vec3 p,vec3 D,float W,vec3 N,vec4 C){vec3 q=D-p;float l=dot(q,q),t=sqrt(l);q/=t;float s=-dot(N,q);if(s<=.004)return;Hit h;vec3 c,n;bool got=meet(p,q,1e9,false,h,c);if(got&&h.t<t-.02)return;
+ vec3 e;if(got){vec4 a=back(h,n);e=a.rgb*outside(h)/3.14159;}else e=sky(q);give(q,vec4(e*c,0.)*(s*W/(l+.5*W)));}`;
   // What comes from one direction: off a wall, or through a door.
-  S.roomF = HEAD + `void main(){vec3 p=place();Hit h;vec3 c,n;vec4 l=vec4(0);float bad=0.,free=0.;
- if(meet(p,uD,1e9,false,h,c)){vec4 a=back(h,n);vec3 q=p+uD*h.t,r=.3*uVolC;if(h.back)bad=1.;if(dot(n,uD)>0.)n=-n;
+  S.roomF = HEAD + `void ray(vec3 p,vec3 D,float W,vec3 N,vec4 C){Hit h;vec3 c,n;vec4 l=vec4(0);float bad=0.,free=0.;
+ if(meet(p,D,1e9,false,h,c)){vec4 a=back(h,n);vec3 q=p+D*h.t,r=.3*uVolC;if(h.back)bad=1.;if(dot(n,D)>0.)n=-n;
   bool here=all(greaterThan(q,uVolLo-r))&&all(lessThan(q,uVolLo+uVolN*uVolC+r));
-  if(min(c.r,min(c.g,c.b))>.999||uC.x<.5){l=(here?roomLight(q,n):vec4(outside(h),0.))*a/3.14159;if(h.back)l*=.3;}
- }else if(min(c.r,min(c.g,c.b))>.999||uC.x<.5){l.rgb=sky(uD)*c;free=1.;}
- give(uD,l*uW);o6=vec4(bad*uC.w,free*uC.w,0.,0.);}`;
+  if(min(c.r,min(c.g,c.b))>.999||C.x<.5){l=(here?roomLight(q,n):vec4(outside(h),0.))*a/3.14159;if(h.back)l*=.3;}
+ }else if(min(c.r,min(c.g,c.b))>.999||C.x<.5){l.rgb=sky(D)*c;free=1.;}
+ give(D,l*W);o6+=vec4(bad*C.w,free*C.w,0.,0.);}`;
 
   const ways = (n, turn) => Array.from({ length: n }, (_, i) => { const y = 1 - (2 * i + 1) / n, r = Math.sqrt(1 - y * y), a = i * 2.39996323 + turn; return [r * Math.cos(a), y, r * Math.sin(a)]; });
 
@@ -120,11 +124,15 @@ vec3 sky(vec3 d){return mix(textureLod(tEnv,d,3.5).rgb,uFloorL,smoothstep(.02,-.
     clear(i) { const gl = this.car.g.gl; gl.bindFramebuffer(gl.FRAMEBUFFER, this.f[i]); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); }
     drop() { const gl = this.car.g.gl; if (this.t) for (const t of this.t) gl.deleteTexture(t); if (this.f) for (const f of this.f) gl.deleteFramebuffer(f); if (this.t) this.car.g.forget(); this.t = this.f = null; }
     free() { this.drop(); const gl = this.car.g.gl; for (const k of ['vol', 'seen', 'sharp']) if (this[k]) { gl.deleteTexture(this[k]); this[k] = null; } this.car.g.forget(); this.ready = false; this.seenAs = null; }
-    read(i, k) { const gl = this.car.g.gl, a = new Float32Array(this.count * 4); gl.bindFramebuffer(gl.FRAMEBUFFER, this.f[i]); gl.readBuffer(gl.COLOR_ATTACHMENT0 + k); gl.readPixels(0, 0, this.w, this.h, gl.RGBA, gl.FLOAT, a); gl.readBuffer(gl.COLOR_ATTACHMENT0); return a; }
+    // All of a frame at once: the page waits for the card one time, not seven.
+    read(i, n) { return this.car.g.ask(this.f[i], this.w, this.h, Array.from({ length: n }, (_, k) => k)).take(); }
     pass(list) {
       const car = this.car, g = car.g, gl = g.gl, F = { 0: S.roomLinkF, 1: S.roomLampF, 2: S.roomPaneF, 3: S.roomF };
       gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); g.bind('tTree', car.tTree); g.bind('tPts', car.tPts); g.bind('tEnv', this.place.cube, true); g.bind('tVol', this.vol); let now = -1, p;
-      for (const q of list) { g.into(this.f[q.to || 0], this.w, this.h); if (q.kind !== now) { now = q.kind; p = g.use(g.program(S.fill, F[now]), { ...this.values, uTree: car.treeAt, uRowsP: car.rows, uFloorL: this.place.floorL }); } g.put(p, { uD: q.d, uN: q.n || [0, 0, 0], uC: q.c, uW: q.w || 0 }); g.fill(); }
+      const A = new Float32Array(MANY * 12); for (let i = 0; i < list.length; ) {
+        const q = list[i]; g.into(this.f[q.to || 0], this.w, this.h); if (q.kind !== now) { now = q.kind; p = g.use(g.program(S.fill, F[now]), { ...this.values, uTree: car.treeAt, uRowsP: car.rows, uFloorL: this.place.floorL }); }
+        let n = 0; for (; n < MANY && i < list.length && list[i].kind === now; n++, i++) { const l = list[i]; A.set(l.d, n * 12); A[n * 12 + 3] = l.w || 0; A.set(l.n || [0, 0, 0], n * 12 + 4); A.set(l.c, n * 12 + 8); } g.put(p, { uA: A, uMany: n }); g.fill();
+      }
       gl.disable(gl.BLEND);
     }
     step(n) {
@@ -137,13 +145,14 @@ vec3 sky(vec3 d){return mix(textureLod(tEnv,d,3.5).rgb,uFloorL,smoothstep(.02,-.
         this.i = 0;
       }
       const some = this.work.slice(this.i, this.i + n); this.pass(some); this.i += some.length; if (this.i < this.work.length) return false; this.work = null;
-      if (this.phase === 0) { this.reach(this.read(0, 0)); this.clear(0); } else {
-        if (this.phase < 3) this.first = [0, 1, 2, 3, 4, 5].map((k) => this.read(0, k)); let more = null; if (this.phase === 1) { this.phase++; return n > 300 ? this.step(n) : false; }
-        if (this.phase > 2) { more = [0, 1, 2, 3, 4, 5].map((k) => this.read(1, k)); if (this.phase === 3) { const s = this.read(1, 6); // Behind a wall, or out in the open before a door.
+      if (this.phase === 0) { this.reach(this.read(0, 1)[0]); this.clear(0); } else {
+        if (this.phase < 3) this.first = this.read(0, 6); let more = null; if (this.phase === 1) { this.phase++; return n > 300 ? this.step(n) : false; }
+        if (this.phase > 2) { more = this.read(1, this.phase === 3 ? 7 : 6); if (this.phase === 3) { const s = more[6]; this.spill = null; // Behind a wall, or out in the open before a door.
           for (let i = 0; i < this.count; i++) if (s[i * 4] > 0.30 || s[i * 4 + 1] > 0.42) this.ok[i] = 0; } }
         this.fill(more);
       }
-      if (this.phase === 5) { this.drop(); this.first = null; this.done = this.ready = true; return true; }
+      // Light straight from lamps and windows is enough for a first look.
+      if (this.phase > 1) this.ready = true; if (this.phase === 5) { this.drop(); this.first = this.spill = null; this.done = true; return true; }
       this.phase++; return n > 300 ? this.step(n) : false;
     }
     // What one sees from the seat tells how bright the picture is taken: most of
@@ -163,6 +172,7 @@ vec3 sky(vec3 d){return mix(textureLod(tEnv,d,3.5).rgb,uFloorL,smoothstep(.02,-.
     // Which places belong to the room: those one gets to from the eye without
     // going through a wall.
     reach(free) {
+      this.spill = null;
       const [a, b, c] = this.n, ok = (this.ok = new Uint8Array(this.count)), q = [], cell = (x, k) => Math.max(0, Math.min(this.n[k] - 1, Math.floor((x - this.lo[k]) / this.c[k]))), e = this.eye.map(cell);
       for (let dz = -1; dz < 2; dz++) for (let dy = -1; dy < 2; dy++) for (let dx = -1; dx < 2; dx++) { const p = [e[0] + dx, e[1] + dy, e[2] + dz]; if (p.some((x, k) => x < 0 || x >= this.n[k])) continue; const i = this.index(...p), at = this.at(i), d = V.sub(at, this.eye), l = V.len(d); if (ok[i] || (l > 1e-6 && BV.cast(this.car.tree, this.eye, V.mul(d, 1 / l), l, true))) continue; ok[i] = 1; q.push(p); }
       while (q.length) { const [x, y, z] = q.pop(), i = this.index(x, y, z) * 4; for (const [k, s] of [[0, 1], [0, -1], [1, 1], [1, -1], [2, 1], [2, -1]]) { const p = [x, y, z]; p[k] += s; if (p[k] < 0 || p[k] >= this.n[k]) continue; const j = this.index(...p); if (ok[j] || !(s > 0 ? free[i + k] : free[j * 4 + k])) continue; ok[j] = 1; q.push(p); } }
@@ -170,11 +180,14 @@ vec3 sky(vec3 d){return mix(textureLod(tEnv,d,3.5).rgb,uFloorL,smoothstep(.02,-.
     // The six sides in one picture. Places in a wall or behind it take over what
     // the ones beside them have.
     fill(more) {
-      const N = this.count, all = new Float32Array(N * 28), has = this.ok.slice(), [a, b, c] = this.n; for (let k = 0; k < 6; k++) for (let i = 0; i < N * 4; i++) all[k * N * 4 + i] = this.first[k][i] + (more ? more[k][i] : 0);
-      for (let round = 0; round < 5; round++) {
-        const add = []; for (let y = 0; y < b; y++) for (let z = 0; z < c; z++) for (let x = 0; x < a; x++) { const i = this.index(x, y, z); if (has[i]) continue; const by = []; for (let dz = -1; dz < 2; dz++) for (let dy = -1; dy < 2; dy++) for (let dx = -1; dx < 2; dx++) { const X = x + dx, Y = y + dy, Z = z + dz; if (X < 0 || Y < 0 || Z < 0 || X >= a || Y >= b || Z >= c) continue; const j = this.index(X, Y, Z); if (has[j]) by.push(j); } if (!by.length) continue; add.push(i); for (let k = 0; k < 6; k++) for (let e = 0; e < 4; e++) { let s = 0; for (const j of by) s += all[(k * N + j) * 4 + e]; all[(k * N + i) * 4 + e] = s / by.length; } }
-        if (!add.length) break; for (const i of add) has[i] = 1;
+      const N = this.count, all = new Float32Array(N * 28), [a, b, c] = this.n; for (let k = 0; k < 6; k++) { const F = this.first[k], G = more && more[k]; for (let i = 0, o = k * N * 4; i < N * 4; i++, o++) all[o] = F[i] + (G ? G[i] : 0); }
+      if (!this.spill) {
+        const has = this.ok.slice(), list = []; for (let round = 0; round < 5; round++) {
+          const add = []; for (let y = 0; y < b; y++) for (let z = 0; z < c; z++) for (let x = 0; x < a; x++) { const i = this.index(x, y, z); if (has[i]) continue; const by = []; for (let dz = -1; dz < 2; dz++) for (let dy = -1; dy < 2; dy++) for (let dx = -1; dx < 2; dx++) { const X = x + dx, Y = y + dy, Z = z + dz; if (X < 0 || Y < 0 || Z < 0 || X >= a || Y >= b || Z >= c) continue; const j = this.index(X, Y, Z); if (has[j]) by.push(j); } if (by.length) add.push([i, by]); }
+          if (!add.length) break; for (const q of add) { has[q[0]] = 1; list.push(q); }
+        } this.spill = { has, list };
       }
+      const has = this.spill.has; for (const [i, by] of this.spill.list) for (let k = 0; k < 6; k++) for (let e = 0; e < 4; e++) { let s = 0; for (const j of by) s += all[(k * N + j) * 4 + e]; all[(k * N + i) * 4 + e] = s / by.length; }
       if (this.phase === 5) for (const [d, len, of] of [[1, a, (i) => (i % this.w) % a], [this.w, b, (i) => Math.floor(i / this.w)], [a, c, (i) => Math.floor((i % this.w) / a)]]) {
         const was = all.slice(); for (let i = 0; i < N; i++) { if (!has[i]) continue; const x = of(i), l = x > 0 && has[i - d] ? 1 : 0, r = x < len - 1 && has[i + d] ? 1 : 0; if (!l && !r) continue; for (let k = 0; k < 6; k++) for (let e = 0; e < 4; e++) { const o = (k * N + i) * 4 + e; all[o] = (2 * was[o] + (l ? was[o - d * 4] : 0) + (r ? was[o + d * 4] : 0)) / (2 + l + r); } }
       }

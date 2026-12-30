@@ -25,12 +25,12 @@
 
   class App {
     constructor(canvas) {
-      this.canvas = canvas; this.g = new BV.Gpu(canvas); this.early(); this.shared = new BV.Shared(this.g); this.weather = this.shared.weather = new BV.Weather(this);
+      this.canvas = canvas; this.g = new BV.Gpu(canvas); this.early(); this.shared = new BV.Shared(this.g); this.shared.heard = () => { if (this.world && this.world.on) this.world.changed(); else this.redraw(); }; this.weather = this.shared.weather = new BV.Weather(this);
       this.list = window.VEHICLES || []; this.cars = new Map(); this.places = new Map(); this.loading = new Map();
       this.look = { mode: 'full', place: FIRST, water: true };
       this.slots = [this.slot()]; this.active = 0;
       this.cam = { yaw: 0.6, pitch: 0.15, dist: 7, at: [0, 0.6, 0], fov: LENS }; this.goal = null;
-      this.seat = null; this.head = [0, 0, 0]; this.inset = { l: 0, r: 0, t: 0, b: 0 }; this.quality = 1; this.ratio = 1;
+      this.seat = null; this.head = [0, 0, 0]; this.inset = { l: 0, r: 0, t: 0, b: 0 }; this.quality = 1; this.ratio = 1; this.pace = 1; this.waits = 0; this.stops = new Map();
       this.turntable = false; this.driving = false; this.speed = 0; this.live = new Set(); this.on = {}; this.photo = null;
       // Whatever sets something going ends a photo.
       this.live.add = (f) => { this.endPhoto(); return Set.prototype.add.call(this.live, f); };
@@ -42,8 +42,10 @@
     // The card prepares its programs while the file is still on its way.
     early() {
       const S = BV.S, q = new URLSearchParams(location.search), at = new URLSearchParams(location.hash.slice(1)).get('env') || q.get('env'), E = { ENV: BV.PLACES[at in BV.PLACES ? at : q.get('ui') === '0' ? 'studio' : FIRST].n };
-      for (const [v, f, d] of [[S.carV, S.carF], [S.carV, S.sparkF], [S.carV, S.mirrorF], [S.airV, S.airF], [S.fill, S.shineF], [S.fill, S.shineFloorF], [S.fill, S.ptsF], [S.fill, S.mixF], ...[S.detail, S.peel, S.slope, S.blurCube, S.bakeFloorF, S.bakeF, S.bakePaneF, S.bakeRoomF, S.skinF, S.bounceF, S.sumF, S.spreadF, S.accF, S.downF, S.upF, S.postF].map((f) => [S.fill, f]), [S.fill, S.cube, E], [S.skyV, S.skyF, E], [S.floorV, S.floorF, E], [S.coverV, S.coverF], ...(E.ENV > 1 ? outside() : [])]) this.g.warm(v, f, d);
+      for (const [v, f, d] of [...this.first(), ...[S.detail, S.peel, S.slope, S.blurCube].map((f) => [S.fill, f]), [S.fill, S.cube, E], [S.skyV, S.skyF, E], [S.floorV, S.floorF, E], ...(E.ENV > 1 ? outside() : [])]) this.g.warm(v, f, d);
     }
+    // What every piece needs before one sees it.
+    first() { const S = BV.S; return [[S.carV, S.carF], [S.carV, S.sparkF], [S.carV, S.mirrorF], [S.airV, S.airF], [S.fill, S.shineF], [S.fill, S.shineFloorF], [S.fill, S.ptsF], [S.fill, S.mixF], [S.coverV, S.coverF], ...[S.startA, S.startB, S.softF, S.bakeFloorF, S.bakeF, S.bakePaneF, S.bakeRoomF, S.skinF, S.bounceF, S.sumF, S.spreadF, S.accF, S.downF, S.upF, S.postF].map((f) => [S.fill, f])]; }
     // Once the first picture stands: what the other places need, one after the
     // other, so that choosing one does not make the page wait.
     later() {
@@ -66,10 +68,12 @@
       if (this.cars.has(id)) return this.cars.get(id);
       if (this.loading.has(id)) return this.loading.get(id);
       const e = this.entry(id); if (!e) throw new Error('There is no vehicle called ' + id + '.');
-      const before = this.line, p = (async () => {
-        await before; if (!this.slots.some((s) => s.id === id)) throw new Error('passed over');
-        const glb = await BV.readGlb(await BV.unpack(await fetchCar(e))), tree = BV.growTree(glb.pos, glb.idx, BV.Car.runs(glb));
-        const car = new BV.Car(this.g, glb, e); car.setTree(await tree); this.cars.set(id, car);
+      const before = this.line, wanted = () => this.slots.some((s) => s.id === id), p = (async () => {
+        await before; if (!wanted()) throw new Error('passed over');
+        const come = BV.openPiece(e, (im, px) => { this.g.sharpen(im, px); this.wake(true); }), over = () => { if (wanted()) return; come.stop(); if (car) car.free(); throw new Error('passed over'); }; this.stops.set(id, come.stop); let car = null;
+        try {
+          const glb = await come.shape; over(); car = new BV.Car(this.g, glb, e); car.stop = come.stop; await come.pictures; over(); car.dress(glb); this.wake(); const tree = await come.tree; over(); car.setTree(tree); this.cars.set(id, car); performance.mark('ready');
+        } finally { this.stops.delete(id); }
         return car;
       })();
       this.line = p.catch(() => {});
@@ -80,21 +84,28 @@
     clear() { const kept = new Set(this.slots.flatMap((s) => [s.id, s.car && s.car.entry.id, s.next && s.next.car.entry.id])); for (const [k, c] of this.cars) if (!kept.has(k)) { this.tell('drop', c); c.free(); this.cars.delete(k); } }
     async show(id, at = this.active, keepView = false) {
       const s = this.slots[at]; if (!s) return;
-      s.id = id; s.error = null; s.busy = true; s.share = 0; this.drop(s); this.tell('state');
+      s.id = id; s.error = null; s.busy = true; s.share = 0; this.drop(s); for (const [k, stop] of this.stops) if (!this.slots.some((q) => q.id === k)) stop(); this.tell('state');
       try {
-        const car = await this.load(id); if (s.id !== id || !this.slots.includes(s)) return;
+        const [car] = await Promise.all([this.load(id), this.ahead(id)]); if (s.id !== id || !this.slots.includes(s)) return;
         s.busy = false; s.next = { car, keepView }; this.light(s); this.tell('state'); this.wake();
         await new Promise((ok) => { s.heard = ok; if (!s.next) ok(); });
       } catch (e) { if (e.message === 'passed over' && s.id !== id) return; console.error(e); if (s.id === id) { s.busy = false; s.error = e.message; this.tell('state'); this.wake(); } }
     }
-    drop(s) { if (s.bake) { s.bake.free(); s.bake = null; } s.next = null; if (s.heard) { s.heard(); s.heard = null; } }
+    // Its surroundings and programs, made ready while its file is on the way.
+    async ahead(id) {
+      const e = this.entry(id), name = this.look.place, g = this.g; if (!e || this.shotMode) return; const root = BV.sectionOf(e) !== 'vehicles', size = (e.facts || {}).size_m, P = BV.PLACES[name], where = root ? (size && (P.open || P.n > 3) ? BV.Car.landOf(BV.Car.bigOf(size)) : '') : this.look.water && /^(boats|ships)$/.test(BV.catOf(e)) ? '~' : '', key = name + where, p = BV.Place.told(name, where);
+      const need = [...this.first(), ...BV.Place.needs(name, where)]; for (const q of need) g.warm(...q); if (p.open && !p.open.dusk) await BV.airSoon(p.open.up, p.open.haze);
+      const late = performance.now() + 25000; while (performance.now() < late && need.some((q) => !g.ready(...q))) await new Promise((ok) => setTimeout(ok, 30));
+      if (this.slots.some((s) => s.id === id) && this.look.place === name && !this.places.has(key)) this.placeOf(name, where);
+    }
+    drop(s) { this.unbake(s); s.next = null; if (s.heard) { s.heard(); s.heard = null; } }
     // The surroundings for a vehicle: what swims has water in place of the floor,
     // what is rooted has land round it.
     placeFor(car) { const p = BV.PLACES[this.look.place]; return this.placeOf(this.look.place, car.rooted ? (p.open || p.n > 3 ? car.land : '') : this.look.water && car.swims ? '~' : ''); }
     placeOf(name, where) {
       const key = name + where;
       if (!this.places.has(key)) {
-        this.places.set(key, new BV.Place(this.g, name, where));
+        this.places.set(key, new BV.Place(this.g, name, where)); 
         const used = new Set([key, ...this.slots.flatMap((s) => [s.place && s.place.key, s.bake && s.bake.place.key])]);
         for (const [k, p] of this.places) if (this.places.size > 2 && !used.has(k)) { p.free(); this.places.delete(k); }
       }
@@ -104,15 +115,19 @@
     light(s) {
       const car = s.next ? s.next.car : s.car; if (!car) return; const place = this.placeFor(car), key = car.litKey(place);
       if (car.poseN !== car.litPose) { if (!car.settling) { car.settling = true; car.rearrange().catch((e) => { console.error(e); car.litPose = car.poseN; }).then(() => { car.settling = false; if (!car.gone) for (const q of this.slots) if ((q.next ? q.next.car : q.car) === car) this.light(q); }); } return; }
-      if (s.bake) { if (s.bake.car === car && s.bake.key === key) return; s.bake.free(); s.bake = null; }
-      if (car.litBy === key && car.bake) this.arrive(s, car, place); else { s.bake = new BV.Bake(this.g, car, place); this.wake(); }
+      if (s.bake) { if (s.bake.car === car && s.bake.key === key) return; this.unbake(s); }
+      if (car.litBy === key && car.bake && car.fed) { this.arrive(s, car, place); return; }
+      // One that is not to be seen yet gets a quick light first.
+      s.bake = new BV.Bake(this.g, car, place, !this.shotMode && !!s.next && !car.bake && this.seat === null); this.pace = Math.min(this.pace, 1.2); this.wake();
     }
+    // One that is done has given all it had to the piece.
+    unbake(s) { if (s.bake && !s.bake.ended) s.bake.free(); s.bake = null; }
     lit(s) { return new Promise((ok) => { if (s.car && s.place && !s.bake && !s.next && s.car.poseN === s.car.litPose && s.car.litBy === s.car.litKey(this.placeFor(s.car))) ok(); else { s.heard = ok; this.light(s); } }); }
     arrive(s, car, place) {
       const fresh = s.car !== car, i = this.slots.indexOf(s), keep = s.next && s.next.keepView;
       const sank = car.water !== !!place.p.water; car.water = !!place.p.water; s.car = car; s.place = place; this.weather.moved(); s.bake = null; s.next = null; s.view.n = 0; Object.assign(car.wants, this.lamps); car.lampsAt();
       if (fresh) { this.tell('car', i); if (!keep && i === this.active) this.view(this.viewName || 'front34', true); else this.settleView(); } else if (sank) this.settleView();
-      this.clear(); this.tell('lit', i); this.tell('state'); if (s.heard && car.poseN === car.litPose) { s.heard(); s.heard = null; } this.wake();
+      this.clear(); this.tell('lit', i); this.tell('state'); if (car.litBy !== car.litKey(place) && car.poseN === car.litPose) { this.light(s); return; } if (s.heard && car.poseN === car.litPose) { s.heard(); s.heard = null; } this.wake();
     }
     // How bright the picture is taken, in stops.
     setEv(v) { this.look.ev = v; for (const s of this.slots) { s.view.ev = v; s.view.fresh = true; } this.wake(true); this.tell('state'); }
@@ -306,7 +321,7 @@
     wake(still) { if (this.world && this.world.on) return; if (!this.raf && !document.hidden) this.raf = requestAnimationFrame((t) => { try { this.frame(t); } catch (e) { console.error(e); if (this.shotMode) document.title = 'error: ' + e.message; this.tell('error', e.message); } }); if (!still) this.resting = false; }
     frame(now) {
       this.raf = 0;
-      const dt = Math.min(0.05, this.last ? (now - this.last) / 1000 : 0.016); let moving = false; this.last = now;
+      const took = this.last ? (now - this.last) / 1000 : 0.016, dt = Math.min(0.05, took); let moving = false; this.last = now;
       if (this.goal) {
         const q = this.goal; q.t = Math.min(1, q.t + dt / q.long); const e = q.t < 0.5 ? 4 * q.t ** 3 : 1 - Math.pow(-2 * q.t + 2, 3) / 2, a = q.from, b = q.to, mix = (x, y) => x + (y - x) * e;
         this.cam = { ...b, yaw: mix(a.yaw, b.yaw), pitch: mix(a.pitch, b.pitch), dist: Math.exp(mix(Math.log(a.dist), Math.log(b.dist))), fov: mix(a.fov, b.fov), at: V.mix(a.at, b.at, e) };
@@ -323,11 +338,14 @@
       // The indicators keep their own time.
       let wait = Infinity; for (const s of this.slots) { const c = s.car; if (!c || !c.bake) continue; const was = c.stamp; if (!held || c.wants.hold !== null) wait = Math.min(wait, c.signal(now)); if (c.stamp !== was) { s.view.fresh = true; if (s === this.slots[this.active]) this.tell('flash', c.sigNow); } if (c.stillOld) s.view.n = 0; }
       if (moving) for (const s of this.slots) s.view.n = 0;
-      let more = moving || whirl, done = !whirl, any = false;
-      this.slots.forEach((s, i) => {
+      let more = moving || whirl, done = !whirl, any = false; if (this.g.feed(this.shotMode ? Infinity : moving || whirl ? 5 : 12, this.shotMode || !this.slots.some((s) => s.bake))) { more = true; done = false; }
+      if (this.g.sharper) { this.g.sharper = false; for (const s of this.slots) s.view.n = 0; more = true; } for (const s of this.slots) if (s.car && !s.car.sharp) done = false;
+      // How far behind the card is tells how much more it gets.
+      const free = this.shotMode || this.lot(moving || whirl); this.slots.forEach((s, i) => {
         if (s.busy) done = false;
-        if (!s.bake) return; done = false; more = true;
-        if (s.bake.step(this.shotMode ? 24 : 14)) this.arrive(s, s.bake.car, s.bake.place); else { s.share = s.bake.at / s.bake.total; this.tell('share', i); }
+        const b = s.bake; if (!b) return; done = false; more = true; if (!b.ended && (b.sum || free)) { b.ended = b.step(this.shotMode ? 24 : Math.max(1, Math.round(14 * this.pace)), this.shotMode); if (!b.sum && !b.ended) this.gave(); }
+        // Its light, and all its pictures.
+        if (b.ended && !b.told) { b.told = true; performance.mark('baked'); } if (b.ended && b.car.fed && this.shared.full) this.arrive(s, b.car, b.place); else { s.share = b.ended ? 1 : b.at / b.total; this.tell('share', i); }
       });
       // The room one is in, or is on the way to, gets its light a little at a time.
       const ready = (s) => s.car && s.car.bake && s.place;
@@ -335,7 +353,7 @@
         const c = s.car, at = ready(s) && c.inRows ? c.roomAt(BV.eyeOf(this.camOf(s, this.goal ? this.goal.to : this.cam))) : null, r = at || (ready(s) && c.inRows && c.openHall()) || null; if (!r) { s.room = null; continue; }
         // A hall that one only sees from outside waits until the picture stands.
         if (!at && !this.shotMode && (moving || s.view.n < s.view.most)) { if (r.done && r.key === s.place.key + c.litBy) s.room = r.key + r.eye; continue; }
-        if (!s.view.halls(c)) { more = true; done = false; continue; } const key = s.place.key + c.litBy; if (r.key !== key) r.start(s.place, key); if (!r.done) r.step(this.shotMode ? 1e4 : 70);
+        const key = s.place.key + c.litBy; if (!s.view.halls(c) || (r.key !== key && s.bake && s.bake.car === c)) { more = true; done = false; continue; } if (r.key !== key) { r.start(s.place, key); this.pace = Math.min(this.pace, 1.2); } if (!r.done && free) { const was = r.phase; r.step(this.shotMode ? 1e4 : Math.max(32, Math.round(160 * this.pace))); if (!this.shotMode) this.gave(); if (r.phase !== was && r.ready) s.view.n = 0; }
         if (!r.done) { more = true; done = false; } else if (s.room !== key + r.eye) { s.room = key + r.eye; s.view.n = 0; }
       }
       const k = moving || whirl ? this.quality : 1;
@@ -359,8 +377,26 @@
       this.tell('frame', dt);
       if (held && done && !moving && this.photo && this.expose(dt)) { more = true; done = false; }
       const rests = this.resting; if (more || wait === 0) { this.wake(true); if (more && !done) this.resting = false; } else { this.last = 0; if (wait < Infinity) { clearTimeout(this.alarm); this.alarm = setTimeout(() => this.wake(true), Math.max(1, wait)); } }
-      if (done && !moving && !whirl && !rests) { this.resting = true; this.tell('rest'); this.later(); for (const s of this.slots) if (ready(s) && s.car.roomy()) s.view.halls(s.car); }
+      if (done && !moving && !whirl && !rests) { this.resting = true; this.tell('rest'); this.later(); this.prepare(); for (const s of this.slots) if (ready(s) && s.car.roomy()) s.view.halls(s.car); }
     }
+    // The rooms nobody is in yet get their light while there is nothing else to
+    // do, the nearest first, so that one never comes into a dark one.
+    prepare() {
+      if (this.shotMode || this.preparing) return; const go = () => { this.preparing = 0;
+        const s = this.slots[this.active], c = s && s.car; if (!this.resting || document.hidden || !c || !s.place || !c.bake || s.bake || !c.inRows || !c.roomy() || (this.world && this.world.on)) return;
+        if (!s.view.halls(c)) { this.preparing = setTimeout(go, 120); return; } const key = s.place.key + c.litBy, eye = BV.eyeOf(this.camOf(s)), far = (q) => V.len(V.sub(q.eye, eye));
+        const q = c.seats.concat(c.roams).filter((q) => !q.hall || (q.hall.wide && !(q.hall.done && q.hall.key === key))).sort((a, b) => far(a) - far(b))[0]; if (!q || c.seats.concat(c.roams).filter((o) => o !== q && far(o) < far(q)).length > 11) return;
+        if (!q.hall) q.hall = new BV.Room(c, q.eye, q.to); const r = q.hall; if (r.wide) { if (r.key !== key) { r.start(s.place, key); this.pace = Math.min(this.pace, 1.2); } else if (this.lot(true)) { r.step(Math.max(32, Math.round(160 * this.pace))); this.gave(); } } this.preparing = requestAnimationFrame(go);
+      }; this.preparing = requestAnimationFrame(go);
+    }
+    // Is it time for another lot of work beside the picture, and how large may it
+    // be: one waits at the card while things move, two when nothing does.
+    lot(moving) {
+      const n = this.g.behind(), most = moving ? 1 : 2; if (n >= most) { if (++this.waits > 1) this.pace = Math.max(0.08, this.pace * 0.7); return false; }
+      if (!n && !this.waits && this.did) this.pace = Math.min(12, this.pace * (moving ? 1.15 : 1.4)); this.did = false; this.waits = 0; return true;
+    }
+    // One lot is on its way to the card.
+    gave() { this.g.flag(); this.did = true; }
     blank(a) {
       const gl = this.g.gl, c = BV.PLACES[this.look.place].n === 1 ? 0.86 : 0.075;
       gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.enable(gl.SCISSOR_TEST); gl.scissor(a.x, a.y, a.w, a.h); gl.clearColor(c, c, c, 1); gl.clear(gl.COLOR_BUFFER_BIT); gl.disable(gl.SCISSOR_TEST);

@@ -44,53 +44,35 @@
     // Grass from above, once something stands on it.
     get turf() { if (!this.blades) { const { g, make } = this.road, raw = make(1024, S.turfF); this.blades = make(1024, S.stonesB, raw); g.gl.deleteTexture(raw); g.forget(); } return this.blades; }
     constructor(g) {
-      this.g = g; const gl = g.gl, N = 1024;
-      // Scratches and drops are drawn point by point; the card does the rest.
-      // One picture: scratches, how soon a drop is there, and its shape.
-      const px = new Uint8Array(N * N * 4), r = BV.chance(7); for (let i = 0; i < N * N; i++) px[i * 4 + 2] = px[i * 4 + 3] = 128;
-      const put = (x, y, v) => { const i = ((((y % N) + N) % N) * N + (((x % N) + N) % N)) * 4; if (v > px[i]) px[i] = v; };
-      const line = (x, y, turn, long, deep, wide, bend, rough) => {
-        const wav = r() * 9;
-        for (let s = 0; s < long; s += 0.5) {
-          const t = s / long, v = deep * Math.pow(Math.sin(Math.PI * Math.min(1, t * 1.02 + 0.01)), 0.35) * (1 - rough * (0.5 + 0.5 * Math.sin(s * 0.31 + wav) * Math.sin(s * 0.083 + wav * 2)));
-          x += Math.cos(turn) * 0.5; y += Math.sin(turn) * 0.5; turn += bend;
-          const ix = Math.floor(x), iy = Math.floor(y), w = Math.ceil(wide + 1), half = wide * (0.55 + 0.45 * Math.sin(Math.PI * Math.min(1, t + 0.05)));
-          for (let q = -w; q <= w; q++) for (let p = -w; p <= w; p++) { const d = Math.hypot(ix + p + 0.5 - x, iy + q + 0.5 - y), f = 1 - Math.max(0, d - half) / 0.9; if (f > 0) put(ix + p, iy + q, v * Math.min(1, f)); }
-        }
-      };
-      const lean = () => (r() < 0.7 ? (r() - 0.5) * 0.6 : r() * Math.PI) + (r() < 0.1 ? Math.PI / 2 : 0);
-      for (let k = 0; k < 620; k++) line(r() * N, r() * N, lean(), 30 + Math.pow(r(), 2) * 560, 92 + 158 * Math.pow(r(), 0.52), 0.45 + 0.5 * r(), (r() - 0.5) * 0.003, 0.35);
-      for (let k = 0; k < 70; k++) line(r() * N, r() * N, lean(), 40 + 300 * r() * r(), 170 + 85 * r(), 1.1 + 1.6 * r() * r(), (r() - 0.5) * 0.004, 0.45);
-      // Scrapes: many side by side, as along a wall.
-      for (let k = 0; k < 11; k++) { const x = r() * N, y = r() * N, a = (r() - 0.5) * 0.5, n = 7 + r() * 16, long = 90 + 260 * r(); for (let i = 0; i < n; i++) line(x + (r() - 0.5) * 60 - Math.sin(a) * i * 3.2, y + Math.cos(a) * i * 3.2 + r() * 2, a + (r() - 0.5) * 0.02, long * (0.35 + 0.65 * r()), 120 + 135 * r(), 0.6 + 1.2 * r(), 0, 0.55); }
-      const taken = new Uint8Array(N * N);
-      for (let k = 0; k < 15000; k++) {
-        const big = k < 260 ? 9 + 7 * r() : k < 2600 ? 4.5 + 4 * r() : 1.8 + 2.4 * r(), x = Math.floor(r() * N), y = Math.floor(r() * N), sx = 0.92 + r() * 0.12, soon = 60 + 195 * Math.pow(r(), k < 260 ? 0.9 : 0.65), w = Math.ceil(big * 1.15);
-        let free = true; for (let q = -w; q <= w && free; q += 2) for (let p = -w; p <= w; p += 2) if (taken[((y + q + N) % N) * N + ((x + p + N) % N)]) { free = false; break; }
-        if (!free) continue;
-        for (let q = -w; q <= w; q++) for (let p = -w; p <= w; p++) { const u = (p * sx) / big, v = q / sx / big, d = u * u + v * v; if (d < 1.12) { const j = ((y + q + N) % N) * N + ((x + p + N) % N), i = j * 4; taken[j] = 1; px[i + 1] = soon; px[i + 2] = Math.max(0, Math.min(255, 128 + u * 127)); px[i + 3] = Math.max(0, Math.min(255, 128 + v * 127)); } }
-      }
+      this.g = g; const make = (size) => g.texture({ w: size, h: size, mips: true, wrap: true }); this.detail = make(1024); this.slope = make(1024); this.peel = make(512); this.full = false;
+      const p = BV.hand && BV.hand('scratches'); if (p) p.catch(() => BV.scratches()).then((px) => this.fill(px)); else this.fill(BV.scratches());
+    }
+    // Scratches, drops and the skin of paint, once they are worked out.
+    fill(px) {
+      const g = this.g, gl = g.gl, N = 1024;
       const seed = g.texture({ w: N, h: N, data: px, format: 'RGBA8', wrap: true });
-      const draw = (size, fs, values, from, two) => {
-        const make = () => g.texture({ w: size, h: size, mips: true, wrap: true }), t = make(), t2 = two ? make() : null, f = g.target(two ? [t, t2] : [t]);
+      const draw = (size, fs, values, from, t, t2) => {
+        const f = g.target(t2 ? [t, t2] : [t]);
         g.into(f, size, size); gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
         g.bind('tA', from[0] || null); g.bind('tB', from[1] || null);
         g.use(g.program(S.fill, fs), values); g.fill(); g.mips(t); if (t2) g.mips(t2); gl.deleteFramebuffer(f);
-        return two ? [t, t2] : t;
       };
-      const [detail, drops] = draw(N, S.detail, {}, [seed], true);
-      this.detail = detail; this.slope = draw(N, S.slope, { uSize: N }, [detail, drops]); this.peel = draw(512, S.peel, {}, []);
-      gl.deleteTexture(seed); gl.deleteTexture(drops); g.forget();
+      const drops = g.texture({ w: N, h: N, mips: true, wrap: true }); draw(N, S.detail, {}, [seed], this.detail, drops);
+      draw(N, S.slope, { uSize: N }, [this.detail, drops], this.slope); draw(512, S.peel, {}, [], this.peel);
+      gl.deleteTexture(seed); gl.deleteTexture(drops); g.forget(); this.full = true; if (this.heard) this.heard();
     }
   }
 
   // ---- surroundings
   class Place {
+    // What a place is, and which programs it is made and seen with.
+    static told(key, where) { return where === '~' ? { ...BV.PLACES[key], floor: SEA, water: true } : where[0] === '^' && LAND[key] ? { ...BV.PLACES[key], ...LAND[key] } : BV.PLACES[key]; }
+    static needs(key, where) { const p = Place.told(key, where), land = where[0] === '^' && p.open, defs = land ? { ENV: p.n, LAND: 1 } : { ENV: p.n }; return [[S.fill, S.cube, defs], [S.fill, S.blurCube], [S.skyV, S.skyF, defs], ...(where === '~' ? [] : [[S.floorV, S.floorF, defs]]), ...(p.open ? [[S.fill, S.foamF], [S.fill, S.sameCube], [S.landV, S.landF, land ? { LAND: 1 } : undefined], [S.treeV, S.treeF]] : [])]; }
     // `where`: '' on the runway, '~' on water, '^' on land, '^^' the same with
     // its wood farther off, for what is very large.
     // `own`: a place that is not in the list, and how far off its wood stands.
     constructor(g, key, where = '', own = null) {
-      const water = where === '~', land = where[0] === '^', gl = g.gl, p = (this.p = own ? own.p : water ? { ...BV.PLACES[key], floor: SEA, water: true } : land && LAND[key] ? { ...BV.PLACES[key], ...LAND[key] } : BV.PLACES[key]), SIZE = (own && own.size) || 1024, LEVELS = Math.round(Math.log2(SIZE)) - 3, WIDE = SIZE / 2, READ = Math.log2(WIDE / 64);
+      const water = where === '~', land = where[0] === '^', gl = g.gl, p = (this.p = own ? own.p : Place.told(key, where)), SIZE = (own && own.size) || 1024, LEVELS = Math.round(Math.log2(SIZE)) - 3, WIDE = SIZE / 2, READ = Math.log2(WIDE / 64);
       this.key = key + where; this.name = key; this.g = g; this.land = land;
       const room = p.room || [[-1, 0, -1], [1, 1, 1]];
       this.lo = [...room[0], 0]; this.hi = [...room[1], p.room ? (p.n === 4 ? 2 : 1) : 0];
@@ -209,15 +191,18 @@
   // ---- a vehicle
   const WEAR = 2048;
   class Car {
+    // How far off the wood stands round what is rooted.
+    static landOf(big) { return big > 13 ? '^^' : '^'; }
+    static bigOf(s) { const wide = Math.max(s[0], s[2]); return Math.max(wide < 3.6 ? wide / 3.6 : Math.max(1, wide / 6), s[1] / 3.4); }
     constructor(g, glb, entry) {
       const gl = g.gl;
       Object.assign(this, { g, entry, lo: glb.lo, hi: glb.hi, count: glb.count, groups: glb.groups, moves: glb.moves, glb });
       this.mid = V.mix(glb.lo, glb.hi, 0.5); this.size = V.sub(glb.hi, glb.lo);
       // How big it is beside a car (1): rooms, distances and shadows follow it.
       const wide = Math.max(this.size[0], this.size[2]), cat = BV.catOf ? BV.catOf(entry) : '', told = (entry.facts || {}).waterline ?? glb.waterline;
-      this.big = Math.max(wide < 3.6 ? wide / 3.6 : Math.max(1, wide / 6), this.size[1] / 3.4);
+      this.big = Car.bigOf(this.size);
       // Buildings and plants are rooted: no wheels, no water, a ground of their own.
-      this.sort = BV.sectionOf ? BV.sectionOf(entry) : 'vehicles'; this.rooted = this.sort !== 'vehicles'; this.airy = this.rooted && (this.sort !== 'furniture' || /out|garden|terrace/.test(BV.catOf(entry))); this.land = this.big > 13 ? '^^' : '^';
+      this.sort = BV.sectionOf ? BV.sectionOf(entry) : 'vehicles'; this.rooted = this.sort !== 'vehicles'; this.airy = this.rooted && (this.sort !== 'furniture' || /out|garden|terrace/.test(BV.catOf(entry))); this.land = Car.landOf(this.big);
       // Roads have their top at 0 and reach into the ground: it lies at their foot.
       // Stones and posts are sunk in it on purpose.
       this.under = this.rooted && ['roads', 'ground'].includes(cat) ? Math.min(0, this.lo[1]) : 0;
@@ -238,7 +223,7 @@
       this.all = vao(glb.idx);
       // Pictures, each once for colours and once for plain numbers.
       const made = new Map();
-      const pic = (t, srgb) => { if (!t) return null; const k = t.image + (srgb ? 's' : ''); if (!made.has(k)) { const im = glb.images[t.image]; made.set(k, g.texture({ w: im.width, h: im.height, data: im, format: srgb ? 'SRGB' : 'RGBA8', mips: true, wrap: true, flat: t.set ? 16 : 8 })); } return made.get(k); };
+      const pic = (t, srgb) => { if (!t) return null; const k = t.image + (srgb ? 's' : ''); if (!made.has(k)) { made.set(k, g.post(glb.images[t.image], srgb, t.set ? 16 : 8)); } return made.get(k); };
       this.mats = glb.mats.map((m) => {
         const f0 = ((m.ior - 1) / (m.ior + 1)) ** 2, on = (t) => (t ? t.set + 1 : 0), lit = m.emit[0] + m.emit[1] + m.emit[2] > 0, name = m.name.toLowerCase();
         const amber = lit && m.emit[0] > m.emit[2] * 4 && m.emit[1] > m.emit[0] * 0.08 && m.emit[1] < m.emit[0] * 0.75, screen = /screen|lcd|display|gauge|readout/.test(name);
@@ -253,8 +238,7 @@
       });
       // Places and directions as pictures: the light is worked out point by point.
       this.rows = Math.ceil(glb.count / 1024); this.lay(glb.pos, glb.nor);
-      this.pics = [...made.values()]; this.tones(glb);
-      for (const im of glb.images) im.close();
+      this.pics = [...made.values()];
       // Points of the cabin are lit through the windows.
       let from = glb.count, upto = 0; const inLo = [1e9, 1e9, 1e9], inHi = [-1e9, -1e9, -1e9]; for (const q of glb.groups) for (const p of q.prims) if (this.isInside({ ...p, group: q }, glb)) for (let i = p.first; i < p.first + p.count; i++) { const v = glb.idx[i]; if (v < from) from = v; if (v > upto) upto = v; for (let k = 0; k < 3; k++) { const x = glb.pos[v * 3 + k]; if (x < inLo[k]) inLo[k] = x; if (x > inHi[k]) inHi[k] = x; } }
       this.inBox = from <= upto ? { lo: inLo, hi: inHi } : null;
@@ -335,7 +319,7 @@
     spread(at, to) {
       const { idx } = this.glb, N = this.count, WIDE = 0.36, K = 8, wide = [], d2 = (a, b) => { const x = at[a * 4] - at[b * 4], y = at[a * 4 + 1] - at[b * 4 + 1], z = at[a * 4 + 2] - at[b * 4 + 2]; return x * x + y * y + z * z; };
       if (this.tStart) { this.g.gl.deleteTexture(this.tStart); this.tStart = null; } this.starts = null;
-      for (const w of this.glb.groups) for (const q of w.prims) { if (this.isInside({ ...q, group: w }, this.glb)) continue; for (let i = q.first; i < q.first + q.count; ) { const a = idx[i], b = idx[i + 1], c = idx[i + 2], four = i + 5 < q.first + q.count && idx[i + 3] === a && idx[i + 4] === c, d = four ? idx[i + 5] : c; if (Math.max(d2(a, c), d2(b, d)) > WIDE) wide.push(a, b, c, d); i += four ? 6 : 3; } }
+      for (const w of this.glb.groups) for (const q of w.prims) { if (this.isInside({ ...q, group: w }, this.glb) || Car.leafy(this.glb.mats[q.mat])) continue; for (let i = q.first; i < q.first + q.count; ) { const a = idx[i], b = idx[i + 1], c = idx[i + 2], four = i + 5 < q.first + q.count && idx[i + 3] === a && idx[i + 4] === c, d = four ? idx[i + 5] : c; if (Math.max(d2(a, c), d2(b, d)) > WIDE) wide.push(a, b, c, d); i += four ? 6 : 3; } }
       if (!wide.length) return;
       // The same place with the same direction is one point, however often the file has it.
       const rep = new Int32Array(N).fill(-1), size = 1 << Math.ceil(Math.log2(wide.length * 1.5 + 16)), table = new Int32Array(size).fill(-1), r = (x) => Math.round(x * 2000);
@@ -404,7 +388,7 @@
     // Of tiles that is their mean, with what weather left at the place.
     tones(glb) {
       const px = new Uint8Array(this.rows * 4096).fill(255), of = new Map(), lin = Float32Array.from({ length: 256 }, (_, i) => BV.toLinear(i / 255)), back = Uint8Array.from({ length: 1025 }, (_, i) => Math.round(BV.toShown(i / 1024) * 255)), means = new Map();
-      const look = (t) => { if (!of.has(t.image)) { const c = new OffscreenCanvas(256, 256), x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(glb.images[t.image], 0, 0, 256, 256); of.set(t.image, x.getImageData(0, 0, 256, 256).data); } return of.get(t.image); };
+      const look = (t) => { if (glb.looks) return glb.looks[t.image]; if (!of.has(t.image)) { const c = new OffscreenCanvas(256, 256), x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(glb.images[t.image], 0, 0, 256, 256); of.set(t.image, x.getImageData(0, 0, 256, 256).data); } return of.get(t.image); };
       const mean = (t) => { if (!means.has(t.image)) { const d = look(t), c = [0, 0, 0]; for (let i = 0; i < d.length; i += 4) for (let k = 0; k < 3; k++) c[k] += lin[d[i + k]]; means.set(t.image, c.map((x) => (x * 4) / d.length)); } return means.get(t.image); };
       for (const q of this.groups) for (const p of q.prims) {
         const m = glb.mats[p.mat], tiles = m.tBase && m.tBase.set === 1, s = m.tEmi ? null : m.tStain;
@@ -516,9 +500,9 @@
       this.inAt = [...eye]; return (this.in_ = d * d * (3 - 2 * d));
     }
     // How light it is in front of each seat; `f` holds the finished light.
-    meter(f) {
-      const gl = this.g.gl, h = this.rows, a = new Float32Array(h * 4096), b = new Float32Array(h * 4096), { idx, pos, nor } = this.glb; gl.bindFramebuffer(gl.FRAMEBUFFER, f);
-      const c = this.flies || this.swims || this.size[1] > 1.9 ? new Float32Array(h * 4096) : null, all = c ? [a, c, b] : [a, null, b]; all.forEach((x, k) => { if (!x) return; gl.readBuffer(gl.COLOR_ATTACHMENT0 + k); gl.readPixels(0, 0, 1024, h, gl.RGBA, gl.FLOAT, x); }); gl.readBuffer(gl.COLOR_ATTACHMENT0); if (c) this.mend(all);
+    get reads() { return this.flies || this.swims || this.size[1] > 1.9 ? [0, 1, 2] : [0, null, 2]; }
+    meter(all) {
+      const [a, c, b] = all, { idx, pos, nor } = this.glb; if (c) this.mend(all);
       if (!this.some) { const all = this.list.filter((q) => q.inside), n = all.reduce((s, q) => s + q.count, 0), step = Math.max(1, Math.floor(n / 9000)), out = []; let k = 0; for (const q of all) for (let i = 0; i < q.count; i++) if (k++ % step === 0) out.push(idx[q.first + i]); this.some = out; }
       for (const s of this.seats) {
         const sky = [0, 0, 0], room = [0, 0, 0]; let all = 1e-9;
@@ -560,7 +544,7 @@
       const m = this.mats[best], own = (q) => (q.paint ? q.paint.map((x, k) => x * q.base[k]) : q.base.slice(0, 3));
       // The same paint may be there several times, laid on with other scales.
       this.coats = new Set(m ? this.mats.map((q, i) => i).filter((i) => { const q = this.mats[i]; return i === best || (q.surface === SURFACE.paint && q.name === m.name && own(q).every((x, k) => Math.abs(x - own(m)[k]) < 2e-3)); }) : []);
-      this.ownPaint = m ? { color: BV.hexOf(own(m)), flakes: m.flakes, flake: m.flake * 1000, rough: m.clean.rough, metal: m.clean.metal, coat: m.coat, coatRough: m.coatRough, pearl: 0 } : null;
+      this.ownPaint = null; this.owns = () => { this.ownPaint = m ? { color: BV.hexOf(own(m)), flakes: m.flakes, flake: m.flake * 1000, rough: m.clean.rough, metal: m.clean.metal, coat: m.coat, coatRough: m.coatRough, pearl: 0 } : null; };
     }
     // Tiles are drawn in one colour and take another one wholly: they stay what
     // they are, joints and all, and no finish of a car goes on them.
@@ -714,8 +698,14 @@
       if (!this.posed) return this.tPos; if (this.tRest) return this.tRest; const { pos } = this.glb, a = new Float32Array(this.rows * 4096); for (let i = 0; i < this.count; i++) for (let k = 0; k < 3; k++) a[i * 4 + k] = pos[i * 3 + k];
       return (this.tRest = this.g.texture({ w: 1024, h: this.rows, data: a, format: 'RGBA32F', nearest: true }));
     }
+    // Its pictures have come: the first of it goes to the card, and what they tell.
+    dress(glb) { this.tones(glb); this.owns(); for (const im of glb.images) if (im.tex) { if (im.first) this.g.sketch(im); } else if (!im.uses) im.close(); }
+    // Are all its pictures on the card?
+    get fed() { return this.pics.every((t) => t.fed); }
+    // And as sharp as they get?
+    get sharp() { return this.pics.every((t) => t.sharp); }
     free() {
-      const gl = this.g.gl; this.gone = true; this.freeRooms();
+      const gl = this.g.gl; this.gone = true; if (this.stop) this.stop(); for (const t of this.pics) t.gone = true; this.freeRooms();
       this.freeLamps(); for (const t of [...this.pics, this.tTree, this.tAlb, this.lean, this.room, this.wearRaw, this.wear, this.cover, this.dentTex, this.bake, this.floorE, this.hull, this.sun, this.wire && this.wire.idx, this.tBelt, this.tRound, this.tRest, this.tPos, this.tDir, this.tStart]) if (t) gl.deleteTexture(t); for (const f of [this.fSun, this.fFall]) if (f) gl.deleteFramebuffer(f); if (this.fall) gl.deleteTexture(this.fall); this.sun = this.fSun = this.fall = this.fFall = null;
       for (const b of this.buffers) gl.deleteBuffer(b); for (const v of [this.all, this.solid]) gl.deleteVertexArray(v);
       gl.deleteFramebuffer(this.fRaw); gl.deleteFramebuffer(this.fWear); this.g.forget();
@@ -726,8 +716,9 @@
   // the sun, off the floor, from the lamp in its roof, and off itself, twice.
   const TO_CLIP = new Float32Array([2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0, -1, -1, -1, 1]);
   class Bake {
-    constructor(g, car, place) {
-      Object.assign(this, { g, car, place, key: car.litKey(place), ground: car.groundIn(place) }); car.startsReady();
+    // `quick`: with a part of the rays, for a first picture; the whole of it follows.
+    constructor(g, car, place, quick = false) {
+      Object.assign(this, { g, car, place, quick, key: car.litKey(place) + (quick ? '~' : ''), ground: car.groundIn(place) }); car.startsReady();
       const F = 512, gl = g.gl, T = (this.t = {}); this.size = F;
       for (const k of ['tE0', 'tM0', 'tX0', 'tR0', 'tE1', 'tM1', 'tR1', 'tSkinA', 'tSkinB']) T[k] = g.texture({ w: 1024, h: car.rows, format: 'RGBA16F', nearest: true });
       this.floor = g.texture({ w: F, h: F, format: 'RGBA16F', mips: true });
@@ -740,13 +731,21 @@
       if (car.dome) for (let i = 0; i < 48; i++) w.push({ kind: 5, d: V.add(car.dome, [(BV.halton(i + 1, 2) - 0.5) * 0.46, 0, (BV.halton(i + 1, 3) - 0.5) * 0.24]), c: [1 / 48, 0.80 / 48, 0.60 / 48] });
       for (const l of car.ceil || []) w.push({ kind: 5, d: l.p, c: l.c, near: l.near });
       // Off itself: every round sees what the one before has lit.
-      for (const [n, turn, in_] of [[40, 0.3], [150, 1.7], [130, 2.9, true]]) { if (!in_) w.push({ kind: 6 }); else if (!car.inRows) break; for (let i = 0; i < n; i++) { const y = 1 - (2 * i + 1) / n, r = Math.sqrt(1 - y * y), a = i * 2.39996323 + turn; w.push({ kind: 7, d: [r * Math.cos(a), y, r * Math.sin(a)], w: (4 * Math.PI) / n, in_ }); } }
+      for (const [n, turn, in_] of car.airy ? [[30, 0.3], [70, 1.7]] : [[40, 0.3], [150, 1.7], [130, 2.9, true]]) { if (!in_) w.push({ kind: 6 }); else if (!car.inRows) break; for (let i = 0; i < n; i++) { const y = 1 - (2 * i + 1) / n, r = Math.sqrt(1 - y * y), a = i * 2.39996323 + turn; w.push({ kind: 7, d: [r * Math.cos(a), y, r * Math.sin(a)], w: (4 * Math.PI) / n, in_ }); } }
       // On water: which places of its surface lie inside the hull.
       if (place.p.water) {
         const long = Math.max(car.size[0], car.size[2]), W = Math.max(64, Math.round((1024 * car.size[0]) / long)), H = Math.max(64, Math.round((1024 * car.size[2]) / long)); this.hullR = [car.mid[0], car.mid[2], car.size[0] / 2 + long * 0.004, car.size[2] / 2 + long * 0.004]; this.hull = g.texture({ w: W, h: H, format: 'R8' }); this.f.hull = g.target([this.hull]); gl.clear(gl.COLOR_BUFFER_BIT);
         for (let i = 0; i < 16; i++) { const a = ((i + 0.37) / 16) * 2 * Math.PI; w.unshift({ kind: 8, d: [Math.cos(a), 0, Math.sin(a)] }); }
       }
-      this.at = 0; this.total = w.length;
+      if (quick) this.work = this.thin(w); this.at = 0; this.total = this.work.length;
+    }
+    // Every third ray of each kind, all of them together as bright as all were.
+    thin(w) {
+      const out = []; for (let i = 0; i < w.length; ) {
+        let n = i; while (n < w.length && w[n].kind === w[i].kind && !w[n].in_ === !w[i].in_) n++; const all = w.slice(i, n); i = n; if (all.length < 9 || all[0].kind === 8) { out.push(...all); continue; }
+        const some = all.filter((q, k) => k % 3 === 1), sum = (l, f) => l.reduce((s, q) => s + f(q), 0), by = (f) => { const a = sum(some, f); return a > 0 ? sum(all, f) / a : 1; }, k = [0, 1, 2].map((c) => (all[0].c ? by((q) => q.c[c]) : 1)), W = all[0].w ? by((q) => q.w) : 1;
+        for (const q of some) out.push({ ...q, c: q.c && q.c.map((x, c) => x * k[c]), w: q.w && q.w * W });
+      } return out;
     }
     // A smaller square of the same: middle and width, as the sun sees them.
     static square(m, q) { const kx = m.wide / q.wide, ky = m.high / q.wide, u = M.mul(new Float32Array([kx, 0, 0, 0, 0, ky, 0, 0, 0, 0, 1, 0, 0.5 - ((q.x - m.lo[0]) / m.wide) * kx, 0.5 - ((q.y - m.lo[1]) / m.high) * ky, 0, 1]), m.unit); return { unit: u, clip: M.mul(TO_CLIP, u), wide: q.wide }; }
@@ -760,7 +759,8 @@
       return { unit: m, clip: M.mul(TO_CLIP, m), wide: b[0] - a[0], high: b[1] - a[1], deep: b[2] - a[2], lo: a, axes: [x, y, z] };
     }
     soften() { const g = this.g, gl = g.gl, was = this.floor, F = this.size, t = g.texture({ w: F, h: F, format: 'RGBA16F', mips: true }), fb = g.target([t]); gl.disable(gl.BLEND); g.bind('tA', was); g.into(fb, F, F); g.use(g.program(S.fill, S.softF)); g.fill(); gl.deleteFramebuffer(this.f.floor); gl.deleteTexture(was); g.forget(); this.floor = t; this.f.floor = fb; g.bind('tTree', this.car.tTree); }
-    step(n) {
+    // `wait`: the page may stand still for it, for pictures without anyone looking.
+    step(n, wait = false) {
       const { g, car, place, t, f } = this, gl = g.gl, F = this.size, p = place.p, h = car.rows;
       gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.blendFunc(gl.ONE, gl.ONE); g.bind('tTree', car.tTree);
       const at = { uTree: car.treeAt, uFloorR: this.rect, uGround: this.ground, uBig: car.big }, points = () => { g.bind('tPos', car.tPos); g.bind('tDir', car.tDir); g.bind('tStart', car.tStart || g.black); };
@@ -779,17 +779,23 @@
       }
       gl.disable(gl.BLEND);
       if (this.at < this.work.length) return false;
+      if (this.sum) return this.end(wait);
       this.g.mips(this.floor);
       // All of it together, in the pictures the vehicle is drawn with.
       const T = () => g.texture({ w: 1024, h, format: 'RGBA16F', nearest: true }), out = [T(), T(), T()], fo = g.target(out);
       for (const k of ['tE0', 'tE1', 'tM0', 'tM1', 'tR0', 'tR1', 'tX0']) g.bind(k, t[k]); g.into(fo, 1024, h); g.use(g.program(S.fill, S.sumF)); g.fill();
+      this.sum = { out, fo, asked: g.ask(fo, 1024, h, car.reads) }; return this.end(wait);
+    }
+    // The light goes to the vehicle once the page knows it too.
+    end(wait) {
+      const { car, place } = this, gl = this.g.gl, { out, fo, asked } = this.sum; if (!wait && !asked.ready) return false;
       for (const q of [car.bake, car.lean, car.room, car.floorE, this.hull && car.hull]) if (q) gl.deleteTexture(q);
-      [car.bake, car.lean, car.room] = out; car.floorE = this.floor; car.floorR = this.rect; if (this.hull) { car.hull = this.hull; car.hullR = this.hullR; } car.litBy = this.key; for (const q of car.groups) q.was = q.stood; car.litGround = this.ground; car.meter(fo); gl.deleteFramebuffer(fo); car.lightRounds(); if (car.shineG !== this.ground) car.shineOn(this.rect, this.ground); car.points(place);
+      [car.bake, car.lean, car.room] = out; car.floorE = this.floor; car.floorR = this.rect; if (this.hull) { car.hull = this.hull; car.hullR = this.hullR; } car.litBy = this.key; for (const q of car.groups) q.was = q.stood; car.litGround = this.ground; car.meter(asked.take()); gl.deleteFramebuffer(fo); this.sum = null; car.lightRounds(); if (car.shineG !== this.ground) car.shineOn(this.rect, this.ground); car.points(place);
       this.free(true); return true;
     }
     // Only the rows that hold points of the cabin.
     only() { const gl = this.g.gl, r = this.car.inRows; if (r) { gl.enable(gl.SCISSOR_TEST); gl.scissor(0, r[0], 1024, r[1]); } }
-    free(keep) { const gl = this.g.gl; for (const k in this.f) gl.deleteFramebuffer(this.f[k]); for (const k in this.t) gl.deleteTexture(this.t[k]); if (!keep) { gl.deleteTexture(this.floor); if (this.hull) gl.deleteTexture(this.hull); } this.g.forget(); }
+    free(keep) { const gl = this.g.gl; if (this.sum) { for (const t of this.sum.out) gl.deleteTexture(t); gl.deleteFramebuffer(this.sum.fo); this.sum.asked.free(); this.sum = null; } for (const k in this.f) gl.deleteFramebuffer(this.f[k]); for (const k in this.t) gl.deleteTexture(this.t[k]); if (!keep) { gl.deleteTexture(this.floor); if (this.hull) gl.deleteTexture(this.hull); } this.g.forget(); }
   }
 
   // ---- one picture of one vehicle
@@ -993,7 +999,8 @@
 
     // From inside: the lamp in the roof is on, and the picture is exposed for
     // the cabin, not for what is outside.
-    roomNow(car, eye, place) { const r = car.roomAt(eye) || (car.inRows && car.openHall()) || null; return r && r.ready && r.place === place && this.halls(car) ? r : null; }
+    // While its light is not there yet, that of the room one comes from does.
+    roomNow(car, eye, place) { const r = car.roomAt(eye) || (car.inRows && car.openHall()) || null, ok = (q) => q && q.ready && q.place === place && q.vol && this.halls(car); if (ok(r)) { this.hall = r; return r; } const was = this.hall; return r && was && was.car === car && ok(was) ? was : null; }
     // The programs for rooms, made while one still looks at the picture before.
     halls(car) { const d = { HALL: 1, ...car.defs }; return [...[d, ...(car.tight ? [{ ROOM: 1, ...d }] : [])].map((k) => [S.carV, S.carF, k]), [S.fill, S.roomLinkF], [S.fill, S.roomLampF], [S.fill, S.roomPaneF], [S.fill, S.roomF]].map((k) => this.g.ready(...k)).every(Boolean); }
     inside(car, eye, place, room) {

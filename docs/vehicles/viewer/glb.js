@@ -65,7 +65,8 @@
     }
   }
 
-  BV.readGlb = async (buf) => {
+  // Its shape; its pictures as they lie in the file.
+  BV.shapeOf = (buf) => {
     const head = new DataView(buf);
     if (head.getUint32(0, true) !== 0x46546c67) throw new Error('This is not a .glb file.');
     const jl = head.getUint32(12, true), j = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 20, jl))), bin = 20 + jl + 8;
@@ -179,13 +180,15 @@
         plant: x.plant || null,
       };
     });
-    const images = await Promise.all((j.images || []).map((im) => {
-      const v = j.bufferViews[im.bufferView];
-      return createImageBitmap(new Blob([new Uint8Array(buf, bin + (v.byteOffset || 0), v.byteLength)], { type: im.mimeType }), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
-    }));
+    const files = (j.images || []).map((im) => { const v = j.bufferViews[im.bufferView]; return { bytes: new Uint8Array(buf, bin + (v.byteOffset || 0), v.byteLength), type: im.mimeType }; });
     const said = (k) => (j.nodes || []).map((n) => own(n)[k]).find((x) => x !== undefined && x !== null), told = said('lights');
-    return { pos, nor, uv, idx, groups, moves, mats, images, lo, hi, count: nv, lights: told && told.length ? told : null, waterline: said('waterline'), views: said('views'), places: (said('places') || []).filter((p) => p && p.n && Array.isArray(p.at)) };
+    return { pos, nor, uv, idx, groups, moves, mats, files, lo, hi, count: nv, lights: told && told.length ? told : null, waterline: said('waterline'), views: said('views'), places: (said('places') || []).filter((p) => p && p.n && Array.isArray(p.at)) };
   };
+
+  BV.openAll = (files) => Promise.all(files.map((f) => createImageBitmap(new Blob([f.bytes], { type: f.type }), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' })));
+  BV.readGlb = async (buf) => { const { files, ...glb } = BV.shapeOf(buf); return { ...glb, images: await BV.openAll(files) }; };
+  // What came from the worker has lost what it can do.
+  BV.wake = (glb) => { for (const g of glb.groups) if (g.belt) Object.setPrototypeOf(g.belt, BV.Belt.prototype); };
 
   // For the wireframe: which of a triangle's three edges are real. The two
   // halves of a quad, (a, b, c)(a, c, d), share the one that is not drawn.

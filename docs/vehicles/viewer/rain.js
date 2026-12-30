@@ -110,13 +110,14 @@ void main(){vec3 r=rnd(ivec3(gl_InstanceID,3,9));float z=uLook.z*(.03+.97*pow(r.
     waves(R, I, n, true); const some = []; for (let i = 0; i < N; i += 97) some.push(R[i]); some.sort((a, b) => a - b); const lo = some[Math.floor(some.length * 0.02)], hi = some[Math.floor(some.length * 0.97)], out = new Uint8Array(N), k = 250 / Math.max(hi - lo, 1e-6);
     for (let i = 0; i < N; i++) out[i] = Math.max(0, Math.min(250, (R[i] - lo) * k)); return out;
   };
-  // One relief of the piece gets its height into the picture; false when all have it.
+  // One relief of the piece gets its height into the picture; false when all
+  // that are there whole have it.
   BV.nextHeight = (g, car) => {
-    const S = BV.S, gl = g.gl, was = car.mats.map((m) => (m.tNor && m.tNor.set === 1 && m.tex.tNor && !m.tex.tNor.high ? m.tex.tNor : null)).find(Boolean); if (!was) return false; const n = 512, small = g.texture({ w: n, h: n }), f = g.target([small]);
+    const S = BV.S, gl = g.gl, was = car.mats.map((m) => (m.tNor && m.tNor.set === 1 && m.tex.tNor && m.tex.tNor.sharp && !m.tex.tNor.high ? m.tex.tNor : null)).find(Boolean); if (!was) return false; const n = 512, small = g.texture({ w: n, h: n }), f = g.target([small]);
     gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); g.into(f, n, n); g.bind('tA', was); g.use(g.program(S.fill, 'in vec2 vT;out vec4 o;uniform sampler2D tA;void main(){o=textureLod(tA,vT,max(0.,log2(float(textureSize(tA,0).x)/512.)));}')); g.fill();
     const px = new Uint8Array(n * n * 4); gl.readPixels(0, 0, n, n, gl.RGBA, gl.UNSIGNED_BYTE, px); const high = BV.heightOf(px, n), t = g.texture({ w: n, h: n, data: high, format: 'R8', wrap: true });
     const now = g.texture({ w: was.w, h: was.h, format: 'RGBA8', mips: true, wrap: true, flat: 16 }), fn = g.target([now]); g.into(fn, was.w, was.h); g.bind('tA', was); g.bind('tB', t); g.use(g.program(S.fill, 'in vec2 vT;out vec4 o;uniform sampler2D tA,tB;void main(){o=vec4(textureLod(tA,vT,0.).rgb,texture(tB,vT).r);}')); g.fill(); g.mips(now);
-    now.high = true; for (const m of car.mats) if (m.tex.tNor === was) m.tex.tNor = now; const i = car.pics.indexOf(was); if (i >= 0) car.pics[i] = now; for (const x of [f, fn]) gl.deleteFramebuffer(x); for (const x of [small, t, was]) gl.deleteTexture(x); g.forget(); return true;
+    now.high = now.fed = now.sharp = true; for (const m of car.mats) if (m.tex.tNor === was) m.tex.tNor = now; const i = car.pics.indexOf(was); if (i >= 0) car.pics[i] = now; for (const x of [f, fn]) gl.deleteFramebuffer(x); for (const x of [small, t, was]) gl.deleteTexture(x); g.forget(); return true;
   };
 
   // ---- the weather: one for all that is shown

@@ -15,6 +15,8 @@
   // before its own way to scatter is counted in.
   const skies = new Map();
   BV.air = (up, haze) => { const k = up + ' ' + haze; if (!skies.has(k)) skies.set(k, make(up, haze)); return skies.get(k); };
+  // The same worked out beside the page, for a place that is wanted soon.
+  BV.airSoon = async (up, haze) => { const k = up + ' ' + haze; if (skies.has(k)) return; const p = BV.hand('air', { up, haze }); if (p) try { const a = await p; if (!skies.has(k)) skies.set(k, a); } catch (e) { /* then it is made when it is needed */ } };
   const make = (up, haze, ground = 0.22) => {
     const HZ = 3.996e-6 * haze, HA = 0.444e-6 * haze, sinUp = Math.sin((up * Math.PI) / 180), cosUp = Math.cos((up * Math.PI) / 180);
     const thick = (h) => [Math.exp(-h / 8000), Math.exp(-h / 1200), Math.max(0, 1 - Math.abs(h - 25000) / 15000)];

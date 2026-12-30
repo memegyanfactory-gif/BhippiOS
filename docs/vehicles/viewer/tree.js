@@ -24,12 +24,13 @@
     const half = (x, y, z) => x * y + y * z + z * x;
     // Where to part a range, or -1 to keep it together.
     const cut = (from, to, depth) => {
-      const c = to - from; lo[0] = lo[1] = lo[2] = 1e30; hi[0] = hi[1] = hi[2] = -1e30;
-      for (let i = from; i < to; i++) { const o = order[i] * 3; for (let q = 0; q < 3; q++) { const v = mid[o + q]; if (v < lo[q]) lo[q] = v; if (v > hi[q]) hi[q] = v; } }
+      // Of many triangles some tell enough.
+      const c = to - from, skip = c > 2048 ? (c >> 10) | 1 : 1; lo[0] = lo[1] = lo[2] = 1e30; hi[0] = hi[1] = hi[2] = -1e30;
+      for (let i = from; i < to; i += skip) { const o = order[i] * 3; for (let q = 0; q < 3; q++) { const v = mid[o + q]; if (v < lo[q]) lo[q] = v; if (v > hi[q]) hi[q] = v; } }
       let best = 1e30, axis = -1, at = 0, whole = 0; const deep = depth > 26;
       if (!deep) for (let q = 0; q < 3; q++) {
         const w = hi[q] - lo[q]; if (w < 1e-7) continue; const s = B / w * 0.99999; cnt.fill(0); for (let i = 0; i < B; i++) { bb[i * 6] = bb[i * 6 + 1] = bb[i * 6 + 2] = 1e30; bb[i * 6 + 3] = bb[i * 6 + 4] = bb[i * 6 + 5] = -1e30; }
-        for (let i = from; i < to; i++) { const t = order[i], b = ((mid[t * 3 + q] - lo[q]) * s) | 0, o = t * 6, j = b * 6; cnt[b]++; if (box[o] < bb[j]) bb[j] = box[o]; if (box[o + 1] < bb[j + 1]) bb[j + 1] = box[o + 1]; if (box[o + 2] < bb[j + 2]) bb[j + 2] = box[o + 2]; if (box[o + 3] > bb[j + 3]) bb[j + 3] = box[o + 3]; if (box[o + 4] > bb[j + 4]) bb[j + 4] = box[o + 4]; if (box[o + 5] > bb[j + 5]) bb[j + 5] = box[o + 5]; }
+        for (let i = from; i < to; i += skip) { const t = order[i], b = ((mid[t * 3 + q] - lo[q]) * s) | 0, o = t * 6, j = b * 6; cnt[b]++; if (box[o] < bb[j]) bb[j] = box[o]; if (box[o + 1] < bb[j + 1]) bb[j + 1] = box[o + 1]; if (box[o + 2] < bb[j + 2]) bb[j + 2] = box[o + 2]; if (box[o + 3] > bb[j + 3]) bb[j + 3] = box[o + 3]; if (box[o + 4] > bb[j + 4]) bb[j + 4] = box[o + 4]; if (box[o + 5] > bb[j + 5]) bb[j + 5] = box[o + 5]; }
         let a = 1e30, b = 1e30, d = 1e30, e = -1e30, f = -1e30, g = -1e30, m = 0;
         for (let i = B - 1; i > 0; i--) { const j = i * 6; m += cnt[i]; if (bb[j] < a) a = bb[j]; if (bb[j + 1] < b) b = bb[j + 1]; if (bb[j + 2] < d) d = bb[j + 2]; if (bb[j + 3] > e) e = bb[j + 3]; if (bb[j + 4] > f) f = bb[j + 4]; if (bb[j + 5] > g) g = bb[j + 5]; right[i] = m ? m * half(e - a, f - b, g - d) : 0; }
         a = b = d = 1e30; e = f = g = -1e30; m = 0;
@@ -92,7 +93,7 @@
         const t = (tree.tris + i * 3) * 4; if (!clear && (W[t + 11] >>> 23) & 1) continue;
         const e1 = [D[t + 4], D[t + 5], D[t + 6]], e2 = [D[t + 8], D[t + 9], D[t + 10]], p = V.cross(d, e2), det = V.dot(e1, p); if (Math.abs(det) < 1e-14) continue;
         const s = [o[0] - D[t], o[1] - D[t + 1], o[2] - D[t + 2]], u = V.dot(s, p) / det; if (u < 0 || u > 1) continue; const c = V.cross(s, e1), v = V.dot(d, c) / det; if (v < 0 || u + v > 1) continue;
-        const w = V.dot(e2, c) / det; if (w > 1e-5 && w < best) { best = w; out = { t: w, back: det < 0, b: [u, v], tri: t, mat: Math.min(last, ((W[t + 3] >>> 23) & 63) + ((W[t + 7] >>> 23) & 63) * 64) }; }
+        const w = V.dot(e2, c) / det, rear = det < 0; if (w > 1e-5 && (w < best ? !(rear && out && !out.back && w > best - 1e-5) : out && out.back && !rear && w < best + 1e-5)) { best = w; out = { t: w, back: rear, b: [u, v], tri: t, mat: Math.min(last, ((W[t + 3] >>> 23) & 63) + ((W[t + 7] >>> 23) & 63) * 64) }; }
       }
     }
     return out;
@@ -123,11 +124,14 @@ bool meet(vec3 o,vec3 d,float far,bool some,out Hit h,out vec3 tint){
     int t=uTree.x+(first+j)*3;vec4 v=leaf(t),e1=leaf(t+1),e2=leaf(t+2);vec3 p=cross(d,e2.xyz);float det=dot(e1.xyz,p);
     if(abs(det)<1e-14)continue;
     float inv=1./det;vec3 s=o-v.xyz;float x=dot(s,p)*inv;vec3 r=cross(s,e1.xyz);float y=dot(d,r)*inv,z=dot(e2.xyz,r)*inv;
-    if(x<0.||y<0.||x+y>1.||z<=0.||z>=h.t)continue;
+    if(x<0.||y<0.||x+y>1.||z<=0.||z>h.t+1e-5)continue;
     int w0=floatBitsToInt(v.w),w1=floatBitsToInt(e1.w),w2=floatBitsToInt(e2.w),m=((w0>>23)&63)+((w1>>23)&63)*64;
-    if(((w2>>23)&1)==1){tint*=leaf(uTree.y+m*4+2).rgb;continue;}
+    // Behind seven leaves it is dark: no need to look for the next ones.
+    if(((w2>>23)&1)==1){if(z<h.t)tint*=leaf(uTree.y+m*4+2).rgb;if(max(tint.r,max(tint.g,tint.b))<.012){tint=vec3(0);return some||got;}continue;}
+    // Where two faces lie in one place, the one that looks this way counts.
+    bool rear=det<0.;if(z>=h.t?!h.back||rear:rear&&got&&!h.back&&z>h.t-1e-5)continue;
     got=true;if(some)return true;
-    h.t=z;h.b=vec2(x,y);h.v=ivec3(w0,w1,w2)&8388607;h.mat=m;h.back=det<0.;
+    h.t=z;h.b=vec2(x,y);h.v=ivec3(w0,w1,w2)&8388607;h.mat=m;h.back=rear;
    }
   }
   if(top==0)break;

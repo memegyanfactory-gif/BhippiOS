@@ -86,7 +86,7 @@
       gl.getExtension('OES_texture_float_linear'); this.adds = !!gl.getExtension('EXT_float_blend');
       this.aniso = gl.getExtension('EXT_texture_filter_anisotropic'); this.flattest = this.aniso ? gl.getParameter(this.aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT) : 1;
       this.programs = new Map(); this.started = new Map(); gl.getExtension('KHR_parallel_shader_compile');
-      this.empty = gl.createVertexArray();
+      this.empty = gl.createVertexArray(); this.queue = []; this.soon = []; this.flags = [];
       this.units = [];
       // Uploads have a unit of their own, so they never push out a picture in use.
       this.spare = gl.TEXTURE0 + gl.getParameter(gl.MAX_COMBINED_TEXTURE_IMAGE_UNITS) - 1;
@@ -205,6 +205,45 @@
       if (mips && this.aniso && !hard) gl.texParameterf(gl.TEXTURE_2D, this.aniso.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(flat, this.flattest));
       t.w = w; t.h = h; t.levels = n;
       return t;
+    }
+    // A picture that may come a little later: its place is there, the rest goes to
+    // the card in strips, so that a heavy piece does not stop the page.
+    post(im, srgb, flat) {
+      const t = this.texture({ w: im.width, h: im.height, format: srgb ? 'SRGB' : 'RGBA8', mips: true, wrap: true, flat }); t.fed = t.sharp = false;
+      if (im.tex) im.tex.push(t); else { im.uses = (im.uses || 0) + 1; this.soon.push({ t, im, level: 0, y: 0 }); } return t;
+    }
+    // One from the worker: at a quarter of its size at first, whole a little later.
+    sketch(im) { for (const t of im.tex) this.soon.push({ t, px: im.first.px, level: im.first.level, y: 0 }); im.first = null; }
+    sharpen(im, px) { im.px = px; im.left = im.tex.length; for (const t of im.tex) this.queue.push({ t, im, px, level: 0, y: 0 }); }
+    // Sends of them what it can within so many milliseconds; true while there is
+    // more. `all`: the whole ones too, not only the small ones.
+    feed(most = Infinity, all = true) {
+      const gl = this.gl, T = gl.TEXTURE_2D; if (!this.soon.length && !(all && this.queue.length)) return false; const from = performance.now(); gl.activeTexture(this.spare); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      for (const Q of all ? [this.soon, this.queue] : [this.soon]) while (Q.length && performance.now() - from < most) {
+        const q = Q[0], { t, im, px, level } = q, w = t.w >> level, h = t.h >> level;
+        if (!t.gone) {
+          const n = most === Infinity ? h : Math.min(h - q.y, Math.max(16, Math.ceil(3e6 / (w * 4)))); gl.bindTexture(T, t);
+          if (px) gl.texSubImage2D(T, level, 0, q.y, w, n, gl.RGBA, gl.UNSIGNED_BYTE, px, q.y * w * 4); else if (n === h) gl.texSubImage2D(T, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, im); else { gl.pixelStorei(gl.UNPACK_SKIP_ROWS, q.y); gl.texSubImage2D(T, 0, 0, q.y, w, n, gl.RGBA, gl.UNSIGNED_BYTE, im); gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 0); }
+          q.y += n; if (q.y < h) continue; gl.texParameteri(T, gl.TEXTURE_BASE_LEVEL, level); gl.generateMipmap(T); t.fed = true; if (!level) t.sharp = this.sharper = true;
+        }
+        Q.shift(); if (px) { if (im && !--im.left) { im.px = null; im.taken(); } } else if (!--im.uses) im.close();
+      }
+      return this.soon.length + (all ? this.queue.length : 0) > 0;
+    }
+    // The card works behind the page. A flag after each lot of work, and how many
+    // of them it has not reached: more than two and the page would wait for it.
+    flag() { const gl = this.gl; this.flags.push(gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)); gl.flush(); }
+    behind() { const gl = this.gl, F = this.flags; while (F.length && gl.getSyncParameter(F[0], gl.SYNC_STATUS) === gl.SIGNALED) gl.deleteSync(F.shift()); return F.length; }
+    // What some pictures hold, for the page, without waiting: `ready` once it is
+    // there, `take` then gives it. `at`: which outputs of the frame, null for none.
+    ask(f, w, h, at) {
+      const gl = this.gl, size = w * h * 16, some = at.filter((k) => k !== null), b = gl.createBuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, b); gl.bufferData(gl.PIXEL_PACK_BUFFER, size * some.length, gl.STREAM_READ);
+      some.forEach((k, i) => { gl.readBuffer(gl.COLOR_ATTACHMENT0 + k); gl.readPixels(0, 0, w, h, gl.RGBA, gl.FLOAT, i * size); }); gl.readBuffer(gl.COLOR_ATTACHMENT0); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null); const s = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); gl.flush();
+      return {
+        get ready() { return gl.getSyncParameter(s, gl.SYNC_STATUS) === gl.SIGNALED; },
+        take() { const all = new Float32Array((size / 4) * some.length); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, b); gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, all); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null); this.free(); let i = 0; return at.map((k) => (k === null ? null : all.subarray((size / 4) * i, (size / 4) * ++i))); },
+        free() { gl.deleteBuffer(b); gl.deleteSync(s); },
+      };
     }
     mips(t, cube = false) {
       const gl = this.gl, to = cube ? gl.TEXTURE_CUBE_MAP : gl.TEXTURE_2D;
