@@ -1,7 +1,7 @@
 {
   "format": "bhippi-vehicle",
   "version": 1,
-  "name": "Boulder",
+  "name": "Citadel",
   "kind": "Mine-proof truck",
   "category": "army",
   "order": 6240,

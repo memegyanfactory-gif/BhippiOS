@@ -1,7 +1,7 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 386 pieces now.
+stands in `FLEET.md`. 388 pieces now.
 
 ## Race and sports cars (`sports`): 32
 
@@ -209,12 +209,12 @@ stands in `FLEET.md`. 386 pieces now.
 | jeep-field | Wayfarer | Field car, 1940s | 112,576 | 3.6 m |
 | patrol-4x4 | Coyote | Patrol vehicle 4x4 | 161,107 | 5.7 m |
 | robot-scout | Beetle | Scout robot | 58,492 | 1.5 m |
-| army-truck | Mule 6x6 | Army truck 6x6 | 208,055 | 7.6 m |
+| army-truck | Porter 6x6 | Army truck 6x6 | 208,069 | 7.6 m |
 | army-ambulance | Samaritan | Field ambulance 4x4 | 161,115 | 6.7 m |
 | army-fuel | Dromedary | Army fuel truck 6x6 | 219,685 | 7.8 m |
 | army-rockets | Hailstorm | Rocket launcher truck | 203,226 | 7.6 m |
 
-## Planes (`planes`): 18
+## Planes (`planes`): 20
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -236,6 +236,8 @@ stands in `FLEET.md`. 386 pieces now.
 | prop-seaplane | Loon 4 | Seaplane | 154,682 | 13.8 m |
 | prop-racer | Meteor R36 | Racing plane of the 1930s | 77,085 | 8.4 m |
 | prop-triplane | Kestrel 17 | Fighter triplane of 1917 | 85,600 | 7.3 m |
+| prop-gull | Cormorant G4 | Carrier fighter of the 1940s | 120,528 | 12.4 m |
+| prop-twinboom | Gemini P2 | Twin-boom fighter of the 1940s | 174,940 | 14.8 m |
 
 ## Fighter jets (`jets`): 22
 
