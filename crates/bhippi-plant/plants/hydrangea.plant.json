@@ -21,5 +21,5 @@
   "leaf": {"kind": "hydrangea", "size": 0.135, "n": 1300, "per": 6, "shoot": 0.17, "twigs": 0, "way": "opposite", "angle": 66, "droop": 0.3, "sky": 0.7, "fine": 0.6},
   "season": "summer",
   "wind": 1.0,
-  "flower": {"kind": "hydrangea-floret", "size": 0.034, "n": 3300, "per": 110, "shoot": 0.1, "twigs": 0, "way": "ball", "wide": 0.072, "card": true, "stand": 0.85, "gone": [1, 0, 0.2, 0.6, 1]}
+  "flower": {"kind": "hydrangea-floret", "size": 0.041, "n": 4500, "per": 150, "shoot": 0.1, "twigs": 0, "way": "ball", "wide": 0.072, "card": true, "stand": 0.85, "gone": [1, 0, 0.2, 0.6, 1]}
 }

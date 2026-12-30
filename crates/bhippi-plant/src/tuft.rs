@@ -99,7 +99,7 @@ pub fn dress(s: &Spec, o: &Leaves, l: &LeafSpec, g: &Grown, to: &mut Green, far:
         let limb = rng.next();
         let Some(row) = season(s, l, own) else { continue };
         let row = if old { 3 } else { row };
-        let look = ((rng.next() * 3.4 + t * 0.6) as usize).min(LOOKS - 1);
+        let look = ((rng.next() * 5.0 + t * 1.6) as usize).min(6);
         let base = to.leaf.p.len() as u32;
         let mut p = at - Y * 0.01;
         for k in 0..=along {
@@ -155,7 +155,7 @@ pub fn dress(s: &Spec, o: &Leaves, l: &LeafSpec, g: &Grown, to: &mut Green, far:
             let way = (along * a.cos() + side * a.sin() - Y * o.droop).unit();
             let up = Y.across(way).unit();
             let size = o.size * mix(1.0, f.on_top, t) * rng.from(0.82, 1.12);
-            let look = (rng.next() * LOOKS as f64) as usize;
+            let look = 1 + (rng.next() * 5.0) as usize;
             let sway = Sway { bough: b.sway[i], limb: b.limb, leaf: 0.0, own };
             let one = &blades[(rng.next() * blades.len() as f64) as usize % blades.len()];
             let at = p + side * (b.r[i] * 0.7);

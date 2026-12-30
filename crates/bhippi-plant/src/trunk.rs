@@ -6,6 +6,7 @@ use std::f64::consts::TAU;
 
 use crate::bark::Relief;
 use crate::grow::{Grown, root_at, wrap};
+use crate::joint::Joint;
 use crate::math::*;
 use crate::mesh::{Mesh, Sway};
 use crate::spec::Spec;
@@ -94,7 +95,15 @@ struct Ring {
 }
 
 /// The trunk into `out`; its first turn above the ground into `foot`.
-pub fn mesh(g: &Grown, i: usize, s: &Spec, fit: &Fit<'_>, foot: &mut Mesh, out: &mut Mesh) {
+pub fn mesh(
+    g: &Grown,
+    i: usize,
+    s: &Spec,
+    fit: &Fit<'_>,
+    all: &[Joint],
+    foot: &mut Mesh,
+    out: &mut Mesh,
+) {
     let b = &g.branches[i];
     let way = Way::new(b);
     let long = way.long();
@@ -143,8 +152,18 @@ pub fn mesh(g: &Grown, i: usize, s: &Spec, fit: &Fit<'_>, foot: &mut Mesh, out: 
         at.push(from + step);
     }
     at.push(long);
-    let lifts = lifts(g, i, &way);
+    let joints: Vec<&Joint> = all.iter().filter(|j| j.parent == i).collect();
+    let mut lifts = lifts(g, i, &way);
+    lifts.retain(|l| !joints.iter().any(|j| (l.2 - j.r / way.get(l.0).1).abs() < 0.12));
     let mut more: Vec<f64> = Vec::new();
+    for j in &joints {
+        let n = ((j.along[1] - j.along[0]) / (j.r * 0.40).max(0.030)).ceil() as usize;
+        more.extend(
+            (0..=n)
+                .map(|k| mix(j.along[0], j.along[1], k as f64 / n as f64))
+                .filter(|a| *a > at[last_close] && *a < long),
+        );
+    }
     for (s, _, _) in &lifts {
         let (p, r, _) = way.get(*s);
         if p.y > close {
@@ -160,7 +179,7 @@ pub fn mesh(g: &Grown, i: usize, s: &Spec, fit: &Fit<'_>, foot: &mut Mesh, out: 
         let upper = at.split_off(last_close + 1);
         more.extend(upper);
         more.sort_by(f64::total_cmp);
-        let least = r0 * 0.30;
+        let least = joints.iter().fold(r0 * 0.30, |a, j| a.min((j.r * 0.28).max(0.022)));
         for a in more {
             if a >= long || a - at[at.len() - 1] > least {
                 at.push(a);
@@ -282,6 +301,17 @@ pub fn mesh(g: &Grown, i: usize, s: &Spec, fit: &Fit<'_>, foot: &mut Mesh, out: 
         for j in 0..rings[k].p.len() {
             let by = (rings[k + 1].p[j] - rings[k].p[j]).len() / ((size(k) + size(k + 1)) * 0.5);
             vs[k][j] = vs[k + 1][j] - by;
+        }
+    }
+    for joint in &joints {
+        for (k, a) in at.iter().enumerate() {
+            if *a < joint.along[0] || *a > joint.along[1] {
+                continue;
+            }
+            let q = &mut rings[k];
+            for (p, n) in q.p.iter_mut().zip(&mut q.n) {
+                (*p, *n) = joint.draw(s, false, *p, *n).unwrap_or((*p, *n));
+            }
         }
     }
     // The ground lies where the picture begins.

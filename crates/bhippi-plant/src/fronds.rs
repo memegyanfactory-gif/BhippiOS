@@ -105,7 +105,7 @@ pub fn dress(s: &Spec, l: &LeafSpec, g: &Grown, to: &mut Green, far: bool) {
         let flat = (b.p[last / 2] - b.p[0]).cross(Y);
         let flat = if flat.len() < 1e-3 { v(1.0, 0.0, 0.0) } else { flat.unit() };
         let mut put = |at: V, way: V, up: V, size: f64, u: f64, rng: &mut Rng| {
-            let look = ((base * 0.4 + rng.next() * 2.2) as usize).min(LOOKS - 1);
+            let look = (1 + (base * 0.8 + rng.next() * 4.0) as usize).min(5);
             let bough = b.sway[((u * last as f64) as usize).min(last)];
             let sway = Sway { bough, limb: b.limb, leaf: 0.0, own: rng.next() };
             let one = &blades[(rng.next() * blades.len() as f64) as usize % blades.len()];
@@ -171,7 +171,7 @@ fn sheet(
     rng: &mut Rng,
 ) {
     let own = rng.next();
-    let look = (rng.next() * LOOKS as f64) as usize;
+    let look = 1 + (rng.next() * 5.0) as usize;
     let row = if old { 3 } else { 1 };
     let cols = if far { 1 } else { 3 };
     for sign in [1.0, -1.0] {

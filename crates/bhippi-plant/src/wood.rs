@@ -5,6 +5,7 @@ use std::f64::consts::TAU;
 
 use crate::bark::Relief;
 use crate::grow::{Branch, Grown};
+use crate::joint::{Joint, joints};
 use crate::math::*;
 use crate::mesh::{Mesh, Sway};
 use crate::spec::Spec;
@@ -13,7 +14,7 @@ use crate::trunk;
 /// A smooth line through a branch's places.
 pub struct Way<'a> {
     b: &'a Branch,
-    at: Vec<f64>,
+    pub at: Vec<f64>,
 }
 
 impl<'a> Way<'a> {
@@ -42,6 +43,14 @@ impl<'a> Way<'a> {
             + (a * 2.0 - b * 5.0 + c * 4.0 - d) * t2
             + (b * 3.0 - a - c * 3.0 + d) * t3)
             * 0.5;
+        let q = if self.b.wild > 0.0 {
+            // Bent in the middle; its places stay where they are.
+            let h = |i: i64| hash((b.x * 1e4) as i64, (b.z * 1e4) as i64, i) - 0.5;
+            let x = (t * std::f64::consts::PI).sin().powi(2) * self.b.wild * (c - b).len() * 1.6;
+            q + v(h(1), h(2), h(3)) * x
+        } else {
+            q
+        };
         (q, mix(self.b.r[k], self.b.r[k + 1], t), mix(self.b.sway[k], self.b.sway[k + 1], t))
     }
 }
@@ -83,6 +92,7 @@ pub struct Wood {
 pub type Ridges<'a> = (Option<(&'a Relief, [f64; 2])>, Option<&'a Relief>);
 
 pub fn mesh(g: &Grown, s: &Spec, fit: &Fit, (relief, low): Ridges<'_>, to: &mut Wood) {
+    let all = if fit.detail > 0.6 { joints(g, s) } else { Vec::new() };
     for (i, b) in g.branches.iter().enumerate() {
         if b.p.len() < 2 {
             continue;
@@ -90,7 +100,7 @@ pub fn mesh(g: &Grown, s: &Spec, fit: &Fit, (relief, low): Ridges<'_>, to: &mut 
         if b.on.is_none() && !b.root && s.trunk.stems <= 1 && s.trunk.r > 0.045 {
             let fit =
                 trunk::Fit { relief, low, turn: fit.turns, tall: fit.tall, detail: fit.detail };
-            trunk::mesh(g, i, s, &fit, &mut to.foot, &mut to.bark);
+            trunk::mesh(g, i, s, &fit, &all, &mut to.foot, &mut to.bark);
             continue;
         }
         let r = b.r[b.r.len() / 4];
@@ -100,11 +110,11 @@ pub fn mesh(g: &Grown, s: &Spec, fit: &Fit, (relief, low): Ridges<'_>, to: &mut 
             () if b.r[0] >= fit.strong => &mut to.bark,
             () => &mut to.young,
         };
-        tube(g, i, s, fit, out);
+        tube(g, i, s, fit, &all, out);
     }
 }
 
-fn tube(g: &Grown, i: usize, s: &Spec, fit: &Fit, out: &mut Mesh) {
+fn tube(g: &Grown, i: usize, s: &Spec, fit: &Fit, all: &[Joint], out: &mut Mesh) {
     let b = &g.branches[i];
     let way = Way::new(b);
     let long = way.long();
@@ -112,6 +122,10 @@ fn tube(g: &Grown, i: usize, s: &Spec, fit: &Fit, out: &mut Mesh) {
     let strong = b.r[0] >= fit.strong;
     let body = way.get(long * if trunk { 0.12 } else { 0.25 }).1;
     let round = if trunk { sides(s.trunk.r * 1.15, fit.detail) } else { sides(body, fit.detail) };
+    let own = all.iter().find(|j| j.child == i);
+    let mine: Vec<&Joint> = all.iter().filter(|j| j.parent == i).collect();
+    // More quads where skins flow into one another.
+    let round = if own.is_some() || !mine.is_empty() { (round * 5 / 4).max(12) } else { round };
     // Where the rings are.
     let mut at: Vec<f64> = Vec::new();
     let parent = b.on.map(|(p, k)| (&g.branches[p], k));
@@ -127,7 +141,11 @@ fn tube(g: &Grown, i: usize, s: &Spec, fit: &Fit, out: &mut Mesh) {
             leave += (p.r[k] * 0.06).max(long * 0.002);
         }
         let r = way.get(leave).1;
-        if r > p.r[k] * 0.42 {
+        if let Some(j) = own {
+            let to = j.out + j.soft;
+            let n = (to / (j.r * 0.42).max(0.014)).ceil().max(2.0) as usize;
+            at.extend((0..=n).map(|k| to * k as f64 / n as f64));
+        } else if r > p.r[k] * 0.42 {
             at.push(0.0);
         } else if r > 0.013 && fit.detail > 0.6 {
             // The first ring lies on the parent's skin.
@@ -159,7 +177,16 @@ fn tube(g: &Grown, i: usize, s: &Spec, fit: &Fit, out: &mut Mesh) {
     }
     at.push(long);
     // More of them where a strong limb leaves.
-    let lifts = lifts(g, i, &way);
+    let mut lifts = lifts(g, i, &way);
+    lifts.retain(|l| !mine.iter().any(|j| (l.2 - j.r / way.get(l.0).1).abs() < 0.12));
+    for j in &mine {
+        let n = ((j.along[1] - j.along[0]) / (j.r * 0.45).max(0.016)).ceil() as usize;
+        at.extend(
+            (0..=n)
+                .map(|k| mix(j.along[0], j.along[1], k as f64 / n as f64))
+                .filter(|a| *a > 0.0 && *a < long),
+        );
+    }
     for (s, _, _) in &lifts {
         let r = way.get(*s).1;
         at.extend(
@@ -169,10 +196,10 @@ fn tube(g: &Grown, i: usize, s: &Spec, fit: &Fit, out: &mut Mesh) {
                 .filter(|a| *a > 0.0 && *a < long),
         );
     }
-    if !lifts.is_empty() {
+    if !lifts.is_empty() || !mine.is_empty() {
         at.sort_by(f64::total_cmp);
         let mut last = f64::MIN;
-        let least = body * 0.35;
+        let least = mine.iter().fold(body * 0.35, |a, j| a.min((j.r * 0.30).max(0.011)));
         at.retain(|a| {
             let good = a - last > least || *a >= long;
             if good {
@@ -181,12 +208,26 @@ fn tube(g: &Grown, i: usize, s: &Spec, fit: &Fit, out: &mut Mesh) {
             good
         });
     }
+    if b.wild > 0.0 && own.is_none() && mine.is_empty() && fit.detail > 0.6 {
+        // One more where it bends, so that it has no corners.
+        let mut more = Vec::new();
+        for w in at.windows(2) {
+            let half = (w[0] + w[1]) * 0.5;
+            let [a, m, c] = [w[0], half, w[1]].map(|s| way.get(s).0);
+            if (m - a).unit().dot((c - m).unit()) < 0.965 && way.get(half).1 > 0.0036 {
+                more.push(half);
+            }
+        }
+        if !more.is_empty() {
+            at.extend(more);
+            at.sort_by(f64::total_cmp);
+        }
+    }
     let rings = at.len();
     let r0 = way.get((start + long * 0.02).min(long)).1.max(1e-4);
     let around = if trunk { s.trunk.r } else { r0 };
     let times = if strong { fit.turns } else { (TAU * around / fit.wide).round().max(1.0) };
     let tile = TAU * around / times;
-    let own = [hash(i as i64, 1, s.seed as i64), hash(i as i64, 2, s.seed as i64)];
 
     let mut p: Vec<V> = Vec::with_capacity(rings * (round + 1));
     let mut w = Vec::with_capacity(rings);
@@ -217,7 +258,10 @@ fn tube(g: &Grown, i: usize, s: &Spec, fit: &Fit, out: &mut Mesh) {
                     0.55 * k * (-up * up).exp() * way.dot(*d).max(0.0).powi(2)
                 })
                 .fold(0.0, f64::max);
-            let mut q = c + way * (r * (girth(s, trunk, way, c.y, r, o, *a) + lift));
+            // Its foot is as round as the joint takes it to be.
+            let own = own.map_or(1.0, |j| smooth(j.out, j.out + 5.0 * j.r, *a));
+            let form = 1.0 + (girth(s, trunk, way, c.y, r, o, *a) - 1.0) * own;
+            let mut q = c + way * (r * (form + lift));
             if let (0, true, Some((par, at))) = (k, collar > 0, parent) {
                 q = on_skin(par, at, q, first, r);
             }
@@ -227,6 +271,7 @@ fn tube(g: &Grown, i: usize, s: &Spec, fit: &Fit, out: &mut Mesh) {
     }
     let base = out.p.len() as u32;
     let wide = round + 1;
+    let mut skin = Vec::with_capacity(p.len());
     for k in 0..rings {
         for j in 0..=round {
             let get = |k: usize, j: usize| p[k * wide + j];
@@ -239,10 +284,30 @@ fn tube(g: &Grown, i: usize, s: &Spec, fit: &Fit, out: &mut Mesh) {
                 let skin = (get(k, j) - c).across(tangent(par, at)).unit();
                 n = n.lerp(skin, if k == 0 { 0.92 } else { 0.35 }).unit();
             }
-            let x = j as f64 / round as f64 * times + own[0];
-            let y = -(at[k] / tile) / if strong { fit.tall } else { 1.0 } + own[1];
+            skin.push((get(k, j), n));
+        }
+    }
+    let joined = own.iter().map(|j| (*j, true)).chain(mine.iter().map(|j| (*j, false)));
+    for (joint, limb) in joined {
+        for (k, a) in at.iter().enumerate() {
+            let near = if limb {
+                *a < joint.out + joint.soft
+            } else {
+                *a > joint.along[0] && *a < joint.along[1]
+            };
+            for q in skin[k * wide..(k + 1) * wide].iter_mut().filter(|_| near) {
+                *q = joint.draw(s, limb, q.0, q.1).unwrap_or(*q);
+            }
+        }
+    }
+    let start = [hash(i as i64, 1, s.seed as i64), hash(i as i64, 2, s.seed as i64)];
+    for (k, a) in at.iter().enumerate() {
+        for j in 0..=round {
+            let x = j as f64 / round as f64 * times + start[0];
+            let y = -(a / tile) / if strong { fit.tall } else { 1.0 } + start[1];
             let sway = Sway { bough: w[k], limb: b.limb, leaf: 0.0, own: 0.0 };
-            out.point(get(k, j), n, [x, y], sway);
+            let (q, n) = skin[k * wide + j];
+            out.point(q, n, [x, y], sway);
         }
     }
     for k in 0..rings as u32 - 1 {
@@ -299,7 +364,7 @@ pub fn girth(s: &Spec, trunk: bool, way: V, y: f64, r: f64, o: f64, a: f64) -> f
         let lump = wave(o * 1.6 + x, 11) * 0.6 + wave(-o * 1.1 + x * 1.7, 12) * 0.4;
         // The same at both ends of the round.
         let ends = smooth(0.0, 0.7, o) * smooth(TAU, TAU - 0.7, o);
-        k += 0.07 * lump * ends;
+        k += if trunk { 0.07 } else { 0.045 } * lump * ends;
     }
     if !trunk {
         return k;

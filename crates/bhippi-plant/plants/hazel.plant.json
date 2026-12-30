@@ -18,7 +18,7 @@
     {"up": 0.1, "gnarl": 0.4}
   ],
   "bark": "bush",
-  "leaf": {"kind": "hazel", "size": 0.095, "n": 26000, "per": 6, "shoot": 0.3, "twigs": 1, "way": "flat", "angle": 58, "droop": 0.3, "sky": 0.7, "fine": 0.05},
+  "leaf": {"kind": "hazel", "size": 0.095, "n": 26000, "per": 6, "shoot": 0.3, "twigs": 1, "way": "flat", "angle": 58, "droop": 0.3, "sky": 0.7, "fine": 0.026},
   "season": "summer",
   "wind": 1.0
 }

@@ -18,7 +18,7 @@
     {"up": 0.1, "gnarl": 0.4}
   ],
   "bark": "maple",
-  "leaf": {"kind": "maple", "size": 0.115, "n": 240000, "per": 6, "shoot": 0.32, "twigs": 3, "way": "opposite", "angle": 60, "droop": 0.2, "sky": 0.55, "fine": 0.018},
+  "leaf": {"kind": "maple", "size": 0.115, "n": 240000, "per": 6, "shoot": 0.32, "twigs": 3, "way": "opposite", "angle": 60, "droop": 0.2, "sky": 0.55, "fine": 0.01116},
   "season": "summer",
   "wind": 1.0
 }

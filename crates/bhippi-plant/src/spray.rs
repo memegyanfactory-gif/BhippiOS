@@ -4,7 +4,7 @@
 
 use crate::dress::Dress;
 use crate::grow::Shoot;
-use crate::leaf::{Blade, LOOKS, SEASONS, Stand, blade};
+use crate::leaf::{Blade, SEASONS, Stand, blade};
 use crate::math::*;
 use crate::mesh::{Mesh, Sway};
 use crate::pic::{Picture, rows};
@@ -31,6 +31,9 @@ struct Dot {
     n: [f32; 3],
     twig: bool,
 }
+
+/// How many pictures of a shoot lie beside one another.
+pub const LOOKS: usize = 4;
 
 const NONE: Dot = Dot { z: f32::MIN, uv: [0.0; 2], n: [0.0; 3], twig: false };
 
@@ -72,7 +75,7 @@ pub fn flat(l: &LeafSpec, leaf: &Picture, cell: usize) -> Result<(Spray, Blade),
             let mut m = Mesh::default();
             let up = v(0.0, 0.0, 1.0);
             let stand = Stand { at: V::default(), way: Y, up, size: 1.0 };
-            one.put(&mut m, &stand, k, 1, Sway::default(), up, 0.0);
+            one.put(&mut m, &stand, k * 2, 1, Sway::default(), up, 0.0);
             [m, Mesh::default()]
         })
         .collect();

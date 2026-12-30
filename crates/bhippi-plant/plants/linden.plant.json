@@ -18,7 +18,7 @@
     {"up": 0.0, "gnarl": 0.4}
   ],
   "bark": "linden",
-  "leaf": {"kind": "linden", "size": 0.078, "n": 480000, "per": 7, "shoot": 0.33, "twigs": 4, "way": "alternate", "angle": 58, "droop": 0.2, "sky": 0.55, "fine": 0.014},
+  "leaf": {"kind": "linden", "size": 0.078, "n": 480000, "per": 7, "shoot": 0.33, "twigs": 4, "way": "alternate", "angle": 58, "droop": 0.2, "sky": 0.55, "fine": 0.0077},
   "season": "summer",
   "wind": 1.0
 }

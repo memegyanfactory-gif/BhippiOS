@@ -18,8 +18,8 @@
     {"up": 0.2, "gnarl": 0.4}
   ],
   "bark": "bush",
-  "leaf": {"kind": "lilac", "size": 0.085, "n": 12500, "per": 8, "shoot": 0.24, "twigs": 0, "way": "opposite", "angle": 60, "droop": 0.25, "sky": 0.6, "fine": 0.04},
+  "leaf": {"kind": "lilac", "size": 0.085, "n": 12500, "per": 8, "shoot": 0.24, "twigs": 0, "way": "opposite", "angle": 60, "droop": 0.25, "sky": 0.6, "fine": 0.024},
   "season": "summer",
   "wind": 1.0,
-  "flower": {"kind": "lilac-floret", "size": 0.022, "n": 9600, "per": 150, "shoot": 0.21, "twigs": 0, "way": "panicle", "wide": 0.062, "card": true, "stand": 0.75, "gone": [0, 0, 1, 1, 1]}
+  "flower": {"kind": "lilac-floret", "size": 0.033, "n": 9310, "per": 98, "shoot": 0.24, "twigs": 0, "way": "panicle", "wide": 0.066, "card": true, "stand": 0.7, "gone": [0, 0, 1, 1, 1]}
 }

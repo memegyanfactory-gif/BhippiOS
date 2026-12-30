@@ -1,6 +1,6 @@
 //! Places in space, chance that is always the same, and soft noise.
 
-use std::ops::{Add, AddAssign, Mul, Neg, Sub};
+use std::ops::{Add, AddAssign, Mul, Neg, Sub, SubAssign};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct V {
@@ -25,6 +25,12 @@ impl Add for V {
 impl AddAssign for V {
     fn add_assign(&mut self, o: V) {
         *self = *self + o;
+    }
+}
+
+impl SubAssign for V {
+    fn sub_assign(&mut self, o: V) {
+        *self = *self - o;
     }
 }
 

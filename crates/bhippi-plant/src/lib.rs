@@ -14,6 +14,7 @@ mod fronds;
 mod fruit;
 mod green;
 mod grow;
+mod joint;
 mod leaf;
 mod log;
 mod math;
@@ -170,6 +171,9 @@ pub fn make(s: &Spec, far: bool, fetch: Fetch<'_>) -> Result<Plant, String> {
     }
     if far && s.frond.is_none() && s.tuft.is_none() {
         grow::thinned(&mut g, 40);
+    }
+    if !far && s.habit == "spread" {
+        joint::sink(&mut g, (s.trunk.r * 0.13).clamp(0.030, 0.075));
     }
     let mut woods = wood::Wood::default();
     let ridges = !far && bark.deep >= 0.004 && s.trunk.r >= 0.09 && s.trunk.belly < 0.2;

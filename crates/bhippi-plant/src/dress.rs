@@ -2,12 +2,13 @@
 
 use std::f64::consts::TAU;
 
+use crate::flowers::turned;
 use crate::grow::Shoot;
-use crate::leaf::{Blade, LOOKS, Stand, blade};
+use crate::leaf::{Blade, LOOKS, Stand, blade, look};
 use crate::math::*;
 use crate::mesh::{Mesh, Sway};
 use crate::spec::*;
-use crate::spray::{Card, Spray};
+use crate::spray::{self, Card, Spray};
 
 /// A straight thin stem of a few quads.
 #[allow(clippy::too_many_arguments)]
@@ -156,7 +157,7 @@ impl<'a> Dress<'a> {
             scale: scale * sh.long / o.shoot,
             fold: if c > 0.3 { -fold } else { fold },
             droop: o.droop * 0.4,
-            look: ((light * LOOKS as f64 / 3.0) as usize).min(LOOKS - 1),
+            look: ((light * spray::LOOKS as f64 / 3.0) as usize).min(spray::LOOKS - 1),
             row,
         };
         spray.put(to, &card, Sway { own, ..sh.sway }, sh.out, 0.62);
@@ -210,7 +211,9 @@ impl<'a> Dress<'a> {
         let (at, out) = if o.way == "ball" {
             let up = mix(1.0, -0.55, t);
             let d = side * (1.0 - up * up).max(0.0).sqrt() + sh.dir * up;
-            (sh.at + sh.dir * sh.long + d * (o.wide * scale * (1.0 + 0.10 * b)), d)
+            // Some lie deeper, so that one does not look through.
+            let deep = if k % 4 == 3 { 0.78 } else { 1.0 };
+            (sh.at + sh.dir * sh.long + d * (o.wide * scale * deep * (1.0 + 0.09 * b)), d)
         } else {
             // More of them where the cone is wide.
             let t = t.powf(1.25);
@@ -218,13 +221,15 @@ impl<'a> Dress<'a> {
             let far = o.wide * scale * form * (0.72 + 0.32 * c);
             (sh.at + sh.dir * (sh.long * t) + side * far, (side + sh.dir * 0.45).unit())
         };
-        let up = (out + (x * e + sh.dir * b + side * a) * 0.35).unit();
+        let wild = if o.way == "ball" { 0.60 } else { 0.35 };
+        let up = (out + (x * e + sh.dir * b + side * a) * wild).unit();
         let way = turn(beside(up), up, own * TAU);
         let size = o.size * (0.82 + 0.36 * c);
-        let look = ((own * 7.0).fract() * LOOKS as f64) as usize;
         let one = &self.blades[(own * 6.0) as usize % self.blades.len()];
+        let looks = if one.looks > 0 { one.looks } else { LOOKS };
+        let look = ((own * 7.0).fract() * looks as f64) as usize;
         let stand = Stand { at, way, up, size };
-        one.put(leaf, &stand, look.min(LOOKS - 1), row, Sway { own, ..sh.sway }, out, 0.45);
+        one.put(leaf, &stand, look.min(looks - 1), row, Sway { own, ..sh.sway }, out, 0.45);
         1
     }
 
@@ -232,13 +237,21 @@ impl<'a> Dress<'a> {
         if !sh.hangs {
             let r = (sh.long * 0.010).clamp(0.0011, 0.004);
             let end = sh.at + sh.dir * sh.long;
-            stem(thin, sh.at, end, [r, r * 0.5], 3, [sh.sway; 2], 0.2);
+            // A bunch hangs on what is no more than a line.
+            let sides = if self.o.way == "ball" && self.o.per < 20 { 2 } else { 3 };
+            stem(thin, sh.at, end, [r, r * 0.5], sides, [sh.sway; 2], 0.2);
+            if self.o.way == "ball" && self.o.per >= 40 {
+                // Its inside is dark.
+                let r = self.o.wide * sh.long / self.o.shoot * 0.70;
+                let line = [[0.05, -1.0], [0.75, -0.66], [1.0, 0.0], [0.75, 0.66], [0.05, 1.0]];
+                turned(thin, &line, end, sh.dir, r, 8, |x, y| [x, y], sh.sway);
+            }
         }
         let mut n = 0;
         let o = self.o;
         let per = ((o.per as f64 * sh.long / o.shoot).round() as usize).max(1);
         let x = beside(sh.dir);
-        let turned = rng.next() * TAU;
+        let first = rng.next() * TAU;
         for k in 0..per {
             let (t, round) = match o.way.as_str() {
                 // Two at each knot, each pair across the last.
@@ -280,7 +293,7 @@ impl<'a> Dress<'a> {
                 let flat = sh.dir.cross((sky + sh.out * 0.3).across(sh.dir).unit());
                 turn(flat, sh.dir, round + a * 0.25)
             } else {
-                turn(x, sh.dir, turned + round + a * 0.3)
+                turn(x, sh.dir, first + round + a * 0.3)
             };
             let part = k as f64 / (per - 1).max(1) as f64;
             let open = match () {
@@ -299,11 +312,15 @@ impl<'a> Dress<'a> {
                 * if end { 0.85 } else { 1.0 };
             // In the sun paler, in the shade dark.
             let light = (1.0 - sh.seen) * 1.9 + 2.0 * rng.next() - 0.3 * up.dot(sky);
-            let look = (light.max(0.0) * LOOKS as f64 / 3.0) as usize;
+            let look = if self.l.petal {
+                ((own * 7.0).fract() * LOOKS as f64) as usize
+            } else {
+                look(light / 3.0, k + 2 >= per, own)
+            };
             let one = &self.blades[(own * 6.0) as usize % self.blades.len()];
             let stand = Stand { at, way, up, size };
             let sway = Sway { own, ..sh.sway };
-            one.put(leaf, &stand, look.min(LOOKS - 1), row, sway, sh.out, 0.38);
+            one.put(leaf, &stand, look, row, sway, sh.out, 0.38);
             n += 1;
         }
         n

@@ -18,7 +18,7 @@
     {"up": 0.2, "gnarl": 0.4}
   ],
   "bark": "bush",
-  "leaf": {"kind": "box", "size": 0.022, "n": 90000, "per": 15, "shoot": 0.088, "twigs": 2, "way": "opposite", "angle": 55, "droop": 0.05, "sky": 0.3, "fine": 0.03},
+  "leaf": {"kind": "box", "size": 0.022, "n": 90000, "per": 15, "shoot": 0.088, "twigs": 2, "way": "opposite", "angle": 55, "droop": 0.05, "sky": 0.3, "fine": 0.021},
   "season": "summer",
   "wind": 0.5
 }

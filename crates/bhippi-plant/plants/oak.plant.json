@@ -11,6 +11,6 @@
     {"up": 0.10, "gnarl": 0.5}
   ],
   "bark": "oak",
-  "leaf": {"kind": "oak", "size": 0.108, "n": 520000, "per": 9, "shoot": 0.48, "twigs": 5, "way": "alternate", "angle": 62, "droop": 0.18, "sky": 0.6, "fine": 0.012},
+  "leaf": {"kind": "oak", "size": 0.108, "n": 520000, "per": 9, "shoot": 0.48, "twigs": 5, "way": "alternate", "angle": 62, "droop": 0.18, "sky": 0.6, "fine": 0.0085},
   "season": "summer", "wind": 1.0
 }

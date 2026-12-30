@@ -14,10 +14,10 @@
   "trunk": {"r": 0.55, "taper": 0.35, "lean": 1, "bend": 3, "flare": 0.6, "roots": 8, "fork": 1.0},
   "branches": [
     {"n": 4, "angle": [58, 88], "length": 1.0, "up": 0.1, "gnarl": 0.55, "step": 1.35},
-    {"angle": [55, 55], "length": 1.0, "up": 0.1, "step": 0.42}
+    {"angle": [55, 55], "length": 1.0, "up": 0.1, "step": 0.5}
   ],
   "bark": "cedar",
-  "leaf": {"kind": "cedar", "size": 0.027, "n": 24000000, "per": 330, "shoot": 0.78, "twigs": 9, "way": "flat", "angle": 70, "droop": -0.05, "sky": 0.95, "fine": 0.0006, "fork": 52},
+  "leaf": {"kind": "cedar", "size": 0.027, "n": 24000000, "per": 330, "shoot": 0.78, "twigs": 9, "way": "flat", "angle": 70, "droop": -0.05, "sky": 0.95, "fine": 0.0005, "fork": 52},
   "season": "summer",
   "wind": 0.5
 }

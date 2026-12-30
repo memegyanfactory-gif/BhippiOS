@@ -22,7 +22,7 @@ pub struct Ask {
 fn plant(s: &Spec, o: &Leaves, l: &LeafSpec) -> ScenePlant {
     ScenePlant {
         kind: if l.petal { "petal" } else { "leaf" },
-        through: l.through.map(|x| x as f32),
+        through: l.through.map(|x| x as f32 * if l.petal { 1.0 } else { 0.72 }),
         under: [0.9, 0.7, 1.6].map(|k| (1.0 + k * l.under) as f32),
         // Evergreens keep their row in every season.
         seasons: if l.evergreen { 1 } else { 4 },
@@ -58,14 +58,15 @@ pub fn dressed(
     let paint = leaf::pictures(l, 256)?;
     // Far off a few large florets stand for many.
     let few = Leaves { per: (o.per / 5).max(5), size: o.size * 2.1, ..o.clone() };
-    let o = if ask.far && o.card { &few } else { o };
+    let many = shoots.len() > 600;
+    let o = if ask.far && o.card && !many { &few } else { o };
     let mut green = Green::default();
     let mut picture = None;
     if s.habit == "fronds" && !l.petal {
         fronds::dress(s, l, g, &mut green, ask.far);
     } else if s.habit == "tuft" && !l.petal && std::ptr::eq(o, &s.leaf) {
         tuft::dress(s, o, l, g, &mut green, ask.far);
-    } else if o.card {
+    } else if o.card && !(ask.far && many) {
         let (one, card) = spray::flat(l, &paint[0], 128)?;
         Dress::flat(s, o, l, card).cut(shoots, &mut green, thin);
         std::mem::swap(&mut green.leaf, &mut green.spray);

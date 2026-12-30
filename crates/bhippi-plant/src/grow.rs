@@ -25,6 +25,8 @@ pub struct Branch {
     pub torn: bool,
     /// Ends as wide as it is: a cut face closes it.
     pub cut: bool,
+    /// How crooked it is between its places, as a share of their distance.
+    pub wild: f64,
 }
 
 /// A place where leaves stand.
@@ -591,7 +593,8 @@ pub fn wooden(s: &Spec, n: &Nodes, step: f64) -> Grown {
     todo.reverse();
     let mut out: Vec<Branch> = Vec::new();
     while let Some((first, on)) = todo.pop() {
-        let mut b = Branch { on, limb: n.limb[first], ..Branch::default() };
+        let wild = if on.is_some() { 0.075 } else { 0.0 };
+        let mut b = Branch { on, limb: n.limb[first], wild, ..Branch::default() };
         if let Some((parent, at)) = on {
             let par = &out[parent];
             if at > 1 && r[first] > par.r[at] * 0.42 {
@@ -943,7 +946,7 @@ pub fn broken(g: &mut Grown, share: f64, seed: u64) {
         let long = b.p.len();
         let there = b.on.is_none_or(|(on, at)| stays[on] && at < ends[on]);
         let thin = b.r[0] < r0 * 0.045;
-        let stay = there && !(thin && a < 0.55 + 0.45 * share);
+        let stay = there && !(thin && a < 0.86 + 0.14 * share);
         let mut end = long;
         if stay && a < share || b.on.is_none() && share > 0.3 {
             let part = if b.on.is_none() { mix(0.75, 0.90, c) } else { mix(0.16, 0.80, c * c) };
