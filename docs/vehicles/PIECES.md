@@ -1,88 +1,88 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 419 pieces now.
+stands in `FLEET.md`. 670 pieces now.
 
 ## Race and sports cars (`sports`): 33
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
-| supercar | Vyra R | Mid-engine supercar | 231,233 | 4.5 m |
-| hypercar | Halcyon LMX | Le Mans hypercar | 207,957 | 5.0 m |
-| gt-coupe | Marlowe GT | Grand tourer coupe | 231,085 | 4.7 m |
-| race-gt | Torrent Cup | GT race car | 230,606 | 4.6 m |
+| supercar | Vyra R | Mid-engine supercar | 264,552 | 4.5 m |
+| hypercar | Halcyon LMX | Le Mans hypercar | 228,451 | 5.0 m |
+| gt-coupe | Marlowe GT | Grand tourer coupe | 265,329 | 4.7 m |
+| race-gt | Torrent Cup | GT race car | 245,664 | 4.6 m |
 | formula | Monoposto One | Formula single-seater | 129,592 | 5.2 m |
-| muscle | Ironside V8 | Muscle car | 234,264 | 4.8 m |
-| hatch-rally | Pepper Rally | Rally hatchback | 243,068 | 4.2 m |
+| muscle | Ironside V8 | Muscle car | 261,612 | 4.8 m |
+| hatch-rally | Pepper Rally | Rally hatchback | 265,524 | 4.2 m |
 | kart | Veloce KZ | Racing kart | 79,302 | 1.9 m |
 | dragster | Quarter Mile 1320 | Dragster | 150,401 | 9.8 m |
 | formula-junior | Aero F4 27 | Junior formula | 125,363 | 4.8 m |
 | racer-1930s | Silver Eight 1934 | Grand Prix racer | 119,707 | 4.0 m |
 | land-speed-car | Salt Arrow 763 | Land speed car | 122,092 | 15.1 m |
 | hot-rod | Ember 32 | Hot rod | 154,195 | 3.8 m |
-| roadster | Petrel S | Two-seat roadster | 199,564 | 4.0 m |
-| kei-sports | Tansy Spark | Kei sports car | 171,707 | 3.4 m |
-| targa | Calder T | Targa sports car | 198,997 | 4.3 m |
-| gt-1960s | Vellano 300 | Grand tourer of the 1960s | 209,315 | 4.5 m |
-| roadster-1960s | Halden Mk II | Roadster of the 1960s | 186,050 | 4.0 m |
-| wedge-1980s | Cuneo V12 | Wedge of the 1980s | 238,372 | 4.5 m |
-| muscle-open | Ironside Drop Top | Muscle convertible | 238,855 | 4.8 m |
-| stock-car | Thunder 44 | Oval stock car | 187,825 | 5.1 m |
-| drift-coupe | Sideways 24 | Drift coupe | 209,065 | 4.5 m |
-| wide-body | Marlowe Widebody | Wide-body coupe | 245,338 | 4.8 m |
-| time-attack | Hundredth TA | Time-attack car | 203,577 | 4.9 m |
-| touring-car | Nocturne Cup | Touring car | 204,561 | 4.8 m |
-| spider | Vyra Spider | Open supercar | 213,253 | 4.5 m |
-| hyper-electric | Quiet Storm | Electric hypercar | 232,831 | 4.8 m |
-| track-day | Vyra Paddock | Track-day supercar | 212,909 | 4.8 m |
-| hill-climb | Pepper Unlimited | Hill-climb car | 203,318 | 5.3 m |
-| prototype-lm | Meteor LT | Long-tail endurance prototype | 217,547 | 5.6 m |
+| roadster | Petrel S | Two-seat roadster | 214,102 | 4.0 m |
+| kei-sports | Tansy Spark | Kei sports car | 187,569 | 3.4 m |
+| targa | Calder T | Targa sports car | 229,697 | 4.3 m |
+| gt-1960s | Vellano 300 | Grand tourer of the 1960s | 230,697 | 4.5 m |
+| roadster-1960s | Halden Mk II | Roadster of the 1960s | 198,660 | 4.0 m |
+| wedge-1980s | Cuneo V12 | Wedge of the 1980s | 252,805 | 4.5 m |
+| muscle-open | Ironside Drop Top | Muscle convertible | 247,424 | 4.8 m |
+| stock-car | Thunder 44 | Oval stock car | 215,217 | 5.1 m |
+| drift-coupe | Sideways 24 | Drift coupe | 235,055 | 4.5 m |
+| wide-body | Marlowe Widebody | Wide-body coupe | 275,695 | 4.8 m |
+| time-attack | Hundredth TA | Time-attack car | 224,923 | 4.9 m |
+| touring-car | Nocturne Cup | Touring car | 238,830 | 4.8 m |
+| spider | Vyra Spider | Open supercar | 242,183 | 4.5 m |
+| hyper-electric | Quiet Storm | Electric hypercar | 249,365 | 4.8 m |
+| track-day | Vyra Paddock | Track-day supercar | 238,849 | 4.8 m |
+| hill-climb | Pepper Unlimited | Hill-climb car | 227,329 | 5.3 m |
+| prototype-lm | Meteor LT | Long-tail endurance prototype | 245,294 | 5.6 m |
 | oval-racer | Halcyon 500 | Oval racer | 131,604 | 4.8 m |
-| rally-raid | Erg 1000 | Rally-raid car | 259,004 | 5.0 m |
+| rally-raid | Erg 1000 | Rally-raid car | 283,451 | 5.0 m |
 | club-racer | Wren 160 | Lightweight club racer | 203,850 | 3.4 m |
 
 ## Sedans and everyday cars (`cars`): 26
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
-| sedan-lux | Regent L | Luxury sedan | 270,244 | 5.4 m |
-| sedan-sport | Nocturne S | Sports sedan | 239,001 | 4.7 m |
-| sedan-electric | Aeon E | Electric sedan | 231,725 | 4.7 m |
-| police-unmarked | Warden 5 | Unmarked police car | 259,748 | 4.9 m |
+| sedan-lux | Regent L | Luxury sedan | 290,654 | 5.4 m |
+| sedan-sport | Nocturne S | Sports sedan | 262,566 | 4.7 m |
+| sedan-electric | Aeon E | Electric sedan | 253,105 | 4.7 m |
+| police-unmarked | Warden 5 | Unmarked police car | 298,373 | 4.9 m |
 | police-sedan | Warden Patrol | Police sedan | 265,281 | 5.0 m |
 | taxi | City Cab | Taxi | 272,363 | 4.9 m |
-| car-bubble | Dumpling 250 | Bubble car | 196,737 | 2.5 m |
-| car-1950s | Skyway Regal | Sedan of the 1950s | 262,418 | 5.5 m |
-| car-1960s | Pomona 1100 | Small sedan of the 1960s | 219,133 | 4.2 m |
-| car-1970s | Meridian Brougham | Sedan of the 1970s | 299,122 | 5.8 m |
-| car-1980s | Kessler 190 | Sedan of the 1980s | 251,043 | 4.5 m |
-| lowrider | Velvet Avenue | Lowrider | 274,286 | 5.5 m |
-| estate | Fernway 2.0 | Family estate | 258,364 | 4.8 m |
-| estate-sport | Fernway RS | Fast estate | 265,874 | 4.8 m |
-| estate-shooting | Solenne S | Shooting brake | 246,996 | 4.8 m |
-| hearse | Evenfall | Hearse | 262,401 | 5.5 m |
+| car-bubble | Dumpling 250 | Bubble car | 215,671 | 2.5 m |
+| car-1950s | Skyway Regal | Sedan of the 1950s | 288,912 | 5.4 m |
+| car-1960s | Pomona 1100 | Small sedan of the 1960s | 227,023 | 4.2 m |
+| car-1970s | Meridian Brougham | Sedan of the 1970s | 333,739 | 5.8 m |
+| car-1980s | Kessler 190 | Sedan of the 1980s | 258,614 | 4.5 m |
+| lowrider | Velvet Avenue | Lowrider | 295,464 | 5.5 m |
+| estate | Fernway 2.0 | Family estate | 278,462 | 4.8 m |
+| estate-sport | Fernway RS | Fast estate | 288,091 | 4.8 m |
+| estate-shooting | Solenne S | Shooting brake | 264,245 | 4.8 m |
+| hearse | Evenfall | Hearse | 307,066 | 5.5 m |
 | limousine | Regent Longwheel | Limousine | 293,693 | 5.7 m |
 | limo-stretch | Regent Royale | Stretch limousine | 321,739 | 7.4 m |
-| coupe | Solenne C | Four-seat coupe | 245,624 | 4.9 m |
-| convertible | Solenne Cabrio | Four-seat convertible | 231,676 | 4.9 m |
-| hatch-compact | Clover 5 | Compact hatchback | 231,600 | 4.0 m |
-| car-city | Pico | City car | 228,680 | 3.5 m |
-| car-kei | Tansy 660 | Kei car | 229,858 | 3.4 m |
+| coupe | Solenne C | Four-seat coupe | 282,347 | 4.9 m |
+| convertible | Solenne Cabrio | Four-seat convertible | 251,919 | 4.9 m |
+| hatch-compact | Clover 5 | Compact hatchback | 266,654 | 4.0 m |
+| car-city | Pico | City car | 263,055 | 3.5 m |
+| car-kei | Tansy 660 | Kei car | 250,192 | 3.4 m |
 | hatch-delivery | Clover Cargo | Delivery hatchback | 221,139 | 4.0 m |
 | hatch-school | Clover Learner | Driving-school car | 245,438 | 4.0 m |
-| robotaxi | Errand One | Self-driving taxi | 256,176 | 4.7 m |
+| robotaxi | Errand One | Self-driving taxi | 301,662 | 4.7 m |
 
 ## SUVs and off-roaders (`offroad`): 19
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
-| suv-lux | Altara | Luxury SUV | 289,130 | 4.9 m |
+| suv-lux | Altara | Luxury SUV | 316,077 | 4.9 m |
 | suv-box | Bastion | Boxy off-road SUV | 270,683 | 4.9 m |
 | offroad-4x4 | Burro 4x4 | Open 4x4 | 215,899 | 4.1 m |
-| suv-crossover | Tarn 4 | Compact crossover | 265,790 | 4.4 m |
-| suv-coupe | Altara C | Coupe SUV | 274,888 | 5.0 m |
-| suv-electric | Aeon X | Electric SUV | 270,315 | 4.8 m |
-| suv-police | Warden 9 Highway | Highway patrol SUV | 290,043 | 5.2 m |
+| suv-crossover | Tarn 4 | Compact crossover | 281,957 | 4.5 m |
+| suv-coupe | Altara C | Coupe SUV | 290,649 | 5.0 m |
+| suv-electric | Aeon X | Electric SUV | 288,925 | 4.8 m |
+| suv-police | Warden 9 Highway | Highway patrol SUV | 304,417 | 5.2 m |
 | offroad-1980s | Bastion 280 | Boxy 4x4 wagon of the 1980s | 266,873 | 4.9 m |
 | offroad-expedition | Bastion Far North | Expedition 4x4 with a roof tent | 303,289 | 5.9 m |
 | offroad-safari | Bastion Savanna | Open safari car | 232,517 | 4.9 m |
@@ -129,7 +129,7 @@ stands in `FLEET.md`. 419 pieces now.
 | trailer-flatbed | Plateau 136 | Flat bed trailer | 221,436 | 13.7 m |
 | trailer-container | Selkirk Box 40 | Container trailer | 175,973 | 12.5 m |
 | trailer-lowboy | Oxbow Low 60 | Low loader | 314,159 | 14.0 m |
-| minivan | Homeward 8 | Minivan, three rows | 299,865 | 5.2 m |
+| minivan | Homeward 8 | Minivan, three rows | 320,150 | 5.2 m |
 | van-cargo | Carta 35 | Panel van | 313,510 | 6.0 m |
 | van-service | Carta 35 Workshop | Service van | 348,238 | 6.6 m |
 | ambulance | Carta Medic | Ambulance | 361,093 | 6.3 m |
@@ -496,3 +496,389 @@ stands in `FLEET.md`. 419 pieces now.
 | codex-race-gt | GT race car | GT race car | 131,702 | 5.0 m |
 | codex-sedan-sport | Sports sedan | Sports sedan | 117,425 | 5.0 m |
 | codex-suv | Luxury SUV | Luxury SUV | 135,002 | 5.0 m |
+
+## homes (`homes`): 10
+
+| Id | Name | What | Quads | Longest side |
+|---|---|---|---|---|
+| house-georgian | Alder House | Georgian house | 167,210 | 12.8 m |
+| house-victorian | Wisteria Terrace | Victorian terraced house | 159,302 | 14.9 m |
+| rowhouse-brownstone | Magnolia Row | New York row house | 234,788 | 19.4 m |
+| house-modern | Birch House | Modern villa | 87,502 | 20.8 m |
+| farmhouse | Clover Farm | Farmhouse | 152,910 | 17.4 m |
+| cabin-log | Otter Lake Cabin | Log cabin | 59,917 | 10.0 m |
+| house-adobe | Casa Ocotillo | Mud brick house | 57,392 | 15.4 m |
+| house-japanese | Kiku House | Japanese house | 74,709 | 15.1 m |
+| house-medieval | Cooper's House | Half-timbered house | 109,965 | 13.5 m |
+| cottage-thatched | Primrose Cottage | Thatched cottage | 65,184 | 11.3 m |
+
+## apartments (`apartments`): 5
+
+| Id | Name | What | Quads | Longest side |
+|---|---|---|---|---|
+| flats-mediterranean | Casa Limone | Flats by the sea | 309,501 | 16.9 m |
+| flats-haussmann | Rue des Lilas 21 | Paris apartment house | 382,814 | 22.1 m |
+| flats-tenement | Mercer Street 48 | Tenement with shops | 307,349 | 22.8 m |
+| flats-brutalist | Corbel Court | Concrete flats | 534,572 | 30.1 m |
+| flats-panel | Block 7 | Panel flats | 696,491 | 42.9 m |
+
+## shops (`shops`): 1
+
+| Id | Name | What | Quads | Longest side |
+|---|---|---|---|---|
+| shops-highstreet | High Street 12–18 | Row of shops | 337,605 | 26.8 m |
+
+## public (`public`): 5
+
+| Id | Name | What | Quads | Longest side |
+|---|---|---|---|---|
+| school-brick | Ashgrove School | School | 124,223 | 51.8 m |
+| hospital | St Clare Hospital | Hospital | 517,811 | 42.1 m |
+| police-station | Harbour Street Police | Police station | 276,250 | 31.3 m |
+| fire-station | Engine House No. 5 | Fire station | 111,567 | 22.5 m |
+| museum-classical | City Museum | Museum | 92,950 | 34.1 m |
+
+## offices (`offices`): 3
+
+| Id | Name | What | Quads | Longest side |
+|---|---|---|---|---|
+| tower-glass | Meridian Tower | Glass office tower | 541,527 | 80.5 m |
+| tower-artdeco | Palisade Building | Art deco skyscraper | 500,820 | 74.5 m |
+| office-modern | Linden Park Offices | Office building | 432,998 | 33.1 m |
+
+## industry (`industry`): 1
+
+| Id | Name | What | Quads | Longest side |
+|---|---|---|---|---|
+| warehouse-brick | Dock Street Works | Old brick factory | 89,800 | 37.5 m |
+
+## churches (`churches`): 1
+
+| Id | Name | What | Quads | Longest side |
+|---|---|---|---|---|
+| church-gothic | St Alban's Church | Gothic church | 57,310 | 40.2 m |
+
+## farm (`farm`): 1
+
+| Id | Name | What | Quads | Longest side |
+|---|---|---|---|---|
+| barn-red | Red Barn | Barn | 15,966 | 17.5 m |
+
+## roads (`roads`): 22
+
+| Id | Name | What | Quads | Longest side |
+|---|---|---|---|---|
+| road-straight | Street, straight | Road, 20 m | 16,791 | 20.0 m |
+| road-straight-b | Street, straight, much mended | Road, 20 m | 16,791 | 20.0 m |
+| road-straight-c | Street, straight, newer | Road, 20 m | 16,791 | 20.0 m |
+| road-zebra | Street with a crossing | Road, 20 m | 38,503 | 20.0 m |
+| road-bend | Street, bend | Road, bend | 10,180 | 15.8 m |
+| road-t | Street, T junction | Junction | 33,360 | 20.0 m |
+| road-cross | Street, crossroads | Junction | 83,108 | 20.0 m |
+| road-roundabout | Roundabout | Junction, 40 m | 28,990 | 40.0 m |
+| road-end | Street, dead end | Turning place | 20,718 | 21.0 m |
+| road-parking | Street with parking bays | Road, 20 m | 18,326 | 20.0 m |
+| road-country | Country road | Road, 20 m | 12,868 | 20.0 m |
+| road-dirt | Dirt track | Track, 20 m | 19,273 | 20.0 m |
+| road-path | Footpath | Path, 10 m | 2,174 | 10.0 m |
+| road-cobble | Cobbled lane | Lane, 10 m | 3,148 | 10.0 m |
+| road-bridge | Bridge deck | Bridge, 20 m | 27,406 | 20.0 m |
+| road-bridge-high | Bridge with a pier | Bridge, 20 m | 31,488 | 20.0 m |
+| road-bridge-pier | Bridge pier | Bridge | 5,318 | 10.4 m |
+| road-rail | Railway | Track, 10 m | 22,344 | 10.0 m |
+| road-motorway | Motorway | Road, 20 m | 14,694 | 30.2 m |
+| road-ramp | Ramp | Ramp, 20 m | 10,884 | 20.0 m |
+| road-tram | Street with tram tracks | Road, 20 m | 9,098 | 20.0 m |
+| road-rail-crossing | Level crossing | Crossing, 20 m | 29,308 | 20.0 m |
+
+## street (`street`): 67
+
+| Id | Name | What | Quads | Longest side |
+|---|---|---|---|---|
+| lamp-post-old | Old street lamp | Lamp post | 2,268 | 4.3 m |
+| lamp-post-modern | Street lamp | Lamp post | 3,226 | 8.3 m |
+| lamp-post-double | Double street lamp | Lamp post | 5,404 | 9.8 m |
+| traffic-light | Traffic light | Signal | 3,756 | 3.4 m |
+| hydrant | Fire hydrant | Hydrant | 8,707 | 0.8 m |
+| bollard-iron | Iron bollards | Bollards | 16,396 | 3.2 m |
+| bollard-steel | Steel bollards | Bollards | 1,060 | 3.0 m |
+| bollard-stone | Granite bollards | Bollards | 630 | 2.9 m |
+| bike-stand | Bicycle stands | Stand | 4,408 | 2.8 m |
+| bench-park | Park bench | Bench | 24,666 | 1.9 m |
+| bench-concrete | Concrete and timber bench | Bench | 3,266 | 2.4 m |
+| bench-steel | Steel bench | Bench | 29,394 | 1.7 m |
+| bin-park | Park litter bin | Litter bin | 12,962 | 1.1 m |
+| bin-steel | City litter bin | Litter bin | 1,530 | 1.0 m |
+| bins-wheel | Wheeled bins | Bins, 240 litres | 90,534 | 2.1 m |
+| bin-wheel-small | Wheeled bin, small | Bin, 120 litres | 29,564 | 0.9 m |
+| dumpster | Dumpster | Dumpster | 38,978 | 2.1 m |
+| post-box | Pillar letterbox | Letterbox | 11,126 | 1.5 m |
+| post-box-legs | Letterbox on legs | Letterbox | 16,577 | 1.3 m |
+| post-box-post | Letterbox on a post | Letterbox | 4,246 | 1.5 m |
+| phone-box | Phone box | Phone box | 10,464 | 2.5 m |
+| sign-stop | Stop sign | Road sign | 3,346 | 2.6 m |
+| sign-yield | Give way sign | Road sign | 3,502 | 2.6 m |
+| sign-speed | Speed limit sign | Road sign | 8,805 | 2.6 m |
+| sign-no-entry | No entry sign | Road sign | 9,038 | 2.6 m |
+| sign-crossing | Crossing sign | Road sign | 3,946 | 2.7 m |
+| sign-parking | Parking sign | Road sign | 4,093 | 2.8 m |
+| sign-oneway | One-way sign | Road sign | 3,456 | 2.5 m |
+| fence-iron | Iron fence | Fence, 3 m | 3,972 | 3.1 m |
+| gate-iron | Iron gate | Gate, 4.1 m | 23,892 | 4.4 m |
+| fence-picket | Picket fence | Fence, 2.4 m | 7,404 | 2.5 m |
+| gate-picket | Garden gate | Gate, 1.3 m | 3,806 | 1.4 m |
+| fence-wire | Wire mesh fence | Fence, 2.5 m | 24,014 | 2.8 m |
+| gate-wire | Wire mesh gate | Gate, 4 m | 30,296 | 4.3 m |
+| fence-ranch | Ranch fence | Fence, 3 m | 1,312 | 3.2 m |
+| gate-field | Field gate | Gate, 3.2 m | 2,862 | 3.4 m |
+| wall-brick | Garden wall | Wall, 2.5 m | 436 | 2.7 m |
+| wall-door | Garden wall with a door | Wall, 2.5 m | 10,349 | 2.5 m |
+| wall-dry | Dry-stone wall | Wall, 2.5 m | 56,839 | 2.6 m |
+| wall-dry-gap | Dry-stone wall, broken | Wall, 2.5 m | 78,488 | 2.7 m |
+| wall-gabion | Baskets of stone | Wall, 2 m | 39,574 | 2.1 m |
+| wall-concrete | Concrete wall | Wall, 3 m | 6,460 | 3.4 m |
+| container-red | Shipping container, red | Container, 6 m | 16,503 | 6.1 m |
+| container-blue | Shipping container, long | Container, 12 m | 20,882 | 12.2 m |
+| container-green | Shipping container, green | Container, 6 m | 16,671 | 6.1 m |
+| barrier-concrete | Concrete barrier | Barrier, 3 m | 2,732 | 3.2 m |
+| barrier-works | Works barrier | Barrier, 2.2 m | 11,386 | 2.2 m |
+| cones | Traffic cones | Cones | 1,470 | 1.3 m |
+| sandbags | Sandbags | Cover | 30,840 | 3.7 m |
+| sandbags-ring | Sandbag position | Cover, 3 m | 53,476 | 3.9 m |
+| baskets-earth | Earth-filled baskets | Cover, 3.2 m | 52,488 | 3.2 m |
+| crate | Wooden crate | Crate | 10,415 | 1.0 m |
+| crates | Stack of crates | Crates | 17,744 | 2.3 m |
+| crates-supply | Supply crates | Crates | 26,126 | 1.9 m |
+| drums | Steel drums | Drums | 5,860 | 2.2 m |
+| pallets | Pallets | Pallets | 13,344 | 1.3 m |
+| pipes-concrete | Concrete pipes | Pipes, 2.4 m | 6,277 | 2.8 m |
+| tyres | Old tyres | Tyres | 88,766 | 2.4 m |
+| cable-drum | Cable drum | Drum, 1.6 m | 30,091 | 1.9 m |
+| bricks | Pallet of bricks | Bricks | 15,612 | 1.8 m |
+| trap-hedgehog | Steel hedgehog | Obstacle, 1.3 m | 846 | 1.4 m |
+| trap-teeth | Concrete teeth | Obstacle, 4 m | 13,266 | 4.2 m |
+| wire-coil | Coil of barbed wire | Obstacle, 3 m | 10,164 | 3.0 m |
+| trap-stakes | Barricade of stakes | Obstacle, 3 m | 26,280 | 3.0 m |
+| ruin-wall | Ruined wall with a window | Ruin, 4 m | 30,453 | 4.1 m |
+| ruin-corner | Ruined corner | Ruin, 3.4 m | 29,428 | 4.1 m |
+| rubble | Heap of rubble | Rubble, 3.6 m | 45,839 | 3.5 m |
+
+## stones (`stones`): 29
+
+| Id | Name | What | Quads | Longest side |
+|---|---|---|---|---|
+| stone-boulder-s | Small boulders | Boulders | 22,313 | 1.4 m |
+| stone-boulder-m | Mossy boulder | Boulder | 9,523 | 2.2 m |
+| stone-boulder-l | Large boulder | Boulder | 23,691 | 4.5 m |
+| stone-granite-s | Broken granite, small | Broken stone | 30,097 | 1.4 m |
+| stone-granite-m | Broken granite | Broken stone | 7,389 | 2.1 m |
+| stone-granite-l | Large granite block | Broken stone | 16,215 | 5.2 m |
+| stone-slate-s | Slabs of slate | Slate | 21,663 | 1.1 m |
+| stone-slate-m | Slate | Slate | 14,649 | 1.8 m |
+| stone-slate-l | Slate outcrop | Slate | 32,536 | 4.4 m |
+| stone-sand-m | Sandstone | Sandstone | 7,689 | 1.6 m |
+| stone-sand-l | Sandstone crag | Sandstone | 24,375 | 4.6 m |
+| stone-basalt-m | Basalt columns, small | Basalt | 5,246 | 1.8 m |
+| stone-basalt-l | Basalt columns | Basalt | 22,113 | 4.8 m |
+| stone-lava-s | Lava lumps | Lava | 22,167 | 1.5 m |
+| stone-lava-m | Lava block | Lava | 7,644 | 1.7 m |
+| stone-lime-m | Limestone | Limestone | 7,606 | 1.9 m |
+| stone-lime-l | Limestone crag | Limestone | 22,887 | 4.8 m |
+| stone-pebbles | River pebbles | Pebbles | 12,649 | 0.6 m |
+| stone-group | Mossy stones | Group | 57,428 | 3.3 m |
+| stone-scree | Scree | Scree | 49,152 | 5.0 m |
+| stone-cliff-lime | Cliff, limestone | Cliff, 10 m | 59,540 | 10.0 m |
+| stone-cliff-chalk | Cliff, chalk | Cliff, 10 m | 48,543 | 10.0 m |
+| stone-cliff-sand | Cliff, sandstone | Cliff, 10 m | 51,457 | 10.0 m |
+| stone-arch | Rock arch | Arch | 48,215 | 9.8 m |
+| stone-stack | Sea stack | Stack | 52,069 | 10.9 m |
+| stone-standing | Standing stones | Monument | 20,996 | 4.6 m |
+| stone-dolmen | Dolmen | Monument | 30,565 | 3.8 m |
+| stone-steps | Stepping stones | Path | 53,174 | 4.9 m |
+| stone-beach | Pebble beach | Patch | 129,464 | 3.0 m |
+
+## broadleaf (`broadleaf`): 14
+
+| Id | Name | What | Quads | Longest side |
+|---|---|---|---|---|
+| oak | English oak | Broadleaf tree | 122,398 | 18.4 m |
+| birch | Silver birch | Broadleaf tree | 72,345 | 13.9 m |
+| beech | Beech | Broadleaf tree | 116,465 | 19.0 m |
+| maple | Maple | Broadleaf tree | 115,947 | 14.3 m |
+| linden | Linden | Broadleaf tree | 119,457 | 16.9 m |
+| willow | Weeping willow | Broadleaf tree | 122,486 | 19.5 m |
+| plane | Plane | Broadleaf tree | 119,543 | 19.0 m |
+| poplar | Lombardy poplar | Broadleaf tree | 108,608 | 20.8 m |
+| chestnut | Horse chestnut | Broadleaf tree | 98,249 | 16.9 m |
+| acacia | Umbrella thorn | Broadleaf tree | 120,544 | 15.9 m |
+| baobab | Baobab | Broadleaf tree | 86,224 | 14.7 m |
+| eucalyptus | Eucalyptus | Broadleaf tree | 61,312 | 22.9 m |
+| japanese-maple | Japanese maple | Broadleaf tree | 61,547 | 5.0 m |
+| rowan | Rowan | Broadleaf tree | 70,194 | 7.6 m |
+
+## fruit (`fruit`): 4
+
+| Id | Name | What | Quads | Longest side |
+|---|---|---|---|---|
+| olive | Olive | Broadleaf tree | 46,065 | 5.5 m |
+| apple | Apple tree | Broadleaf tree | 37,813 | 7.6 m |
+| orange | Orange tree | Fruit tree | 41,282 | 4.7 m |
+| cherry | Cherry in blossom | Broadleaf tree | 103,533 | 9.4 m |
+
+## conifers (`conifers`): 7
+
+| Id | Name | What | Quads | Longest side |
+|---|---|---|---|---|
+| spruce | Norway spruce | Conifer | 123,595 | 17.3 m |
+| fir | Silver fir | Conifer | 105,943 | 18.4 m |
+| pine | Scots pine | Conifer | 55,665 | 17.2 m |
+| larch | Larch | Conifer | 107,924 | 18.7 m |
+| cypress | Italian cypress | Conifer | 97,401 | 13.1 m |
+| cedar | Cedar of Lebanon | Conifer | 119,821 | 19.2 m |
+| redwood | Coast redwood | Conifer | 122,667 | 33.9 m |
+
+## palms (`palms`): 4
+
+| Id | Name | What | Quads | Longest side |
+|---|---|---|---|---|
+| coconut | Coconut palm | Palm | 47,498 | 11.9 m |
+| date-palm | Date palm | Palm | 75,866 | 11.2 m |
+| fan-palm | Fan palm | Palm | 24,111 | 13.1 m |
+| banana | Banana | Giant herb | 6,166 | 4.3 m |
+
+## bushes (`bushes`): 9
+
+| Id | Name | What | Quads | Longest side |
+|---|---|---|---|---|
+| boxwood | Boxwood | Bush | 27,041 | 1.5 m |
+| hazel | Hazel | Bush | 26,603 | 4.8 m |
+| lilac | Lilac | Bush | 29,624 | 3.5 m |
+| rhododendron | Rhododendron | Bush | 28,943 | 3.8 m |
+| rose | Rose bush | Bush | 31,402 | 2.0 m |
+| juniper | Juniper | Conifer bush | 26,748 | 3.4 m |
+| holly | Holly | Bush | 26,356 | 3.5 m |
+| hydrangea | Hydrangea | Bush | 19,193 | 1.9 m |
+| forsythia | Forsythia | Bush | 33,611 | 4.0 m |
+
+## hedges (`hedges`): 6
+
+| Id | Name | What | Quads | Longest side |
+|---|---|---|---|---|
+| hedge-straight | Hedge, straight piece | Hedge | 23,360 | 2.2 m |
+| hedge-corner | Hedge, corner | Hedge | 22,805 | 1.7 m |
+| hedge-low | Low box hedge | Hedge | 21,315 | 2.2 m |
+| hedge-yew | Tall yew hedge | Hedge | 28,231 | 2.4 m |
+| box-ball | Cut ball of box | Clipped bush | 18,632 | 1.2 m |
+| yew-cone | Cut cone of yew | Clipped bush | 15,205 | 2.3 m |
+
+## flowers (`flowers`): 7
+
+| Id | Name | What | Quads | Longest side |
+|---|---|---|---|---|
+| lavender | Lavender | Flower | 11,793 | 1.1 m |
+| daffodils | Daffodils | Flower | 8,502 | 0.6 m |
+| tulips | Tulips | Flower | 4,494 | 0.6 m |
+| poppies | Poppies | Flower | 12,541 | 0.8 m |
+| dandelions | Dandelions | Flower | 6,026 | 0.7 m |
+| daisies | Daisies | Flower | 13,398 | 0.6 m |
+| sunflower | Sunflower | Flower | 9,085 | 2.0 m |
+
+## grasses (`grasses`): 9
+
+| Id | Name | What | Quads | Longest side |
+|---|---|---|---|---|
+| grass-tuft | Meadow grass | Grass | 1,486 | 0.8 m |
+| grass-tall | Tall grass | Grass | 3,233 | 1.6 m |
+| wheat | Wheat | Grass | 6,842 | 1.0 m |
+| maize | Maize | Cereal | 1,574 | 2.6 m |
+| reeds | Reeds | Grass | 8,353 | 2.8 m |
+| cattail | Cattail | Grass | 2,204 | 1.8 m |
+| pampas | Pampas grass | Grass | 12,404 | 3.2 m |
+| fern | Fern | Fern | 12,126 | 1.6 m |
+| bamboo | Bamboo | Giant grass | 52,324 | 10.0 m |
+
+## climbing (`climbing`): 2
+
+| Id | Name | What | Quads | Longest side |
+|---|---|---|---|---|
+| ivy | Ivy | Climber | 19,718 | 2.8 m |
+| wisteria | Wisteria | Climber | 20,357 | 3.3 m |
+
+## cacti (`cacti`): 4
+
+| Id | Name | What | Quads | Longest side |
+|---|---|---|---|---|
+| saguaro | Saguaro | Cactus | 92,534 | 6.3 m |
+| barrel-cactus | Golden barrel cactus | Cactus | 16,512 | 0.8 m |
+| prickly-pear | Prickly pear | Cactus | 28,140 | 1.0 m |
+| agave | Agave | Succulent | 4,800 | 1.8 m |
+
+## dead wood (`dead wood`): 6
+
+| Id | Name | What | Quads | Longest side |
+|---|---|---|---|---|
+| dead-tree | Dead tree | Dead tree | 32,728 | 10.9 m |
+| stump | Oak stump | Dead wood | 5,399 | 1.9 m |
+| stump-broken | Broken stump | Dead wood | 2,941 | 1.3 m |
+| log-oak | Fallen oak trunk | Dead wood | 13,210 | 4.6 m |
+| log-birch | Fallen birch | Dead wood | 13,018 | 3.6 m |
+| log-stack | Sawn log | Dead wood | 9,430 | 3.0 m |
+
+## mushrooms (`mushrooms`): 2
+
+| Id | Name | What | Quads | Longest side |
+|---|---|---|---|---|
+| fly-agaric | Fly agaric | Mushroom | 3,372 | 0.3 m |
+| boletus | Boletus | Mushroom | 1,068 | 0.3 m |
+
+## beds (`beds`): 9
+
+| Id | Name | What | Quads | Longest side |
+|---|---|---|---|---|
+| furniture-bed-buttoned | Buttoned double bed | Upholstered bed | 13,934 | 2.4 m |
+| furniture-bed-channelled | Channelled bed | Upholstered bed | 13,716 | 2.4 m |
+| furniture-bed-slats | Oak bed with slats | Wooden bed | 11,902 | 2.2 m |
+| furniture-bed-boards | Walnut board bed | Wooden bed | 11,789 | 2.2 m |
+| furniture-bed-iron | Iron bed | Iron bed | 14,006 | 2.2 m |
+| furniture-bed-slept-in | Slept-in bed | Upholstered bed | 10,427 | 2.5 m |
+| furniture-bed-single | Single bed | Wooden bed | 8,301 | 2.2 m |
+| furniture-bunk-wood | Oak bunk bed | Bunk bed | 3,982 | 2.0 m |
+| furniture-bunk-steel | Barracks bunk | Bunk bed | 3,984 | 2.0 m |
+
+## sofas and chairs (`sofas and chairs`): 11
+
+| Id | Name | What | Quads | Longest side |
+|---|---|---|---|---|
+| furniture-sofa-three | Three-seat sofa | Sofa | 10,938 | 2.7 m |
+| furniture-sofa-two | Two-seat sofa | Sofa | 7,948 | 1.9 m |
+| furniture-sofa-leather | Leather sofa | Sofa | 6,202 | 2.2 m |
+| furniture-armchair-box | Reading armchair | Armchair | 4,800 | 1.0 m |
+| furniture-armchair-oak | Oak easy chair | Armchair | 4,330 | 0.9 m |
+| furniture-chair-slats | Slat-back chair | Chair | 2,388 | 0.9 m |
+| furniture-chair-shell | Shell chair | Chair | 1,868 | 0.8 m |
+| furniture-chair-padded | Upholstered chair | Chair | 2,413 | 1.0 m |
+| furniture-chair-bistro | Bentwood chair | Chair | 2,800 | 0.9 m |
+| furniture-stool | Workshop stool | Stool | 1,382 | 0.4 m |
+| furniture-stool-bar | Bar stool | Stool | 1,478 | 0.7 m |
+
+## tables (`tables`): 5
+
+| Id | Name | What | Quads | Longest side |
+|---|---|---|---|---|
+| furniture-table-dining | Oak dining table | Table | 1,368 | 1.9 m |
+| furniture-table-walnut | Walnut dining table | Table | 1,608 | 2.6 m |
+| furniture-table-coffee | Coffee table | Low table | 5,042 | 1.1 m |
+| furniture-table-bistro | Bistro table | Round table | 1,582 | 0.7 m |
+| furniture-table-pedestal | Turned pedestal table | Round table | 3,442 | 0.9 m |
+
+## storage (`storage`): 7
+
+| Id | Name | What | Quads | Longest side |
+|---|---|---|---|---|
+| furniture-bookcase | Oak bookcase | Bookcase | 13,954 | 2.2 m |
+| furniture-wardrobe | Four-door wardrobe | Wardrobe | 22,478 | 2.2 m |
+| furniture-chest | Chest of drawers | Chest of drawers | 8,020 | 1.8 m |
+| furniture-bedside | Bedside table | Bedside table | 4,434 | 1.0 m |
+| furniture-trunk | Oak chest | Chest | 9,084 | 1.0 m |
+| furniture-trunk-iron | Iron-bound chest | Chest | 18,190 | 1.0 m |
+| furniture-shoerack | Shoe rack | Shoe rack | 10,564 | 1.0 m |
