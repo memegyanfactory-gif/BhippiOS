@@ -207,7 +207,7 @@ stands in `FLEET.md`. 419 pieces now.
 | apc-tracked | Packhorse | Tracked troop carrier | 215,052 | 5.5 m |
 | recovery-tank | Anvil | Armoured recovery vehicle | 335,789 | 8.3 m |
 | bridge-layer | Causeway 60 | Armoured bridge layer | 403,486 | 10.0 m |
-| tank-light | Thistle 90 | Light tank | 269,802 | 7.9 m |
+| tank-light | Thistle 90 | Light tank | 269,842 | 7.9 m |
 | amphib-carrier | Pelican | Amphibious troop carrier | 310,649 | 8.3 m |
 | tank-heavy | Bastion 90 | Heavy tank, 1940s | 337,769 | 9.3 m |
 | tank-destroyer | Badger 75 | Tank destroyer, 1940s | 239,545 | 7.3 m |
@@ -241,7 +241,7 @@ stands in `FLEET.md`. 419 pieces now.
 | airliner-double | Colossa 800 | Double-deck airliner | 812,747 | 80.7 m |
 | airliner-wide | Halden 900 | Wide-body airliner | 559,762 | 65.5 m |
 | airliner-tanker | Halden T7 | Tanker plane | 425,882 | 51.7 m |
-| airliner-radar | Argus 30 | Radar plane | 369,323 | 44.8 m |
+| airliner-radar | Argus 30 | Radar plane | 369,927 | 44.8 m |
 | prop-warbird | Brannoc V | Fighter of the 1940s | 129,734 | 11.1 m |
 | prop-biplane | Meadowlark 31 | Biplane of the 1930s, two open cockpits | 110,997 | 9.4 m |
 | prop-glider | Aerie 18 | Glider for one, 18 metres | 50,337 | 17.6 m |
@@ -261,7 +261,7 @@ stands in `FLEET.md`. 419 pieces now.
 | prop-liner30 | Meridian 3 | Three-engined airliner of the 1930s | 312,977 | 21.5 m |
 | prop-flyingboat | Coral 24 | Flying boat | 297,848 | 25.3 m |
 | prop-cargo | Ox 40 | Four-engined transport | 377,434 | 31.9 m |
-| prop-bomber | Halberd B4 | Heavy bomber of the 1940s | 370,666 | 29.0 m |
+| prop-bomber | Halberd B4 | Heavy bomber of the 1940s | 371,270 | 29.0 m |
 | prop-cadet | Cadet 2 | Light trainer | 127,368 | 10.3 m |
 
 ## Fighter jets (`jets`): 22
@@ -285,7 +285,7 @@ stands in `FLEET.md`. 419 pieces now.
 | jet-high | Stratus U9 | High-altitude reconnaissance aircraft | 229,627 | 31.0 m |
 | jet-fast | Obsidian R3 | High-speed reconnaissance aircraft | 308,075 | 30.8 m |
 | jet-light | Sparrow 5 | Light twin-engine fighter | 199,149 | 15.4 m |
-| jet-bomber | Monarch B7 | Strategic bomber | 458,325 | 43.7 m |
+| jet-bomber | Monarch B7 | Strategic bomber | 459,745 | 43.7 m |
 | jet-wing | Nocturne B3 | Stealth bomber | 192,023 | 40.0 m |
 | jet-drone | Revenant X2 | Carrier-borne combat drone | 91,882 | 15.8 m |
 | jet-sixth | Aether NX | Sixth-generation prototype | 229,845 | 20.9 m |
