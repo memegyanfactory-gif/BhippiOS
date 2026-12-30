@@ -1,0 +1,25 @@
+{
+  "format": "bhippi-plant",
+  "version": 1,
+  "name": "Orange tree",
+  "kind": "Fruit tree",
+  "category": "fruit",
+  "order": 40205,
+  "about": "A round dark crown to the knee, glossy leaves and ripe fruit.",
+  "habit": "spread",
+  "seed": 3,
+  "age": 0.8,
+  "height": 3.9,
+  "crown": {"shape": "ball", "width": 3.9, "from": 0.16, "full": 0.95, "lumps": 0.8, "billows": 16, "shell": 0.5},
+  "trunk": {"r": 0.095, "taper": 0.6, "lean": 2, "bend": 8, "flare": 0.45, "roots": 6, "fork": 0.24},
+  "branches": [
+    {"n": 8, "angle": [28, 66], "length": 0.85, "up": 0.2, "gnarl": 0.6},
+    {"n": 6, "angle": [35, 60], "length": 0.8, "up": 0.2, "gnarl": 0.6},
+    {"up": 0.1, "gnarl": 0.5}
+  ],
+  "bark": "apple",
+  "leaf": {"kind": "orange", "size": 0.092, "n": 36000, "per": 9, "shoot": 0.24, "twigs": 3, "way": "alternate", "angle": 58, "droop": 0.25, "sky": 0.55, "fine": 0.03},
+  "season": "summer",
+  "wind": 1.0,
+  "fruit": {"kind": "ball", "n": 300, "size": 0.082, "color": "#e8821a", "second": "#d8650e", "long": 0.96, "rough": 0.42, "bunch": 1}
+}

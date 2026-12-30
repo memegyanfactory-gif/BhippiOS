@@ -85,7 +85,7 @@ pub fn dress(s: &Spec, l: &LeafSpec, g: &Grown, to: &mut Green, far: bool) {
     let mut rng = Rng::part(s.seed, 2);
     let o = &s.leaf;
     let fronds = g.branches.len().max(2) - 1;
-    let pairs = if far { (2900 / (fronds * 2)).clamp(3, f.pairs) } else { f.pairs };
+    let pairs = if far { (2900 / (fronds * 2)).max(3).min(f.pairs.max(3)) } else { f.pairs };
     let wide = if far { (f.pairs as f64 / pairs as f64).sqrt() } else { 1.0 };
     for (i, b) in g.branches.iter().enumerate().skip(1) {
         let old = i > f.n;

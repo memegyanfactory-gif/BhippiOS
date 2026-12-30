@@ -1,0 +1,24 @@
+{
+  "format": "bhippi-plant",
+  "version": 1,
+  "name": "Dandelions",
+  "kind": "Flower",
+  "category": "flowers",
+  "order": 46025,
+  "about": "Toothed leaves flat on the ground, yellow heads on hollow stalks.",
+  "habit": "tuft",
+  "seed": 14,
+  "age": 0.8,
+  "height": 0.22,
+  "crown": {"shape": "ball", "width": 0.6},
+  "trunk": {"r": 0.004, "stems": 1},
+  "branches": [
+    {}
+  ],
+  "bark": "green",
+  "leaf": {"kind": "dandelion", "size": 0.15, "angle": 66, "droop": 0.06},
+  "tuft": {"bed": [0.5, 0.4], "stems": 13, "stem": [0.17, 0.0019], "differs": 0.35, "lean": 18, "sag": 8, "on": 9, "on_from": [0.0, 0.03], "on_top": 1.0},
+  "season": "spring",
+  "wind": 1.2,
+  "head": {"nod": 10, "differs": 0.16, "scale": 1.1, "rough": 0.6, "through": [0.6, 0.44, 0.04], "gone": [0, 0.35, 0.7, 1, 1], "petals": [{"n": 11, "size": [0.011, 0.0032], "widest": 0.3, "narrow": 0.8, "blunt": 0.1, "open": 120, "bend": 30, "cup": 0.2, "at": [0.0045, -0.0045], "color": "#5f8238", "quads": [1, 2]}, {"n": 30, "size": [0.0185, 0.0034], "widest": 0.6, "narrow": 0.6, "blunt": 1.7, "open": 80, "bend": 6, "cup": 0.15, "wild": 6, "at": [0.0042, 0.0], "color": "#f2c414", "spiral": true, "quads": [1, 1]}, {"n": 28, "size": [0.0165, 0.0034], "widest": 0.6, "narrow": 0.6, "blunt": 1.7, "open": 62, "bend": 6, "cup": 0.15, "wild": 6, "at": [0.0036, 0.0005], "color": "#f4c818", "spiral": true, "quads": [1, 1]}, {"n": 24, "size": [0.014, 0.0034], "widest": 0.6, "narrow": 0.6, "blunt": 1.7, "open": 42, "bend": 6, "cup": 0.15, "wild": 6, "at": [0.0026, 0.001], "color": "#f2bd10", "spiral": true, "quads": [1, 1]}, {"n": 16, "size": [0.011, 0.0034], "widest": 0.6, "narrow": 0.6, "blunt": 1.7, "open": 20, "bend": 6, "cup": 0.15, "wild": 6, "at": [0.0014, 0.0015], "color": "#eaae0a", "spiral": true, "quads": [1, 1]}], "body": [[0.0016, -0.009], [0.005, -0.006], [0.0056, 0.0], [0.0042, 0.002], [0.0003, 0.003]], "body_color": "#6b8f40", "body_top": "#e8b010", "sides": 10}
+}

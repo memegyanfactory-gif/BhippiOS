@@ -1,0 +1,23 @@
+{
+  "format": "bhippi-plant",
+  "version": 1,
+  "name": "Agave",
+  "kind": "Succulent",
+  "category": "cacti",
+  "order": 48530,
+  "about": "A rosette of thick blue-grey blades, each with a dark thorn.",
+  "habit": "tuft",
+  "seed": 15,
+  "age": 0.8,
+  "height": 0.95,
+  "crown": {"shape": "ball", "width": 1.7},
+  "trunk": {"r": 0.004, "stems": 1},
+  "branches": [
+    {}
+  ],
+  "bark": "green",
+  "leaf": {"kind": "agave", "size": 0.3},
+  "tuft": {"blades": 40, "blade": [1.02, 0.21], "quads": [6, 10], "widest": 0.45, "point": 0.98, "spread": 0.09, "lean": 74, "upright": 0.3, "fold": 0.34, "thick": 0.16, "bow": 0.1, "dry": 0.03},
+  "season": "summer",
+  "wind": 0.0
+}

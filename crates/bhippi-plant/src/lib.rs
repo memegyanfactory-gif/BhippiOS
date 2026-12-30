@@ -162,7 +162,12 @@ pub fn make(s: &Spec, far: bool, fetch: Fetch<'_>) -> Result<Plant, String> {
         strong: s.trunk.r * 0.32,
         wide: small,
         thin: 0.022_f64.min(s.trunk.r * 0.25),
-        detail: if far { 0.15 } else { 1.0 },
+        detail: match () {
+            () if !far => 1.0,
+            // A stump is all wood.
+            () if s.log.is_some() => 0.55,
+            () => 0.15,
+        },
         turns,
         tall: tall as f64,
     };
@@ -171,6 +176,9 @@ pub fn make(s: &Spec, far: bool, fetch: Fetch<'_>) -> Result<Plant, String> {
     }
     if far && s.frond.is_none() && s.tuft.is_none() {
         grow::thinned(&mut g, 40);
+    }
+    if far && s.tuft.is_some() {
+        grow::coarse(&mut g);
     }
     if !far && s.habit == "spread" {
         joint::sink(&mut g, (s.trunk.r * 0.13).clamp(0.030, 0.075));
@@ -324,11 +332,11 @@ pub fn make(s: &Spec, far: bool, fetch: Fetch<'_>) -> Result<Plant, String> {
             meshes.push(skins[1].scene("spines", m));
         }
     }
-    let mut other = |book: &mut Book,
-                     name: &str,
-                     b: &BarkSpec,
-                     wide: f64,
-                     tall: usize|
+    let other = |book: &mut Book,
+                 name: &str,
+                 b: &BarkSpec,
+                 wide: f64,
+                 tall: usize|
      -> Result<usize, String> {
         let shown = bark::draw(b, wide, 1024, tall, bark::Foot::None)?;
         let c = book.picture(name, shown.color);

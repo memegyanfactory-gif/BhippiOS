@@ -98,8 +98,8 @@ pub fn lie(
     let b = &g.branches[0];
     let last = b.p.len() - 1;
     let near = detail > 0.6;
-    let n = if near { 108 } else { 12 };
-    let steps = ((l.long / if near { 0.042 } else { 0.5 }) as usize).max(3);
+    let n = if near { 108 } else { 18 };
+    let steps = ((l.long / if near { 0.042 } else { 0.30 }) as usize).max(3);
     let mut all: Vec<Vec<V>> = Vec::new();
     let mut far = Vec::new();
     for k in 0..=steps {

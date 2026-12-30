@@ -407,6 +407,8 @@ pub struct Tuft {
     pub widest: f64,
     pub point: f64,
     pub fold: f64,
+    /// How thick one is against its width, for blades full of water (agave).
+    pub thick: f64,
     /// Share of them that is dry.
     pub dry: f64,
     /// Half the width of its foot, or the length and the width of a bed.
@@ -439,6 +441,7 @@ impl Default for Tuft {
             widest: 0.3,
             point: 0.9,
             fold: 0.35,
+            thick: 0.0,
             dry: 0.05,
             spread: 0.08,
             bed: [0.0; 2],
@@ -663,6 +666,9 @@ pub struct Head {
     pub sides: usize,
     pub body_color: String,
     pub body_top: String,
+    /// Between which shares of its outline one colour goes over into the
+    /// other.
+    pub body_edge: P2,
     pub seeds: Option<Seeds>,
     pub rough: f64,
     pub through: [f64; 3],
@@ -686,6 +692,7 @@ impl Default for Head {
             sides: 10,
             body_color: "#4a6a2c".into(),
             body_top: String::new(),
+            body_edge: [0.62, 1.0],
             seeds: None,
             rough: 0.6,
             through: [0.3, 0.2, 0.1],

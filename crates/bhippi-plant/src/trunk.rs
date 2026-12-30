@@ -341,7 +341,7 @@ pub fn mesh(
         }
     }
 
-    let mut lay = |to: &mut Mesh, k: usize| -> Vec<u32> {
+    let lay = |to: &mut Mesh, k: usize| -> Vec<u32> {
         let q = &rings[k];
         let sway = Sway { bough: q.sway, limb: b.limb, leaf: 0.0, own: 0.0 };
         (0..q.p.len())

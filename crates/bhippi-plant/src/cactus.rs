@@ -118,7 +118,7 @@ pub fn mesh(s: &Spec, c: &Cactus, g: &Grown, far: bool) -> [Mesh; 2] {
             (at, mix(b.r[k - 1], b.r[k], t), mix(b.sway[k - 1], b.sway[k], t))
         };
         let top = get(long).1;
-        let step = if far { 0.30 } else { 0.05_f64.min(long / 14.0) };
+        let step = if far { 0.70 } else { 0.05_f64.min(long / 14.0) };
         let mut at = vec![0.0];
         while at[at.len() - 1] + step * 1.4 < long - top {
             at.push(at[at.len() - 1] + step);

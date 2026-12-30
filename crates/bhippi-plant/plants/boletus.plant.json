@@ -1,0 +1,24 @@
+{
+  "format": "bhippi-plant",
+  "version": 1,
+  "name": "Boletus",
+  "kind": "Mushroom",
+  "category": "mushrooms",
+  "order": 49510,
+  "about": "Brown caps like small loaves on thick pale stems.",
+  "habit": "tuft",
+  "seed": 17,
+  "age": 0.8,
+  "height": 0.15,
+  "crown": {"shape": "ball", "width": 0.3},
+  "trunk": {"r": 0.004, "stems": 1},
+  "branches": [
+    {}
+  ],
+  "bark": "mushroom",
+  "leaf": {"kind": "grass", "size": 0.02},
+  "tuft": {"spread": 0.1, "stems": 5, "stem": [0.1, 0.0165], "differs": 0.34, "lean": 10, "sag": 2},
+  "season": "autumn",
+  "wind": 0.0,
+  "head": {"nod": 8, "differs": 0.3, "rough": 0.58, "through": [0.05, 0.03, 0.02], "gone": [1, 0.3, 0, 0.4, 1], "body": [[0.017, -0.005], [0.036, 0.001], [0.053, 0.006], [0.0575, 0.013], [0.0555, 0.0215], [0.047, 0.032], [0.034, 0.04], [0.018, 0.0445], [0.0004, 0.046]], "body_color": "#c9b26c", "body_top": "#5c3418", "body_edge": [0.46, 0.52], "sides": 26}
+}

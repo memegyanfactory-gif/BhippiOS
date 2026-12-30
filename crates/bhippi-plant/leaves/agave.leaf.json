@@ -1,0 +1,24 @@
+{
+  "format": "bhippi-leaf",
+  "name": "Agave leaf",
+  "half": [
+    [[0, 0], [0.12, 0], [0.15, 0.35], [0, 0.35]],
+    [[0, 0.35], [0.15, 0.35], [0.12, 0.7], [0, 0.7]],
+    [[0, 0.7], [0.12, 0.7], [0.018, 1], [0, 1]]
+  ],
+  "stalk": [0, 0],
+  "fold": 26,
+  "curl": 14,
+  "veins": "line",
+  "vein_n": 3,
+  "vein_angle": 30,
+  "spring": ["#bdd6c0", "#a2bfac"],
+  "summer": ["#b6d1ba", "#9ab9a6"],
+  "autumn": ["#b6d1ba", "#9ab9a6"],
+  "late": ["#b6d1ba", "#9ab9a6"],
+  "vein": "#dbe6d8",
+  "through": [0.19, 0.25, 0.2],
+  "under": 0.15,
+  "rough": 0.5,
+  "evergreen": true
+}

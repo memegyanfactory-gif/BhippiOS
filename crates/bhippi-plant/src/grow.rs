@@ -921,6 +921,20 @@ fn kept(g: &mut Grown, stays: &[bool]) {
     }
 }
 
+/// Stems with only a foot, a middle and an end.
+pub fn coarse(g: &mut Grown) {
+    for b in &mut g.branches {
+        let last = b.p.len() - 1;
+        if last < 3 {
+            continue;
+        }
+        let keep = [0, last / 2, last];
+        b.p = keep.map(|k| b.p[k]).to_vec();
+        b.r = keep.map(|k| b.r[k]).to_vec();
+        b.sway = keep.map(|k| b.sway[k]).to_vec();
+    }
+}
+
 /// Keeps the strongest `most` boughs, and none of the roots.
 pub fn thinned(g: &mut Grown, most: usize) {
     let mut order: Vec<f64> = g.branches.iter().map(|b| b.r[0].max(b.r[b.r.len() / 4])).collect();

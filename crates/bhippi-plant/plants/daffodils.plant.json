@@ -1,0 +1,24 @@
+{
+  "format": "bhippi-plant",
+  "version": 1,
+  "name": "Daffodils",
+  "kind": "Flower",
+  "category": "flowers",
+  "order": 46005,
+  "about": "Yellow trumpets over upright blue-green leaves: the first of the year.",
+  "habit": "tuft",
+  "seed": 12,
+  "age": 0.8,
+  "height": 0.42,
+  "crown": {"shape": "ball", "width": 0.7},
+  "trunk": {"r": 0.004, "stems": 1},
+  "branches": [
+    {}
+  ],
+  "bark": "green",
+  "leaf": {"kind": "daffodil", "size": 0.2},
+  "tuft": {"bed": [0.6, 0.42], "stems": 21, "stem": [0.36, 0.0026], "differs": 0.14, "lean": 12, "sag": 6, "blades": 96, "blade": [0.34, 0.0125], "quads": [2, 5], "widest": 0.5, "point": 0.6, "fold": 0.3, "bow": 0.45, "dry": 0.01},
+  "season": "spring",
+  "wind": 1.2,
+  "head": {"nod": 74, "differs": 0.12, "scale": 1.1, "stalk": 0.03, "stalk_r": 0.0024, "rough": 0.5, "through": [0.55, 0.45, 0.08], "gone": [0, 1, 1, 1, 1], "petals": [{"n": 3, "size": [0.037, 0.024], "widest": 0.48, "narrow": 0.55, "blunt": 0.35, "open": 80, "bend": 8, "cup": 0.22, "wave": 0.15, "wild": 5, "at": [0.0075, 0.003], "color": "#f4d83c", "foot": "#e8c420", "quads": [2, 4]}, {"n": 3, "size": [0.036, 0.025], "widest": 0.48, "narrow": 0.55, "blunt": 0.35, "open": 74, "bend": 10, "cup": 0.22, "wave": 0.15, "wild": 5, "at": [0.0072, 0.004], "color": "#f6dc48", "foot": "#e8c420", "quads": [2, 4]}], "body": [[0.003, -0.026], [0.005, -0.019], [0.0036, -0.013], [0.0042, -0.004], [0.0095, 0.003], [0.0108, 0.014], [0.0112, 0.024], [0.015, 0.0315], [0.0142, 0.032], [0.01, 0.024], [0.0088, 0.012], [0.0004, 0.007]], "body_color": "#e6b81a", "body_top": "#f0a80c", "sides": 18, "seeds": {"n": 6, "r": [0.0015, 0.0032], "up": 0.007, "size": [0.0013, 0.017], "tip": 1.2, "lean": 4, "color": "#f0c428"}}
+}

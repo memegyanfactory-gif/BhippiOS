@@ -1,0 +1,17 @@
+{
+  "format": "bhippi-bark",
+  "name": "Stem of a mushroom",
+  "kind": "smooth",
+  "gap": [0.008, 0.02],
+  "deep": 0.0006,
+  "wrinkle": 0.5,
+  "lumps": 0.5,
+  "grain": 0.4,
+  "color": "#ddd2b8",
+  "second": "#c4b596",
+  "inner": "#8c7a58",
+  "fresh": "#efe8d6",
+  "motley": 0.5,
+  "rough": 0.8,
+  "twig": "#d8ccb0"
+}

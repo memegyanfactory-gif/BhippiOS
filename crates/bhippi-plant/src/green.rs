@@ -57,7 +57,7 @@ pub fn dressed(
 ) -> Result<(Vec<Mesh>, Vec<SceneMesh>, usize), String> {
     let paint = leaf::pictures(l, 256)?;
     // Far off a few large florets stand for many.
-    let few = Leaves { per: (o.per / 5).max(5), size: o.size * 2.1, ..o.clone() };
+    let few = Leaves { per: (o.per / 8).max(4), size: o.size * 2.6, ..o.clone() };
     let many = shoots.len() > 600;
     let o = if ask.far && o.card && !many { &few } else { o };
     let mut green = Green::default();
@@ -76,7 +76,12 @@ pub fn dressed(
     } else {
         let summer = Spec { season: "summer".into(), ..s.clone() };
         let one = spray::draw(&Dress::new(&summer, o, l), &paint[0], ask.twig, 224)?;
-        let most = if l.petal { 700 } else { 2400 };
+        let most = match () {
+            () if o.card => 1400,
+            () if l.petal => 700,
+            () if s.habit == "canes" || s.height < 6.0 => 1450,
+            () => 2300,
+        };
         Dress::new(s, o, l).shoots(shoots, &one, ask.far.then_some(most), &mut green, thin);
         picture = Some(one);
     }

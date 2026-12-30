@@ -120,14 +120,27 @@ pub fn dress(s: &Spec, o: &Leaves, l: &LeafSpec, g: &Grown, to: &mut Green, far:
                 let sway = Sway { bough: 0.6 * u.powf(1.4), limb, leaf: 0.6 * u, own };
                 to.leaf.point(q, n, uv, sway);
             }
+            for j in (1..across).rev().filter(|_| f.thick > 0.0) {
+                // Its other side, round below.
+                let c = j as f64 / across as f64 * 2.0 - 1.0;
+                let deep = f.thick * form * 2.0 * (1.0 - c * c).sqrt() * (1.0 - 0.6 * u);
+                let q = p + side * (c * form) + up * (c.abs() * form * f.fold - deep);
+                let uv = [
+                    (look as f64 + 0.5 + c * 0.44) / LOOKS as f64,
+                    (row as f64 + 0.97 - 0.94 * u) / SEASONS.len() as f64,
+                ];
+                let sway = Sway { bough: 0.6 * u.powf(1.4), limb, leaf: 0.6 * u, own };
+                to.leaf.point(q, (side * c - up).unit(), uv, sway);
+            }
             a += bow * (0.35 + 1.3 * u) / along as f64;
             p += (Y * a.cos() + way * a.sin()) * (long / along as f64);
         }
-        let m = across as u32 + 1;
+        let round = f.thick > 0.0 && across > 1;
+        let m = if round { 2 * across as u32 } else { across as u32 + 1 };
         for k in 0..along as u32 {
-            for j in 0..across as u32 {
-                let b = base + k * m + j;
-                to.leaf.q.push([b, b + 1, b + m + 1, b + m]);
+            for j in 0..if round { m } else { m - 1 } {
+                let (b, next) = (base + k * m + j, base + k * m + (j + 1) % m);
+                to.leaf.q.push([b, next, next + m, b + m]);
             }
         }
         to.n += 1;
@@ -139,11 +152,12 @@ pub fn dress(s: &Spec, o: &Leaves, l: &LeafSpec, g: &Grown, to: &mut Green, far:
         .iter()
         .map(|(a, b)| blade(l, l.fold * a, l.curl * b))
         .collect();
+    let (many, large) = if far { (f.on.div_ceil(3), 1.6) } else { (f.on, 1.0) };
     for b in &g.branches {
         let last = b.p.len() - 1;
         let first = rng.next() * TAU;
-        for k in 0..f.on {
-            let t = mix(f.on_from[0], f.on_from[1], (k as f64 + rng.from(0.2, 0.8)) / f.on as f64);
+        for k in 0..many {
+            let t = mix(f.on_from[0], f.on_from[1], (k as f64 + rng.from(0.2, 0.8)) / many as f64);
             let x = (t * last as f64).min(last as f64 - 1e-6);
             let i = x as usize;
             let p = b.p[i].lerp(b.p[i + 1], x - i as f64);
@@ -154,7 +168,7 @@ pub fn dress(s: &Spec, o: &Leaves, l: &LeafSpec, g: &Grown, to: &mut Green, far:
             let a = (o.angle + rng.near() * 12.0).to_radians();
             let way = (along * a.cos() + side * a.sin() - Y * o.droop).unit();
             let up = Y.across(way).unit();
-            let size = o.size * mix(1.0, f.on_top, t) * rng.from(0.82, 1.12);
+            let size = o.size * large * mix(1.0, f.on_top, t) * rng.from(0.82, 1.12);
             let look = 1 + (rng.next() * 5.0) as usize;
             let sway = Sway { bough: b.sway[i], limb: b.limb, leaf: 0.0, own };
             let one = &blades[(rng.next() * blades.len() as f64) as usize % blades.len()];

@@ -1,0 +1,24 @@
+{
+  "format": "bhippi-plant",
+  "version": 1,
+  "name": "Japanese maple",
+  "kind": "Broadleaf tree",
+  "category": "broadleaf",
+  "order": 40240,
+  "about": "Low and wide, several thin limbs from the ground, dark red leaves like small stars in level layers.",
+  "habit": "spread",
+  "seed": 4,
+  "age": 0.8,
+  "height": 3.6,
+  "crown": {"shape": "umbrella", "width": 4.6, "from": 0.26, "full": 0.75, "lumps": 1.0, "billows": 22, "shell": 0.6},
+  "trunk": {"r": 0.085, "taper": 0.6, "lean": 5, "bend": 14, "flare": 0.5, "roots": 6, "fork": 0.2},
+  "branches": [
+    {"n": 7, "angle": [38, 66], "length": 0.9, "up": 0.1, "gnarl": 0.9},
+    {"n": 7, "angle": [34, 60], "length": 0.85, "up": 0.05, "gnarl": 0.8},
+    {"up": 0.0, "gnarl": 0.5}
+  ],
+  "bark": "beech",
+  "leaf": {"kind": "japanese-maple", "size": 0.062, "n": 60000, "per": 11, "shoot": 0.2, "twigs": 3, "way": "opposite", "angle": 58, "droop": 0.22, "sky": 0.85, "fine": 0.03},
+  "season": "summer",
+  "wind": 1.0
+}

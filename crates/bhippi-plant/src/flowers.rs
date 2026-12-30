@@ -161,10 +161,11 @@ fn head(to: &mut Mesh, h: &Head, w: &Place, far: bool, rng: &mut Rng) {
     for (k, p) in h.petals.iter().enumerate() {
         let mut one = p.clone();
         if far {
-            one.quads = [1, 2];
-            if one.n > 14 {
-                one.n = 14;
-                one.size[1] *= p.n as f64 / 14.0;
+            const MOST: usize = 8;
+            one.quads = [1, 1];
+            if one.n > MOST {
+                one.n = MOST;
+                one.size[1] *= p.n as f64 / MOST as f64;
             }
         }
         for i in 0..one.n {
@@ -265,7 +266,11 @@ fn paint(h: &Head) -> Result<Picture, String> {
             let blot = noise(c * 1.6 + 20.0, t * 2.2 + 20.0, 999, 999, seed + 2) - 0.5;
             let (f0, f1) = if petals { h.petals[k].stain.into() } else { (0.1, 0.4) };
             let low = 1.0 - smooth(f0, f1.max(f0 + 1e-3), t + line * 0.16 + c * c * 0.05);
-            let edge = smooth(0.62, 1.0, t.max(c.abs()) + blot * 0.12);
+            let edge = if k == h.petals.len() {
+                smooth(h.body_edge[0], h.body_edge[1], t + blot * 0.03)
+            } else {
+                smooth(0.62, 1.0, t.max(c.abs()) + blot * 0.12)
+            };
             let own =
                 1.0 + (hash(look as i64, k as i64, 7) - 0.5) * if petals { 0.16 } else { 0.0 };
             *o = [0, 1, 2].map(|i| {

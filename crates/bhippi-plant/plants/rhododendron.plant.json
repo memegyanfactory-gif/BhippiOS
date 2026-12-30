@@ -21,5 +21,5 @@
   "leaf": {"kind": "rhododendron", "size": 0.125, "n": 12000, "per": 9, "shoot": 0.17, "twigs": 0, "way": "rosette", "angle": 68, "droop": 0.2, "sky": 0.6, "fine": 0.009},
   "season": "summer",
   "wind": 1.0,
-  "flower": {"kind": "rhododendron-flower", "size": 0.062, "n": 726, "per": 11, "shoot": 0.05, "twigs": 0, "way": "ball", "wide": 0.046, "fine": 1.0, "stand": 0.6, "gone": [0, 0, 1, 1, 1]}
+  "flower": {"kind": "rhododendron-flower", "size": 0.092, "n": 640, "per": 10, "shoot": 0.05, "twigs": 0, "way": "ball", "wide": 0.04, "fine": 1.0, "stand": 0.6, "gone": [0, 0, 1, 1, 1]}
 }

@@ -17,7 +17,7 @@
     {"angle": [52, 52], "length": 0.9, "up": -0.45, "step": 0.17}
   ],
   "bark": "spruce",
-  "leaf": {"kind": "spruce", "size": 0.021, "n": 11500000, "per": 150, "shoot": 0.4, "twigs": 6, "fork": 46, "way": "alternate", "angle": 52, "droop": 0.1, "sky": 0.5, "fine": 0.0036},
+  "leaf": {"kind": "spruce", "size": 0.021, "n": 11500000, "per": 150, "shoot": 0.4, "twigs": 6, "fork": 46, "way": "alternate", "angle": 52, "droop": 0.1, "sky": 0.5, "fine": 0.0027},
   "season": "summer",
   "wind": 0.7
 }

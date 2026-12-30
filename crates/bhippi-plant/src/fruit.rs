@@ -40,6 +40,34 @@ pub fn ball(to: &mut Mesh, c: V, r: V, n: usize, turned: f64, sway: Sway) {
     }
 }
 
+/// Something long and pointed with a tuft of threads at its end (maize).
+fn cob(out: &mut [Mesh], at: V, axis: V, f: &Extra, k: f64, sway: Sway) {
+    let (r, long) = (f.size * 0.5 * k, f.size * f.long * k);
+    let a = beside(axis);
+    let b = axis.cross(a);
+    let husk = [[0.0, 0.42], [0.10, 0.80], [0.32, 1.0], [0.60, 0.86], [0.85, 0.48], [1.0, 0.16]];
+    let silk = [[0.97, 0.17], [1.04, 0.34], [1.14, 0.42], [1.24, 0.06]];
+    for (mesh, line, n) in [(0, &husk[..], 10), (1, &silk[..], 8)] {
+        let to = &mut out[mesh];
+        let (base, first) = (to.p.len(), to.q.len());
+        for (i, [h, w]) in line.iter().enumerate() {
+            for j in 0..n {
+                let o = j as f64 / n as f64 * TAU;
+                let rag = if mesh == 1 { 1.0 + 0.5 * (o * 3.0 + i as f64).sin() } else { 1.0 };
+                let p = at + axis * (h * long) + (a * o.cos() + b * o.sin()) * (w * r * rag);
+                to.point(p, V::default(), [j as f64 / n as f64, *h], sway);
+            }
+        }
+        for i in 0..line.len() - 1 {
+            for j in 0..n {
+                let id = |i: usize, j: usize| (base + i * n + j % n) as u32;
+                to.q.push([id(i, j), id(i, j + 1), id(i + 1, j + 1), id(i + 1, j)]);
+            }
+        }
+        to.lit(base, first, None);
+    }
+}
+
 /// Two meshes, one for each colour.
 pub fn grow(s: &Spec, f: &Extra, g: &Grown) -> Vec<Mesh> {
     let mut out = vec![Mesh::default(), Mesh::default()];
@@ -74,6 +102,20 @@ pub fn grow(s: &Spec, f: &Extra, g: &Grown) -> Vec<Mesh> {
                 Sway { bough: 0.12, limb: k as f64 * 0.37 % 1.0, leaf: 0.0, own: rng.next() },
                 &mut rng,
             );
+        }
+        return out;
+    }
+    if f.kind == "cob" {
+        // On the stems, half way up, leaning away from them.
+        for b in &g.branches {
+            for i in 0..bunch {
+                let k = (b.p.len() - 1) * (9 + 3 * i) / 24;
+                let along = (b.p[k + 1] - b.p[k]).unit();
+                let side = turn(beside(along), along, rng.next() * TAU);
+                let axis = (along + side * rng.from(0.30, 0.50)).unit();
+                let sway = Sway { bough: b.sway[k], limb: b.limb, leaf: 0.0, own: rng.next() };
+                cob(&mut out, b.p[k] + side * b.r[k], axis, f, rng.from(0.85, 1.1), sway);
+            }
         }
         return out;
     }
