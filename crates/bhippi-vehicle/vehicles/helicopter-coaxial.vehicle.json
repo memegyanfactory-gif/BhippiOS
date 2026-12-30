@@ -141,7 +141,7 @@
       "kind": "lever", "range": [0, 0], "m": "tone5", "rim": "tone1"
     },
     {"i": "lining", "hull": "n", "line": ["b"], "m": "tone6", "deep": 0.05, "floor": 0.8, "ends": [4.6314, 2.06]},
-    {"i": "shelf", "y": [1.82, 1.72], "ends": [4.5914, 3.82], "deep": 0.05, "m": "trim"},
+    {"i": "shelf", "y": [1.82, 1.63], "ends": [4.5914, 3.82], "deep": 0.05, "m": "trim"},
     {
       "i": "pit", "kind": "heli", "seats": [[0.5, 1.24, 2.72], [-0.5, 1.24, 2.72]], "wide": 1, "floor": 0.44, "wall": 0.1, "dash": [0.92, 0.7, 0.36],
       "ends": [3.78, 2.06], "taper": 0.5, "tail": 1, "on": "body", "stick": "cyclic", "hud": false, "over": 0, "m": "fabric", "trim": "trim"

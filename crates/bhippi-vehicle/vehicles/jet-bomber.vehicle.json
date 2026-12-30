@@ -107,7 +107,7 @@
       "lines": [7.7, 15.8], "cap": [false, true], "q": 0.13, "e": "gg", "set": {"0a": {"skip": true}}
     },
     {"i": "lining", "hull": "n", "line": ["b", "c"], "m": "tone1", "deep": 0.05, "floor": 2.33, "ends": [18.6224, 15.995]},
-    {"i": "shelf", "y": [3.4453, 3.3229], "ends": [18.588, 17.728], "deep": 0.045, "m": "trim"},
+    {"i": "shelf", "y": [3.4453, 3.215], "ends": [18.588, 17.728], "deep": 0.045, "m": "trim"},
     {
       "i": "pit", "kind": "liner", "seats": [[0.42, 2.7955, 16.785], [-0.42, 2.7955, 16.785]], "wide": 0.98, "floor": 0.4655, "wall": 0.36,
       "dash": [0.8, 0.8, 0.38], "ends": [18.115, 16.045], "taper": 0.62, "tail": 1, "stick": "yoke", "hud": false, "over": 1.08, "m": "fabric",

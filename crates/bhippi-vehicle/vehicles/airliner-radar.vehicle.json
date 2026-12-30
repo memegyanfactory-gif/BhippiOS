@@ -217,7 +217,7 @@
       "wheels": 2, "apart": 0.88, "axles": 2, "pace": 1.22, "axis": [0, 0, 1], "range": [0, -90], "stays": [[0.4, 0]]
     },
     {"i": "lining", "hull": "n", "line": ["b", "c"], "m": "tone1", "deep": 0.05, "floor": 3.4, "ends": [20.84, 18.13]},
-    {"i": "shelf", "y": [4.5987, 4.4105], "ends": [20.8, 19.8], "deep": 0.045, "m": "trim"},
+    {"i": "shelf", "y": [4.5987, 4.37], "ends": [20.8, 19.8], "deep": 0.045, "m": "dark"},
     {
       "i": "pit", "kind": "liner", "seats": [[0.53, 3.9425, 18.92], [-0.53, 3.9425, 18.92]], "wide": 1.2, "floor": 0.46, "wall": 0.42,
       "dash": [0.8, 0.9, 0.4], "ends": [20.25, 18.18], "taper": 0.62, "tail": 1, "stick": "side", "hud": false, "over": 1.26, "m": "fabric",

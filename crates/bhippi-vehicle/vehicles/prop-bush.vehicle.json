@@ -116,7 +116,7 @@
       "axis": [1, 0, 0], "range": [0, 0], "both": false, "m": "tone5"
     },
     {"i": "lining", "hull": "n", "line": ["b"], "m": "tone6", "deep": 0.05, "floor": 1.05, "ends": [1.38, -0.4]},
-    {"i": "shelf", "y": [1.905, 1.88], "ends": [1.1843, 0.9], "deep": 0.05, "m": "trim"},
+    {"i": "shelf", "y": [1.905, 1.88], "ends": [1.1843, 0.9], "deep": 0.05, "m": "dark"},
     {
       "i": "pit", "kind": "heli", "seats": [[0.26, 1.46, 0.12], [-0.26, 1.46, 0.12]], "wide": 0.52, "floor": 0.41, "wall": 0.1,
       "dash": [0.7, 0.5, 0.42], "ends": [1.34, -0.4], "taper": 0.5, "tail": 1, "on": "body", "stick": "yoke", "hud": false, "over": 0, "m": "fabric",
