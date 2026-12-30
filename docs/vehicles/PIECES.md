@@ -102,7 +102,7 @@ stands in `FLEET.md`. 419 pieces now.
 |---|---|---|---|---|
 | pickup | Boulder HD | Lifted pickup truck | 294,215 | 6.2 m |
 | pickup-single | Boulder Work | Single-cab pickup | 341,792 | 6.1 m |
-| pickup-lifted | Boulder Summit | Lifted show pickup | 258,268 | 5.8 m |
+| pickup-lifted | Boulder Summit | Lifted show pickup | 259,604 | 5.8 m |
 | pickup-utility | Boulder Service | Utility truck | 211,162 | 6.3 m |
 | pickup-crew | Drover 4500 | Heavy double-cab pickup | 318,858 | 6.7 m |
 | semi | Longhaul 18 | Semi tractor | 402,401 | 8.0 m |
@@ -139,14 +139,14 @@ stands in `FLEET.md`. 419 pieces now.
 | van-cash | Carta Vault | Cash van | 319,684 | 6.1 m |
 | van-box | Carta Box | Box van | 295,224 | 7.1 m |
 | van-tipper | Carta Tipper | Builder's tipper | 255,939 | 6.1 m |
-| motorhome | Carta Wanderly | Motorhome | 350,718 | 7.4 m |
+| motorhome | Carta Wanderly | Motorhome | 350,750 | 7.4 m |
 | van-parcel | Parcelway 70 | Parcel van | 260,465 | 6.5 m |
 | food-truck | Hungry Road | Food truck | 341,849 | 7.0 m |
 | minibus | Carta 17 | Minibus | 330,805 | 6.5 m |
 | bus-city | Cityline 12 | City bus | 384,720 | 12.1 m |
 | bus-bendy | Cityline Long | Articulated bus | 588,253 | 18.1 m |
 | bus-double | Cityline Two | Double-decker bus | 444,628 | 11.0 m |
-| bus-school | Schoolmaster 72 | School bus | 332,414 | 11.4 m |
+| bus-school | Schoolmaster 72 | School bus | 332,358 | 11.4 m |
 | bus-coach | Horizon 13 | Touring coach | 446,982 | 13.1 m |
 | bus-sleeper | Nightliner | Sleeper bus | 422,508 | 12.1 m |
 
@@ -238,7 +238,7 @@ stands in `FLEET.md`. 419 pieces now.
 | prop-trainer | Ostrel T2 | Single propeller plane | 172,907 | 11.3 m |
 | airliner | Halden 180 | Twin-engine airliner, cabin and cockpit | 428,301 | 37.8 m |
 | airliner-regional | Halden 90 | Regional jet | 333,946 | 37.2 m |
-| airliner-double | Colossa 800 | Double-deck airliner | 812,747 | 80.7 m |
+| airliner-double | Colossa 800 | Double-deck airliner | 812,471 | 80.6 m |
 | airliner-wide | Halden 900 | Wide-body airliner | 560,366 | 65.5 m |
 | airliner-tanker | Halden T7 | Tanker plane | 426,486 | 51.7 m |
 | airliner-radar | Argus 30 | Radar plane | 369,927 | 44.8 m |
@@ -386,7 +386,7 @@ stands in `FLEET.md`. 419 pieces now.
 | speedboat | Skylark 24 | Speedboat | 172,332 | 8.1 m |
 | jetski | Mako RX 300 | Jet ski | 55,671 | 3.7 m |
 | boat-rib | Tern 860 | Rigid inflatable boat | 98,616 | 9.2 m |
-| boat-fishing | Marlin 38 | Sport fishing boat | 173,492 | 12.3 m |
+| boat-fishing | Marlin 38 | Sport fishing boat | 173,559 | 12.3 m |
 | boat-offshore | Vantage 44 Offshore | Offshore race boat | 100,818 | 14.3 m |
 | boat-pontoon | Lakeview 25 | Pontoon boat | 285,943 | 8.2 m |
 | boat-airboat | Swamp Fox | Airboat | 42,704 | 5.5 m |
