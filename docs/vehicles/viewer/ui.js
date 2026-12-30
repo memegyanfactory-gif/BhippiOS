@@ -137,6 +137,8 @@
         if (!two) t.append(button('left', 'The one before [←]', () => this.step(-1))); t.append(h('div', { class: 'who' }, h('b', {}, v.name), v.kind && v.kind !== v.name ? h('small', {}, v.kind) : null), tag(v.maker)); if (!two) t.append(button('right', 'The next one [→]', () => this.step(1))); else t.append(button('close', 'Take this one away', (e) => { e.stopPropagation(); a.single(a.slots[1 - i].id); }, { size: 14 }));
         const p = h('i', { class: 'share' + (busy ? ' on' : '') }); p.style.setProperty('--at', (s.share || 0) * 100 + '%'); p.dataset.slot = i; t.append(p); return t;
       }));
+      // The name stands in the middle, but never under the list or the tools beside it.
+      const t = this.elTitles.querySelector('.title'); if (t && !two && !this.small && !this.hidden) { const l = this.elList.getBoundingClientRect().right + 8, r = this.elTop.getBoundingClientRect().left - 8, mid = parseFloat(document.documentElement.style.getPropertyValue('--mid')) || (l + r) / 2; t.style.maxWidth = `${r - l}px`; const half = t.offsetWidth / 2; t.style.left = `${Math.max(l + half, Math.min(mid, r - half))}px`; }
       this.waits(); this.seats();
     }
     waits() {
