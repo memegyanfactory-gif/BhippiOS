@@ -368,28 +368,43 @@ float dent(vec3 q,int i,out vec3 g,out vec3 way){
  float w=.62+.76*n;g=(d*df*w+f*.76*gn)*b.w;return f*w*b.w;}
 `;
 
+  // ---- a belt that runs (belts.js): the turn and the way of every link. The
+  // number of a corner's link comes as the fourth of its direction.
+  const BELT = `uniform sampler2D tBelt;uniform vec4 uBelt;
+vec3 turned(vec4 q,vec3 v){return v+2.*cross(q.xyz,cross(q.xyz,v)+q.w*v);}
+int linkOf(float w){return int(w*32767.+.5);}
+vec4 carry(int k,out vec3 t){t=vec3(0);if(uBelt.x<.5)return vec4(0,0,0,1);ivec2 p=ivec2(k*2,int(uBelt.x+.5)-1);t=texelFetch(tBelt,p+ivec2(1,0),0).xyz;return texelFetch(tBelt,p,0);}
+`;
+
   // ---- the car
-  S.carV = NOISE + DENT + `
+  S.carV = NOISE + DENT + BELT + `
 layout(location=0)in vec3 aP;layout(location=1)in vec4 aN;layout(location=2)in vec4 aU;
 uniform mat4 uVP,uAnim,uWas;uniform sampler2D tBake,tLean,tRoom,tPts;uniform float uMirror,uSoft,uShineK,uRowsP,uSpill,uGround;uniform vec2 uAll;
-out vec3 vP,vNo,vW,vM,vR;out vec4 vU;out vec4 vE;
+out vec3 vP,vNo,vW,vM,vR;out vec4 vU;out vec4 vE;flat out vec4 vQ;flat out int vK;
+// The light worked out for this corner. A belt's links take that of the place
+// they are at now, between the two links that lay there.
+int nA,nB;float nT;
+vec4 lit(sampler2D t,int r){vec4 a=texelFetch(t,ivec2(nA&1023,(nA>>10)+r),0);return nT>0.?mix(a,texelFetch(t,ivec2(nB&1023,(nB>>10)+r),0),nT):a;}
 #ifdef PHOTO
 out vec3 vL;
 #endif
 void main(){
  vec3 q=aP;
  if(uSoft>.5)for(int i=0;i<int(uDentN);i++){vec3 g,w;float h=dent(aP,i,g,w);q+=w*h;}
+ vec3 far;vK=linkOf(aN.w);vQ=carry(vK,far);if(uBelt.x>.5)q=turned(vQ,q)+far;
  vec4 w=uAnim*vec4(q,1.);vP=aP;vNo=aN.xyz;vW=w.xyz;vU=aU;
- ivec2 i=ivec2(gl_VertexID&1023,gl_VertexID>>10);vE=texelFetch(tBake,i,0);vM=mat3(uWas)*texelFetch(tLean,i,0).xyz;vR=texelFetch(tRoom,i,0).rgb;
+ nA=nB=gl_VertexID;nT=0.;if(uBelt.x>.5&&uBelt.z>.5){int n=int(uBelt.y),s=int(uBelt.z),on=int(uBelt.w);nT=uBelt.w-float(on);nA+=((vK+on)%n-vK)*s;nB+=((vK+on+1)%n-vK)*s;}
+ vE=lit(tBake,0);vM=mat3(uWas)*lit(tLean,0).xyz;vR=lit(tRoom,0).rgb;if(nB!=nA)vM=turned(vec4(-vQ.xyz,vQ.w),vM);
  // Light of the lamps: what burns, and what blinks.
- int r=int(uRowsP);vec3 l=(texelFetch(tPts,i+ivec2(0,r*3),0).rgb*uAll.x+texelFetch(tPts,i+ivec2(0,r*4),0).rgb*uAll.y)*uShineK*uSpill;vE.rgb=vE.rgb*uAll.x+l;
+ int r=int(uRowsP);vec3 l=(lit(tPts,r*3).rgb*uAll.x+lit(tPts,r*4).rgb*uAll.y)*uShineK*uSpill;vE.rgb=vE.rgb*uAll.x+l;
 #ifdef PHOTO
  vL=l;
 #endif
  if(uMirror<0.)w.y=2.*uGround-w.y;gl_Position=uVP*w;}`;
-  S.depthV = NOISE + DENT + `
-layout(location=0)in vec3 aP;uniform mat4 uVP,uAnim;uniform float uSoft;
+  S.depthV = NOISE + DENT + BELT + `
+layout(location=0)in vec3 aP;layout(location=1)in vec4 aN;uniform mat4 uVP,uAnim;uniform float uSoft;
 void main(){vec3 q=aP;if(uSoft>.5)for(int i=0;i<int(uDentN);i++){vec3 g,w;float h=dent(aP,i,g,w);q+=w*h;}
+ if(uBelt.x>.5){vec3 t;vec4 r=carry(linkOf(aN.w),t);q=turned(r,q)+t;}
  gl_Position=uVP*(uAnim*vec4(q,1.));}`;
   S.none = `void main(){}`;
 
@@ -576,7 +591,8 @@ vec2 fold(vec3 n){n/=abs(n.x)+abs(n.y)+abs(n.z);return n.y>=0.?n.xz:(1.-abs(n.zx
   S.carF = NOISE + DENT + LIGHT + NEAR + '\n#if defined(HALL)||defined(TRACE)\n' + BV.TREE + '\n#endif\n#ifdef HALL\n' + S.VOL + `uniform vec4 uVolL;uniform vec3 uVolD;uniform float uReach;
 #endif
 `+ `
-in vec3 vP,vNo,vW,vM,vR;in vec4 vU;in vec4 vE;
+in vec3 vP,vNo,vW,vM,vR;in vec4 vU;in vec4 vE;flat in vec4 vQ;
+mat3 turnOf(vec4 q){vec3 a=2.*q.xyz,x=q.xyz*a.x,y=q.xyz*a.y,z=q.xyz*a.z,w=q.w*a;return mat3(1.-y.y-z.z,x.y+w.z,x.z-w.y,x.y-w.z,1.-x.x-z.z,y.z+w.x,x.z+w.y,y.z-w.x,1.-x.x-y.y);}
 #ifdef PHOTO
 in vec3 vL;
 ` + S.SET + `
@@ -643,7 +659,7 @@ void main(){
  if(vW.y<uGround&&uEye.y>uGround){vec3 s=mix(uEye,vW,(uEye.y-uGround)/max(uEye.y-vW.y,1e-4));if(outside(s.xz))sunk=distance(s,vW)+uGround-vW.y;}
 #endif
  float surf=uM[3].x;bool paint=surf==1.,metalS=surf==2.,plastic=surf==3.,glass=surf==4.,rubber=surf==5.;
- mat3 turn=mat3(uAnim);
+ mat3 turn=mat3(uAnim)*turnOf(vQ);
  vec3 V=normalize(uEye-vW);
  vec3 n0=normalize(vNo);if(!gl_FrontFacing)n0=-n0;
  vec3 n=n0;
@@ -906,7 +922,7 @@ void main(){
 #endif
    (uInner.w>0.&&dot(R,uDome.xyz-vW)>0.?mix(around(vW,R,rough)*so,INNER(R,rough)*uWhite,uInner.w):around(vW,R,rough)*so)*F*(1.-cover);
 #ifdef TRACE
-  if(uInner.w<.5&&cover<.98){vec3 own;r=follow((uAnim*vec4(vP,1.)).xyz+Ng*uEps,R,max(rough*.4,.008),4,own);r=(r+own)*F*(1.-cover);}
+  if(uInner.w<.5&&cover<.98){vec3 own;r=follow((uSoft>.5?(uAnim*vec4(vP,1.)).xyz:vW)+Ng*uEps,R,max(rough*.4,.008),4,own);r=(r+own)*F*(1.-cover);}
 #endif
   if(seen>0.&&nl>0.){float a=max(rough*rough,.003);a*=a;r+=min(uSunC*seen*nl*F*ggx(max(dot(N,H),0.),a)*smith(nv,nl,a),vec3(60.))*(1.-cover);}
   o=vec4(r+diff*(E+uSunC*max(nl,0.)*seen)/PI,0.);return;}
@@ -930,7 +946,7 @@ void main(){
 #ifdef PHOTO
  {vec3 k=in_?uWhite:hall?vec3(1):uOutW,f=normalize(cross(dFdx(vW),dFdy(vW)));if(dot(f,V)<0.)f=-f;if(!(dot(f,Ng)>.3))f=Ng;vec2 e=fold(f);
   // Rays start where the undented vehicle has the place: that is what they meet.
-  g0=vec4((uAnim*vec4(vP,1.)).xyz,sit?2.:1.);g1=vec4(N,rough);g2=vec4(Nc,coatR);g3=vec4(max(wd,0.)*k,wc*dot(k,vec3(.3333)));g4=vec4(max(wb,0.)*k,e.x);g5=vec4(max(col,0.),max(emit.r,max(emit.g,emit.b)));g6=vec4(max(sun,0.)*k,e.y);}
+  g0=vec4(uSoft>.5?(uAnim*vec4(vP,1.)).xyz:vW,sit?2.:1.);g1=vec4(N,rough);g2=vec4(Nc,coatR);g3=vec4(max(wd,0.)*k,wc*dot(k,vec3(.3333)));g4=vec4(max(wb,0.)*k,e.x);g5=vec4(max(col,0.),max(emit.r,max(emit.g,emit.b)));g6=vec4(max(sun,0.)*k,e.y);}
 #endif
  o=vec4(max(col,0.),max(emit.r,max(emit.g,emit.b)));}`;
 
@@ -1243,9 +1259,9 @@ void main(){vec2 p=(vT*2.-1.)*uFloorR.zw+uFloorR.xy;Hit h;vec3 tint,d=uD;
  o=uOnlySun>.5?vec4(0,0,0,uC.x*dot(tint,vec3(.3333))):vec4(uC*uD.y*tint,0.);}`;
 
   // ---- marks painted into the wear map (SHADING.md, "Marks")
-  S.markV = `layout(location=0)in vec3 aP;layout(location=1)in vec4 aN;layout(location=2)in vec4 aU;
+  S.markV = BELT + `layout(location=0)in vec3 aP;layout(location=1)in vec4 aN;layout(location=2)in vec4 aU;
 uniform float uWear,uCount;uniform vec4 uA[16],uB[16];uniform mat4 uBack;out vec3 vP,vN;
-void main(){vP=(uBack*vec4(aP,1.)).xyz;vN=mat3(uBack)*aN.xyz;float near=1e9;
+void main(){vec3 t;vec4 q=carry(linkOf(aN.w),t);vP=(uBack*vec4(turned(q,aP)+t,1.)).xyz;vN=mat3(uBack)*turned(q,aN.xyz);float near=1e9;
  for(int i=0;i<int(uCount);i++){vec3 a=uA[i].xyz,b=uB[i].xyz;vec3 ab=b-a;float t=clamp(dot(vP-a,ab)/max(dot(ab,ab),1e-9),0.,1.);near=min(near,distance(vP,a+ab*t)-uA[i].w*2.4);}
  gl_Position=near>.28?vec4(2.,2.,2.,1.):vec4(aU.xy*uWear*2.-1.,0.,1.);}`;
   S.markF = NOISE + `in vec3 vP,vN;out vec4 o;uniform float uCount,uKind;uniform vec4 uA[16],uB[16],uN[16];
@@ -1287,14 +1303,15 @@ void main(){ivec2 p=ivec2(gl_FragCoord.xy),s=textureSize(tA,0);if(texelFetch(tB,
  o=k>.5?c/k:vec4(0);}`;
 
   // ---- what lies under the pointer
-  S.pickV = S.carV.replace('gl_Position=uVP*w;', 'gl_Position=uVP*w;');
-  S.pickF = `in vec3 vP,vNo,vW;in vec4 vU;in vec4 vE;layout(location=0)out vec4 a;layout(location=1)out vec4 b;uniform float uId;void main(){a=vec4(vP,uId+1.);b=vec4(normalize(vNo)*(gl_FrontFacing?1.:-1.),gl_FragCoord.z);}`;
+  S.pickV = S.carV;
+  S.pickF = `in vec3 vP,vNo,vW;in vec4 vU;in vec4 vE;flat in int vK;layout(location=0)out vec4 a;layout(location=1)out vec4 b;uniform float uId;void main(){a=vec4(vP,uId+1.);b=vec4(normalize(vNo)*(gl_FrontFacing?1.:-1.),vK);}`;
 
   // ---- wireframe: real edges only, always as thin on the screen
-  S.wireV = NOISE + DENT + `uniform usampler2D tIdx;uniform sampler2D tPos;uniform mat4 uVP,uAnim;uniform float uSoft;out vec3 vB;flat out uint vF;out float vZ;
-void main(){int t=gl_VertexID/3;uint k=texelFetch(tIdx,ivec2(gl_VertexID&2047,gl_VertexID>>11),0).r;int i=int(k&0x1fffffffu);
+  S.wireV = NOISE + DENT + BELT + `uniform usampler2D tIdx;uniform sampler2D tPos;uniform mat4 uVP,uAnim;uniform float uSoft;out vec3 vB;flat out uint vF;out float vZ;
+void main(){int t=gl_VertexID/3;uint k=texelFetch(tIdx,ivec2(gl_VertexID&2047,gl_VertexID>>11),0).r;bool on=uBelt.x>.5;int i=int(k&(on?0x1fffffu:0x1fffffffu));
  vF=k>>29;vB=vec3(gl_VertexID%3==0,gl_VertexID%3==1,gl_VertexID%3==2);vec3 p=texelFetch(tPos,ivec2(i&1023,i>>10),0).xyz;vec3 q=p;
  if(uSoft>.5)for(int j=0;j<int(uDentN);j++){vec3 g,w;float h=dent(p,j,g,w);q+=w*h;}
+ if(on){vec3 t;vec4 r=carry(int(k>>21&255u),t);q=turned(r,q)+t;}
  gl_Position=uVP*(uAnim*vec4(q,1.));vZ=gl_Position.w;}`;
   S.wireF = `in vec3 vB;flat in uint vF;in float vZ;out vec4 o;uniform vec4 uLine;uniform float uWide;
 void main(){vec3 d=vB/max(fwidth(vB),vec3(1e-6));float e=1e9;if((vF&1u)!=0u)e=min(e,d.z);if((vF&2u)!=0u)e=min(e,d.x);if((vF&4u)!=0u)e=min(e,d.y);

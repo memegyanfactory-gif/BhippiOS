@@ -7,10 +7,12 @@ The words after the picture's name are the page's own: id, with (a second
 vehicle beside it), view (front34, side, front, rear, rear34, top, low34,
 high34, wheel, paint, cabin, or yaw,pitch,distance,x,y,z,lens), mode, env
 (studio, light, sunset, sunny, cloudy, night), ev (brighter or darker, in
-stops), mud, dust, scratches, dents, water, wet, steer, spin, color. sea=0 stands a boat
-on the floor, lift=2 raises an aircraft by two metres, pose=turret:40,gun:12
-moves parts by their node or their name (degrees, metres, turns; both sides at
-once without _l or _r), engine=0..1 is the engine. The lamps:
+stops), mud, dust, scratches, dents, water, wet, steer, color. spin=1.5 are the
+metres driven: wheels and tracks stand as they do then; twist=0.3 lets the right
+track run so much further and the left one less. sea=0 stands a boat on the
+floor, lift=2 raises an aircraft by two metres, pose=turret:40,gun:12 moves
+parts by their node or their name (degrees, metres, turns; both sides at once
+without _l or _r), engine=0..1 is the engine. The lamps:
 lights=off|day|low|high, brake=1, reverse=1, fog=1, turn=left|right|hazard
 with phase=0..1, the moment of its flash (lit up to 0.55, running outwards up
 to 0.3), flash=1 for emergency lights (phase is the moment in their round). Several pictures in one call share one browser and are much quicker.

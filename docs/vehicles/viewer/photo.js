@@ -75,7 +75,7 @@ void main(){ivec2 q=ivec2(gl_FragCoord.xy);vec4 a=texelFetch(tG0,q,0),g=texelFet
   const G7 = [0, 1, 2, 3, 4, 5, 6], LOOK = { mode: 'full' }, ONE = M.id(), alike = (a, b) => a === b || a.every((x, i) => Math.abs(x - b[i]) < 1e-6);
   class Photo {
     constructor(app, slot, cam) {
-      const g = app.g, v = slot.view, car = slot.car, k = Math.min(1, Math.sqrt(PIXELS / (v.w * v.h))); Object.assign(this, { g, v, car, place: slot.place, cam, k, w: Math.round(v.w * k), h: Math.round(v.h * k), spin: car.spin, n: 0, share: 0, tex: [], fbo: [], asked: [], rate: 0.012 });
+      const g = app.g, v = slot.view, car = slot.car, k = Math.min(1, Math.sqrt(PIXELS / (v.w * v.h))); Object.assign(this, { g, v, car, place: slot.place, cam, k, w: Math.round(v.w * k), h: Math.round(v.h * k), spin: car.spin, twist: car.twist, n: 0, share: 0, tex: [], fbo: [], asked: [], rate: 0.012 });
       this.clock = g.gl.getExtension('EXT_disjoint_timer_query_webgl2'); this.arrange(); this.jobs = this.work(); this.need = this.programs().filter((q) => !g.ready(...q));
     }
     programs() {
@@ -85,8 +85,8 @@ void main(){ivec2 q=ivec2(gl_FragCoord.xy);vec4 a=texelFetch(tG0,q,0),g=texelFet
     // Rays need every part where it stands now: wheels may be turned, and a
     // rotor stands somewhere. Without that the vehicle's own tree will do.
     async arrange() {
-      const c = this.car, glb = c.glb, off = c.groups.filter((q) => !alike(q.anim, (q.move && q.move.still) || ONE)); if (!off.length) { this.tree = { tex: c.tTree, at: c.treeAt }; return; }
-      const P = (c.posed || glb.pos).slice(), done = new Uint8Array(c.count); for (const q of off) for (const p of q.prims) for (let i = p.first; i < p.first + p.count; i++) { const n = glb.idx[i]; if (done[n]) continue; done[n] = 1; P.set(M.at(q.anim, [glb.pos[n * 3], glb.pos[n * 3 + 1], glb.pos[n * 3 + 2]]).slice(0, 3), n * 3); }
+      const c = this.car, glb = c.glb, off = c.groups.filter((q) => (q.belt && q.belt.shift) || !alike(q.anim, (q.move && q.move.still) || ONE)); if (!off.length) { this.tree = { tex: c.tTree, at: c.treeAt }; return; }
+      const P = (c.posed || glb.pos).slice(), done = new Uint8Array(c.count); for (const q of off) { const at = q.belt ? Array.from({ length: q.belt.n }, (_, k) => c.stand(q, k)) : null; for (const p of q.prims) for (let i = p.first; i < p.first + p.count; i++) { const n = glb.idx[i]; if (done[n]) continue; done[n] = 1; P.set(M.at(at ? at[glb.nor[n * 4 + 3]] : q.anim, [glb.pos[n * 3], glb.pos[n * 3 + 1], glb.pos[n * 3 + 2]]).slice(0, 3), n * 3); } }
       const t = await BV.growTree(P, glb.idx, BV.Car.runs(glb)); if (this.gone) return; const old = c.tree; t.data.set(old.data.subarray(old.mats * 4, old.mats * 4 + 8192), t.mats * 4);
       const tex = this.g.texture({ w: 2048, h: t.data.length / 8192, data: t.data, format: 'RGBA32F', nearest: true }); this.tex.push(tex); this.tree = { tex, at: [t.tris, t.mats] };
     }
@@ -112,7 +112,7 @@ void main(){ivec2 q=ivec2(gl_FragCoord.xy);vec4 a=texelFetch(tG0,q,0),g=texelFet
     }
     // The places the rays start from, a little elsewhere in each point each time.
     start() {
-      const { g, v, car, place } = this, gl = g.gl, when = this.n ? BV.halton(this.n, 5) - 0.5 : 0; car.blur(when); if (car.pace) { car.spin = this.spin + car.pace * when; car.pose(); } const q = (this.q = v.setting(car, place, this.cam, LOOK, 0, this.n)), B = car.big; this.water = !!car.water;
+      const { g, v, car, place } = this, gl = g.gl, when = this.n ? BV.halton(this.n, 5) - 0.5 : 0; car.blur(when); if (car.pace || car.bent) { car.spin = this.spin + (car.pace || 0) * when; car.twist = this.twist + car.bent * when; car.pose(); } const q = (this.q = v.setting(car, place, this.cam, LOOK, 0, this.n)), B = car.big; this.water = !!car.water;
       Object.assign(q.values, { uTree: this.tree.at, uEps: 0.0003 * Math.max(1, B / 6), uMost: 14 / v.exp, uReach: q.values.uReach || 0.3, uWide: place.p.sun ? Math.tan((place.p.sun.size * Math.PI) / 180) : 0 });
       if (!this.n && !this.water) { q.shade(); g.bind('tEnv', place.cube, true); g.bind('tFloorE', car.floorE); g.into(this.fOpen, 32, 32); gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); g.use(g.program(S.fill, S.photoOpenF), q.values); g.fill(); }
       if (this.water && q.above) v.mirrored(car, q); for (const i of G7) g.bind('tG' + i, null);
@@ -164,7 +164,7 @@ void main(){ivec2 q=ivec2(gl_FragCoord.xy);vec4 a=texelFetch(tG0,q,0),g=texelFet
     }
     // Done: only the picture stays.
     rest() { const gl = this.g.gl, keep = new Set([this.mix]); this.still(); this.done = true; for (const t of this.tex) if (!keep.has(t)) gl.deleteTexture(t); for (const f of this.fbo) gl.deleteFramebuffer(f); for (const [q] of this.asked) gl.deleteQuery(q); this.asked = []; this.tex = [this.mix]; this.fbo = []; this.q = null; this.g.forget(); }
-    still() { if (this.car.pace && this.car.spin !== this.spin) { this.car.spin = this.spin; this.car.pose(); } }
+    still() { const c = this.car; if ((c.pace && c.spin !== this.spin) || (c.bent && c.twist !== this.twist)) { c.spin = this.spin; c.twist = this.twist; c.pose(); } }
     free() { this.gone = true; this.still(); if (this.v.over && this.v.over.t === this.mix) this.v.over = null; const gl = this.g.gl; for (const t of this.tex) if (t) gl.deleteTexture(t); for (const f of this.fbo) gl.deleteFramebuffer(f); for (const [q] of this.asked) gl.deleteQuery(q); this.tex = []; this.fbo = []; this.asked = []; this.g.forget(); }
   }
   BV.Photo = Photo;

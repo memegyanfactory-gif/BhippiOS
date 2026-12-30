@@ -231,7 +231,7 @@
     brake(who, on) { this.braking[who] = on ? 1 : 0; const b = Math.max(0, ...Object.values(this.braking)); if (b !== this.lamps.brake) this.setLamps({ brake: b }); }
     // Turned wheels switch the signal on that side on, straight ones off again.
     steerTo(a) {
-      for (const s of this.slots) if (s.car) { s.car.steer = a; s.car.pose(); } this.redraw(); const L = this.lamps, deg = a / RAD, side = deg > 8 ? 'left' : deg < -8 ? 'right' : '';
+      for (const s of this.slots) if (s.car) { s.car.steer = a; s.car.pose(); if (s.car.tracks && s.car.tracks.spins) this.live.add(this.drive.go); } this.redraw(); const L = this.lamps, deg = a / RAD, side = deg > 8 ? 'left' : deg < -8 ? 'right' : '';
       if (side && this.auto && L.turn !== 'hazard') { if (L.turn !== side) this.setLamps({ turn: side }); this.byWheel = side; } else if (this.byWheel && Math.abs(deg) < 5) { if (L.turn === this.byWheel) this.setLamps({ turn: '' }); this.byWheel = ''; }
     }
 
@@ -348,7 +348,7 @@
       const c = s.car; if (!c) { app.setting = false; document.title = 'error: ' + (s.error || 'nothing loaded'); return; }
       Object.assign(c.level, { mud: num('mud'), dust: num('dust'), scratches: num('scratches'), water: num('water'), dents: num('dents') });
       const L = BV.lampsFrom(q); Object.assign(app.lamps, L); Object.assign(c.wants, L, { hold: L.turn || L.flash ? (q.has('phase') ? num('phase') : L.turn ? 0.4 : 0.05) : null }); c.lampsAt();
-      c.domeOn = q.get('dome') !== '0'; c.wet = num('wet'); c.steer = (Number(q.get('steer')) || 0) * RAD; c.spin = Number(q.get('spin')) || 0; c.pose(); c.dents();
+      c.domeOn = q.get('dome') !== '0'; c.wet = num('wet'); c.steer = (Number(q.get('steer')) || 0) * RAD; c.spin = Number(q.get('spin')) || 0; c.twist = Number(q.get('twist')) || 0; c.turning = c.bent = 0; c.pose(); c.dents();
     }
     app.setting = false; app.view(app.viewName || q.get('view') || 'front34', true); app.redraw(); if (q.get('photo') === '1') app.shoot();
   };

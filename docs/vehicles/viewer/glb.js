@@ -32,7 +32,8 @@
   // `wheel`: goes with a wheel, so not with the body on its springs. A hub (the
   // brake caliper) steers with its wheel but does not roll.
   // `move`: the part it goes with, when that can turn, slide or spin.
-  const newGroup = (name, at, move) => ({ name, move: move || null, wheel: !!at, hub: /^hub_/.test(name), at: at || [0, 0, 0], left: /l$/.test(name), front: /_f[lr]$/.test(name), prims: [] });
+  // `belt`: a track, whose links go round (belts.js).
+  const newGroup = (name, at, move, belt) => ({ name, move: move || null, belt: belt || null, wheel: !!at, hub: /^hub_/.test(name), at: at || [0, 0, 0], left: /l$/.test(name), front: /_f[lr]$/.test(name), prims: [] });
 
   // Files from before there were hubs keep their calipers in the body. Every
   // connected piece of the body that lies wholly inside a front wheel goes to
@@ -85,10 +86,11 @@
     };
 
     // The pieces, each with where its node stands.
-    const pieces = [], nodes = j.nodes || [], moves = [], stands = new Map();
+    const pieces = [], nodes = j.nodes || [], moves = [], stands = new Map(), belts = [], at = [];
     const walk = (id, up, wheel, move, in_) => {
       const n = nodes[id], m = M.mul(up, fromParts(n)), mine = /^(wheel|hub)_/.test(n.name || '') ? { name: n.name, at: [m[12], m[13], m[14]] } : wheel;
-      const x = own(n).move, room = in_ || n.name === 'cabin';
+      const x = own(n).move, room = in_ || n.name === 'cabin'; at[id] = m;
+      if (x && x.kind === 'run' && Array.isArray(x.path) && x.path.length > 3 && x.length > 0 && (n.children || []).length > 2) { const b = new BV.Belt(n.name || 'track' + id, x, m, move, n.children.length); b.kids = n.children; belts.push(b); }
       if (x && Array.isArray(x.axis) && ['turn', 'slide', 'spin'].includes(x.kind)) {
         const [lo, hi] = Array.isArray(x.range) ? x.range : x.kind === 'spin' ? [0, 1] : x.kind === 'slide' ? [0, 0.5] : [-30, 30];
         const name = n.name || 'part' + id, spin = x.kind === 'spin', twin = /^(.*)_([lr])(?=_|$)(.*)$/.exec(name);
@@ -96,20 +98,25 @@
         // Landing gear moves with one slider: every piece of it from how it stands to its other end.
         const gear = /^gear/.test(name) && !spin && Math.abs(Math.min(lo, hi)) > Math.abs(Math.max(lo, hi)), turned = gear ? -1 : 1, ends = [lo * turned, hi * turned];
         move = { name, title: x.name || name.replace(/_/g, ' '), kind: x.kind, axis: BV.V.unit(M.dir(m, x.axis.map((c) => c * turned))), at: [m[12], m[13], m[14]], lo: spin ? lo : Math.min(...ends), hi: spin ? hi : Math.max(...ends), up: move, v: 0, turns: 0, rate: 0, anim: M.id(), still: null,
-          by: /^steer/.test(name) && !spin ? 'steer' : spin ? (/^wheel_/.test(name) ? 'wheel' : 'engine') : '', pair: twin ? twin[1] + twin[3] : null, side: twin ? twin[2] : '', gear: /^gear/.test(name) }; moves.push(move);
+          by: /^steer/.test(name) && !spin ? 'steer' : spin ? (/^wheel_/.test(name) || x.belt ? 'wheel' : 'engine') : '', inside: spin && x.belt && x.belt.around > 0 ? x.belt : null, pair: twin ? twin[1] + twin[3] : null, side: twin ? twin[2] : '', gear: /^gear/.test(name) }; moves.push(move);
         // It goes by where another part is, by pairs of the other's place and its own.
         if (x.follow && Array.isArray(x.follow.table) && x.follow.table.length) { move.by = 'follow'; move.lead = x.follow; }
       }
       // It keeps pointing at a place on another part: each half of a cylinder.
       const aim = own(n).aim; if (aim && Array.isArray(aim.at)) { move = { name: n.name || 'part' + id, title: '', kind: 'aim', by: 'aim', aim, axis: [1, 0, 0], at: [m[12], m[13], m[14]], lo: 0, hi: 0, up: move, v: 0, turns: 0, rate: 0, anim: M.id(), still: null, pair: null, side: '', gear: false }; moves.push(move); }
       if (n.name && !stands.has(n.name)) stands.set(n.name, { m, move });
-      if (n.mesh !== undefined) for (const p of j.meshes[n.mesh].primitives) if ((p.mode === undefined || p.mode === 4) && p.attributes.POSITION !== undefined) pieces.push({ p, m, wheel: mine, move, node: room ? 'cabin' : n.name || 'body' });
+      if (n.mesh !== undefined) for (const p of j.meshes[n.mesh].primitives) if ((p.mode === undefined || p.mode === 4) && p.attributes.POSITION !== undefined) pieces.push({ p, m, wheel: mine, move, node: room ? 'cabin' : n.name || 'body', skin: n.skin });
       for (const c of n.children || []) walk(c, m, mine, move, room);
     };
     const scene = j.scenes ? j.scenes[j.scene || 0].nodes : nodes.map((_, i) => i);
     for (const id of scene) walk(id, M.id(), null, null, false);
     for (const q of moves) { const to = stands.get((q.aim || q.lead || {}).node); if (q.aim) { q.to = to && to.move; q.end = to ? M.at(to.m, q.aim.at) : null; } if (q.lead) q.lead = to && to.move ? { move: to.move, table: q.lead.table } : null; }
     if (!pieces.length) throw new Error('There is nothing to draw in this file.');
+    // Meshes that hang on joints: the links of a belt. Each corner belongs to one.
+    for (const q of pieces) {
+      const s = q.skin === undefined ? null : j.skins[q.skin]; if (!s || q.p.attributes.JOINTS_0 === undefined) continue; const B = s.inverseBindMatrices === undefined ? null : floats(s.inverseBindMatrices);
+      q.joints = s.joints.map((id, k) => (at[id] ? (B ? M.mul(at[id], B.subarray(k * 16, k * 16 + 16)) : at[id]) : M.id())); q.belt = belts.find((b) => b.kids.includes(s.joints[0])) || null; if (q.belt) { q.link = s.joints.map((id) => Math.max(0, q.belt.kids.indexOf(id))); q.move = q.belt.up; }
+    }
 
     let nv = 0, ni = 0;
     for (const q of pieces) { nv += j.accessors[q.p.attributes.POSITION].count; ni += q.p.indices === undefined ? j.accessors[q.p.attributes.POSITION].count : j.accessors[q.p.indices].count; }
@@ -117,31 +124,34 @@
     const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9], groups = [], of = new Map();
     let v0 = 0, i0 = 0;
     for (const q of pieces) {
-      const a = q.p.attributes, P = floats(a.POSITION), n = P.length / 3, m = q.m;
+      const a = q.p.attributes, P = floats(a.POSITION), n = P.length / 3; let m = q.m;
       const N = a.NORMAL !== undefined ? floats(a.NORMAL) : null, U = a.TEXCOORD_0 !== undefined ? floats(a.TEXCOORD_0) : null, W = a.TEXCOORD_1 !== undefined ? floats(a.TEXCOORD_1) : null;
-      for (let i = 0; i < n; i++) {
-        const x = P[i * 3], y = P[i * 3 + 1], z = P[i * 3 + 2], o = (v0 + i) * 3;
+      // The links of a belt one after the other.
+      const J = q.joints ? floats(a.JOINTS_0) : null; let links = q.belt ? Uint16Array.from({ length: n }, (_, i) => q.link[J[i * 4]]) : null, order = links && BV.Belt.order(links), back = null; if (order) { links = links.slice().map((_, i) => links[order[i]]); back = new Uint32Array(n); order.forEach((v, i) => { back[v] = i; }); }
+      for (let to = 0; to < n; to++) {
+        const i = order ? order[to] : to, x = P[i * 3], y = P[i * 3 + 1], z = P[i * 3 + 2], o = (v0 + to) * 3; if (J) m = q.joints[J[i * 4]];
         pos[o] = m[0] * x + m[4] * y + m[8] * z + m[12]; pos[o + 1] = m[1] * x + m[5] * y + m[9] * z + m[13]; pos[o + 2] = m[2] * x + m[6] * y + m[10] * z + m[14];
         for (let k = 0; k < 3; k++) { if (pos[o + k] < lo[k]) lo[k] = pos[o + k]; if (pos[o + k] > hi[k]) hi[k] = pos[o + k]; }
         if (N) {
           const s = N[i * 3], t = N[i * 3 + 1], r = N[i * 3 + 2];
-          const a0 = m[0] * s + m[4] * t + m[8] * r, a1 = m[1] * s + m[5] * t + m[9] * r, a2 = m[2] * s + m[6] * t + m[10] * r, l = 32767 / (Math.hypot(a0, a1, a2) || 1), w = (v0 + i) * 4;
+          const a0 = m[0] * s + m[4] * t + m[8] * r, a1 = m[1] * s + m[5] * t + m[9] * r, a2 = m[2] * s + m[6] * t + m[10] * r, l = 32767 / (Math.hypot(a0, a1, a2) || 1), w = (v0 + to) * 4;
           nor[w] = a0 * l; nor[w + 1] = a1 * l; nor[w + 2] = a2 * l;
         }
-        const w = (v0 + i) * 4;
+        const w = (v0 + to) * 4; if (links) nor[w + 3] = links[to];
         if (U) { uv[w] = U[i * 2]; uv[w + 1] = U[i * 2 + 1]; }
         if (W) { uv[w + 2] = W[i * 2]; uv[w + 3] = W[i * 2 + 1]; } else { uv[w + 2] = uv[w]; uv[w + 3] = uv[w + 1]; }
       }
       let count = n;
       if (q.p.indices === undefined) for (let i = 0; i < n; i++) idx[i0 + i] = v0 + i;
       else { const I = whole(q.p.indices); count = I.length; for (let i = 0; i < count; i++) idx[i0 + i] = I[i] + v0; }
-      const key = q.wheel ? q.wheel.name : q.move ? q.move.name : 'body';
+      if (back) for (let i = 0; i < count; i++) idx[i0 + i] = back[idx[i0 + i] - v0] + v0;
+      const key = q.belt ? q.belt.name : q.wheel ? q.wheel.name : q.move ? q.move.name : 'body';
       let g = of.get(key);
       if (!g) {
-        g = newGroup(key, q.wheel ? q.wheel.at : null, q.move);
+        g = newGroup(key, q.wheel && !q.belt ? q.wheel.at : null, q.move, q.belt);
         of.set(key, g); groups.push(g);
       }
-      g.prims.push({ first: i0, count, mat: q.p.material || 0, node: q.node });
+      g.prims.push({ first: i0, count, mat: q.p.material || 0, node: q.node, stride: links ? q.belt.alike(pos, v0, links) : 0 });
       v0 += n; i0 += count;
     }
     splitHubs(groups, pos, idx);

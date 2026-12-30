@@ -8,7 +8,7 @@
   class Skin {
     constructor(car) {
       const { pos, idx } = car.glb, cell = (this.cell = 0.06), size = (this.size = 1 << 17), hash = this.hash;
-      const parts = car.list.filter((p) => !p.group.wheel && car.mats[p.mat].surface > 0 && car.mats[p.mat].surface !== 5);
+      const parts = car.list.filter((p) => !p.group.wheel && !p.group.belt && car.mats[p.mat].surface > 0 && car.mats[p.mat].surface !== 5);
       this.car = car; this.start = new Uint32Array(size + 1); this.mark = null;
       const each = (f) => {
         for (const q of parts) for (let i = q.first; i < q.first + q.count; i += 3) {
@@ -70,7 +70,7 @@
       const gap = was ? V.len(V.sub(hit.p, was.p)) : 0, joined = was && gap < Math.max(0.3, r * 4) && V.dot(was.n, hit.n) > 0.1;
       if (kind === 'dent') {
         if (was) return; this.last = hit;
-        if (hit.prim.group.wheel || surf < 1 || surf > 3) { this.app.tell('hint', 'The hammer only bends the body.'); return; }
+        if (hit.prim.group.wheel || hit.prim.group.belt || surf < 1 || surf > 3) { this.app.tell('hint', 'The hammer only bends the body.'); return; }
         // A blow lands a little off, and the sheet around it gives.
         car.own.push({ p: hit.rest, n: V.mul(hit.restN, -1), r: r * (0.85 + 0.3 * rnd()), d: Math.min(0.06, r * (0.10 + 0.22 * k) * (0.8 + 0.4 * rnd())) });
         if (car.own.length > 60) car.own.shift(); car.dents(); this.chips(car, hit, r, k); this.app.redraw(); return;
@@ -84,9 +84,9 @@
       const n = joined ? Math.min(12, Math.max(1, Math.round(gap / every))) : 1, list = [];
       for (let i = 1; i <= n; i++) {
         const p = joined ? V.mix(was.p, hit.p, i / n) : hit.p, off = kind === 'mud' ? 0.35 * r : 0.1 * r, a = rnd() * 6.283, u = V.unit(V.cross(hit.n, Math.abs(hit.n[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0])), w = V.cross(hit.n, u), q = V.add(p, V.add(V.mul(u, Math.cos(a) * off * rnd()), V.mul(w, Math.sin(a) * off * rnd())));
-        if (kind === 'mud') { const big = r * (0.65 + 0.7 * rnd()); list.push({ a: q, r: big, k: 0.55 + 0.45 * k, n: hit.n, seed: Math.floor(rnd() * 900) }); if (!hit.prim.group.wheel) this.drip(car, q, hit.n, big, 'mud', k); }
+        if (kind === 'mud') { const big = r * (0.65 + 0.7 * rnd()); list.push({ a: q, r: big, k: 0.55 + 0.45 * k, n: hit.n, seed: Math.floor(rnd() * 900) }); if (!hit.prim.group.wheel && !hit.prim.group.belt) this.drip(car, q, hit.n, big, 'mud', k); }
         else if (kind === 'dust') list.push({ a: q, r, k: 0.05 + 0.20 * k, n: hit.n, seed: rnd() * 40 });
-        else { list.push({ a: q, r, k: 0.10 + 0.45 * k, n: hit.n, seed: rnd() * 40 }); if (!hit.prim.group.wheel && rnd() < 0.75) this.drip(car, q, hit.n, r, 'wash', k); }
+        else { list.push({ a: q, r, k: 0.10 + 0.45 * k, n: hit.n, seed: rnd() * 40 }); if (!hit.prim.group.wheel && !hit.prim.group.belt && rnd() < 0.75) this.drip(car, q, hit.n, r, 'wash', k); }
       }
       car.mark(kind, list); this.last = hit;
       if (kind === 'mud') { car.wet = 1; this.wait = 2.5; this.app.live.add(this.dry); }
@@ -143,21 +143,27 @@
     clean(car) { this.runs = this.runs.filter((d) => d.car !== car); Object.assign(car.level, { mud: 0, dust: 0, scratches: 0, dents: 0, water: 0 }); car.wet = 0; car.shower = 0; car.stand = undefined; car.clearWear(); this.app.tell('levels'); this.app.redraw(); }
   }
 
-  // Driving on the spot: wheels turn, the ground runs by, mud flies.
+  // Driving on the spot: wheels and tracks turn, the ground runs by, mud flies.
+  // `v`: how fast a car goes; what has belts goes as much of its own speed.
   class Drive {
-    constructor(app) { this.app = app; this.v = 0; this.t = 0; this.far = 0; this.go = this.go.bind(this); }
+    constructor(app) { this.app = app; this.v = 0; this.t = 0; this.go = this.go.bind(this); }
     toggle() { const a = this.app; a.driving = !a.driving; a.brake('drive', !a.driving && a.auto && this.v > 1); if (a.driving) { for (const s of a.slots) if (s.car) s.car.wet = Math.max(s.car.wet, 0.4); a.live.add(a.tools.dry); } a.live.add(this.go); a.tell('state'); a.wake(); }
     go(dt) {
       const a = this.app, want = a.driving ? 13 : 0; this.v += (want - this.v) * (1 - Math.exp(-dt * (a.driving ? 0.9 : 1.6))); if (!a.driving && this.v < 0.15) this.v = 0;
-      const v = this.v; this.t += dt; this.far += v * dt; const t = this.t, h = Math.min(1, v / 13), wave = (f, p) => Math.sin(t * f + p);
+      this.t += dt; const t = this.t, full = this.v / 13, wave = (f, p) => Math.sin(t * f + p); let turning = false;
       for (const s of a.slots) {
-        const c = s.car; if (!c) continue; const l = c.level, soft = clamp(c.size[1] / 1.5, 0.7, 1.6);
-        c.spin += v * dt; c.slide = (c.slide + v * dt) % 1000; c.pace = v * 0.016;
+        const c = s.car; if (!c) continue; const l = c.level, soft = clamp(c.size[1] / 1.5, 0.7, 1.6) * (c.tracks ? Math.min(1, c.big) : 1), v = full * c.top, h = Math.min(1, v / 13), most = c.pitch ? 0.4 * c.pitch : 1e9, step = Math.min(v * dt, most);
+        c.spin += step; c.far += step; c.slide = (c.slide + step) % 1000; c.pace = v * 0.016;
+        // In a bend the belt outside runs faster, on the spot they run against each other.
+        const T = c.tracks; if (T && T.two) {
+          const want = T.spins && !a.driving && full < 0.05 ? (0.5 * c.top * c.steer) / (34 * Math.PI / 180) : 0; c.turning += (want - c.turning) * (1 - Math.exp(-dt * 4)); if (!want && Math.abs(c.turning) < 0.01 * c.top) c.turning = 0;
+          const b = v * T.bend * Math.tan(c.steer) + c.turning; c.twist += clamp(b * dt, -most, most); c.bent = b * 0.016; if (want || c.turning) turning = true;
+        }
         c.sway = h > 0.004 ? [h * soft * (0.0045 * wave(9.1, 0) * wave(2.3, 1) + 0.0035 * wave(14.7, 2)), h * soft * (0.0022 * wave(6.3, 0.5) + 0.0014 * wave(11.9, 1.7)) + (a.driving ? -0.004 : 0.007) * h * (1 - h) * 4] : null;
-        if (a.driving) { l.mud = Math.min(0.92, l.mud + dt * h * 0.045 * (1.05 - l.mud)); l.dust = Math.min(0.55, l.dust + dt * h * 0.006); c.wet = Math.min(1, c.wet + dt * 0.5); }
+        if (a.driving) { l.mud = Math.min(0.92, l.mud + dt * full * 0.045 * (1.05 - l.mud)); l.dust = Math.min(0.55, l.dust + dt * full * 0.006); c.wet = Math.min(1, c.wet + dt * 0.5); }
         c.pose();
       }
-      a.tell('drive'); if (v === 0 && !a.driving) { for (const s of a.slots) if (s.car) { s.car.sway = null; s.car.pace = 0; s.car.pose(); } a.brake('drive', false); a.tell('drive'); return false; }
+      a.tell('drive'); if (this.v === 0 && !a.driving && !turning) { for (const s of a.slots) if (s.car) { s.car.sway = null; s.car.pace = s.car.bent = 0; s.car.pose(); } a.brake('drive', false); a.tell('drive'); return false; }
       return true;
     }
   }

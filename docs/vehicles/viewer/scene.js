@@ -263,7 +263,7 @@
       this.areas(glb); this.sources(glb);
       // Pieces in and round the lamps mirror each other: they are drawn with rays.
       for (const p of list) {
-        const m = this.mats[p.mat]; if (p.inside || p.group.wheel || m.surface === SURFACE.paint || m.surface === SURFACE.rubber) continue; let n = 0, all = 0;
+        const m = this.mats[p.mat]; if (p.inside || p.group.wheel || p.group.belt || m.surface === SURFACE.paint || m.surface === SURFACE.rubber) continue; let n = 0, all = 0;
         for (let i = p.first; i < p.first + p.count; i += 7) { const v = glb.idx[i] * 3; all++; for (const b of this.near) if (b[3] && (glb.pos[v] - b[0]) ** 2 + (glb.pos[v + 1] - b[1]) ** 2 + (glb.pos[v + 2] - b[2]) ** 2 < b[3] ** 2) { n++; break; } }
         p.lamp = n / all > (m.clear ? 0.6 : 0.03);
         if (m.clear) for (let i = p.first; i < p.first + p.count && !p.dome; i += 3) { const v = glb.idx[i] * 3; p.dome = this.beams.some((b) => b.dome && Math.hypot(glb.pos[v] - b.p[0], glb.pos[v + 1] - b.p[1], glb.pos[v + 2] - b.p[2]) < b.r * 0.9); }
@@ -291,7 +291,9 @@
         for (const p of q.prims) if (this.mats[p.mat].surface === SURFACE.rubber) for (let i = p.first; i < p.first + p.count; i += 2) { const o = glb.idx[i] * 3, d = [glb.pos[o] - at[0], glb.pos[o + 1] - at[1], glb.pos[o + 2] - at[2]], x = V.dot(d, ax); if (x < a) a = x; if (x > b) b = x; r = Math.max(r, Math.sqrt(Math.max(0, V.dot(d, d) - x * x))); }
         if (r > 0.02) this.tyres.push({ q, ax, at: V.add(at, V.mul(ax, (a + b) / 2)), half: (b - a) / 2, r });
       }
-      this.steer = 0; this.spin = 0; this.sway = null; this.own = []; this.dentTex = g.texture({ w: 64, h: 2, format: 'RGBA32F', nearest: true }); this.dentN = 0;
+      this.steer = 0; this.spin = 0; this.far = 0; this.top = 13; this.sway = null; this.own = []; this.dentTex = g.texture({ w: 64, h: 2, format: 'RGBA32F', nearest: true }); this.dentN = 0;
+      // `twist`: how much further the right belt has run than the middle, and the left one less.
+      this.twist = 0; this.turning = 0; this.bent = 0; BV.Belt.harness(this, glb.idx, glb.pos); BV.Belt.pull(this);
       this.paint = null; this.clearWear();
     }
 
@@ -548,18 +550,19 @@
       for (let round = this.moves.some((m) => m.by === 'aim') ? 0 : 1; round < 2; round++) for (const m of this.moves) {
         if (m.by === 'aim') { this.point(m); continue; }
         if (m.lead) { const t = m.lead.table, v = m.lead.move.v; let k = t.findIndex((p) => p[0] >= v); if (k < 0) k = t.length; m.v = k === 0 ? t[0][1] : k === t.length ? t[k - 1][1] : t[k - 1][1] + (t[k][1] - t[k - 1][1]) * (v - t[k - 1][0]) / (t[k][0] - t[k - 1][0]); }
-        if (m.by === 'steer') { const k = this.steer / (34 * RAD); m.v = k >= 0 ? k * m.hi : k * -m.lo; } else if (m.by === 'wheel') m.turns = this.spin / (2 * Math.PI * Math.max(0.04, m.reach));
+        if (m.by === 'steer') { const k = this.steer / (34 * RAD); m.v = k >= 0 ? k * m.hi : k * -m.lo; } else if (m.by === 'wheel') m.turns = (this.spin + (m.belt && !m.both ? m.belt.side * this.twist : 0)) / (2 * Math.PI * Math.max(0.01, m.reach));
         const v = m.kind === 'spin' ? m.turns * 2 * Math.PI : m.kind === 'turn' ? m.v * RAD : m.v, own = m.kind === 'slide' ? M.move(V.mul(m.axis, v)) : M.about(m.at, m.axis, v), up = m.up;
         m.anim = up ? M.mul(up.anim, own) : own; m.still = m.kind === 'spin' || m.by === 'steer' || !m.v ? (up ? up.still : null) : up && up.still ? M.mul(up.still, own) : own;
       }
       // The body rides on its springs: a little up and down, a little lean.
-      const b = this.sway; if (b || this.swayed) { this.swayed = !!b; const m = b ? M.mul(M.move([0, b[0] + 0.35, 0]), M.mul(M.turnX(b[1]), M.move([0, -0.35, 0]))) : M.id(); this.tilt = b ? m : null; for (const q of this.groups) if (!q.wheel) q.anim = m; }
-      if (this.moves.length) for (const q of this.groups) if (q.move && !q.wheel) q.anim = this.tilt ? M.mul(this.tilt, q.move.anim) : q.move.anim;
+      const b = this.sway; if (b || this.swayed) { this.swayed = !!b; const m = b ? M.mul(M.move([0, b[0] + 0.35, 0]), M.mul(M.turnX(b[1]), M.move([0, -0.35, 0]))) : M.id(); this.tilt = b ? m : null; for (const q of this.groups) if (!q.wheel && !q.belt) q.anim = m; }
+      if (this.moves.length) for (const q of this.groups) if (q.move && !q.wheel) q.anim = this.tilt && !q.belt ? M.mul(this.tilt, q.move.anim) : q.move.anim;
       for (const q of this.groups) if (q.wheel) q.anim = M.mul(M.move(q.at), M.mul(M.turnY(q.front ? this.steer : 0), M.mul(M.turnX(q.hub || (q.move && q.move.by === 'wheel') ? 0 : this.spin / Math.max(0.1, q.at[1])), M.move(V.mul(q.at, -1)))));
       if (this.moves.length) {
         for (const q of this.groups) if (q.wheel && q.move) q.anim = M.mul(q.move.anim, q.anim);
         const lo = [...this.rest.lo], hi = [...this.rest.hi]; for (const q of this.groups) if (q.box && q.box.lo[0] <= q.box.hi[0]) for (let i = 0; i < 8; i++) { const p = M.at(q.anim, [0, 1, 2].map((k) => (i >> k & 1 ? q.box.hi[k] : q.box.lo[k]))); for (let k = 0; k < 3; k++) { if (p[k] < lo[k]) lo[k] = p[k]; if (p[k] > hi[k]) hi[k] = p[k]; } } this.now = { lo, hi };
       }
+      BV.Belt.pull(this);
     }
     // One part to a new place: degrees or metres.
     // Turned about its own place until it points at where its end has gone.
@@ -568,6 +571,8 @@
       const end = m.to ? M.at(m.to.anim, m.end) : m.end, here = up ? M.at(M.inv(up.anim), end) : end, a = V.unit(V.sub(m.end, m.at)), b = V.unit(V.sub(here, m.at)), x = V.cross(a, b), l = V.len(x);
       if (l < 1e-6) return; const own = M.about(m.at, V.unit(x), Math.atan2(l, V.dot(a, b))); m.anim = M.mul(m.anim, own); m.still = up && up.still ? M.mul(up.still, own) : own;
     }
+    // Where something that lies on a part is now; of a belt, on one of its links.
+    stand(q, link) { return q.belt && link !== undefined ? M.mul(q.anim, q.belt.matrix(Math.min(q.belt.n - 1, link))) : q.anim; }
     set(m, v) { v = Math.max(m.lo, Math.min(m.hi, v)); if (v === m.v) return; m.v = v; this.poseN++; this.pose(); }
     // What the engine turns gathers speed and runs down. True while it turns.
     whirl(dt) {
@@ -592,8 +597,8 @@
         gl.colorMask(n === 0 || n === 4, n === 1 || n === 4, n === 2, n === 3);
         gl.blendEquation(n === 4 ? gl.FUNC_REVERSE_SUBTRACT : n === 2 || n === 3 ? gl.MAX : gl.FUNC_ADD); gl.blendFunc(gl.ONE, gl.ONE);
         const p = g.use(g.program(S.markV, S.markF), { uCount: some.length, uKind: n, uA: A, uB: B, uN: N });
-        gl.bindVertexArray(this.all);
-        for (const q of this.list) { const m = this.mats[q.mat]; if (!m.surface) continue; if (n > 1 && n < 4 && m.surface !== SURFACE.paint && (n === 3 || (m.surface !== SURFACE.metal && m.surface !== SURFACE.plastic))) continue; g.put(p, { uWear: m.wearUv, uBack: q.group.anim }); gl.drawElements(gl.TRIANGLES, q.count, gl.UNSIGNED_INT, q.first * 4); }
+        gl.bindVertexArray(this.all); g.bind('tBelt', this.tBelt || g.black);
+        for (const q of this.list) { const m = this.mats[q.mat]; if (!m.surface) continue; if (n > 1 && n < 4 && m.surface !== SURFACE.paint && (n === 3 || (m.surface !== SURFACE.metal && m.surface !== SURFACE.plastic))) continue; g.put(p, { uWear: m.wearUv, uBack: q.group.anim, uBelt: BV.Belt.told(q) }); gl.drawElements(gl.TRIANGLES, q.count, gl.UNSIGNED_INT, q.first * 4); }
         gl.colorMask(true, true, true, true); gl.blendEquation(gl.FUNC_ADD); gl.disable(gl.BLEND);
       }
       this.dirty = true;
@@ -612,7 +617,7 @@
       if (much > 0) {
         if (!this.spots) {
           const r = BV.chance(23), glb = this.glb, m = this.main, size = this.big < 1 ? this.big : Math.sqrt(this.big); this.spots = [];
-          const prims = this.list.filter((q) => q.mat === m && !q.group.wheel), all = prims.reduce((s, q) => s + q.count, 0);
+          const prims = this.list.filter((q) => q.mat === m && !q.group.wheel && !q.group.belt), all = prims.reduce((s, q) => s + q.count, 0);
           for (let i = 0; i < 400 && this.spots.length < 34 && all; i++) {
             let k = Math.floor(r() * all), q = prims[0]; for (q of prims) { if (k < q.count) break; k -= q.count; }
             const v = glb.idx[q.first + k], p = [0, 1, 2].map((c) => glb.pos[v * 3 + c]), n = V.unit([0, 1, 2].map((c) => glb.nor[v * 4 + c]));
@@ -643,11 +648,18 @@
       if (this.wire) return this.wire;
       const g = this.g, { idx } = this.glb, { flags, quads } = BV.quadEdges(idx, this.list), rows = Math.ceil(idx.length / 2048), I = new Uint32Array(rows * 2048);
       for (let i = 0; i < idx.length; i++) I[i] = (idx[i] | (flags[(i / 3) | 0] << 29)) >>> 0;
-      return (this.wire = { quads, idx: g.texture({ w: 2048, h: rows, data: I, format: 'R32UI' }), pos: this.tPos });
+      // Of a belt's corners also the number of their link.
+      for (const p of this.list) if (p.group.belt) for (let i = p.first; i < p.first + p.count; i++) I[i] = (I[i] | (this.glb.nor[idx[i] * 4 + 3] << 21)) >>> 0;
+      return (this.wire = { quads, idx: g.texture({ w: 2048, h: rows, data: I, format: 'R32UI' }) });
+    }
+    // Where every corner was made, also after parts have come to rest elsewhere.
+    restPos() {
+      if (!this.posed) return this.tPos; if (this.tRest) return this.tRest; const { pos } = this.glb, a = new Float32Array(this.rows * 4096); for (let i = 0; i < this.count; i++) for (let k = 0; k < 3; k++) a[i * 4 + k] = pos[i * 3 + k];
+      return (this.tRest = this.g.texture({ w: 1024, h: this.rows, data: a, format: 'RGBA32F', nearest: true }));
     }
     free() {
       const gl = this.g.gl; this.gone = true; this.freeRooms();
-      this.freeLamps(); for (const t of [...this.pics, this.tTree, this.tAlb, this.lean, this.room, this.wearRaw, this.wear, this.cover, this.dentTex, this.bake, this.floorE, this.hull, this.sun, this.wire && this.wire.idx, this.tPos, this.tDir, this.tStart]) if (t) gl.deleteTexture(t); if (this.fSun) gl.deleteFramebuffer(this.fSun); this.sun = this.fSun = null;
+      this.freeLamps(); for (const t of [...this.pics, this.tTree, this.tAlb, this.lean, this.room, this.wearRaw, this.wear, this.cover, this.dentTex, this.bake, this.floorE, this.hull, this.sun, this.wire && this.wire.idx, this.tBelt, this.tRest, this.tPos, this.tDir, this.tStart]) if (t) gl.deleteTexture(t); if (this.fSun) gl.deleteFramebuffer(this.fSun); this.sun = this.fSun = null;
       for (const b of this.buffers) gl.deleteBuffer(b); for (const v of [this.all, this.solid]) gl.deleteVertexArray(v);
       gl.deleteFramebuffer(this.fRaw); gl.deleteFramebuffer(this.fWear); this.g.forget();
     }
@@ -794,13 +806,13 @@
           if (!fits) this.near = want.map((q) => { const wide = Math.pow(1.25, Math.ceil(Math.log(q.wide * 1.06) / Math.log(1.25))), k = wide / SIZE; return { x: Math.round(q.x / k) * k, y: Math.round(q.y / k) * k, wide }; }); this.nearOf = car; this.nearBy = place.key;
         }
       }
-      const near = this.nearOf === car && this.nearBy === place.key ? this.near : [], rows = near.length ? 3 : car.sunRows || 1, key = car.entry.id + place.key + place.sun[0].toFixed(3) + car.steer + '/' + car.spin + '/' + car.dentN + '/' + car.poseN + '/' + car.ground, fresh = car.sunKey !== key || car.moved || rows !== car.sunRows;
+      const near = this.nearOf === car && this.nearBy === place.key ? this.near : [], rows = near.length ? 3 : car.sunRows || 1, key = car.entry.id + place.key + place.sun[0].toFixed(3) + car.steer + '/' + car.spin + '/' + car.twist + '/' + car.dentN + '/' + car.poseN + '/' + car.ground, fresh = car.sunKey !== key || car.moved || rows !== car.sunRows;
       if (rows !== car.sunRows) { if (car.sun) { gl.deleteTexture(car.sun); gl.deleteFramebuffer(car.fSun); g.forget(); } car.sun = g.texture({ w: SIZE, h: SIZE * rows, format: 'DEPTH' }); car.sun.shadow = true; car.fSun = g.target([], car.sun); car.sunRows = rows; }
       const maps = [m, ...near.map((q) => Bake.square(m, q))], nearKey = near.map((q) => [q.x, q.y, q.wide].join()).join('|'), todo = fresh ? maps.map((q, i) => i) : car.nearKey !== nearKey ? maps.map((q, i) => i).slice(1) : [];
       if (todo.length) {
         g.bind('tShade', null); g.bind('tShadeZ', null); gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.disable(gl.CULL_FACE); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.5, 2); gl.enable(gl.SCISSOR_TEST);
-        g.bind('tDents', car.dentTex); const p = g.use(g.program(S.depthV, S.none), { uSoft: car.dentN ? 1 : 0, uDentN: car.dentN }); gl.bindVertexArray(car.solid);
-        for (const i of todo) { g.into(car.fSun, SIZE, SIZE, 0, SIZE * i); gl.scissor(0, SIZE * i, SIZE, SIZE); gl.clear(gl.DEPTH_BUFFER_BIT); g.put(p, { uVP: maps[i].clip }); for (const q of car.groups) { g.put(p, { uAnim: q.anim }); gl.drawElements(gl.TRIANGLES, q.solid.count, gl.UNSIGNED_INT, q.solid.first * 4); } }
+        g.bind('tDents', car.dentTex); g.bind('tBelt', car.tBelt || g.black); const p = g.use(g.program(S.depthV, S.none), { uSoft: car.dentN ? 1 : 0, uDentN: car.dentN }); gl.bindVertexArray(car.solid);
+        for (const i of todo) { g.into(car.fSun, SIZE, SIZE, 0, SIZE * i); gl.scissor(0, SIZE * i, SIZE, SIZE); gl.clear(gl.DEPTH_BUFFER_BIT); g.put(p, { uVP: maps[i].clip }); for (const q of car.groups) { g.put(p, { uAnim: q.anim, uBelt: BV.Belt.told({ group: q }) }); gl.drawElements(gl.TRIANGLES, q.solid.count, gl.UNSIGNED_INT, q.solid.first * 4); } }
         gl.disable(gl.SCISSOR_TEST); gl.disable(gl.POLYGON_OFFSET_FILL); car.sunKey = key; car.nearKey = nearKey; car.moved = false;
       }
       const all = new Float32Array(48), how = new Float32Array(12), tan = Math.tan(place.p.sun.size * RAD);
@@ -816,7 +828,7 @@
         const by = room && q.inside ? room : prog; if (by !== now) { now = by; group = null; g.use(now); }
         if (q.group !== group) { group = q.group; g.put(now, { uAnim: group.anim, uWas: group.was || SAME }); }
         for (const k in m.tex) if (m.tex[k]) g.bind(k, m.tex[k]);
-        g.put(now, { uM: m.u, uSoft: car.dentN && (m.surface === 1 || m.surface === 2 || m.surface === 3) && !group.wheel ? 1 : 0, uPearl: car.pearl && car.coats.has(q.mat) ? car.pearl : [0, 0, 0, 0], uIn: q.inside ? 1 : 0, uTraced: q.lamp && mode === 0 && !this.low ? 1 : 0, uShineK: clear ? 0.1 : 1, uAxle: m.turned && (group.wheel || group.move) ? [...group.at, 1] : NOWHERE });
+        g.put(now, { uM: m.u, uSoft: car.dentN && (m.surface === 1 || m.surface === 2 || m.surface === 3) && !group.wheel && !group.belt ? 1 : 0, uBelt: BV.Belt.told(q), uPearl: car.pearl && car.coats.has(q.mat) ? car.pearl : [0, 0, 0, 0], uIn: q.inside ? 1 : 0, uTraced: q.lamp && mode === 0 && !this.low ? 1 : 0, uShineK: clear ? 0.1 : 1, uAxle: m.turned && (group.wheel || group.move) ? [...group.at, 1] : NOWHERE });
         if (clear) { gl.enable(gl.CULL_FACE); for (const side of [gl.FRONT, gl.BACK]) { gl.cullFace(side); gl.drawElements(gl.TRIANGLES, q.count, gl.UNSIGNED_INT, q.first * 4); } gl.cullFace(gl.BACK); } else {
           if (m.twoSided) gl.disable(gl.CULL_FACE); else { gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK); }
           gl.drawElements(gl.TRIANGLES, q.count, gl.UNSIGNED_INT, q.first * 4);
@@ -877,7 +889,7 @@
       const values = { ...pv, uVP: vp, uEye: eye, uSunM: sun.m, uSunS: sun.s, uSunT: sun.t, uFloorR: car.floorR, uSeed: count, uDentN: car.dentN, uMode: mode, uMirror: 1, uCheap: 0, uPass: 0, uLevel: [l.mud, l.dust, l.scratches, l.water], uMore: [car.wet, car.on.beam + 0.5 * car.on.high, 0, car.run], uDeep: count ? 5 : 3, uAll: [blink ? 0 : 1, part === 1 ? 0 : 1], ...car.lampValues(place, part), ...inn };
       if (blink) { const near = values.uNear.slice(); for (let i = 0; i < 4; i++) if (beat >= 0 || car.sigNow[(i & 1) * 2] <= 0) near[i * 4 + 3] = 0; Object.assign(values, { uSH: NONE, uSunC: NONE.subarray(0, 3), uSunS: NONE.subarray(0, 12), uFloorE0: NONE.subarray(0, 3), uFill: NONE.subarray(0, 6), uShow: 0, uLampK: 0, uVolL: NOWHERE, uDome: [...inn.uDome.slice(0, 3), 0], uInner: [0, 0, 0, inn.uInner[3]], uMore: [car.wet, 0, 0, car.run], uNear: near }); }
       const common = () => {
-        g.bind('tEnv', place.cube, true); g.bind('tShade', car.sun || g.white, false, car.sun ? g.shadow : null); g.bind('tShadeZ', car.sun || g.white, false, g.nearest); g.bind('tFloorE', blink ? g.black : car.floorE); g.bind('tBake', car.bake); g.bind('tLean', car.lean); g.bind('tRoom', car.room); g.bind('tTree', car.tTree); g.bind('tPts', car.tPts);
+        g.bind('tEnv', place.cube, true); g.bind('tShade', car.sun || g.white, false, car.sun ? g.shadow : null); g.bind('tShadeZ', car.sun || g.white, false, g.nearest); g.bind('tFloorE', blink ? g.black : car.floorE); g.bind('tBake', car.bake); g.bind('tLean', car.lean); g.bind('tRoom', car.room); g.bind('tTree', car.tTree); g.bind('tPts', car.tPts); g.bind('tBelt', car.tBelt || g.black);
         g.bind('tWear', car.wear); g.bind('tDetail', this.shared.detail); g.bind('tSlope', this.shared.slope); g.bind('tDents', car.dentTex); g.bind('tPeel', this.shared.peel); if (car.water) g.bind('tHull', car.hull); if (room) { g.bind('tVol', room.vol); if (room.seen) g.bind('tProbe', room.seen, true); }
       };
       if (!car.sun) { if (!g.noShade) { g.noShade = g.texture({ w: 1, h: 1, format: 'DEPTH' }); const f = g.target([], g.noShade); g.into(f, 1, 1); gl.depthMask(true); gl.clear(gl.DEPTH_BUFFER_BIT); gl.deleteFramebuffer(f); } }
@@ -907,13 +919,13 @@
       if (mode !== 1) {
         // Only the outside: what lies behind the glass keeps its lines to itself.
         gl.colorMask(false, false, false, false); gl.depthMask(true); gl.disable(gl.BLEND); gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK); const q0 = g.use(g.program(S.depthV, S.none), { uVP: vp, uSoft: 0, uDentN: car.dentN }); gl.bindVertexArray(car.all);
-        for (const q of car.list) if (car.mats[q.mat].clear) { g.put(q0, { uAnim: q.group.anim }); gl.drawElements(gl.TRIANGLES, q.count, gl.UNSIGNED_INT, q.first * 4); }
+        for (const q of car.list) if (car.mats[q.mat].clear) { g.put(q0, { uAnim: q.group.anim, uBelt: BV.Belt.told(q) }); gl.drawElements(gl.TRIANGLES, q.count, gl.UNSIGNED_INT, q.first * 4); }
         gl.colorMask(true, true, true, true); gl.depthMask(false);
       }
       gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE_MINUS_SRC_ALPHA); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-0.6, -2);
-      g.bind('tIdx', t.idx); g.bind('tPos', t.pos); g.bind('tDents', car.dentTex);
+      g.bind('tIdx', t.idx); g.bind('tPos', car.restPos()); g.bind('tDents', car.dentTex); g.bind('tBelt', car.tBelt || g.black);
       const p = g.use(g.program(S.wireV, S.wireF), { uVP: vp, uLine: mode === 1 ? [0.010, 0.012, 0.015, 0.90] : [0.20, 0.92, 0.44, 0.80], uWide: Math.max(0.72, w / 2600), uDentN: car.dentN }); gl.bindVertexArray(g.empty);
-      for (const q of car.list) { const m = car.mats[q.mat]; if (m.clear && mode === 1 && this.sits) continue; if (m.clear && mode !== 1) gl.enable(gl.CULL_FACE); else gl.disable(gl.CULL_FACE); g.put(p, { uAnim: q.group.anim, uSoft: car.dentN && m.surface > 0 && m.surface < 4 && !q.group.wheel ? 1 : 0 }); gl.drawArrays(gl.TRIANGLES, q.first, q.count); }
+      for (const q of car.list) { const m = car.mats[q.mat]; if (m.clear && mode === 1 && this.sits) continue; if (m.clear && mode !== 1) gl.enable(gl.CULL_FACE); else gl.disable(gl.CULL_FACE); g.put(p, { uAnim: q.group.anim, uSoft: car.dentN && m.surface > 0 && m.surface < 4 && !q.group.wheel && !q.group.belt ? 1 : 0, uBelt: BV.Belt.told(q) }); gl.drawArrays(gl.TRIANGLES, q.first, q.count); }
       gl.disable(gl.CULL_FACE); gl.disable(gl.POLYGON_OFFSET_FILL); gl.disable(gl.BLEND);
     }
 
@@ -995,12 +1007,12 @@
       if (!g.pick) { const a = g.texture({ w: 1, h: 1, format: 'RGBA32F', nearest: true }), b = g.texture({ w: 1, h: 1, format: 'RGBA32F', nearest: true }), d = g.texture({ w: 1, h: 1, format: 'DEPTH' }); g.pick = g.target([a, b], d); }
       const W = this.w * 0.5, H = this.h * 0.5, m = M.mul(new Float32Array([W, 0, 0, 0, 0, H, 0, 0, 0, 0, 1, 0, -x * W, -y * H, 0, 1]), this.vp);
       g.into(g.pick, 1, 1); gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.disable(gl.BLEND); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.disable(gl.CULL_FACE);
-      g.bind('tBake', car.bake); g.bind('tDents', car.dentTex); const p = g.use(g.program(S.pickV, S.pickF), { uVP: m, uMirror: 1, uDentN: car.dentN, uSoft: car.dentN ? 1 : 0 }); gl.bindVertexArray(car.all);
-      for (const q of car.list) { g.put(p, { uAnim: q.group.anim, uId: q.id }); gl.drawElements(gl.TRIANGLES, q.count, gl.UNSIGNED_INT, q.first * 4); }
+      g.bind('tBake', car.bake); g.bind('tDents', car.dentTex); g.bind('tBelt', car.tBelt || g.black); const p = g.use(g.program(S.pickV, S.pickF), { uVP: m, uMirror: 1, uDentN: car.dentN, uSoft: car.dentN ? 1 : 0 }); gl.bindVertexArray(car.all);
+      for (const q of car.list) { g.put(p, { uAnim: q.group.anim, uId: q.id, uBelt: BV.Belt.told(q) }); gl.drawElements(gl.TRIANGLES, q.count, gl.UNSIGNED_INT, q.first * 4); }
       const a = new Float32Array(4), b = new Float32Array(4); gl.readBuffer(gl.COLOR_ATTACHMENT0); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.FLOAT, a); gl.readBuffer(gl.COLOR_ATTACHMENT1); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.FLOAT, b); gl.readBuffer(gl.COLOR_ATTACHMENT0);
       if (!a[3]) return null;
-      const prim = car.list[Math.round(a[3]) - 1], rest = [a[0], a[1], a[2]], n = V.unit([b[0], b[1], b[2]]), w = M.at(prim.group.anim, rest);
-      return { rest, p: w.slice(0, 3), n: V.unit(M.dir(prim.group.anim, n)), restN: n, prim, mat: car.mats[prim.mat] };
+      const prim = car.list[Math.round(a[3]) - 1], rest = [a[0], a[1], a[2]], n = V.unit([b[0], b[1], b[2]]), link = prim.group.belt ? Math.round(b[3]) : undefined, to = car.stand(prim.group, link), w = M.at(to, rest);
+      return { rest, p: w.slice(0, 3), n: V.unit(M.dir(to, n)), restN: n, prim, link, mat: car.mats[prim.mat] };
     }
   }
   Object.assign(BV, { Shared, Place, Car, Bake, View });
