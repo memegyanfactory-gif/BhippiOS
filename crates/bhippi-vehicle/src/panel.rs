@@ -1538,7 +1538,8 @@ impl Net<'_> {
             }
             g.quad(q, mat);
         }
-        // The rolled edges and what lies behind them.
+        // The rolled edges and what lies behind them; a rim goes round them.
+        let edge = self.rim.map_or(self.mat, |r| r.1);
         let mut rows: HashMap<u32, Vec<u32>> = HashMap::new();
         let mut row_of = |g: &mut Geo, i: u32| -> Vec<u32> {
             if let Some(r) = rows.get(&i) {
@@ -1580,7 +1581,7 @@ impl Net<'_> {
                         rims.push(Rim { side, a: at(&ra), b: at(&rb), n, out: b.out });
                     }
                     for k in 0..3 {
-                        g.quad([ra[k], ra[k + 1], rb[k + 1], rb[k]], self.mat);
+                        g.quad([ra[k], ra[k + 1], rb[k + 1], rb[k]], edge);
                     }
                 }
                 End::Joined => {
@@ -1608,7 +1609,7 @@ impl Net<'_> {
                         })
                     };
                     let (la, lb) = (lip(&mut g, b.a), lip(&mut g, b.b));
-                    g.quad([name[b.a as usize], la, lb, name[b.b as usize]], self.mat);
+                    g.quad([name[b.a as usize], la, lb, name[b.b as usize]], edge);
                 }
                 End::Middle => {}
             }

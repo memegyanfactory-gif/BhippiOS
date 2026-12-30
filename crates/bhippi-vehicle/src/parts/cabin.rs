@@ -1,13 +1,14 @@
 //! The inside: tub, dashboard, console, seats, door linings, what hangs
 //! under the roof, roll cage.
 
+use crate::master::Master;
 use crate::math::*;
 use crate::mats::Mat;
 use crate::mesh::*;
 use crate::parts::soft::*;
 use crate::parts::trim::{boxed, mat};
 use crate::parts::{dash, doors, seats, tub};
-use crate::spec::{Cabin, Look};
+use crate::spec::{Cabin, Look, Side};
 
 const FLAT: [f64; 3] = [0.0; 3];
 const SAME: [f64; 2] = [1.0, 1.0];
@@ -28,41 +29,121 @@ fn middle(c: &Cabin, m2: Mat) -> Mat {
     }
 }
 
-/// What closes the gap between the dashboard's far wall and the foot of the
-/// windscreen (`foot`: places on the skin and where it looks), with the slot
-/// that keeps the glass clear.
-pub(crate) fn shelf(c: &Cabin, foot: &[(V, V)]) -> Geo {
-    let mut foot: Vec<V> = foot.iter().map(|(p, n)| *p - *n * 0.022).collect();
-    if foot.len() < 2 {
-        return Geo::default();
-    }
-    if foot[0].x.abs() > foot[foot.len() - 1].x.abs() {
+/// What closes the gap between the room's edge and the bodywork, so that no
+/// daylight comes in past the dashboard: from the middle along the foot of
+/// the windscreen with the slot that keeps the glass clear, round under the
+/// pillars' linings, and on along the doors as their window sills. `sill`
+/// tells how high it goes at the side there; none where the side is open.
+pub(crate) fn shelf(
+    c: &Cabin,
+    foot: &Line,
+    skin: &Master,
+    sill: &dyn Fn(f64) -> Option<f64>,
+) -> Geo {
+    let mut foot: Vec<V> = foot.even(32).iter().map(|p| v(p.x.abs(), p.y, p.z)).collect();
+    if foot[0].x > foot[foot.len() - 1].x {
         foot.reverse();
     }
-    // The far wall's upper edge, from the middle outwards; see the tub.
-    let ([half, belt], z0, r) = (c.belt, c.ends[0], 0.10);
+    let (n, end) = (foot.len() - 1, foot[foot.len() - 1]);
+    let ([half, belt], [z0, z1], r) = (c.belt, c.ends, 0.10);
+    // From the glass's corner along the skin to the sill in a hand's
+    // breadth, then along it.
+    let last = z1 + r;
+    let from = (end.z - 0.12).max(last);
+    let at = |z: f64| v(half + 0.05, sill(z).unwrap_or(belt), z);
+    let corner = 5;
+    foot.extend((1..corner).map(|k| end.lerp(at(from), k as f64 / corner as f64)));
+    let foot: Vec<(V, V)> = foot.iter().map(|p| skin.snap(*p)).collect();
+    // The room's upper edge, from the middle of the far wall outwards; see
+    // the tub.
     let mut wall = vec![v(0.0, belt, z0)];
     wall.extend([90.0f64, 67.5, 45.0, 22.5, 0.0].map(|a| {
         let (s, c) = a.to_radians().sin_cos();
         v(half - r + r * c, belt, z0 - r + r * s)
     }));
-    let n = foot.len() - 1;
     let wall = Line::new(wall).even(n);
-    let s = foot[n].x.signum();
-    let race = c.style == "race";
+    let beside = |z: f64| {
+        let t = ((end.z - z) / (end.z - last).max(1e-3)).clamp(0.0, 1.0);
+        v(half, belt, mix(z0 - r, last, t))
+    };
+    // How it runs from the one to the other; its last step goes up to the
+    // glass, and in under the bodywork beside it.
     let rows = [0.0, 0.35, 0.70, 0.78, 0.86, 1.0];
-    let mut g = grid(n, rows.len() - 1, if race { Mat::RimDark } else { Mat::Trim }, |i, j| {
-        let a = v(wall[i].x * s, wall[i].y, wall[i].z);
-        let p = a.lerp(foot[i], rows[j]);
-        // Hollow, so that it stays clear of a glass that bulges in.
-        v(p.x, p.y - 0.010 * (1.0 - (rows[j] * 2.0 - 1.0).powi(2)), p.z)
-    });
-    if !race {
-        for i in n / 10..n * 3 / 4 {
-            g.m[3 * n + i] = Mat::Dark;
+    let glass = v(0.0, foot[0].0.y + 0.3, foot[0].0.z - 0.5);
+    let under = |x: f64, z: f64| -> f64 {
+        let (p, face) = skin.seen(Side::T, x, z);
+        let there = (p.x - x).abs() < 0.01 && (p.z - z).abs() < 0.01 && face.y > 0.3;
+        if there { p.y - 0.024 } else { f64::MAX }
+    };
+    // It hangs down behind the room's wall, whose corners are cut straight.
+    let hem = |a: V| a - Y * 0.055;
+    let mut ways: Vec<Vec<V>> = (0..foot.len())
+        .map(|i| {
+            let (p, face) = foot[i];
+            let along = foot[(i + 1).min(foot.len() - 1)].0 - foot[i.saturating_sub(1)].0;
+            let out = face.cross(along).unit();
+            let out = if out.dot(p - glass) < 0.0 { -out } else { out };
+            // Inside the glass's own edge, or in under the bodywork beside it.
+            let (a, to, top) = if i <= n {
+                let at = |back: f64, deep: f64| p - out * back - face * deep;
+                (wall[i], at(0.0085, 0.022), at(0.0065, 0.0045))
+            } else {
+                (beside(p.z), p - face * 0.022, p + out * 0.014 - face * 0.007)
+            };
+            let mut way = vec![hem(a)];
+            way.extend(rows.iter().map(|t| {
+                // Hollow, so that it stays clear of a glass that bulges in, and
+                // below the edges of the panels where it is under them.
+                let q = a.lerp(to, *t);
+                let y = q.y - 0.010 * (1.0 - (t * 2.0 - 1.0).powi(2));
+                v(q.x, y.min(under(q.x, q.z)), q.z)
+            }));
+            way.push(top);
+            way
+        })
+        .collect();
+    // Along the side: level to the bodywork, then up behind its lining.
+    let m = ((from - last) / 0.06).ceil().max(1.0) as usize;
+    let on = |z: f64, y: f64, deep: f64| -> V {
+        let (p, face) = skin.seen(Side::S, z, y);
+        let near = (p.z - z).abs() < 0.03 && (p.y - y).abs() < 0.03 && p.x > half * 0.5;
+        if near { p - face * deep } else { v(half + 0.02, y, z) }
+    };
+    let mut open = vec![false; ways.len()];
+    if from > last {
+        for k in 0..=m {
+            let z = mix(from, last, k as f64 / m as f64);
+            let (a, top) = (beside(z), sill(z));
+            open.push(top.is_none());
+            let mid = on(z, belt + 0.004, 0.016);
+            let mid = v(mid.x.max(half + 0.001), mid.y, mid.z);
+            let up = on(z, top.unwrap_or(belt).max(belt + 0.008), 0.010);
+            let mut way = vec![hem(a)];
+            way.extend(rows[..5].iter().map(|t| a.lerp(mid, t / rows[4])));
+            way.extend([mid.lerp(up, 0.4), up]);
+            ways.push(way);
         }
     }
-    g.facing(Y).shaded(40.0).both()
+    let race = c.style == "race";
+    let (m, wide) = (if race { Mat::RimDark } else { Mat::Trim }, ways.len() - 1);
+    let mut g = grid(wide, rows.len() + 1, m, |i, j| ways[i][j]);
+    if !race {
+        for i in n / 10..n * 3 / 4 {
+            g.m[4 * wide + i] = Mat::Dark;
+        }
+    }
+    let mut g = g.looking(Y);
+    g.keep(|k| !open[k % wide] && !open[k % wide + 1]);
+    let g = g.shaded(40.0);
+    // At the corners the glass may end behind the far wall: it is seen from
+    // below there.
+    let mut below = g.clone();
+    for (p, n) in below.p.iter_mut().zip(&g.n) {
+        *p = *p - *n * 0.0008;
+    }
+    let mut g = g;
+    g.add(below.flipped());
+    g.both()
 }
 
 /// `over` tells the height of the roof's lining at x and z.
@@ -596,5 +677,82 @@ mod tests {
         assert!(right[0].at[0] < 0.0 && right[1].at[0] > 0.0);
         let one = views(&Cabin { rows: vec![(-0.1, 1)], ..Cabin::default() }, &over);
         assert_eq!(one.len(), 1);
+    }
+
+    /// Which of the rays from every seat, to both sides and ahead, get out of
+    /// the vehicle with no window before them: the seat, and how far to the
+    /// left and up, in degrees.
+    fn daylight(id: &str, step: f64) -> Vec<(String, f64, f64)> {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("vehicles");
+        let spec = crate::load(&dir.join(format!("{id}{}", crate::FILE))).unwrap();
+        let spec = crate::air::expanded(&crate::warp::stretched(&spec)).unwrap();
+        let (shop, pieces) = crate::pieces(&spec, false).unwrap();
+        let (mut tris, mut mats) = (Vec::new(), Vec::new());
+        for p in &pieces {
+            for (q, m) in p.geo.q.iter().zip(&p.geo.m) {
+                // A hair towards where it is seen from: of two sheets back to
+                // back a ray meets the one that looks at it first.
+                let up = p.geo.face_normal(*q).unit() * 5e-5;
+                let [a, b, c, d] = q.map(|i| p.geo.p[i as usize] + p.at + up);
+                tris.extend([[a, b, c], [a, c, d]]);
+                mats.extend([*m, *m]);
+            }
+        }
+        let tree = crate::tree::Tree::new(tris.clone());
+        let clear = |m: Mat| matches!(m, Mat::Glass | Mat::Privacy | Mat::Lens | Mat::LensRed);
+        let gets_out = |mut from: V, way: V| loop {
+            let Some(h) = tree.ray(from, way, 50.0) else { return true };
+            let [a, b, c] = tris[h.tri as usize];
+            // The back of a surface is not drawn.
+            if (b - a).cross(c - a).dot(way) < 0.0 || clear(mats[h.tri as usize]) {
+                return false;
+            }
+            from += way * (h.t + 1e-5);
+        };
+        let c = spec.cabin.as_ref().unwrap();
+        let mut out = Vec::new();
+        for w in views(c, &crate::roof_over(&shop, c)) {
+            for (side, n) in [(1.0, w.n.clone()), (-1.0, format!("{}, other side", w.n))] {
+                let eye = v(w.at[0] * side, w.at[1], w.at[2]);
+                let many = |wide: f64| (wide / step) as usize;
+                for (i, j) in (0..=many(170.0)).flat_map(|i| (0..=many(44.0)).map(move |j| (i, j)))
+                {
+                    let (left, up) = (i as f64 * step - 85.0, j as f64 * step - 32.0);
+                    let ((s, c), (h, r)) = (left.to_radians().sin_cos(), up.to_radians().sin_cos());
+                    if gets_out(eye, v(s * r, h, c * r)) {
+                        out.push((n.clone(), left, up));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn no_daylight_comes_in_past_the_dashboard() {
+        std::thread::scope(|s| {
+            for id in ["sedan-sport", "car-1950s", "offroad-tiny"] {
+                s.spawn(move || {
+                    let out = daylight(id, 1.5);
+                    assert!(out.len() < 12, "{id}: {} rays: {out:?}", out.len());
+                });
+            }
+        });
+    }
+
+    /// `IDS="sedan-sport muscle" cargo test daylight_list -- --ignored --nocapture`
+    #[test]
+    #[ignore = "a list for the maker of the vehicles"]
+    fn daylight_list() {
+        let ids = std::env::var("IDS").unwrap_or_default();
+        std::thread::scope(|s| {
+            for id in ids.split_whitespace() {
+                s.spawn(move || {
+                    let out = daylight(id, 0.5);
+                    let some: Vec<_> = out.iter().step_by(out.len() / 12 + 1).collect();
+                    println!("{id}: {} rays {some:?}", out.len());
+                });
+            }
+        });
     }
 }

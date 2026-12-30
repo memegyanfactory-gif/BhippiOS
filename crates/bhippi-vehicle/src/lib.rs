@@ -1769,10 +1769,95 @@ fn roof_over<'a>(shop: &'a Shop, c: &'a spec::Cabin) -> impl Fn(f64, f64) -> f64
     }
 }
 
+/// How far up the bodywork's side is closed at z, from the height `y`: to a
+/// window's lower edge, to the edge of an open car. None where it is open
+/// there already.
+fn closed_to<'a>(
+    shop: &'a Shop,
+    spec: &'a Spec,
+    sides: &'a [Sides],
+    y: f64,
+) -> impl Fn(f64) -> Option<f64> + 'a {
+    // What each panel covers, seen from the side, and its openings.
+    let flat = |l: &[V]| -> Vec<[f64; 2]> { l.iter().map(|p| [p.z, p.y]).collect() };
+    let faces: Vec<Vec<Vec<[f64; 2]>>> = (spec.panels.iter().zip(sides))
+        .filter(|(p, _)| p.m != "glass" && p.m != "privacy" && p.s.iter().all(|s| s != "@c"))
+        .map(|(p, s)| {
+            let mut round: Vec<V> = Vec::new();
+            for l in &s.lines {
+                let mut l = l.p.clone();
+                let far = |q: &V| round.last().map_or(0.0, |e| (*q - *e).len());
+                if far(&l[0]) > far(&l[l.len() - 1]) {
+                    l.reverse();
+                }
+                round.extend(l);
+            }
+            let holes = p.holes.iter().filter_map(|h| shop.line(&h.c).ok());
+            std::iter::once(flat(&round)).chain(holes.map(|d| flat(&d.line.p))).collect()
+        })
+        .collect();
+    // An odd number of its outlines passed on the way out: it covers it.
+    let covered = move |z: f64, y: f64| {
+        faces.iter().any(|f| {
+            let passed = |l: &Vec<[f64; 2]>| {
+                let ends = l.iter().zip(l.iter().cycle().skip(1));
+                ends.filter(|(a, b)| (a[1] > y) != (b[1] > y))
+                    .filter(|(a, b)| z < mix(a[0], b[0], (y - a[1]) / (b[1] - a[1])))
+                    .count()
+            };
+            f.iter().map(passed).sum::<usize>() % 2 == 1
+        })
+    };
+    move |z| {
+        let there = |y: f64| [-0.01, 0.0, 0.01].iter().any(|d| covered(z + d, y));
+        let steps = (0..150).map(|k| y + k as f64 * 0.004);
+        steps.take_while(|y| there(*y)).last()
+    }
+}
+
+/// What the cabin has where the bodywork ends: the shelf below the
+/// windscreen with the sills along the doors, and the black print along the
+/// windows' edges, which is there from within too.
+fn edges(shop: &Shop, spec: &Spec, sides: &[Sides], c: &spec::Cabin) -> Result<Geo, String> {
+    let mut g = Geo::default();
+    let Ok(skin) = shop.master(c.on.as_deref()) else { return Ok(g) };
+    let glass = |p: &Panel| p.on == c.on && matches!(p.m.as_str(), "glass" | "privacy");
+    let windows = || spec.panels.iter().zip(sides).filter(|(p, _)| glass(p));
+    for (p, s) in windows() {
+        let mut print = panel(shop, spec, p, s.clone(), &mut Vec::new())?.both();
+        let of = print.m.clone();
+        print.keep(|k| of[k] == Mat::Frit);
+        for (p, n) in print.p.iter_mut().zip(&print.n) {
+            *p = *p - *n * 0.0008;
+        }
+        g.add(print.flipped());
+    }
+    // The windscreen: the foremost glass that runs across the middle.
+    let far = |l: &Line, k: usize| {
+        let p = l.even(8);
+        p.iter().map(|p| [p.y, p.z][k]).sum::<f64>() / p.len() as f64
+    };
+    let screen = windows()
+        .filter(|(p, _)| p.s.iter().any(|s| s == "@c"))
+        .filter_map(|(_, s)| s.lines.iter().min_by(|a, b| far(a, 0).total_cmp(&far(b, 0))))
+        .max_by(|a, b| far(a, 1).total_cmp(&far(b, 1)));
+    if let Some(foot) = screen {
+        let belt = c.belt[1];
+        let top = closed_to(shop, spec, sides, belt - 0.03);
+        // Behind the lining where there is one, else up to the edge itself.
+        let sill = |z: f64| {
+            let t = top(z)?;
+            Some(if c.roof > 0.0 { (belt + 0.042).min(t + 0.004) } else { t - 0.006 })
+        };
+        g.add(cabin::shelf(c, foot, skin, &sill));
+    }
+    Ok(g)
+}
+
 /// The cabin, its roof and pillars lined along the bodywork.
 fn inside(shop: &Shop, spec: &Spec, sides: &[Sides], c: &spec::Cabin) -> Result<Geo, String> {
-    let skin = shop.master(c.on.as_deref()).ok();
     let mut g = cabin::cabin(c, &roof_over(shop, c))?;
+    g.add(edges(shop, spec, sides, c)?);
     if c.roof <= 0.0 {
         return Ok(g);
     }
@@ -1780,12 +1865,18 @@ fn inside(shop: &Shop, spec: &Spec, sides: &[Sides], c: &spec::Cabin) -> Result<
     let ([z0, z1], belt) = (c.ends, c.belt[1]);
     for (p, s) in spec.panels.iter().zip(sides) {
         let clear = matches!(p.m.as_str(), "glass" | "privacy" | "frit" | "lens" | "mirror");
-        let whole = p.holes.is_empty();
-        if clear || p.on != c.on || c.on.is_none() && !whole {
+        // A car's roof is lined up to its edges, round a window in it too.
+        let (whole, across) = (p.holes.is_empty(), p.s.iter().any(|s| s == "@c"));
+        let high = |l: &Line| l.p.iter().map(|p| p.y).sum::<f64>() / l.p.len() as f64;
+        let low = s.lines.iter().map(high).fold(f64::MAX, f64::min);
+        let roof = c.on.is_none() && across && low > mix(belt, c.roof, 0.6);
+        if clear || p.on != c.on || c.on.is_none() && !whole && !roof {
             continue;
         }
         let mut limits = vec![(Y, belt + 0.030), (Z, z1 - 0.04)];
-        if whole && p.s.iter().any(|s| s == "@c") {
+        if roof {
+            limits.truncate(1);
+        } else if whole && across {
             // A lid or the roof itself, no pillar.
             let [a, b] = c.roof_ends;
             limits.extend([(-Z, -z0 - 0.10), (-Z, -a - 0.10), (Z, b - 0.10)]);
@@ -1795,22 +1886,6 @@ fn inside(shop: &Shop, spec: &Spec, sides: &[Sides], c: &spec::Cabin) -> Result<
         }
         // What cannot be lined this way stays bare; it is in the dark.
         g.add(lined(shop, spec, p, s, LINED, 0.055, &limits, m, false).unwrap_or_default());
-    }
-    // The windscreen: the foremost glass that runs across the middle.
-    let far = |l: &Line, k: usize| {
-        let p = l.even(8);
-        p.iter().map(|p| [p.y, p.z][k]).sum::<f64>() / p.len() as f64
-    };
-    let screen = spec
-        .panels
-        .iter()
-        .zip(sides)
-        .filter(|(p, _)| p.on == c.on && matches!(p.m.as_str(), "glass" | "privacy"))
-        .filter(|(p, _)| p.s.iter().any(|s| s == "@c"))
-        .filter_map(|(_, s)| s.lines.iter().min_by(|a, b| far(a, 0).total_cmp(&far(b, 0))))
-        .max_by(|a, b| far(a, 1).total_cmp(&far(b, 1)));
-    if let (Some(foot), Some(skin)) = (screen, skin) {
-        g.add(cabin::shelf(c, &foot.even(32).iter().map(|p| skin.snap(*p)).collect::<Vec<_>>()));
     }
     Ok(g)
 }
@@ -2085,6 +2160,7 @@ fn pieces(spec: &Spec, count: bool) -> Result<(Shop, Vec<Piece>), String> {
         indoors.add(room(&shop, spec, &sides, l, stays, false)?);
     }
     if let Some(c) = &spec.cabin {
+        let c = &parts::tub::round_wheels(c, &spec.axles);
         let mut g = inside(&shop, spec, &sides, c).map_err(|e| format!("cabin: {e}"))?;
         // The wheel wells take their room from it.
         let in_well = |p: V| {

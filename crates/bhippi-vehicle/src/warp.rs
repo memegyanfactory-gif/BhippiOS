@@ -254,6 +254,11 @@ pub(crate) fn stretched(spec: &Spec) -> Spec {
         }
         w.z(&mut c.dash[0]);
         c.ends.iter_mut().chain(&mut c.roof_ends).for_each(|z| w.z(z));
+        for [z, y, _, x] in &mut c.wells {
+            w.z(z);
+            w.y(y);
+            w.x(x);
+        }
         c.rows.iter_mut().for_each(|r| w.z(&mut r.0));
     }
     s.parts.iter_mut().chain(&mut s.inside).for_each(|p| w.part(p));

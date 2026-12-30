@@ -6,12 +6,31 @@ use std::f64::consts::PI;
 use crate::math::*;
 use crate::mats::Mat;
 use crate::mesh::*;
-use crate::spec::Cabin;
+use crate::spec::{Axle, Cabin};
 
 /// The radius of a box's long edges, and how far below the floor its foot
 /// goes, so that nothing shows between them.
 const EDGE: f64 = 0.045;
 const SINK: f64 = 0.012;
+
+/// The cabin with a box over every wheel that reaches into it, where its
+/// settings name none: a hair larger than the wheel's own housing.
+pub(crate) fn round_wheels(c: &Cabin, axles: &[Axle]) -> Cabin {
+    let mut c = c.clone();
+    if !c.wells.is_empty() {
+        return c;
+    }
+    let ([z0, z1], [half, _]) = (c.ends, c.belt);
+    for a in axles.iter().filter(|a| !a.open) {
+        let (wall, y, r) = (super::trim::well_wall(a), a.r + a.arch_up, a.arch + 0.034);
+        let long = z0.min(a.z + r) - z1.max(a.z - r);
+        if long > 0.03 && wall < half + 0.03 && y + r > c.floor + 0.03 {
+            // At least as deep as the foot of the wall beside it.
+            c.wells.push([a.z, y, r, (wall - 0.024).min(half - 0.185)]);
+        }
+    }
+    c
+}
 
 /// How high the box over a wheel stands at z: its back is round.
 fn back([z0, y0, r, _]: &[f64; 4], z: f64) -> f64 {
@@ -75,6 +94,8 @@ pub(crate) fn tub(c: &Cabin) -> Geo {
     // Where the front and the rear wall pass the side of a box, a column of
     // quads goes down on either side of it.
     let past = |w: &[f64; 4]| (w[3] + 0.015) / (1.0 - 0.16 / (half - r));
+    // Close to the side there is no room for them: a sheet closes the corner.
+    let slim = |w: &[f64; 4]| past(w) + 0.05 > half - r;
     let mut path: Vec<(V, V)> = Vec::new();
     for i in 0..4 {
         path.extend((0..4).map(|k| corner(i, k)));
@@ -82,7 +103,7 @@ pub(crate) fn tub(c: &Cabin) -> Geo {
         let (long, step) = ((b.0 - a.0).len(), if i % 2 == 1 { 0.045 } else { 0.15 });
         let n = (long / step).ceil().max(1.0);
         // On either side of a box two columns close together.
-        let near: Vec<f64> = (c.wells.iter().filter(|_| i % 2 == 0).map(past))
+        let near: Vec<f64> = (c.wells.iter().filter(|w| i % 2 == 0 && !slim(w)).map(past))
             .flat_map(|x| [-x - 0.02, -x, x, x + 0.02])
             .map(|x| 0.5 + x / long)
             .collect();
@@ -102,7 +123,10 @@ pub(crate) fn tub(c: &Cabin) -> Geo {
             let mut y = c.floor;
             for _ in 0..8 {
                 let q = at(*p, y);
-                let beside = |w: &&[f64; 4]| p.0.x.abs() > past(w) + 0.01;
+                let beside = |w: &&[f64; 4]| {
+                    let above = at(*p, back(w, q.z).max(c.floor));
+                    p.0.x.abs() > past(w) + 0.01 || slim(w) && above.x.abs() > w[3]
+                };
                 let over = c.wells.iter().filter(beside).map(|w| back(w, q.z));
                 y = over.fold(c.floor, f64::max).min(belt - 0.06);
             }
@@ -227,6 +251,21 @@ pub(crate) fn tub(c: &Cabin) -> Geo {
                 v(s * inner, mix(y, sink - 0.02, j as f64 / 4.0), z)
             });
             g.add(side.looking(v(-s, 0.0, 0.0)));
+            // Behind the front or rear wall, from its last whole column to
+            // the box.
+            for (end, way) in [(z0, -1.0), (z1, 1.0)] {
+                let far = (end - zc).abs();
+                if !slim(w) || far >= big {
+                    continue;
+                }
+                let high = yc + (big * big - far * far).sqrt();
+                let sheet = grid(4, 6, low, |i, j| {
+                    let y = mix(high, sink, j as f64 / 6.0);
+                    let x = mix(inner - 0.22, inner + 0.02, i as f64 / 4.0);
+                    v(s * x, y, end + way * (0.5 * lean(y) - 0.006))
+                });
+                g.add(sheet.looking(Z * way));
+            }
         }
     }
     g
@@ -264,6 +303,40 @@ mod tests {
             // It looks inwards: up from the floor, to the middle from the walls.
             let up = g.q.iter().filter(|q| g.face_normal(**q).unit().y < -0.05).count();
             assert_eq!(up, 0, "something looks down");
+        }
+    }
+
+    #[test]
+    fn a_car_gets_its_boxes_by_itself() {
+        let axle: Axle =
+            serde_json::from_str(r#"{"z": -1.43, "x": 0.76, "r": 0.372, "w": 0.2, "arch": 0.396}"#)
+                .unwrap();
+        let c = Cabin { floor: 0.27, belt: [0.804, 1.008], ends: [0.98, -1.34], ..cab(0.27) };
+        // Those named in the settings stay.
+        assert_eq!(round_wheels(&c, std::slice::from_ref(&axle)).wells, c.wells);
+        let c = round_wheels(&Cabin { wells: Vec::new(), ..c }, &[axle]);
+        assert_eq!(c.wells.len(), 1);
+        let g = tub(&c);
+        for p in &g.p {
+            assert!(p.x.abs() < 0.805 && p.z > -1.35 && p.z < 0.99, "{p:?} sticks out");
+            let r = ((p.z + 1.43).powi(2) + (p.y - 0.372).max(0.0).powi(2)).sqrt();
+            let floor = (p.y - 0.27).abs() < 0.015;
+            assert!(r > 0.416 || p.x.abs() < 0.63 || floor, "{p:?} stands in the wheel");
+        }
+        // From the middle of the room no way leads out below the belt.
+        let from = v(0.1, 0.62, -0.7);
+        for (a, b) in (0..360).step_by(4).flat_map(|a| (-60..9).step_by(4).map(move |b| (a, b))) {
+            let [(p, q), (r, s)] = [a, b].map(|a| f64::from(a).to_radians().sin_cos());
+            let way = v(p * s, r, q * s);
+            let hit = g.q.iter().any(|q| {
+                let [a, b, c, d] = q.map(|i| g.p[i as usize] - from);
+                [[a, b, c], [a, c, d]].iter().any(|[a, b, c]| {
+                    let k = [a.cross(*b).dot(way), b.cross(*c).dot(way), c.cross(*a).dot(way)];
+                    let side = (*a + *b + *c).dot(way) > 0.0;
+                    side && (k.iter().all(|k| *k >= -1e-9) || k.iter().all(|k| *k <= 1e-9))
+                })
+            });
+            assert!(hit, "daylight at {a}, {b}");
         }
     }
 
