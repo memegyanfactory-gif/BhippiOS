@@ -13,7 +13,10 @@ bhippi-formats.workspace = true
 bhippi-frames.workspace = true
 # Checks graphs/*.graph.json in the project validator (G3.31).
 bhippi-graph.workspace = true
-wgpu = "31"
+# Materials of the library on parts of a model (G3.55a).
+bhippi-material.workspace = true
+# `glsl`: the surfaces of materials are written in it.
+wgpu = { version = "31", features = ["glsl"] }
 pollster = "0.4"
 bytemuck = { version = "1", features = ["derive"] }
 serde.workspace = true

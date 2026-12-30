@@ -1,0 +1,19 @@
+{
+ "format": "layered-material",
+ "version": 2,
+ "name": "Boulder with moss and fern",
+ "kind": "stones",
+ "family": "rock",
+ "about": "Dark rock in a damp wood: thick moss, white lichen, small ferns.",
+ "order": 447,
+ "show": {
+  "shape": "sphere",
+  "size": 1.8,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "photo_rock_mossy"
+  }
+ ]
+}

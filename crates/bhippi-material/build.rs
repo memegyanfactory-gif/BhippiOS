@@ -1,4 +1,5 @@
-//! Packs the surfaces, the materials and the photographs for `src/packed.rs`:
+//! Packs the surfaces, the materials and, with the feature `pictures`, the
+//! photographs for `src/packed.rs`:
 //! one file after the other, how long the name is (two bytes), how long the
 //! file (four), the name, the file. Texts are deflated.
 
@@ -26,7 +27,9 @@ fn main() {
     let mut files = Vec::new();
     below(&root, &root.join("surfaces"), &[".glsl"], &mut files);
     below(&root, &root.join("library"), &[".material.json"], &mut files);
-    below(&root, &root.join("pictures"), &[".jpg", "about.json"], &mut files);
+    let all = ["about.json", ".jpg"];
+    let some = 1 + usize::from(std::env::var_os("CARGO_FEATURE_PICTURES").is_some());
+    below(&root, &root.join("pictures"), &all[..some], &mut files);
     files.sort();
     let mut all = Vec::new();
     for (name, path) in files {

@@ -1,0 +1,19 @@
+{
+ "format": "layered-material",
+ "version": 2,
+ "name": "Granite cliff",
+ "kind": "stones",
+ "family": "rock",
+ "about": "A raw wall of broken granite, ledges and cracks brown with iron.",
+ "order": 446,
+ "show": {
+  "shape": "sphere",
+  "size": 2.6,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "photo_rock_cliff"
+  }
+ ]
+}

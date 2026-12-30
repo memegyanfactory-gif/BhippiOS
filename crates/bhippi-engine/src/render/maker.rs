@@ -132,6 +132,8 @@ impl Maker {
             let finish: Option<paint::Finish> = finish;
             let detail = detail.filter(|_| finish.is_some());
             GpuMaterial {
+                name: mat.name.clone(),
+                shut: mat.occlusion_texture.map(|_| views[2].clone()),
                 color: mat.base_color,
                 metallic: mat.metallic,
                 roughness: mat.roughness,

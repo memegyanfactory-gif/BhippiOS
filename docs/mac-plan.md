@@ -105,6 +105,7 @@ Beacon Reach (2026-12-17) has Windows viewport and CPU renders in the comparison
 | Orchestrator `app_action` round 2: projects, settings, the Archived list, per-chat agent/model/mode, Mission Control, phone status and pairing (orchestrator plan OS8, 2026-12-21) | Windows: unit tests, smoke screen `approval-delete-archived` | Shared UI and core code: should work on Mac unchanged [unverified] |
 | Voice cleanup: echo cancellation, noise suppression, voice-only barge-in, 0.8 s turns (`bhippi-voice/src/dsp`, 2026-12-21) | Windows: unit tests and synthetic clips (`voice_clips` example) | DSP is plain Rust; the speaker reference comes from the cpal callback, so it should work on Mac [unverified] |
 | The 3D fleet (`crates/bhippi-vehicle`, `docs/vehicles/`, engine plan G3.48 to G3.49c, 2026-12-30): about 400 vehicles made from settings files; car paint, live wear, lamps, glare and moving parts in the engine; library shelves | Windows: fleet, engine and player tests; every piece looked at on its page | Pure Rust and WGSL, no Windows code: should work on Mac unchanged [unverified]; check the painted wear maps, the glare over lamps and the dents on Metal |
+| Buildings, plants, roads, a world and the material library (`crates/bhippi-building`, `bhippi-plant`, `bhippi-material`, engine plan G3.50 to G3.55, 2026-12-30): pieces made from settings files, a world drawn from thousands of them, layered materials painted on the graphics card | Windows: unit tests; every piece and material looked at on its page | Pure Rust and WGSL; the materials' GLSL is turned into the card's own language by naga, so Metal should take it [unverified]. `docs/materials/photo.py` needs a ComfyUI, only to make new pictures |
 
 ---
 
@@ -378,6 +379,7 @@ Files with Windows-specific code as of 2026-12-10 (from `cfg(windows)` and Windo
 | `crates/bhippi-terminal` (`shells.rs`, `tabs.rs`) | shells | not started |
 | `crates/bhippi-formats`, `crates/bhippi-engine` | none (pure Rust, wgpu) | should build as is [unverified] |
 | `crates/bhippi-vehicle`, `crates/bhippi-game/src/library_vehicles.rs`, `render/paint.rs`, `render/wear.rs`, `render/glare.rs` (the 3D fleet, 2026-12-30) | none (pure Rust, wgpu); the page and its packing scripts are plain HTML and Python | should build as is [unverified] |
+| `crates/bhippi-building`, `crates/bhippi-plant`, `crates/bhippi-material` (buildings, plants, materials, 2026-12-30) | none (pure Rust, wgpu); the page and its scripts are plain HTML and Python | should build as is [unverified] |
 | `render/probes.rs` and CC0 library pack | No new OS API, native CPU. Optional reference scripts use Blender | [unverified] |
 | `crates/bhippi-graph`, `app/src/workspace/node_editor.rs` (node graphs, G3.31–G3.34, 2026-12-16) | none (pure Rust, drawn on the CPU) | should build as is [unverified] |
 | `crates/bhippi-game/src/studio.rs`, `app/src/workspace/studio.rs` (Model and Paint mode, G3.13, 2026-12-16) | none (drawn on the CPU) | should build as is; Cmd for Ctrl shortcuts and trackpad zoom to check [unverified] |
@@ -433,6 +435,7 @@ Files with Windows-specific code as of 2026-12-10 (from `cfg(windows)` and Windo
 | 2026-12-11 | Picture viewer (UI fixes U14): pure-Rust readers for every image and texture format; a picture worker process with the same Windows-only memory limit as the import worker |
 | 2026-12-11 | Game HUD text and `engine.ui` (engine plan G2.12): one embedded font shaped and rasterised by pure-Rust swash, drawn by the wgpu game renderer; no new Windows-only code |
 | 2026-12-30 | The 3D fleet: vehicle maker, car paint, live wear, lamps, moving parts, vehicle shelves in the library (engine plan G3.48 to G3.49c); no new Windows-only code |
+| 2026-12-30 | Buildings, plants, roads, one world and the library of layered materials (engine plan G3.50 to G3.55); no new Windows-only code |
 
 ## 12. Unknowns to measure on a real Mac
 

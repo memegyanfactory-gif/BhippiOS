@@ -16,6 +16,7 @@ pub mod input;
 pub mod inspect;
 pub mod lamps;
 pub mod land;
+pub mod looks;
 pub mod moves;
 pub mod particles;
 pub mod physics;
@@ -47,6 +48,7 @@ pub fn registry() -> world::Registry {
     hud::register(&mut r);
     wear::register(&mut r);
     lamps::register(&mut r);
+    looks::register(&mut r);
     moves::register(&mut r);
     r.register::<land::Landscape>("landscape");
     r.register::<day::Day>("day");

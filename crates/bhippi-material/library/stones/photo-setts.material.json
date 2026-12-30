@@ -1,0 +1,19 @@
+{
+ "format": "layered-material",
+ "version": 2,
+ "name": "Old street setts",
+ "kind": "stones",
+ "family": "laid stone",
+ "about": "Granite setts worn round by a hundred years of wheels.",
+ "order": 489,
+ "show": {
+  "shape": "sphere",
+  "size": 1.2,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "photo_cobble_old"
+  }
+ ]
+}

@@ -608,7 +608,12 @@ fn engine_land_knows_the_ground_and_what_goes_about() {
     }"#;
     host.load("scripts/a.ts", code).unwrap();
     let logs = host.update(&mut w, &reg, &Default::default(), 1.0 / 60.0).unwrap();
-    let want = ["8,4,-2", "Hill,19,true,55,30", "van,rolls,false,true", r#"{"all":2,"making":0,"ready":0}"#];
+    let want = [
+        "8,4,-2",
+        "Hill,19,true,55,30",
+        "van,rolls,false,true",
+        r#"{"all":2,"making":0,"ready":0}"#,
+    ];
     assert_eq!(logs, want);
     // Without a world there is nothing to know.
     let mut empty = World::default();

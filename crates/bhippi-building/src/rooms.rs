@@ -309,8 +309,9 @@ pub(crate) fn rooms(work: &mut Work<'_>, usual: &Usual) -> Result<(), String> {
                     let kit = kit.filter(|k| *k != json!("none"));
                     // Two plans may ask for the same door.
                     let at = from_corner(&body, at);
-                    let near =
-                        |g: &Gate| (g.y - y).abs() < 0.1 && (g.at[0] - at[0]).hypot(g.at[1] - at[1]) < 0.6;
+                    let near = |g: &Gate| {
+                        (g.y - y).abs() < 0.1 && (g.at[0] - at[0]).hypot(g.at[1] - at[1]) < 0.6
+                    };
                     if !gates.iter().any(near) {
                         gates.push(Gate { y, at, w, h, kit, done: false });
                     }
@@ -421,7 +422,9 @@ fn walls_find_room(
             stairs.extend(
                 wells.iter().filter(|w| w.body == i && w.floor + 1 == f).map(|w| (w.lo, w.hi)),
             );
-            stairs.retain(|(lo, hi)| along.iter().any(|r| hi[side] > r.0[side] + NEAR && lo[side] < r.1[side] - NEAR));
+            stairs.retain(|(lo, hi)| {
+                along.iter().any(|r| hi[side] > r.0[side] + NEAR && lo[side] < r.1[side] - NEAR)
+            });
             let free =
                 |e: f64, beside: f64| !shut.iter().any(|o| e > o[0] - beside && e < o[1] + beside);
             if free(line, 0.07) {

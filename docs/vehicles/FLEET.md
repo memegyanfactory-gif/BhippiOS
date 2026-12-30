@@ -7,22 +7,31 @@ everything of this work on a third of the processor (`D:/BhippiBuild/tools/light
 
 NEXT: everything that is on the page, with its numbers, stands in `PIECES.md` (written by
 `python docs/vehicles/viewer/pieces.py`; run it after packing).
-**Only the material library is open** (owner, 2026-12-30 16:35 and 16:37: "just start with material librarys and make sure they
-are prociedjural metrials samilar like quixel mixer … so they can be applied on any thing and it wraps good"; "everyhting else
-is fine checked like planes and everything is good to go dont worry about it"). Plan: G3.55, G3.55a, G3.55b; how it works:
-`docs/materials/GUIDE.md`.
+
+**The library goes into the software** (owner, 2026-12-30 19:08: "tell other season the splash screen one so it can learn
+and add all the things that u added in library and improved so it can be inside the software ... so AI can use them and if
+needed edit it or change it properly then push commit and install to latest version"). Who does what:
+
+- The chat "Splash screen redesign": two more variants of `Maker` (buildings, plants), the shelves of the Library panel,
+  the six old items replaced by ours, `engine_docs` and tips for every AI, and the proof in use.
+- Here: `main` joined with `feat/vehicles` (`D:/BhippiBuild/merge-main`, branch `merge/vehicles-main`), the lists and small
+  pictures of the shelves (`python tools/library/pieces.py`), materials drawn by our engine with tools for every AI, all
+  checks on the joined version, then push, publish and install.
+
+The material library is finished on the page: 486 materials in 19 kinds, made of 136 surfaces, 15 of them from
+photographs; mixer, laying on any piece, maps for other programs. How it works: `docs/materials/GUIDE.md`; plan: G3.55.
+No more materials (owner, 18:32), and no piece changes its material or texture (18:38).
+Owner, 19:34: a user clicks Download on a model and it comes from our website, so the program stays light: engine plan G3.56 (a: only what is near is made; b: `xtask pieces` writes the web folder; c: Download in the panel; d: the owner still has to name the host).
+Codex's three cars are deleted (owner, 19:28: "do not use any codex models they are bad"); no model of theirs anywhere.
 
 Set aside, done only when the owner asks again: aircraft, spacecraft and ships made again with the mended maker (they are
 fine as they are); ten vehicles without a place in the world; painted bands that smear on the nearest light copies; bare
 paving in the town; beds, stairs and furniture in the 27 buildings (32 single pieces stand in the section Furniture). No
-more buildings: the 27 stay.
+more buildings: the 27 stay. Drafts nobody has looked at yet (16 street pieces, rounder kerbs for 15 roads) lie in
+`D:/BhippiBuild/drafts/street-2026-12-30`.
 
-After the materials, with the chat "Splash screen redesign": merge `main` (63cb971b) into `feat/vehicles`; it clashes in six
-files (engine `render/mod.rs`, `script/mod.rs`, `viewer.rs`; game `library_vehicles.rs`; player `lib.rs`, `runtime.rs`). Run
-all checks, then name them the commit they can take: they wait for it, and for four pieces of furniture
-(`furniture-chair-slats`, `furniture-stool`, `furniture-table-dining`, `furniture-bookcase`). Their ten props
-(`tools/library/props/basics.py`) are settings of our building maker and belong on the page and in the world. Knobs get
-`about` and `kind`.
+Knobs are settled: `{ n, key, min, max, step, of? }`. The ten props of the other chat (`tools/library/props/basics.py`) are
+settings of our building maker and belong on the page and in the world.
 
 The owner's order of 29 December 2026: finish the first 15 cars completely, then tanks, planes, fighter jets, rockets,
 spaceships, UFOs, flying cars, pickups, garbage trucks, minivans, scooters, bikes, jet skis, boats, cruise ships and 3 to

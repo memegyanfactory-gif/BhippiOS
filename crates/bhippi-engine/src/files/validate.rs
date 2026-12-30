@@ -456,7 +456,12 @@ pub fn validate_project(root: &Path, registry: &Registry, migrations: &Migration
             FileKind::Scene => {
                 let read = super::prefab::from_project(root);
                 match super::prefab::load(&text, registry, path, &read) {
-                    Ok(world) => errors.extend(crate::anim::check(&world, &mut rigs, path)),
+                    Ok(world) => {
+                        errors.extend(crate::anim::check(&world, &mut rigs, path));
+                        let (wrong, pictures) = crate::looks::check(&world, root, path);
+                        errors.extend(wrong);
+                        mentioned.extend(pictures.into_iter().map(|p| p + "\n"));
+                    }
                     Err(e) => errors.push(e),
                 }
             }

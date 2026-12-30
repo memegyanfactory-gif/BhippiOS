@@ -922,6 +922,7 @@ dependencies = [
  "bhippi-frames",
  "bhippi-governor",
  "bhippi-graph",
+ "bhippi-material",
  "bytemuck",
  "glam 0.34.3",
  "half",

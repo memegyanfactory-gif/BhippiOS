@@ -2,7 +2,8 @@
 a harbour town with its streets, an airfield, an army camp, a building site, a
 farm, a launch site and the open sea.
 
-    python tools/library/world.py            writes docs/vehicles/data/world.js
+    python tools/library/world.py            writes docs/vehicles/data/world.js, and the
+                                             world of the project template "Ready World"
     python tools/library/world.py --all      also names pieces that have no light version yet
 
 Metres and degrees; y up, x east, z south; yaw 0 looks south. See "World" in
@@ -15,6 +16,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / 'docs/vehicles/data'
 LIGHT = DATA / 'light'
+TOWN = ROOT / 'crates/bhippi-game/templates/world/world/town.json'
 ALL = '--all' in sys.argv
 R = random.Random(7)
 
@@ -527,6 +529,10 @@ world = {
     'moving': moving, 'views': views,
 }
 (DATA / 'world.js').write_text('window.worldData(' + json.dumps(world, separators=(',', ':')) + ');\n', encoding='utf-8', newline='\n')
+# The same one for the project template "Ready World": one line for each piece, way and view.
+row = lambda v: json.dumps(v, separators=(',', ':'), ensure_ascii=False)
+rows = lambda all: '[\n  ' + ',\n  '.join(map(row, all)) + '\n ]'
+TOWN.write_text('{' + ',\n '.join(f'{row(k)}: {rows(v) if k in ("sets", "moving", "views") else row(v)}' for k, v in world.items()) + '}\n', encoding='utf-8', newline='\n')
 used = set(sets) | {m['id'] for m in moving}
 vehicles = [a for a in cards if cards[a][0] == 'vehicles' and not a.startswith('codex-')]
 print(len(used), 'different pieces,', sum(map(len, sets.values())), 'standing,', len(moving), 'moving;', sum(a in used for a in vehicles), 'of', len(vehicles), 'vehicles')

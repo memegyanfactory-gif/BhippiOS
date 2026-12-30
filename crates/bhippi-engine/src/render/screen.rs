@@ -79,7 +79,7 @@ pub(super) struct Screen {
     smaller: Vec<wgpu::BindGroup>,
 }
 
-fn texture_entry(
+pub(super) fn texture_entry(
     binding: u32,
     sample_type: wgpu::TextureSampleType,
     view_dimension: wgpu::TextureViewDimension,
@@ -93,7 +93,7 @@ fn texture_entry(
     }
 }
 
-fn sampler_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
+pub(super) fn sampler_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
         visibility: wgpu::ShaderStages::FRAGMENT,
@@ -420,7 +420,8 @@ impl GameRenderer {
     /// Finds the shiny and the glass meshes of a newly gathered scene.
     pub(super) fn find_special(&self, world: &World, scene: &mut Scene, atmosphere: bool) {
         let limit = shine_limit(atmosphere);
-        for d in &mut scene.draws {
+        // `ready_looks` knows it of those with a material of the library.
+        for d in scene.draws.iter_mut().filter(|d| d.look.is_none()) {
             let g = &scene.groups[d.group];
             let (roughness, metallic, transmission, finish) = if g.primitive.is_some() {
                 let Some(mesh) = world.get::<MeshRenderer>(d.entity) else { continue };

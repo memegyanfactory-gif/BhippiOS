@@ -34,7 +34,15 @@ def main():
         some = ids[at:at + MANY]
         rows = -(-len(some) // COLS)
         png = Path(tempfile.gettempdir()) / f'materials-thumbs-{at}.png'
-        if shot.shots([(str(png), f"grid={','.join(some)}&cols={COLS}&cell={W}&tall={H}&names=0&ui=0")], COLS * W, rows * H, wait=600):
+        png.unlink(missing_ok=True)
+        # What it gives back says little here: the page also tells how long each took.
+        for again in range(3):
+            try:
+                shot.shots([(str(png), f"grid={','.join(some)}&cols={COLS}&cell={W}&tall={H}&names=0&ui=0")], COLS * W, rows * H, wait=600)
+                break
+            except SystemExit as e:
+                print(e, 'Once more.', flush=True)
+        if not png.exists():
             print('these did not work:', *some, flush=True)
             continue
         with Image.open(png) as im:
@@ -42,7 +50,9 @@ def main():
             for i, k in enumerate(some):
                 x, y = i % COLS * W, i // COLS * H
                 one = im.crop((x, y, x + W, y + H))
-                if one.getpixel((3, 3)) == (68, 0, 0) and one.getpixel((W - 4, H - 4)) == (68, 0, 0):
+                # Red where one could not be made, one single tone where nothing came.
+                mid = one.crop((W // 4, H // 4, W * 3 // 4, H * 3 // 4)).convert('L').getextrema()
+                if one.getpixel((3, 3)) == (68, 0, 0) or mid[1] - mid[0] < 3:
                     print('no picture of', k, flush=True)
                     continue
                 one.save(out / f'{k}.jpg', quality=86, optimize=True)

@@ -156,7 +156,7 @@ def main():
             Image.open(WORK / f"{n}-{seed or q.get('pick', 1)}.png").convert('RGB').resize((q.get('maps_px', 2048),) * 2, Image.LANCZOS).save(tmp)
             up[n] = upload(tmp, f'materials_work_{n}.png')
             all_.append(n)
-        for m in ('normal', 'height', 'color', 'rough', 'ao'):
+        for m in os.environ.get('MAPS', 'normal height color rough').split():
             for n in all_:
                 out, took = run(maps_job(up[n], (m,)))
                 (WORK / f'{n}.{m}.png').write_bytes(out['o_' + m][0])

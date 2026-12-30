@@ -22,7 +22,10 @@ vm.runInContext(read('docs/vehicles/viewer/matlook.js'), page, { filename: 'matl
 vm.runInContext(read('docs/vehicles/data/materials.js'), page, { filename: 'materials.js' });
 
 const { BV, MATERIALS } = window, all = [...MATERIALS.materials];
-const some = ['aluminium-raw', 'car-dirty', 'diamond', 'soap-bubble', 'niobium-rainbow', 'denim-worn', 'mosaic-gold', 'paint-rusted', 'marble-rose', 'water-sea', 'oil-slick', 'bronze-statue', 'velvet-green', 'emerald', 'silk-blue'];
+// Three everyday ones, and the first that uses each of the rarer words.
+const LOOK = (m) => ({ ...MATERIALS.surfaces[m.layers[0].surface].look, ...m.layers[0].look }), has = (key) => (m) => LOOK(m)[key] !== undefined, lays = (lay) => (m) => (m.layers[0].lay || MATERIALS.surfaces[m.layers[0].surface].lay) === lay;
+const kinds = ['glass', 'veil', 'thin', 'film', 'film_vary', 'sheen', 'scatter', 'aniso', 'f82', 'glow', 'coat', 'f0'].map(has).concat(['any', 'up', 'grain', 'own', 'top'].map(lays), [(m) => m.layers.length > 4, (m) => m.layers.some((l) => l.metal), (m) => m.layers.some((l) => l.turn), (m) => m.layers.some((l) => MATERIALS.surfaces[l.surface].picture)]);
+const some = new Set(['steel-brushed', 'paint-machine', 'gold-polished'].filter((id) => all.some((m) => m.id === id))); for (const k of kinds) { const m = all.find(k); if (m) some.add(m.id); }
 const files = readdirSync(new URL('crates/bhippi-material/library/', root), { recursive: true }).map(String);
 const plain = (a) => [...a].map((x) => Number(x));
 const out = { surfaces: {}, metals: {}, materials: [] };
@@ -31,10 +34,10 @@ for (const id of some) {
   const spec = all.find((m) => m.id === id), file = files.find((f) => f.replaceAll('\\', '/').endsWith(`/${id}.material.json`));
   if (!spec || !file) throw new Error(`There is no ${id}.`);
   const text = JSON.parse(read(`crates/bhippi-material/library/${file.replaceAll('\\', '/')}`)), tables = {};
-  for (const own of [false, true]) {
-    BV.Look.prototype.own = own;
+  for (const [on, own, foreign] of [['any', false, true], ['shape', false, false], ['mapped', true, false]]) {
+    Object.assign(BV.Look.prototype, { own, foreign });
     const look = new BV.Look({}, spec);
-    tables[own] = { table: plain(look.u), glass: look.glass ? plain(look.glass) : null };
+    tables[on] = { table: plain(look.u), glass: look.glass ? plain(look.glass) : null };
     look.free();
   }
   const tiles = spec.layers.map((l) => {
@@ -42,7 +45,7 @@ for (const id of some) {
     out.surfaces[l.surface] = read(`crates/bhippi-material/surfaces/${l.surface}.glsl`).split(/\r?\n/).filter((x) => x.startsWith('//!')).join('\n');
     return { set: plain(set), colors: plain(col), size, deep: (l.deep === undefined ? s.deep : l.deep) * (l.size ? size / s.size : 1) };
   });
-  out.materials.push({ id, spec: text, plain: tables.false, own: tables.true, tiles });
+  out.materials.push({ id, spec: text, on: tables, tiles });
 }
 writeFileSync(new URL('page.json', here), JSON.stringify(out) + '\n');
 console.log(`${out.materials.length} materials, ${Object.keys(out.surfaces).length} surfaces`);

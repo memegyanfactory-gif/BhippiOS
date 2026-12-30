@@ -14,7 +14,25 @@ Written 2026-11-27, updated 2026-12-29. Read this first, then `PLAN.md` (§11 st
 - `docs/vehicles/FLEET.md` — the 3D fleet: about 400 vehicles in fourteen groups, made by `crates/bhippi-vehicle`.
 - `AGENTS.md` — the short rules every agent follows.
 
-## START HERE: state on 2026-12-29, version 0.1.47
+## START HERE: state on 2026-12-30, version 0.1.48
+
+0.1.48 brings the whole 3D library into the program (engine plan G3.48 to G3.56; section "The 3D library" below):
+
+- 416 vehicles, 27 buildings, 89 street pieces, 29 stones, 32 pieces of furniture, 74 plants and 486 layered materials on the
+  Library panel's shelves, and for every agent: search, look from all sides, change any setting, add. The program carries
+  what they are made from, not the finished models;
+- any material on any part of any model (component `looks`), with its layers and settings;
+- the project template "Ready World": a harbour town with an airfield, a camp, a farm and a launch site, 500 kinds of
+  pieces. Only what shows from where somebody is gets its model, the nearest first, while the world already runs; models
+  nobody sees leave the video memory again;
+- finished models from the owner's website: Download beside the turning model (`crates/bhippi-game/src/pieces/online.rs`,
+  engine plan G3.56). The website is built in a chat of its own (`D:\Projects\BhippiWebsite`, its guide
+  `BHIPPI-OS-LIBRARY.md`); until it is live at https://bhippi.com every piece is made on the PC, as before.
+
+The owner's rules of that day: no more buildings, no more materials; no material or texture of a finished piece is changed;
+no model made by Codex anywhere.
+
+### 0.1.47
 
 0.1.47 joins everything that was finished on other branches (`docs/ui-fixes-plan.md`):
 
@@ -60,9 +78,10 @@ build: 137 programs, **3,946 passed, 2 failed**, 69 ignored. Both ran out of tim
 `cargo test -p bhippi-core --test steering_live -- --ignored` tries Stop, messages meanwhile and monitors with the real
 Claude Code on its smallest model (a few cents). Use it after every change to `lib.rs`' turn handling or the Claude adapter.
 
-### The 3D fleet (branch `feat/vehicles`, 2026-12-30; not merged, not in the installed app)
+### The 3D library: fleet, buildings, plants, a world, materials (branch `feat/vehicles`, 2026-12-30)
 
-The owner asked for 15 vehicles first, then for 300 to 400 of every kind, inside and outside, all at the cars' quality.
+The owner asked for 15 vehicles first, then for 300 to 400 of every kind, inside and outside, all at the cars' quality; then for
+buildings, trees, roads, stones and one world made of all of it; then for a library of layered, procedural materials.
 
 - **See them:** `python docs/vehicles/serve.py` in the branch's folder, then http://localhost:8731 (Python's own
   `http.server` turned some of the page's many questions away and left it black). The page's data (about 6 GB) is not in
@@ -76,8 +95,14 @@ The owner asked for 15 vehicles first, then for 300 to 400 of every kind, inside
 - **The owner's rules for them:** the cars are the yardstick for every piece; no "Bhippi" on or in a model, so that people
   can use them freely; not too clean (grime, chips, skid marks); photos of real things are the measure, not Codex's cars;
   every lamp must switch on.
-- **Not done:** doors, bonnets and boots of the cars do not open yet (vans, buses, lorries, aircraft and ships do); tracks
-  of tanks do not run round; colliders do not follow moving parts or dents; the app's library panel has no shelves yet.
+- **Buildings, streets, stones, furniture:** `crates/bhippi-building` (guide `docs/buildings/GUIDE.md`, streets `STREET.md`):
+  modules with formulas, rooms, stairs, doors that open. 27 buildings, and no more (owner, 2026-12-30). **Plants:**
+  `crates/bhippi-plant` (guide `docs/plants/GUIDE.md`). **The world:** section World of the page, only our own pieces.
+- **Materials:** `crates/bhippi-material` (guide `docs/materials/GUIDE.md`): up to eight layers with masks, like Quixel Mixer,
+  painted by formulas in true size, a few from photographs; a mixer on the page, any material laid on any piece to look at,
+  maps saved for other programs. They stand apart: **the pieces keep the materials they have** (owner, 2026-12-30).
+- **Not done:** doors, bonnets and boots of the cars do not open yet (vans, buses, lorries, aircraft and ships do); colliders
+  do not follow moving parts or dents; what else is set aside stands at the top of `docs/vehicles/FLEET.md`.
 
 ### Left open
 
