@@ -200,16 +200,16 @@ stands in `FLEET.md`. 419 pieces now.
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
 | tank-main | Aurochs 120 | Main battle tank | 367,015 | 10.5 m |
-| tank-medium | Hobnail 75 | Medium tank, 1940s | 308,452 | 6.7 m |
+| tank-medium | Hobnail 75 | Medium tank, 1940s | 308,392 | 6.7 m |
 | ifv | Bulwark 35 | Infantry fighting vehicle | 314,497 | 7.4 m |
 | howitzer | Basalt 155 | Self-propelled howitzer | 338,626 | 11.5 m |
 | air-defence | Hailstone 35 | Anti-aircraft tank | 321,283 | 8.1 m |
 | apc-tracked | Packhorse | Tracked troop carrier | 215,172 | 5.5 m |
 | recovery-tank | Anvil | Armoured recovery vehicle | 335,909 | 8.3 m |
 | bridge-layer | Causeway 60 | Armoured bridge layer | 402,850 | 10.0 m |
-| tank-light | Thistle 90 | Light tank | 269,922 | 7.9 m |
+| tank-light | Thistle 90 | Light tank | 269,802 | 7.9 m |
 | amphib-carrier | Pelican | Amphibious troop carrier | 310,769 | 8.3 m |
-| tank-heavy | Bastion 90 | Heavy tank, 1940s | 337,829 | 9.3 m |
+| tank-heavy | Bastion 90 | Heavy tank, 1940s | 337,769 | 9.3 m |
 | tank-destroyer | Badger 75 | Tank destroyer, 1940s | 239,605 | 7.3 m |
 | tank-1917 | Old Rhino | Heavy tank, 1917 | 299,484 | 7.2 m |
 | gun-towed | Longbow 105 | Field howitzer, 1940s | 48,816 | 5.5 m |
@@ -353,11 +353,11 @@ stands in `FLEET.md`. 419 pieces now.
 | pod-escape | Lifeboat 9 | Escape pod | 65,122 | 5.8 m |
 | yacht-space | Soprano | Space yacht | 123,940 | 26.5 m |
 | space-plane | Tern 3 | Space plane | 160,205 | 26.8 m |
-| alien-mothership | Seven Leaves | Alien mothership | 316,133 | 56.1 m |
+| alien-mothership | Seven Leaves | Alien mothership | 324,001 | 56.1 m |
 | ufo-saucer | Visitor 47 | Flying saucer with a round room | 151,834 | 12.2 m |
 | alien-cigar | Long Night | Alien cigar ship | 241,244 | 44.9 m |
 | alien-triangle | Quiet Delta | Alien triangle | 129,664 | 16.0 m |
-| alien-sphere | Moonstone | Alien sphere | 138,131 | 11.7 m |
+| alien-sphere | Moonstone | Alien sphere | 136,876 | 11.7 m |
 | alien-fighter | Skarab | Alien fighter | 50,028 | 10.2 m |
 | alien-walker | Heron on Stilts | Alien walker | 70,474 | 12.5 m |
 
@@ -370,7 +370,7 @@ stands in `FLEET.md`. 419 pieces now.
 | flying-police | Kestrel 07 | Flying police car | 125,648 | 6.3 m |
 | flying-ambulance | Sister Ann | Flying ambulance | 131,673 | 8.5 m |
 | flying-sport | Nightjar S | Flying sports car | 83,533 | 4.9 m |
-| flying-retro | Cloudette 58 | Flying car of the 1950s | 74,642 | 6.5 m |
+| flying-retro | Cloudette 58 | Flying car of the 1950s | 82,500 | 6.5 m |
 | flying-van | Woodpecker 6 | Flying parcel van | 114,961 | 6.2 m |
 | racing-pod | Whiplash 8 | Flying race pod | 64,766 | 6.9 m |
 | hover-bike | Dragonfly | Hover bike | 30,963 | 4.0 m |
@@ -448,8 +448,8 @@ stands in `FLEET.md`. 419 pieces now.
 | ship-tanker | Borealis Crown | Oil tanker | 325,265 | 276.8 m |
 | ship-bulk | Ironcrest | Bulk carrier | 283,025 | 192.0 m |
 | ship-gas | Arctic Halo | Gas carrier | 346,698 | 292.1 m |
-| ferry | Linden Star | Car ferry | 612,131 | 187.0 m |
-| ship-cars | Blue Quarter | Car carrier | 751,623 | 201.7 m |
+| ferry | Linden Star | Car ferry | 613,016 | 187.0 m |
+| ship-cars | Blue Quarter | Car carrier | 752,576 | 201.7 m |
 | ship-heavy | Atlas Bearer | Heavy lift ship | 265,960 | 218.0 m |
 | icebreaker | Polar Vigil | Icebreaker | 226,807 | 127.6 m |
 | ship-research | Tethys Explorer | Research ship | 173,941 | 92.9 m |
