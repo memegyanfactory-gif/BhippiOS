@@ -1143,18 +1143,23 @@ pub(crate) fn well(shop: &Shop, a: &crate::spec::Axle, floor: f64) -> Result<Geo
         ];
         g.add(tube(&spline(&p, &[], false, 4), 0.014, 8, Mat::Steel).shaded(50.0));
     }
-    let top = v(inner + 0.02, (cy + r * 0.86).min(cy + r - 0.03), a.z - 0.03);
+    // Beside the tyre, at full lock too: the wheel turns about its middle.
+    let (ring, wire) = (0.036, 0.0055);
+    let beside = a.w * 0.5 + 0.005 + ring + wire;
+    let front = a.z > 0.0;
+    let beside = if front { beside / 34.0f64.to_radians().cos() } else { beside };
+    let (x, z) = (a.x - beside, if front { a.z } else { a.z - 0.03 });
+    let top = v((inner + 0.02).min(x), (cy + r * 0.86).min(cy + r - 0.03), z);
     // The spring has to find room below a low skin as well.
     let top = [-0.05, 0.05]
         .iter()
         .fold(top, |t, dx| v(t.x, t.y.min(under(t + X * *dx + Y * 0.03).y - 0.03), t.z));
-    // One that steers turns beside it.
-    let away = if a.lock > 0.0 { 0.045 } else { 0.0 };
-    let low = hub + v(-0.02 - away, -0.07, -0.03);
+    let low = v((hub.x - 0.02).min(x + (x - top.x) * 1.5), hub.y - 0.07, z);
     let along = (top - low).unit();
     let put = |t: f64| low.lerp(top, t);
-    g.add(tube(&[put(0.0), put(0.5)], 0.024, 12, Mat::Dark).shaded(50.0));
-    g.add(tube(&[put(0.45), put(1.0)], 0.011, 10, Mat::Chrome).shaded(50.0));
+    g.add(tube(&[low - X * 0.012, v(hub.x, low.y, low.z)], 0.019, 10, Mat::Steel).shaded(50.0));
+    g.add(tube(&[put(0.0), put(0.5)], 0.022, 12, Mat::Dark).shaded(50.0));
+    g.add(tube(&[put(0.45), put(1.0)], 0.009, 10, Mat::Chrome).shaded(50.0));
     let (u, w) = {
         let u = along.cross(Z).unit();
         (u, along.cross(u))
@@ -1165,9 +1170,9 @@ pub(crate) fn well(shop: &Shop, a: &crate::spec::Axle, floor: f64) -> Result<Geo
         .map(|i| {
             let t = i as f64 / steps as f64;
             let (s, c) = (t * turns * std::f64::consts::TAU).sin_cos();
-            put(mix(0.38, 0.97, t)) + u * (c * 0.047) + w * (s * 0.047)
+            put(mix(0.38, 0.97, t)) + u * (c * ring) + w * (s * ring)
         })
         .collect();
-    g.add(tube(&coil, 0.0065, 6, Mat::Caliper).shaded(60.0));
+    g.add(tube(&coil, wire, 6, Mat::Caliper).shaded(60.0));
     Ok(g)
 }

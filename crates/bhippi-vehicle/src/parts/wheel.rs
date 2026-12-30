@@ -637,7 +637,7 @@ fn cover(w: &Wheel, x: f64, r: f64) -> Geo {
     }
     let (ribbons, long) = font::ribbons(&w.cap, 0.2, 0.0);
     let h = r * 0.30;
-    for l in ribbons.iter().filter(|l| l.len() > 1) {
+    for l in ribbons.iter().filter(|l| l.len() > 1).map(|l| short(l, 0.2)) {
         let s = grid(l.len() - 1, 1, Mat::Dark, |i, j| {
             let q = l[i][j];
             let (y, z) = ((q[1] - 0.5) * h, -(q[0] - long / 2.0) * h);
@@ -647,6 +647,21 @@ fn cover(w: &Wheel, x: f64, r: f64) -> Geo {
         g.add(if s.face_normal(s.q[0]).x > 0.0 { s } else { s.flipped() });
     }
     g
+}
+
+/// A letter's stroke in pieces no longer than `most`: a long one would sink
+/// into a dome between its ends.
+fn short(stroke: &[[[f64; 2]; 2]], most: f64) -> Vec<[[f64; 2]; 2]> {
+    let mut out = vec![stroke[0]];
+    for w in stroke.windows(2) {
+        let far = |k: usize| (w[1][k][0] - w[0][k][0]).hypot(w[1][k][1] - w[0][k][1]);
+        let n = (far(0).max(far(1)) / most).ceil().max(1.0);
+        out.extend(
+            (1..=n as usize)
+                .map(|i| [0, 1].map(|k| [0, 1].map(|d| mix(w[0][k][d], w[1][k][d], i as f64 / n)))),
+        );
+    }
+    out
 }
 
 /// The white band on the tyre's side: it follows the wall a hair above it.
