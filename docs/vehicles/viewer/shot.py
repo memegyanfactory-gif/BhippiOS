@@ -88,10 +88,29 @@ class Line:
                 self.log.append(m['params']['entry']['text'])
 
 
+def turn(places=int(os.environ.get('BHIPPI_BROWSERS', 2))):
+    """Waits for one of the places: more browsers at once and the PC's own screen lags."""
+    files = [open(Path(tempfile.gettempdir()) / f'bhippi-browser-{i}.lock', 'w') for i in range(max(places, 1))]
+    while True:
+        for f in files:
+            try:
+                if os.name == 'nt':
+                    import msvcrt
+                    msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return f
+            except OSError:
+                pass
+        time.sleep(0.2)
+
+
 def shots(jobs, w=1600, h=900, angle='d3d11' if os.name == 'nt' else 'default', wait=60, before=None):
     exe = next((b for b in BROWSERS if os.path.exists(b)), None)
     if not exe:
         raise SystemExit('No Edge or Chrome was found.')
+    place = turn()
     home = tempfile.mkdtemp(prefix='bhippi-shot-')
     p = subprocess.Popen([exe, '--headless=new', f'--user-data-dir={home}', '--remote-debugging-port=0', f'--use-angle={angle}', '--ignore-gpu-blocklist', '--mute-audio', '--no-first-run', '--no-default-browser-check',
                           '--disable-extensions', '--disable-sync', '--hide-scrollbars', '--force-device-scale-factor=1', f'--window-size={w},{h}', 'about:blank'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
