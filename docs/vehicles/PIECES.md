@@ -409,13 +409,13 @@ stands in `FLEET.md`. 419 pieces now.
 | boat-gondola | Colomba | Gondola | 62,714 | 11.3 m |
 | jetski-stand | Sprat 800 R | Stand-up jet ski | 31,871 | 2.5 m |
 | jetski-wake | Mako Wake 230 | Tow jet ski | 60,373 | 3.7 m |
-| sail-catamaran | Pelican 46 | Sailing catamaran | 174,640 | 23.2 m |
-| yacht-super | Aurelian 74 | Superyacht | 634,285 | 75.8 m |
-| boat-hovercraft | Breeze 10 | Hovercraft | 106,802 | 10.4 m |
-| boat-houseboat | Lantern House | Houseboat | 293,154 | 14.9 m |
-| boat-narrow | Rosie Fern | Narrowboat | 163,757 | 17.3 m |
+| sail-catamaran | Pelican 46 | Sailing catamaran | 174,676 | 23.2 m |
+| yacht-super | Aurelian 74 | Superyacht | 634,413 | 75.8 m |
+| boat-hovercraft | Breeze 10 | Hovercraft | 106,838 | 10.4 m |
+| boat-houseboat | Lantern House | Houseboat | 293,178 | 14.9 m |
+| boat-narrow | Rosie Fern | Narrowboat | 163,773 | 17.3 m |
 | boat-hydroplane | Thunder Jay | Racing hydroplane | 50,161 | 9.7 m |
-| boat-hydrofoil | Silver Heron 27 | Passenger hydrofoil | 206,704 | 27.4 m |
+| boat-hydrofoil | Silver Heron 27 | Passenger hydrofoil | 206,758 | 27.4 m |
 | boat-dragon | Jade Current | Dragon boat | 120,970 | 14.7 m |
 | boat-longship | Wave Serpent | Longship | 300,499 | 23.5 m |
 | sail-junk | Red Lantern | Junk | 189,645 | 24.4 m |
@@ -472,11 +472,11 @@ stands in `FLEET.md`. 419 pieces now.
 | telehandler | Mantis 17 | Telescopic handler | 122,614 | 6.0 m |
 | forklift | Ox 25 | Forklift | 72,498 | 3.5 m |
 | tractor | Clover 240 | Farm tractor | 150,141 | 5.3 m |
-| combine | Goldfield 900 | Combine harvester | 167,436 | 9.9 m |
+| combine | Goldfield 900 | Combine harvester | 170,604 | 9.9 m |
 | sprayer | Dragonfly 36 | Field sprayer | 128,716 | 6.7 m |
 | harvester | Lynx H8 | Forest harvester | 154,296 | 11.0 m |
 | snow-groomer | Alpina 500 | Snow groomer | 146,318 | 8.0 m |
-| crane-mobile | Giraffe 100 | Mobile crane | 216,817 | 11.9 m |
+| crane-mobile | Giraffe 100 | Mobile crane | 227,343 | 12.5 m |
 | crane-crawler | Marabou 250 | Crawler crane | 97,609 | 29.3 m |
 | truck-mining | Mammoth 400 | Mining truck | 188,823 | 13.0 m |
 | dumper | Camel 40 | Articulated dump truck | 171,075 | 11.2 m |
