@@ -1469,6 +1469,10 @@ pub enum Part {
         rail_m: String,
     },
     House(House),
+    /// Something filled: a pillow, a cushion, a mattress, a soft panel.
+    Pillow(crate::parts::cloth::Pillow),
+    /// Cloth laid over something or hung up: quilt, throw, towel, curtain.
+    Drape(crate::parts::cloth::Drape),
     /// A wall of a building or a plane of its roof, with openings.
     Wall(crate::parts::wall::Wall),
     /// A moulding along the walls: cornice, plinth, gutter, skirting.
@@ -1491,10 +1495,6 @@ pub enum Part {
     /// looks to its right.
     Along {
         parts: Vec<Part>,
-    /// Something filled: a pillow, a cushion, a mattress, a soft panel.
-    Pillow(crate::parts::cloth::Pillow),
-    /// Cloth laid over something or hung up: quilt, throw, towel, curtain.
-    Drape(crate::parts::cloth::Drape),
         p: Vec<Vec<f64>>,
         #[serde(default)]
         v: Option<Side>,
