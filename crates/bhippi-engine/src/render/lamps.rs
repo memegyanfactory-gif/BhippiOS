@@ -4,12 +4,13 @@
 //! as many as there is room for.
 use bhippi_formats::{LampFunction, LampLight, LampShape, LampSide, Model};
 
-use super::views::Bounds;
+use super::views::{self, Bounds};
 use super::{GameRenderer, Light, LightKind, M4, MeshRenderer, V3, math};
 use crate::lamps::{self, Lamps, Shown};
 use crate::world::{Entity, World};
 
 /// A light and where it stands: one of the scene, or one a lamp throws.
+#[derive(Clone)]
 pub(super) struct Source {
     pub light: Light,
     pub at: V3,
@@ -147,6 +148,41 @@ pub(super) fn rays(model: &Model, bounds: Bounds) -> Vec<Ray> {
             size: of[0].radius,
             place,
         }));
+    }
+    out
+}
+
+/// A lamp in a room.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Room {
+    /// The box around what shines.
+    pub at: Bounds,
+    pub hue: V3,
+}
+
+/// The lamps in the rooms of a building: the materials of those end in `_in`.
+pub(super) fn rooms(model: &Model) -> Vec<Room> {
+    /// What shines this near to each other is one lamp.
+    const ONE: f32 = 0.12;
+    let near =
+        |a: &Bounds, b: &Bounds| (0..3).all(|k| a[0][k] - ONE < b[1][k] && b[0][k] - ONE < a[1][k]);
+    let mut out: Vec<Room> = Vec::new();
+    for mesh in &model.meshes {
+        let of = mesh.material.and_then(|m| model.materials.get(m));
+        let Some(m) = of.filter(|m| m.name.ends_with("_in")) else { continue };
+        let Some(light) = m.lamp.and_then(|l| l.gives(LampFunction::Day)) else { continue };
+        let hue = tint(light);
+        for t in mesh.indices.as_chunks::<3>().0 {
+            let mut at = [mesh.positions[t[0] as usize]; 2];
+            for i in &t[1..] {
+                at = views::join(Some(at), [mesh.positions[*i as usize]; 2]).unwrap_or(at);
+            }
+            // It may lie between two that were apart so far.
+            while let Some(i) = out.iter().position(|r| near(&r.at, &at)) {
+                at = views::join(Some(at), out.swap_remove(i).at).unwrap_or(at);
+            }
+            out.push(Room { at, hue });
+        }
     }
     out
 }

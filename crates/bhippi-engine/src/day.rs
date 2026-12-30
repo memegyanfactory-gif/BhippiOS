@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::render::Sky;
 use crate::render::math::{self, V3};
-use crate::world::SceneComponent;
+use crate::world::{SceneComponent, World};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, default)]
@@ -185,6 +185,11 @@ impl Day {
             awake: awake(self.hour),
         }
     }
+}
+
+/// How much of a night it is in a world, 0 to 1.
+pub(crate) fn night(world: &World) -> f32 {
+    world.query::<Day>().next().map_or(0.0, |(_, day)| day.light().night)
 }
 
 #[cfg(test)]

@@ -20,6 +20,7 @@ pub mod moves;
 pub mod particles;
 pub mod physics;
 pub mod physics2d;
+pub mod places;
 pub mod render;
 pub mod script;
 pub mod sim;

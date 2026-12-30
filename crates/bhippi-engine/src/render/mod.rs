@@ -445,6 +445,8 @@ struct GpuModel {
     rays: Vec<lamps::Ray>,
     /// The lamps one can look into.
     flares: Vec<glare::Flare>,
+    /// The lamps in its rooms, when it is a building.
+    rooms: Vec<lamps::Room>,
     /// Its materials' pictures: held here so that other models find them.
     #[cfg_attr(not(test), expect(dead_code, reason = "it only has to be there"))]
     pictures: Vec<Arc<maker::Picture>>,
@@ -1300,6 +1302,7 @@ impl GameRenderer {
                 bounds,
                 rays,
                 flares,
+                rooms: Vec::new(),
                 pictures,
             };
             r.shapes.insert(p, model);
@@ -1695,7 +1698,7 @@ impl GameRenderer {
             // A flat view has nothing behind it.
             let ahead = if flat { [0.0; 3] } else { look.eye.forward };
             let mut all = self.lamp_light(world, look.eye.pos, ahead, dark);
-            all.extend(self.street_lamps(&look.eye));
+            all.extend(self.night_lamps(world, &look.eye));
             all
         } else {
             Vec::new()

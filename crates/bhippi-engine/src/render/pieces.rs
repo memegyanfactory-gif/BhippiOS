@@ -33,7 +33,10 @@ const LEAST: f32 = 1.1;
 pub(super) const SHADOWS: f32 = 240.0;
 /// How many street lamps throw light at a time, and how far.
 const LAMPS: usize = 10;
-const LAMP_REACH: f32 = 17.0;
+const LAMP_REACH: f32 = 24.0;
+/// How many lamps in rooms do, and how many of those throw shadows.
+const ROOMS: usize = 6;
+const ROOMS_CAST: usize = 3;
 
 /// Which version is drawn for a radius of so many pixels.
 pub(super) fn version(pixels: f32) -> usize {
@@ -732,11 +735,82 @@ impl GameRenderer {
         }
     }
 
-    /// The street lamps near the eye: at night they light what is around.
-    pub(super) fn street_lamps(&self, eye: &Eye) -> Vec<Source> {
+    /// The lamps of a world that light what is around the eye at night: those
+    /// in the rooms of the houses near by, and those of the street.
+    pub(super) fn night_lamps(&self, world: &World, eye: &Eye) -> Vec<Source> {
         let Some(pieces) = self.pieces.as_ref().filter(|p| p.night[0] > 0.02) else {
             return Vec::new();
         };
+        let mut out = self.room_lamps(world, eye, pieces.night[0]);
+        let most = LAMPS - out.len().min(LAMPS / 2);
+        out.extend(self.street_lamps(pieces, eye, most));
+        out
+    }
+
+    /// The lamps in the rooms nearest to the eye.
+    fn room_lamps(&self, world: &World, eye: &Eye, night: f32) -> Vec<Source> {
+        let mut found: Vec<(f32, V3, f32, V3)> = Vec::new();
+        for (e, _) in world.query::<Stands>() {
+            let file = world.get::<MeshRenderer>(e).and_then(|m| m.model.as_deref());
+            let Some(Some(model)) = file.and_then(|f| self.models.get(f)) else { continue };
+            let m = world.world_matrix(e);
+            for room in &model.rooms {
+                let [lo, hi] = room.at;
+                let middle = math::scale(math::add(lo, hi), 0.5);
+                let at = math::point(&m, middle);
+                let off = math::sub(at, eye.pos);
+                // Another floor is as good as farther off.
+                let far = math::dot(off, off).sqrt() + (off[1].abs() - 1.6).max(0.0) * 3.0;
+                let below = middle[1] - lo[1] + 0.05;
+                found.push((far, at, below, room.hue));
+            }
+        }
+        found.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let end = found.get(ROOMS).map_or(f32::MAX, |f| f.0);
+        found.truncate(ROOMS);
+        let lights = found.into_iter().enumerate().flat_map(|(i, (far, at, below, color))| {
+            let there = ((end - far) / (end * 0.2)).clamp(0.0, 1.0) * night;
+            let round = Source {
+                light: Light {
+                    kind: LightKind::Point,
+                    color,
+                    intensity: 2.4 * there,
+                    range: 4.6,
+                    shadows: false,
+                    ..Light::default()
+                },
+                at,
+                ahead: [0.0, -1.0, 0.0],
+                kind: lamps::POINT,
+                baked: false,
+            };
+            // What it throws down casts shadows and stays in its room.
+            let down = (i < ROOMS_CAST).then(|| Source {
+                light: Light {
+                    kind: LightKind::Spot,
+                    color,
+                    intensity: 5.0 * there,
+                    range: 8.0,
+                    inner_angle: 55.0,
+                    outer_angle: 78.0,
+                    shadows: true,
+                    size: Some(0.1),
+                    ..Light::default()
+                },
+                at: [at[0], at[1] - below, at[2]],
+                kind: lamps::SPOT,
+                ..round.clone()
+            });
+            let less = if down.is_some() { 0.35 } else { 1.0 };
+            let mut round = round;
+            round.light.intensity *= less;
+            [Some(round), down].into_iter().flatten()
+        });
+        lights.collect()
+    }
+
+    /// The street lamps near the eye.
+    fn street_lamps(&self, pieces: &Pieces, eye: &Eye, most: usize) -> Vec<Source> {
         let mut found: Vec<(f32, V3, [f32; 3])> = Vec::new();
         for kind in &pieces.kinds {
             let Some((from, light)) = kind.light else { continue };
@@ -753,24 +827,27 @@ impl GameRenderer {
         }
         found.sort_by(|a, b| a.0.total_cmp(&b.0));
         // The last ones fade, so that none comes or goes at once.
-        let end = found.get(LAMPS).map_or(90.0, |f| f.0).max(1.0);
-        found.truncate(LAMPS);
+        let end = found.get(most).map_or(90.0, |f| f.0).max(1.0);
+        found.truncate(most);
         found
             .into_iter()
             .map(|(far, at, color)| {
                 let there = ((end - far) / (end * 0.25)).clamp(0.0, 1.0);
                 Source {
+                    // Its hood keeps the light on the street.
                     light: Light {
-                        kind: LightKind::Point,
+                        kind: LightKind::Spot,
                         color,
-                        intensity: 26.0 * pieces.night[0] * there,
+                        intensity: 85.0 * pieces.night[0] * there,
                         range: LAMP_REACH,
+                        inner_angle: 38.0,
+                        outer_angle: 74.0,
                         shadows: false,
                         ..Light::default()
                     },
                     at,
                     ahead: [0.0, -1.0, 0.0],
-                    kind: lamps::POINT,
+                    kind: lamps::SPOT,
                     baked: false,
                 }
             })

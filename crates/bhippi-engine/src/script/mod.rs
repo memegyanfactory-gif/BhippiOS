@@ -20,6 +20,7 @@ pub mod dts;
 mod lamps;
 mod land;
 mod moves;
+mod places;
 pub mod transpile;
 mod wear;
 
@@ -375,6 +376,7 @@ impl ScriptHost {
             lamps::install(&ctx, &frame)?;
             moves::install(&ctx, &frame)?;
             land::install(&ctx, &frame)?;
+            places::install(&ctx, &frame)?;
             ctx.eval::<(), _>(PRELUDE)?;
             Ok(())
         })

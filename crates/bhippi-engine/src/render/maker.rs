@@ -143,6 +143,7 @@ impl Maker {
             .unwrap_or_default();
         // It looks at the lamps' meshes, which go to the parts.
         let (rays, flares) = (lamps::rays(&m, bounds), glare::flares(&m));
+        let rooms = lamps::rooms(&m);
         let mut parts: Vec<Part> = Vec::with_capacity(m.meshes.len());
         // Which part each mesh became.
         let mut became: Vec<Option<usize>> = Vec::with_capacity(m.meshes.len());
@@ -179,7 +180,7 @@ impl Maker {
         }
         let far = bhippi_formats::far::is_far(path);
         let pictures = pictures.into_values().collect();
-        Ok(GpuModel { rig, far, parts, materials, bounds, rays, flares, pictures })
+        Ok(GpuModel { rig, far, parts, materials, bounds, rays, flares, rooms, pictures })
     }
 
     /// The pictures of a model, by their number and whether they are used as

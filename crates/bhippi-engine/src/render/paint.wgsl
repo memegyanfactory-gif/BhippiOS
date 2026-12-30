@@ -330,8 +330,11 @@ fn finished(in: MeshOut, plain: Place) -> Place {
     let object = objects[in.id & OBJECT];
     let made_of = u32(object.worn.y);
     let has = u32(object.worn.z);
-    let level = unpack4x8unorm(object.core.w);
+    var level = unpack4x8unorm(object.core.w);
     let face = s.on.plane;
+    // Rain wets what lies open to the sky (`rained` in game.wgsl).
+    let wets = smoothstep(0.30, 0.75, s.occlusion) * smoothstep(-0.35, 0.30, face.y);
+    level.w = max(level.w, frame.weather.x * wets);
     var p: Paint;
     p.coat = object.coat.x * s.left;
     p.coat_rough = clamp(object.coat.y, 0.02, 1.0);

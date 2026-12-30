@@ -511,3 +511,62 @@ fn engine_land_knows_the_ground_and_what_goes_about() {
     assert_eq!(logs.last().unwrap(), "undefined 0 0");
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// A chair in the world and one in the scene, both turned to the side.
+#[test]
+fn engine_places_finds_where_one_can_sit() {
+    use crate::land::Landscape;
+    use crate::render::MeshRenderer;
+    use bhippi_formats::glb_scene::{
+        Scene, SceneMaterial, SceneMesh, SceneNode, SceneView, write_scene,
+    };
+    let dir = std::env::temp_dir().join(format!("bhippi-script-places-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("assets/pieces")).unwrap();
+    let up = [0.0, 1.0, 0.0];
+    let mesh = SceneMesh {
+        positions: vec![[0.0, 0.5, 0.0], [0.0, 0.5, 0.4], [0.4, 0.5, 0.0]],
+        normals: vec![up; 3],
+        indices: vec![0, 1, 2],
+        ..SceneMesh::default()
+    };
+    let view = |name: &str, at, to| SceneView { name: name.into(), at, to };
+    let glb = write_scene(&Scene {
+        name: "chair".into(),
+        materials: vec![SceneMaterial::default()],
+        nodes: vec![SceneNode { name: "body".into(), meshes: vec![mesh], ..SceneNode::default() }],
+        views: vec![
+            view("@sit", [0.0, 0.45, 0.1], [0.0, 0.45, 1.1]),
+            view("@loot", [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]),
+            view("From above", [0.0, 2.0, 0.0], [0.0, 0.0, 0.1]),
+        ],
+        ..Scene::default()
+    });
+    std::fs::write(dir.join("assets/pieces/chair.glb"), glb.unwrap()).unwrap();
+    let text = r#"{"size":[100,100],"ground":{"step":50},
+        "sets":[{"id":"chair","at":[[10,0,0,90],[40,0,0]]},{"id":"nothing","at":[[10,0,0]]}]}"#;
+    std::fs::write(dir.join("town.json"), text).unwrap();
+    let mut w = World::default();
+    let e = w.spawn();
+    w.insert(e, Landscape { file: "town.json".into(), ..Default::default() });
+    let chair = w.spawn();
+    w.insert(chair, crate::world::Name("chair".into()));
+    w.insert(chair, crate::world::Transform { translation: [0.0, 1.0, 0.0], ..Default::default() });
+    let model = Some("assets/pieces/chair.glb".to_string());
+    w.insert(chair, MeshRenderer { model, ..Default::default() });
+    let mut host = ScriptHost::new(1).unwrap();
+    host.set_project(&dir);
+    let code = r#"export function onStart() {
+        const round = (p) => [p.kind, ...p.at.map((v) => Math.round(v * 100) / 100), Math.round(p.yaw)].join(" ");
+        const chair = engine.find("chair");
+        engine.log(engine.places.of(chair).map(round).join());
+        const near = engine.places.near([8, 0, 0], 11, "sit");
+        engine.log(near.map((p) => `${round(p)} ${p.piece ?? p.id === chair}`).join());
+        engine.log([[8, 0, 0], [90, 0, 0]].map((at) => engine.places.near(at).length).join());
+    }"#;
+    host.load("scripts/a.ts", code).unwrap();
+    let logs = host.update(&mut w, &Registry::default(), &Default::default(), 1.0 / 60.0).unwrap();
+    let want =
+        ["sit 0 1.45 0.1 0,loot 0 1 0 90", "sit 10.1 0.45 0 90 chair,sit 0 1.45 0.1 0 true", "4,0"];
+    assert_eq!(logs, want);
+    std::fs::remove_dir_all(&dir).ok();
+}

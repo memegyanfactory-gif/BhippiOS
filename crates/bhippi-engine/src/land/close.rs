@@ -11,6 +11,7 @@ use rapier3d::prelude::{ColliderHandle, Pose, Ray, SharedShape, Vector};
 
 use super::{Land, Landscape, solid};
 use crate::anim::{self, Rig, Rigs};
+use crate::lamps::Lamps;
 use crate::moves::{self, Moves};
 use crate::physics::{Character, Physics3d};
 use crate::render::math::{self, M4, V3};
@@ -42,6 +43,8 @@ pub struct Stands {
 #[derive(Debug)]
 pub(crate) struct Body {
     rig: Arc<Rig>,
+    /// It has lamps in its rooms.
+    rooms: bool,
     /// What stays where it is.
     still: Option<Hard>,
     leaves: Vec<Leaf>,
@@ -117,7 +120,9 @@ impl Body {
                 half: math::scale(math::sub(hi, lo), 0.5),
             })
             .collect();
-        Some(Self { rig: Arc::new(rig), still: solid::shape(still.into_iter()).map(Hard), leaves })
+        let rooms = model.materials.iter().any(|m| m.lamp.is_some() && m.name.ends_with("_in"));
+        let still = solid::shape(still.into_iter()).map(Hard);
+        Some(Self { rig: Arc::new(rig), rooms, still, leaves })
     }
 
     /// Where each of its leaves is by now, in its own coordinates.
@@ -324,6 +329,16 @@ impl Close {
             world.insert(e, moves.unwrap_or(Moves { auto: false, over: 0.8, ..Moves::default() }));
             world.insert(e, Stands { set: key.0, seat: key.1, body: body.clone() });
             self.here.insert(key, Here::new(world, physics, e, body, key));
+        }
+        // Somebody is at home.
+        let dark = crate::day::night(world) > 0.02;
+        for here in self.here.values().filter(|h| h.body.rooms) {
+            if dark && !world.has::<Lamps>(here.entity) {
+                let lamps = Lamps { auto: false, real_lights: false, ..Lamps::default() };
+                world.insert(here.entity, lamps);
+            } else if !dark {
+                world.remove::<Lamps>(here.entity);
+            }
         }
     }
 }

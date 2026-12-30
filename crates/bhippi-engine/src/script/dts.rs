@@ -243,7 +243,22 @@ declare const engine: {
     /** How many kinds of its pieces have a model, of how many. */
     pieces(): { ready: number; all: number };
   };
+  /** The places on models that a game can use, as their files list them. */
+  places: {
+    /** Those on an entity's model. */
+    of(id: EntityId): UsablePlace[];
+    /** All within `reach` metres (10), the nearest first: on entities (`id`)
+     *  and on the pieces of the world (`piece`), of one kind or of all. */
+    near(at: [number, number, number], reach?: number, kind?: UsablePlace["kind"]):
+      (UsablePlace & { distance: number; id?: EntityId; piece?: string })[];
+  };
 };
+
+/** Where one sits or lies, where something to find may be, what gives cover,
+ *  where one climbs. `yaw`: which way one looks there, in degrees, 0 along
+ *  +z, 90 along +x. */
+type UsablePlace = { kind: "sit" | "lie" | "loot" | "cover" | "climb";
+  at: [number, number, number]; yaw: number };
 
 type WearLevels = { mud: number; dust: number; scratches: number; water: number };
 
