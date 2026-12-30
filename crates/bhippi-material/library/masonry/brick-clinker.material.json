@@ -1,0 +1,39 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Dark clinker",
+ "kind": "masonry",
+ "family": "brick",
+ "order": 503,
+ "about": "Bricks burnt till they are nearly glass: blue-black, purple, brown.",
+ "show": {
+  "shape": "sphere",
+  "size": 1.2,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "brick",
+   "rough": [
+    -0.22,
+    0.95
+   ],
+   "vary": 0.25,
+   "set": {
+    "old": 0.25,
+    "smear": 0.12,
+    "lime": 0.12,
+    "soot": 0.2,
+    "smooth_": 0.35,
+    "tones": 0.75,
+    "joint": 0.6
+   },
+   "colors": {
+    "main": "#463f40",
+    "second": "#303034",
+    "third": "#57463f",
+    "mortar": "#67625b"
+   }
+  }
+ ]
+}

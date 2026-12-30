@@ -1,0 +1,39 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Cracked concrete",
+ "kind": "masonry",
+ "family": "concrete",
+ "order": 513,
+ "about": "Old concrete with cracks, stains and white bloom.",
+ "show": {
+  "shape": "sphere",
+  "size": 1.8,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "concrete",
+   "vary": 0.35,
+   "set": {
+    "cracks_": 0.85,
+    "holes": 0.45,
+    "runs": 0.6,
+    "stains": 0.8,
+    "sand": 0.7
+   }
+  },
+  {
+   "surface": "stains",
+   "set": {
+    "bloom": 0.55
+   },
+   "mask": {
+    "amount": 0.6,
+    "noise": 0.5,
+    "noise_size": 1.5,
+    "contrast": 0.6
+   }
+  }
+ ]
+}

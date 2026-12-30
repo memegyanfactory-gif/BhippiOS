@@ -1,0 +1,26 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Smooth plaster",
+ "kind": "masonry",
+ "family": "plaster",
+ "order": 520,
+ "about": "Wall plaster, smoothed by hand.",
+ "show": {
+  "shape": "sphere",
+  "size": 1.4,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "plaster",
+   "vary": 0.25,
+   "set": {
+    "rough_cast": 0,
+    "trowel": 0.3,
+    "cracks_": 0.08,
+    "stains": 0.18
+   }
+  }
+ ]
+}

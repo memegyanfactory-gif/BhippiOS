@@ -1,0 +1,25 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Board-marked concrete",
+ "kind": "masonry",
+ "family": "concrete",
+ "order": 511,
+ "about": "Concrete that kept the grain and the seams of its boards.",
+ "show": {
+  "shape": "sphere",
+  "size": 1.4,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "concrete",
+   "vary": 0.3,
+   "set": {
+    "boards": 1,
+    "holes": 0.3,
+    "runs": 0.5
+   }
+  }
+ ]
+}

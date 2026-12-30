@@ -1,0 +1,26 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Old asphalt",
+ "kind": "ground",
+ "family": "roads",
+ "order": 661,
+ "about": "Grey asphalt with bare stones, cracks and tar.",
+ "show": {
+  "shape": "sphere",
+  "size": 1.7,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "asphalt",
+   "vary": 0.35,
+   "set": {
+    "worn": 0.95,
+    "stains": 0.5,
+    "cracks_": 0.75,
+    "tar": 0.5
+   }
+  }
+ ]
+}

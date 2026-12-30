@@ -1,0 +1,31 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Wet rock",
+ "kind": "stones",
+ "family": "rock",
+ "order": 444,
+ "about": "Dark rock with water running over it.",
+ "show": {
+  "shape": "sphere",
+  "size": 2.6,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "rock",
+   "vary": 0.3,
+   "set": {
+    "ledges": 0.6,
+    "wet": 0.9,
+    "iron": 0.3,
+    "lichen": 0.05
+   },
+   "colors": {
+    "main": "#625c54",
+    "dark": "#2f2b28",
+    "light": "#857d72"
+   }
+  }
+ ]
+}

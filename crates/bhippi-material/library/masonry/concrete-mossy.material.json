@@ -1,0 +1,58 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Mossy concrete",
+ "kind": "masonry",
+ "family": "concrete",
+ "order": 514,
+ "about": "Concrete in the shade: green film, moss where water stays.",
+ "show": {
+  "shape": "sphere",
+  "size": 1.8,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "concrete",
+   "vary": 0.35,
+   "set": {
+    "cracks_": 0.6,
+    "holes": 0.5,
+    "runs": 0.7,
+    "stains": 0.9,
+    "sand": 0.7
+   }
+  },
+  {
+   "surface": "stains",
+   "set": {
+    "clouds": 0.9
+   },
+   "colors": {
+    "main": "#3f4032"
+   },
+   "mask": {
+    "amount": 0.75,
+    "noise": 0.5,
+    "noise_size": 1.3,
+    "contrast": 0.6
+   }
+  },
+  {
+   "surface": "moss",
+   "size": 0.35,
+   "mask": {
+    "amount": -0.2,
+    "up": 0.95,
+    "hollows": 0.6,
+    "noise": 0.9,
+    "noise_size": 1.0,
+    "contrast": 0.2
+   },
+   "blend": {
+    "fill": 0.6,
+    "lift": 5
+   }
+  }
+ ]
+}

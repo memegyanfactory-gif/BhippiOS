@@ -1,0 +1,25 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Lawn",
+ "kind": "ground",
+ "family": "grass",
+ "order": 640,
+ "about": "A lawn, mown short.",
+ "show": {
+  "shape": "sphere",
+  "size": 0.6,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "grass",
+   "size": 0.5,
+   "vary": 0.3,
+   "set": {
+    "long_": 0.35,
+    "dry": 0.12
+   }
+  }
+ ]
+}

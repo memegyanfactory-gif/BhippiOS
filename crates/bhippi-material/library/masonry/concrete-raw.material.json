@@ -3,28 +3,20 @@
  "version": 2,
  "name": "Raw concrete",
  "kind": "masonry",
- "about": "Poured concrete with air holes and run-down dirt.",
+ "family": "concrete",
  "order": 510,
+ "about": "Poured concrete with a few air holes, clouds of damp and run-down dirt.",
+ "show": {
+  "shape": "sphere",
+  "size": 1.8,
+  "rise": 1
+ },
  "layers": [
   {
    "surface": "concrete",
+   "vary": 0.3,
    "set": {
-    "boards": 0.0,
-    "cracks_": 0.4
-   }
-  },
-  {
-   "surface": "grime",
-   "size": 1.8,
-   "colors": {
-    "main": "#3a352d"
-   },
-   "mask": {
-    "amount": 0.2,
-    "noise": 1,
-    "noise_size": 1.4,
-    "streaks": 0.9,
-    "contrast": 0.7
+    "runs": 0.5
    }
   }
  ]

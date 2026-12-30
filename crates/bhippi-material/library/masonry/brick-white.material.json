@@ -1,0 +1,50 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Whitewashed brick",
+ "kind": "masonry",
+ "family": "brick",
+ "order": 504,
+ "about": "Bricks under many coats of lime wash that chips and lets the red through.",
+ "show": {
+  "shape": "sphere",
+  "size": 1.2,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "brick",
+   "vary": 0.3,
+   "set": {
+    "old": 0.7,
+    "smear": 0.4,
+    "soot": 0.2,
+    "smooth_": 0.1,
+    "joint": 0.4
+   }
+  },
+  {
+   "surface": "plaster",
+   "size": 1.1,
+   "deep": 0.0016,
+   "set": {
+    "rough_cast": 0.1,
+    "trowel": 0.1,
+    "cracks_": 0.1,
+    "stains": 0.45,
+    "peel": 0,
+    "gone": 0.4
+   },
+   "colors": {
+    "main": "#c9c5bb",
+    "dark": "#7d7462"
+   },
+   "mask": {
+    "amount": 1
+   },
+   "blend": {
+    "lift": 0.5
+   }
+  }
+ ]
+}

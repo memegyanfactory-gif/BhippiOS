@@ -1,0 +1,30 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Black slate",
+ "kind": "stones",
+ "family": "layered stone",
+ "order": 431,
+ "about": "Dark slate, silky, with fine steps.",
+ "show": {
+  "shape": "sphere",
+  "size": 1.2,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "slate",
+   "vary": 0.2,
+   "set": {
+    "iron": 0.05,
+    "silk": 0.75,
+    "tones": 0.35
+   },
+   "colors": {
+    "main": "#2f3134",
+    "second": "#38393a",
+    "light": "#5b5e62"
+   }
+  }
+ ]
+}

@@ -1,0 +1,33 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Red desert rock",
+ "kind": "stones",
+ "family": "rock",
+ "order": 442,
+ "about": "Red sandstone cliff, worn by wind.",
+ "show": {
+  "shape": "sphere",
+  "size": 2.6,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "rock",
+   "vary": 0.3,
+   "set": {
+    "ledges": 1,
+    "cracks_": 0.3,
+    "iron": 0.5,
+    "lichen": 0,
+    "grains": 0.8
+   },
+   "colors": {
+    "main": "#7f5c4b",
+    "dark": "#4a3229",
+    "light": "#9f7d66",
+    "iron": "#6a4538"
+   }
+  }
+ ]
+}

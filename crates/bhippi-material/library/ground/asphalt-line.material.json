@@ -1,0 +1,26 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Asphalt with a painted line",
+ "kind": "ground",
+ "family": "roads",
+ "order": 663,
+ "about": "Road paint, worn by tyres.",
+ "show": {
+  "shape": "sphere",
+  "size": 1.7,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "asphalt",
+   "vary": 0.3,
+   "set": {
+    "worn": 0.65,
+    "line": 0.62,
+    "stains": 0.4,
+    "cracks_": 0.3
+   }
+  }
+ ]
+}

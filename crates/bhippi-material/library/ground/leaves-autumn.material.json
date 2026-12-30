@@ -1,0 +1,24 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Autumn leaves",
+ "kind": "ground",
+ "family": "leaves",
+ "order": 630,
+ "about": "Beech and oak leaves, freshly fallen.",
+ "show": {
+  "shape": "sphere",
+  "size": 0.9,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "leaves",
+   "vary": 0.2,
+   "set": {
+    "fresh": 0.8,
+    "much": 0.95
+   }
+  }
+ ]
+}

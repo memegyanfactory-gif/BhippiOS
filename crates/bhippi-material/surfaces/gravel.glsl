@@ -3,6 +3,7 @@
 //! about: Loose stones of every size heaped over each other, grey, brown, violet and white, with grit and sand between them.
 //! size: 0.8
 //! deep: 0.026
+//! lay: up
 //! needs: stone_tools
 //! set big 0.45 0..1 How big the stones are
 //! set round_ 0.7 0..1 Broken (0) or river worn (1)

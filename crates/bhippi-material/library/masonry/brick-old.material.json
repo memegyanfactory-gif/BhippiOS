@@ -3,28 +3,36 @@
  "version": 2,
  "name": "Old brick wall",
  "kind": "masonry",
- "about": "Fired bricks in lime mortar, soot, salt and a little green.",
- "order": 500,
+ "family": "brick",
+ "order": 501,
+ "about": "Hand made bricks, chipped and smeared with lime mortar, soot and salt.",
  "show": {
-  "rise": 1,
-  "shape": "sphere"
+  "shape": "sphere",
+  "size": 1.2,
+  "rise": 1
  },
  "layers": [
   {
    "surface": "brick",
+   "vary": 0.35,
    "set": {
-    "old": 0.7,
-    "joint": 0.6
+    "old": 0.85,
+    "smear": 0.65,
+    "lime": 0.45,
+    "soot": 0.55,
+    "smooth_": 0,
+    "joint": 0.62
    }
   },
   {
-   "surface": "grime",
-   "size": 1.6,
+   "surface": "stains",
+   "set": {
+    "bloom": 0.35
+   },
    "mask": {
-    "amount": 0.25,
-    "noise": 0.9,
-    "noise_size": 1.2,
-    "streaks": 0.6,
+    "amount": 0.55,
+    "noise": 0.6,
+    "noise_size": 1.4,
     "contrast": 0.6
    }
   }

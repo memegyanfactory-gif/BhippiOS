@@ -1,0 +1,32 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Polished concrete",
+ "kind": "masonry",
+ "family": "concrete",
+ "order": 515,
+ "about": "A floor of concrete, ground and sealed.",
+ "show": {
+  "shape": "ball",
+  "size": 1.6
+ },
+ "layers": [
+  {
+   "surface": "concrete",
+   "size": 2.4,
+   "vary": 0.4,
+   "set": {
+    "polish": 0.85,
+    "holes": 0,
+    "runs": 0,
+    "stains": 1,
+    "sand": 0,
+    "cracks_": 0.3
+   },
+   "look": {
+    "coat": 0.5,
+    "coat_rough": 0.16
+   }
+  }
+ ]
+}

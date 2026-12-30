@@ -1,0 +1,23 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Grey rock",
+ "kind": "stones",
+ "family": "rock",
+ "order": 440,
+ "about": "A broken face of grey rock with lichen and stains of rust.",
+ "show": {
+  "shape": "sphere",
+  "size": 2.6,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "rock",
+   "vary": 0.3,
+   "set": {
+    "lichen": 0.35
+   }
+  }
+ ]
+}

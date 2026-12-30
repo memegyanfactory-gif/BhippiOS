@@ -1,0 +1,30 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Trodden earth",
+ "kind": "ground",
+ "family": "soil",
+ "order": 602,
+ "about": "A path: earth trodden flat, small stones pressed in.",
+ "show": {
+  "shape": "sphere",
+  "size": 1.4,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "soil",
+   "vary": 0.35,
+   "set": {
+    "clods": 0.12,
+    "damp": 0.15,
+    "stones": 0.55,
+    "bits": 0.12
+   },
+   "colors": {
+    "main": "#7a6750",
+    "dark": "#54442f"
+   }
+  }
+ ]
+}

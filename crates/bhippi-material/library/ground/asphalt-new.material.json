@@ -1,0 +1,24 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "New asphalt",
+ "kind": "ground",
+ "family": "roads",
+ "order": 660,
+ "about": "Black, a little greasy, just rolled.",
+ "show": {
+  "shape": "sphere",
+  "size": 1.0,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "asphalt",
+   "vary": 0.2,
+   "set": {
+    "worn": 0.05,
+    "stains": 0.1
+   }
+  }
+ ]
+}

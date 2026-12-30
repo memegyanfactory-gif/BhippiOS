@@ -1,0 +1,36 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Quartzite",
+ "kind": "stones",
+ "family": "layered stone",
+ "order": 432,
+ "about": "Quartzite in warm grey and rose, split along its beds, glittering.",
+ "show": {
+  "shape": "sphere",
+  "size": 1.2,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "slate",
+   "vary": 0.25,
+   "set": {
+    "iron": 0.55,
+    "silk": 0.9,
+    "tones": 0.8,
+    "steps": 0.3
+   },
+   "colors": {
+    "main": "#8b857c",
+    "second": "#978a7e",
+    "light": "#aea79d",
+    "iron": "#8b6c55"
+   },
+   "look": {
+    "coat": 0.25,
+    "coat_rough": 0.25
+   }
+  }
+ ]
+}

@@ -22,7 +22,7 @@ void surface(vec2 u,inout Surf s){
  float cr=0.;if(cracks_>.01)cr=max(rift(u,ivec2(3,2),.0060,.20+.5*cracks_,71),.6*rift(u+.3,ivec2(8),.011,.65*cracks_,73));
  float damp=stains*smoothstep(-.15,1.1,a.x+.30*b.x);float run=stains*smoothstep(.25,1.3,v.x+.45*a.y);
  float f=a.z+.30*b.z+.06*c.z;float bare=peel<.005?0.:smoothstep(0.,.035,f*.55+peel*1.15-.62);float open_=gone<.005?0.:smoothstep(0.,.030,a.w*.55+.17*b.w+.03*c.w+gone*1.2-.68);float near_=gone<.005?0.:smoothstep(-.22,0.,a.w*.55+.17*b.w+gone*1.2-.68);
- vec3 top=c_main*(1.+.05*a.y+.045*b.y+.035*c.y);vec3 low=c_under*(1.+.12*b.x+.12*c.x+.10*a.y)*(1.+.16*(sat(c.z-.3)-sat(-c.z-.3)));vec3 col=mix(top,low,max(bare,.55*near_*(1.-bare)*smoothstep(-.2,.6,b.y)));
- col=over(col,c_dark,.62*damp*(.75+.35*b.w)+.45*run);col=over(col,vec3(.045,.043,.032),stains*.55*smoothstep(.55,1.2,a.x+.55*b.w+.25*c.w));col=over(col,c_dark*.35,.75*cr);
- s.col=col;s.h=.74+.045*a.x+.03*b.x+.012*c.x+.42*rough_cast*(grain-.3)+stroke-.11*bare+.02*bare*(b.x+c.x)-.30*cr-.45*open_;s.rough=mix(.80,.94,max(bare,rough_cast))+.05*b.w-.06*damp;s.ao=1.-.4*cr;s.alpha=1.-open_;
+ float lip=bare*(1.-smoothstep(.0,.16,f*.55+peel*1.15-.62-.02));vec3 top=c_main*(1.+.05*a.y+.045*b.y+.035*c.y);vec3 low=c_under*(1.+.12*b.x+.12*c.x+.10*a.y)*(1.+.16*(sat(c.z-.3)-sat(-c.z-.3)));vec3 col=mix(top,low,max(bare,.55*near_*(1.-bare)*smoothstep(-.2,.6,b.y)));
+ col*=1.-.38*lip;col=over(col,c_dark,.62*damp*(.75+.35*b.w)+.45*run);col=over(col,vec3(.045,.043,.032),stains*.55*smoothstep(.55,1.2,a.x+.55*b.w+.25*c.w));col=over(col,c_dark*.35,.75*cr);
+ s.col=col;s.h=.74+.045*a.x+.03*b.x+.012*c.x+.42*rough_cast*(grain-.3)+stroke-.17*bare+.02*bare*(b.x+c.x)-.30*cr-.45*open_;s.rough=mix(.80,.94,max(bare,rough_cast))+.05*b.w-.06*damp;s.ao=1.-.4*cr;s.alpha=1.-open_;
 }

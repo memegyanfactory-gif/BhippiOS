@@ -1,0 +1,32 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Black rock",
+ "kind": "stones",
+ "family": "rock",
+ "order": 443,
+ "about": "Dark rock of a stormy coast.",
+ "show": {
+  "shape": "sphere",
+  "size": 2.6,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "rock",
+   "vary": 0.3,
+   "set": {
+    "ledges": 0.3,
+    "cracks_": 0.6,
+    "iron": 0.12,
+    "lichen": 0.12
+   },
+   "colors": {
+    "main": "#43423f",
+    "dark": "#201f1f",
+    "light": "#66635e",
+    "iron": "#54443a"
+   }
+  }
+ ]
+}

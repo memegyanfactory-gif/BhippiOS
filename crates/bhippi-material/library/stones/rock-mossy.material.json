@@ -3,44 +3,40 @@
  "version": 2,
  "name": "Mossy rock",
  "kind": "stones",
+ "family": "rock",
+ "order": 445,
  "about": "Broken rock with moss where the rain stays.",
- "order": 410,
  "show": {
-  "rise": 1,
-  "shape": "sphere"
+  "shape": "sphere",
+  "size": 2.4,
+  "rise": 1
  },
  "layers": [
   {
-   "surface": "rock"
+   "surface": "rock",
+   "vary": 0.3,
+   "set": {
+    "lichen": 0.5,
+    "iron": 0.2
+   },
+   "colors": {
+    "main": "#6b655b"
+   }
   },
   {
-   "surface": "strands",
+   "surface": "moss",
    "size": 0.35,
-   "deep": 0.01,
-   "colors": {
-    "root": "#1f2a12",
-    "main": "#4c6124",
-    "tip": "#8a9a45",
-    "odd": "#7a6a35",
-    "ground": "#2a2a14"
-   },
-   "set": {
-    "long_blade": 0.4,
-    "curl": 0.8,
-    "fine_": 1,
-    "dense": 1
-   },
    "mask": {
-    "amount": -0.2,
-    "up": 0.95,
-    "hollows": 0.6,
+    "amount": -0.12,
+    "up": 1.05,
+    "hollows": 0.7,
     "noise": 0.9,
-    "noise_size": 1.1,
-    "contrast": 0.25
+    "noise_size": 1.0,
+    "contrast": 0.2
    },
    "blend": {
     "fill": 0.6,
-    "lift": 4
+    "lift": 5
    }
   }
  ]

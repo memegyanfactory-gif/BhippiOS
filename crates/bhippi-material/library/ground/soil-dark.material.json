@@ -1,0 +1,31 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Garden soil",
+ "kind": "ground",
+ "family": "soil",
+ "order": 601,
+ "about": "Dark, damp, freshly turned earth.",
+ "show": {
+  "shape": "sphere",
+  "size": 1.1,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "soil",
+   "vary": 0.3,
+   "set": {
+    "clods": 1,
+    "damp": 0.7,
+    "stones": 0.2,
+    "bits": 0.4
+   },
+   "colors": {
+    "main": "#53412f",
+    "dark": "#2b2119",
+    "stone": "#766b5e"
+   }
+  }
+ ]
+}

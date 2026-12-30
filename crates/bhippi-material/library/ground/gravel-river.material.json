@@ -3,15 +3,18 @@
  "version": 2,
  "name": "River gravel",
  "kind": "ground",
- "about": "Stones rounded by water, sand between them.",
- "order": 600,
+ "family": "gravel",
+ "order": 610,
+ "about": "Stones rounded by water, grit and sand between them.",
  "show": {
-  "rise": 1,
-  "shape": "sphere"
+  "shape": "sphere",
+  "size": 0.9,
+  "rise": 1
  },
  "layers": [
   {
-   "surface": "gravel"
+   "surface": "gravel",
+   "vary": 0.2
   }
  ]
 }

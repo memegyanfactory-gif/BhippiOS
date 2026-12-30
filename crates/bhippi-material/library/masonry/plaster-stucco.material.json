@@ -1,0 +1,31 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Stucco",
+ "kind": "masonry",
+ "family": "plaster",
+ "order": 521,
+ "about": "Grain thrown on a wall.",
+ "show": {
+  "shape": "sphere",
+  "size": 1.0,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "plaster",
+   "size": 1.2,
+   "deep": 0.007,
+   "vary": 0.25,
+   "set": {
+    "rough_cast": 0.85,
+    "trowel": 0.1,
+    "cracks_": 0,
+    "stains": 0.35
+   },
+   "colors": {
+    "main": "#bfb5a0"
+   }
+  }
+ ]
+}

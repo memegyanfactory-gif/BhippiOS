@@ -1,0 +1,31 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Brown cliff",
+ "kind": "stones",
+ "family": "rock",
+ "order": 441,
+ "about": "Brown rock in beds, broken into ledges.",
+ "show": {
+  "shape": "sphere",
+  "size": 2.6,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "rock",
+   "vary": 0.3,
+   "set": {
+    "ledges": 0.85,
+    "iron": 0.6,
+    "lichen": 0.1
+   },
+   "colors": {
+    "main": "#736555",
+    "dark": "#3c332a",
+    "light": "#978872",
+    "iron": "#7d5a40"
+   }
+  }
+ ]
+}

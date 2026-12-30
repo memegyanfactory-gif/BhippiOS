@@ -1,0 +1,43 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Yellow stock brick",
+ "kind": "masonry",
+ "family": "brick",
+ "order": 502,
+ "about": "Yellow London stock bricks, gone grey with soot.",
+ "show": {
+  "shape": "sphere",
+  "size": 1.2,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "brick",
+   "vary": 0.35,
+   "set": {
+    "old": 0.55,
+    "smear": 0.35,
+    "lime": 0.2,
+    "soot": 0.75,
+    "smooth_": 0.2,
+    "tones": 0.55
+   },
+   "colors": {
+    "main": "#857660",
+    "second": "#655745",
+    "third": "#968a70",
+    "mortar": "#837c70"
+   }
+  },
+  {
+   "surface": "stains",
+   "mask": {
+    "amount": 0.45,
+    "noise": 0.6,
+    "noise_size": 1.4,
+    "contrast": 0.6
+   }
+  }
+ ]
+}

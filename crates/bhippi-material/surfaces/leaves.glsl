@@ -3,17 +3,18 @@
 //! about: Leaves lying over each other: beech and oak, curled and torn, with ribs and spots; needles and twigs between them.
 //! size: 0.8
 //! deep: 0.035
+//! lay: up
 //! needs: stone_tools
 //! set much 0.8 0..1 A few leaves or all covered
 //! set oak 0.35 0..1 Lobed leaves between
 //! set curl 0.5 0..1 Flat and wet or dry and curled
 //! set needles 0.35 0..1 Needles and twigs
 //! set fresh 0.35 0..1 Brown and rotten, or freshly fallen
-//! color main #6e4c2e Most of the leaves
-//! color second #94602c Fresh ones
-//! color third #ab8744 Yellow ones
-//! color dark #38291b Rotten ones
-//! color ground #33281c The ground
+//! color main #68513b Most of the leaves
+//! color second #84603f Fresh ones
+//! color third #9a8556 Yellow ones
+//! color dark #392e24 Rotten ones
+//! color ground #322920 The ground
 void surface(vec2 u,inout Surf s){
  vec4 a=f4(u,ivec2(3),4,.55,3);vec4 b=f4(u,ivec2(24),5,.66,23);vec4 c=f4(u,ivec2(180),2,.85,41);float h=.10+.05*b.x+.03*c.x+.03*a.x;vec3 col=c_ground*(1.+.35*b.y+.30*c.y);float ro=.95;
  for(int k=0;k<9;k++){float up=float(k)/9.;int n=k<3?9:k<6?8:7;vec2 p=(u+vec2(.618,.382)*float(k)+.0025*b.xy)*float(n);ivec2 i=ivec2(floor(p));vec2 f=p-vec2(i);

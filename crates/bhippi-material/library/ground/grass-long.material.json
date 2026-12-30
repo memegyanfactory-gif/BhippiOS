@@ -1,0 +1,28 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Long grass",
+ "kind": "ground",
+ "family": "grass",
+ "order": 641,
+ "about": "Uncut grass, lying in tufts.",
+ "show": {
+  "shape": "sphere",
+  "size": 0.9,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "grass",
+   "size": 0.7,
+   "deep": 0.08,
+   "vary": 0.3,
+   "set": {
+    "long_": 1,
+    "order": 0.75,
+    "dry": 0.25,
+    "wide_": 0.35
+   }
+  }
+ ]
+}

@@ -1,0 +1,38 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Old cracked plaster",
+ "kind": "masonry",
+ "family": "plaster",
+ "order": 522,
+ "about": "Plaster that has moved: cracks, damp and mould.",
+ "show": {
+  "shape": "sphere",
+  "size": 1.5,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "plaster",
+   "vary": 0.35,
+   "set": {
+    "rough_cast": 0.1,
+    "trowel": 0.4,
+    "cracks_": 0.8,
+    "stains": 0.85
+   },
+   "colors": {
+    "main": "#b9b09d"
+   }
+  },
+  {
+   "surface": "stains",
+   "mask": {
+    "amount": 0.5,
+    "noise": 0.5,
+    "noise_size": 1.4,
+    "contrast": 0.6
+   }
+  }
+ ]
+}

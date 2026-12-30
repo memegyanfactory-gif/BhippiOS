@@ -1,0 +1,33 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Forest floor",
+ "kind": "ground",
+ "family": "leaves",
+ "order": 631,
+ "about": "Last year's leaves, needles and twigs on dark earth.",
+ "show": {
+  "shape": "sphere",
+  "size": 0.9,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "leaves",
+   "vary": 0.3,
+   "set": {
+    "fresh": 0.05,
+    "much": 0.62,
+    "curl": 0.35,
+    "needles": 0.9
+   },
+   "colors": {
+    "main": "#5d432d",
+    "second": "#6f4b2b",
+    "third": "#7f6739",
+    "dark": "#32261a",
+    "ground": "#2f251b"
+   }
+  }
+ ]
+}

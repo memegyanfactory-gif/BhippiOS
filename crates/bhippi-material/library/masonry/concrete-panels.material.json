@@ -1,0 +1,26 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Concrete panels",
+ "kind": "masonry",
+ "family": "concrete",
+ "order": 512,
+ "about": "Smooth cast panels with seams and tie holes.",
+ "show": {
+  "shape": "sphere",
+  "size": 2.2,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "concrete",
+   "vary": 0.2,
+   "set": {
+    "panels": 1,
+    "holes": 0.3,
+    "runs": 0.5,
+    "sand": 0.2
+   }
+  }
+ ]
+}

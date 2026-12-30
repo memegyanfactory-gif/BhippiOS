@@ -1,0 +1,51 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Plaster falling off brick",
+ "kind": "masonry",
+ "family": "brick",
+ "order": 505,
+ "about": "Old painted plaster in two coats, fallen off in places down to the bricks.",
+ "show": {
+  "shape": "sphere",
+  "size": 1.6,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "brick",
+   "deep": 0.01,
+   "set": {
+    "old": 0.75,
+    "smear": 0.7,
+    "soot": 0.3,
+    "smooth_": 0.1,
+    "joint": 0.5
+   }
+  },
+  {
+   "surface": "plaster",
+   "size": 2.0,
+   "deep": 0.0085,
+   "set": {
+    "rough_cast": 0.12,
+    "trowel": 0.3,
+    "cracks_": 0.45,
+    "stains": 0.6,
+    "peel": 0.38,
+    "gone": 0.42
+   },
+   "colors": {
+    "main": "#b3a78f",
+    "under": "#958d7f",
+    "dark": "#6b5d49"
+   },
+   "mask": {
+    "amount": 1
+   },
+   "blend": {
+    "lift": 3
+   }
+  }
+ ]
+}

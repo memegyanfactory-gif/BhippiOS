@@ -1,0 +1,25 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Wet asphalt",
+ "kind": "ground",
+ "family": "roads",
+ "order": 662,
+ "about": "A road after rain, puddles in the low places.",
+ "show": {
+  "shape": "sphere",
+  "size": 1.7,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "asphalt",
+   "vary": 0.2,
+   "set": {
+    "worn": 0.4,
+    "wet": 0.62,
+    "stains": 0.2
+   }
+  }
+ ]
+}

@@ -1,0 +1,20 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Split slate",
+ "kind": "stones",
+ "family": "layered stone",
+ "order": 430,
+ "about": "Blue-grey slate as it splits, with rust between the beds.",
+ "show": {
+  "shape": "sphere",
+  "size": 1.2,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "slate",
+   "vary": 0.25
+  }
+ ]
+}

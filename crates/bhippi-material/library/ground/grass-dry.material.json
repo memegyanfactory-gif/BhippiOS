@@ -1,0 +1,33 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Dry grass",
+ "kind": "ground",
+ "family": "grass",
+ "order": 642,
+ "about": "Grass after a hot summer.",
+ "show": {
+  "shape": "sphere",
+  "size": 0.6,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "grass",
+   "size": 0.5,
+   "vary": 0.35,
+   "set": {
+    "long_": 0.6,
+    "dry": 0.75,
+    "thin": 0.5,
+    "wide_": 0.25
+   },
+   "colors": {
+    "main": "#6d6a35",
+    "tip": "#a59a63",
+    "dry": "#a99763",
+    "ground": "#5a4833"
+   }
+  }
+ ]
+}

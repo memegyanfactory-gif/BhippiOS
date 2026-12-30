@@ -1,0 +1,28 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Red brick",
+ "kind": "masonry",
+ "family": "brick",
+ "order": 500,
+ "about": "Machine cut red bricks, a few darker ones, clean mortar.",
+ "show": {
+  "shape": "sphere",
+  "size": 1.2,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "brick",
+   "vary": 0.3,
+   "set": {
+    "old": 0.2,
+    "smear": 0.15,
+    "lime": 0.1,
+    "soot": 0.25,
+    "smooth_": 0.7,
+    "tones": 0.5
+   }
+  }
+ ]
+}

@@ -1,0 +1,24 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Dry earth",
+ "kind": "ground",
+ "family": "soil",
+ "order": 600,
+ "about": "Dug earth with crumbs, small stones and roots.",
+ "show": {
+  "shape": "sphere",
+  "size": 1.1,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "soil",
+   "vary": 0.3,
+   "set": {
+    "clods": 0.75,
+    "damp": 0.12
+   }
+  }
+ ]
+}

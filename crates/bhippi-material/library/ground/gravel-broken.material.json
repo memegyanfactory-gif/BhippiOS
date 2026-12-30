@@ -1,0 +1,35 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Crushed stone",
+ "kind": "ground",
+ "family": "gravel",
+ "order": 611,
+ "about": "Broken grey stone, as it lies under rails and on drives.",
+ "show": {
+  "shape": "sphere",
+  "size": 0.8,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "gravel",
+   "size": 0.7,
+   "vary": 0.2,
+   "set": {
+    "round_": 0,
+    "sand": 0.05,
+    "tones": 0.4,
+    "dusty": 0.35,
+    "big": 0.5
+   },
+   "colors": {
+    "main": "#77746f",
+    "second": "#7d7061",
+    "third": "#56555a",
+    "fourth": "#97928a",
+    "sand": "#6b665d"
+   }
+  }
+ ]
+}

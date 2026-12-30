@@ -1,0 +1,40 @@
+{
+ "format": "bhippi-material",
+ "version": 2,
+ "name": "Peeling paint on plaster",
+ "kind": "masonry",
+ "family": "plaster",
+ "order": 523,
+ "about": "Green paint coming off an old wall in flakes.",
+ "show": {
+  "shape": "sphere",
+  "size": 1.5,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "plaster",
+   "vary": 0.3,
+   "set": {
+    "rough_cast": 0.05,
+    "trowel": 0.35,
+    "cracks_": 0.35,
+    "stains": 0.6,
+    "peel": 0.52
+   },
+   "colors": {
+    "main": "#788377",
+    "under": "#a89f8d"
+   }
+  },
+  {
+   "surface": "stains",
+   "mask": {
+    "amount": 0.4,
+    "noise": 0.5,
+    "noise_size": 1.4,
+    "contrast": 0.6
+   }
+  }
+ ]
+}
