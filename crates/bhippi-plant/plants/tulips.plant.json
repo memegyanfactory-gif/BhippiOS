@@ -1,0 +1,24 @@
+{
+  "format": "bhippi-plant",
+  "version": 1,
+  "name": "Tulips",
+  "kind": "Flower",
+  "category": "flowers",
+  "order": 46010,
+  "about": "A bed of tulips in four colours.",
+  "habit": "tuft",
+  "seed": 8,
+  "age": 0.8,
+  "height": 0.45,
+  "crown": {"shape": "ball", "width": 0.7},
+  "trunk": {"r": 0.004, "stems": 1},
+  "branches": [
+    {}
+  ],
+  "bark": "green",
+  "leaf": {"kind": "tulip", "size": 0.2},
+  "tuft": {"bed": [0.62, 0.42], "stems": 17, "stem": [0.36, 0.0034], "differs": 0.16, "lean": 12, "sag": 6, "blades": 46, "blade": [0.27, 0.046], "quads": [2, 6], "widest": 0.35, "point": 0.7, "fold": 0.45, "bow": 0.75, "dry": 0},
+  "season": "spring",
+  "wind": 1.2,
+  "head": {"nod": 5, "differs": 0.14, "rough": 0.45, "through": [0.42, 0.22, 0.1], "gone": [0, 1, 1, 1, 1], "mixed": ["#c81a26", "#e8b41c", "#d85c86", "#f1e9df"], "petals": [{"n": 3, "size": [0.056, 0.044], "widest": 0.52, "narrow": 0.42, "blunt": 0.55, "open": 16, "bend": -10, "cup": 0.85, "at": [0.004, 0], "color": "#c81a26", "quads": [2, 6]}, {"n": 3, "size": [0.058, 0.046], "widest": 0.52, "narrow": 0.42, "blunt": 0.55, "open": 24, "bend": -14, "cup": 0.75, "at": [0.006, 0], "color": "#c81a26", "quads": [2, 6]}], "body": [[0.003, -0.001], [0.0046, 0.012], [0.0034, 0.02], [0.005, 0.0225], [0.0006, 0.024]], "body_color": "#a8b868", "seeds": {"n": 6, "r": [0.006, 0.009], "up": 0.001, "size": [0.0034, 0.02], "lean": 12, "color": "#2a1c30"}}
+}

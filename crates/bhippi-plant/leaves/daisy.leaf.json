@@ -1,0 +1,22 @@
+{
+  "format": "bhippi-leaf",
+  "name": "Daisy leaf",
+  "half": [
+    [[0, 0], [0.05, 0.1], [0.13, 0.62], [0, 0.62]],
+    [[0, 0.62], [0.13, 0.62], [0.08, 0.94], [0, 1]]
+  ],
+  "stalk": [0.1, 0.05],
+  "fold": 14,
+  "curl": 30,
+  "veins": "feather",
+  "vein_n": 4,
+  "vein_angle": 36,
+  "spring": ["#8fae4c", "#7b9b42"],
+  "summer": ["#4f7431", "#3c5d27"],
+  "autumn": ["#8f8a48", "#75703c"],
+  "late": ["#7a6a3c", "#5e5032"],
+  "vein": "#8aa862",
+  "through": [0.22, 0.3, 0.06],
+  "under": 0.2,
+  "rough": 0.55
+}

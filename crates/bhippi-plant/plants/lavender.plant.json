@@ -1,0 +1,24 @@
+{
+  "format": "bhippi-plant",
+  "version": 1,
+  "name": "Lavender",
+  "kind": "Flower",
+  "category": "flowers",
+  "order": 46000,
+  "about": "A grey-green cushion with purple spikes on thin stems.",
+  "habit": "tuft",
+  "seed": 7,
+  "age": 0.8,
+  "height": 0.62,
+  "crown": {"shape": "ball", "width": 0.8},
+  "trunk": {"r": 0.004, "stems": 1},
+  "branches": [
+    {}
+  ],
+  "bark": "green",
+  "leaf": {"kind": "lavender", "size": 0.048, "angle": 32, "droop": 0},
+  "tuft": {"stems": 95, "stem": [0.5, 0.0009], "spread": 0.13, "lean": 48, "sag": -14, "differs": 0.22, "on": 15, "on_from": [0.03, 0.55], "on_top": 0.6},
+  "season": "summer",
+  "wind": 1.2,
+  "flower": {"kind": "lavender-floret", "size": 0.0125, "n": 4370, "per": 46, "shoot": 0.062, "twigs": 0, "way": "panicle", "wide": 0.0085, "card": true, "stand": 0, "gone": [1, 0, 0.5, 1, 1]}
+}

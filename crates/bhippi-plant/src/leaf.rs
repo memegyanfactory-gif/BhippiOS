@@ -133,6 +133,18 @@ pub struct Stand {
 }
 
 impl Blade {
+    /// One quad that bears a picture of the whole leaf: half its width, and
+    /// from where to where along it.
+    pub fn card(x: f64, y: P2, fill: f64) -> Blade {
+        let k = fill * 0.5;
+        Blade {
+            p: vec![v(-x, y[0], 0.0), v(x, y[0], 0.0), v(x, y[1], 0.0), v(-x, y[1], 0.0)],
+            n: vec![v(0.0, 0.0, 1.0); 4],
+            uv: vec![[0.5 - k, 0.5 - k], [0.5 + k, 0.5 - k], [0.5 + k, 0.5 + k], [0.5 - k, 0.5 + k]],
+            q: vec![[0, 1, 2, 3]],
+        }
+    }
+
     /// Puts one on a plant. `look` is its column, `row` its season; `round`
     /// bends its light towards `out`, as a crown's leaves look together.
     #[allow(clippy::too_many_arguments)]

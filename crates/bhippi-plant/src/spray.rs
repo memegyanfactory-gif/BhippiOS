@@ -4,11 +4,11 @@
 
 use crate::dress::Dress;
 use crate::grow::Shoot;
-use crate::leaf::{LOOKS, SEASONS};
+use crate::leaf::{Blade, LOOKS, SEASONS, Stand, blade};
 use crate::math::*;
 use crate::mesh::{Mesh, Sway};
 use crate::pic::{Picture, rows};
-use crate::spec::P2;
+use crate::spec::{LeafSpec, P2};
 
 /// Of a cell of the picture, what the shoot fills.
 pub const FILL: f64 = 0.94;
@@ -59,7 +59,73 @@ pub fn draw(d: &Dress<'_>, leaf: &Picture, twig: [f64; 3], cell: usize) -> Resul
     let y = all().fold([f64::MAX, f64::MIN], |a, p| [a[0].min(p.y), a[1].max(p.y)]);
     let side = cell * FINE;
     let drawn: Vec<Vec<Dot>> = many.iter().map(|m| lay(m, x, y, side)).collect();
+    let [color, normal] = picture(&drawn, x, leaf, twig, cell)?;
+    Ok(Spray { color, normal, x, y, leaves: leaves / LOOKS })
+}
 
+/// One leaf or flower seen from above as a picture with holes, and the quad
+/// that bears it.
+pub fn flat(l: &LeafSpec, leaf: &Picture, cell: usize) -> Result<(Spray, Blade), String> {
+    let many: Vec<[Mesh; 2]> = (0..LOOKS)
+        .map(|k| {
+            let one = blade(l, l.fold * [0.6, 1.0, 1.4, 0.8][k % 4], l.curl * 0.4);
+            let mut m = Mesh::default();
+            let up = v(0.0, 0.0, 1.0);
+            let stand = Stand { at: V::default(), way: Y, up, size: 1.0 };
+            one.put(&mut m, &stand, k, 1, Sway::default(), up, 0.0);
+            [m, Mesh::default()]
+        })
+        .collect();
+    let all = || many.iter().flatten().flat_map(|m| &m.p);
+    let x = all().fold(1e-4f64, |a, p| a.max(p.x.abs()));
+    let y = all().fold([f64::MAX, f64::MIN], |a, p| [a[0].min(p.y), a[1].max(p.y)]);
+    let drawn: Vec<Vec<Dot>> = many.iter().map(|m| lay(m, x, y, cell * FINE)).collect();
+    let [color, normal] = picture(&drawn, x, leaf, [0.0; 3], cell)?;
+    Ok((Spray { color, normal, x, y, leaves: 1 }, Blade::card(x, y, FILL)))
+}
+
+/// The four looks in the colours of the four seasons, and their relief.
+fn picture(
+    drawn: &[Vec<Dot>],
+    x: f64,
+    leaf: &Picture,
+    twig: [f64; 3],
+    cell: usize,
+) -> Result<[Vec<u8>; 2], String> {
+    let side = cell * FINE;
+    // What lies deep is dark, and more so right beside what lies over it.
+    let deep: Vec<Vec<f32>> = drawn
+        .iter()
+        .map(|d| {
+            let mut z: Vec<f32> = d.iter().map(|d| d.z).filter(|z| *z > f32::MIN).collect();
+            z.sort_by(f32::total_cmp);
+            let at = |t: f64| z.get((t * z.len() as f64) as usize).copied().unwrap_or(0.0);
+            let (lo, hi) = (at(0.08), at(0.80).max(at(0.08) + x as f32 * 0.02));
+            let r = FINE;
+            (0..side * side)
+                .map(|i| {
+                    let own = d[i].z;
+                    if own == f32::MIN {
+                        return 0.0;
+                    }
+                    let (px, py) = (i % side, i / side);
+                    let mut over = 0.0f32;
+                    for (dx, dy) in [(0i64, -2i64), (2, 0), (-2, 0), (0, 2), (1, -4), (3, -3)] {
+                        let (qx, qy) = (px as i64 + dx * r as i64, py as i64 + dy * r as i64);
+                        if qx < 0 || qy < 0 || qx >= side as i64 || qy >= side as i64 {
+                            continue;
+                        }
+                        let z = d[qy as usize * side + qx as usize].z;
+                        if z > own + x as f32 * 0.03 {
+                            over += 1.0;
+                        }
+                    }
+                    let k = 0.52 + 0.54 * ((own - lo) / (hi - lo)).clamp(0.0, 1.0);
+                    k * (1.0 - 0.085 * over)
+                })
+                .collect()
+        })
+        .collect();
     let (w, h) = (cell * LOOKS, cell * SEASONS.len());
     let mut out = Picture::new(w, h);
     let mut alpha = vec![0.0f32; w * h];
@@ -83,8 +149,7 @@ pub fn draw(d: &Dress<'_>, leaf: &Picture, twig: [f64; 3], cell: usize) -> Resul
                     let y = ((v.max(0.0) * leaf.h as f32) as usize).min(leaf.h - 1);
                     leaf.px[y * leaf.w + x]
                 };
-                // What lies deeper has less light.
-                let k = 0.70 + 0.30 * (dot.z / (x as f32 * 0.45)).clamp(-1.0, 1.0);
+                let k = deep[look][(cy * FINE + j) * side + cx * FINE + i];
                 (0..3).for_each(|i| c[i] += own[i] * k);
                 (0..3).for_each(|i| n[i] += dot.n[i]);
             }
@@ -125,13 +190,7 @@ pub fn draw(d: &Dress<'_>, leaf: &Picture, twig: [f64; 3], cell: usize) -> Resul
             }
         }
     }
-    Ok(Spray {
-        color: out.png(&alpha, true)?,
-        normal: normal.jpeg(false, 86)?,
-        x,
-        y,
-        leaves: leaves / LOOKS,
-    })
+    Ok([out.png(&alpha, true)?, normal.jpeg(false, 86)?])
 }
 
 /// Lays a shoot flat: for each dot what is on top there.

@@ -17,7 +17,7 @@
   ],
   "bark": "bush",
   "fill": {"boxes": [[-1.0, 0, -0.45, 1.0, 2.3, 0.45]], "deep": 0.16, "rough": 0.04, "gap": 0.36},
-  "leaf": {"kind": "yew", "size": 0.024, "n": 900000, "per": 60, "shoot": 0.16, "twigs": 4, "way": "flat", "angle": 62, "droop": 0.0, "sky": 0.4, "fine": 0.012},
+  "leaf": {"kind": "yew", "size": 0.024, "n": 1500000, "per": 44, "shoot": 0.12, "twigs": 4, "way": "flat", "angle": 62, "droop": 0.0, "sky": 0.4, "fine": 0.008},
   "season": "summer",
   "wind": 0.35
 }

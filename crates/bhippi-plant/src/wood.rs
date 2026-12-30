@@ -95,7 +95,7 @@ pub fn mesh(g: &Grown, s: &Spec, fit: &Fit, (relief, low): Ridges<'_>, to: &mut 
         }
         let r = b.r[b.r.len() / 4];
         let out = match () {
-            () if s.habit == "fronds" => &mut to.thin,
+            () if s.habit == "fronds" || s.habit == "tuft" => &mut to.thin,
             () if b.r[0].max(r) < fit.thin && b.on.is_some() => &mut to.thin,
             () if b.r[0] >= fit.strong => &mut to.bark,
             () => &mut to.young,

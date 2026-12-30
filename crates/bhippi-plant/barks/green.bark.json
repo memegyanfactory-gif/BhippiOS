@@ -1,0 +1,17 @@
+{
+  "format": "bhippi-bark",
+  "name": "Green stem",
+  "kind": "smooth",
+  "gap": [0.01, 0.02],
+  "deep": 0.0002,
+  "wrinkle": 0.2,
+  "lumps": 0.2,
+  "grain": 0.1,
+  "color": "#6f8f3e",
+  "second": "#5c7c34",
+  "inner": "#3c5222",
+  "fresh": "#8aa656",
+  "motley": 0.3,
+  "rough": 0.6,
+  "twig": "#6c8a3c"
+}

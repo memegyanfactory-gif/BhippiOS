@@ -1,0 +1,22 @@
+{
+  "format": "bhippi-plant",
+  "version": 1,
+  "name": "Ivy",
+  "kind": "Climber",
+  "category": "climbing",
+  "order": 48000,
+  "about": "Creeps up a wall that stands behind it; made to be set against one.",
+  "habit": "climb",
+  "seed": 2,
+  "age": 0.8,
+  "height": 2.6,
+  "crown": {"shape": "ball", "width": 2.3},
+  "trunk": {"r": 0.014, "stems": 3},
+  "branches": [
+    {}
+  ],
+  "bark": "bush",
+  "leaf": {"kind": "ivy", "size": 0.062, "n": 5200, "per": 5, "shoot": 0.11, "twigs": 0, "way": "flat", "angle": 66, "droop": 0.45, "sky": 0.15, "fine": 0.55},
+  "season": "summer",
+  "wind": 0.5
+}

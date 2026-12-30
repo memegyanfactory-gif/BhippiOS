@@ -1,0 +1,21 @@
+{
+  "format": "bhippi-leaf",
+  "name": "Grass seed",
+  "half": [
+    [[0, 0], [0.16, 0.25], [0.13, 0.65], [0, 1]]
+  ],
+  "stalk": [0, 0],
+  "fold": 10,
+  "curl": 6,
+  "veins": "line",
+  "vein_n": 2,
+  "vein_angle": 30,
+  "spring": ["#a8b070", "#8f985c"],
+  "summer": ["#b8a070", "#9a8458"],
+  "autumn": ["#b89c64", "#98804e"],
+  "late": ["#bba868", "#9c8850"],
+  "vein": "#cdb888",
+  "through": [0.2, 0.16, 0.08],
+  "under": 0.1,
+  "rough": 0.7
+}

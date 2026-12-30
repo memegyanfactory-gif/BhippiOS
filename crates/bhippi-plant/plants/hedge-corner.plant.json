@@ -17,7 +17,7 @@
   ],
   "bark": "bush",
   "fill": {"boxes": [[-1.05, 0, -0.35, 0.35, 1.5, 0.35], [-0.35, 0, -0.35, 0.35, 1.5, 1.05]], "deep": 0.16, "rough": 0.045, "gap": 0.3},
-  "leaf": {"kind": "privet", "size": 0.04, "n": 60000, "per": 14, "shoot": 0.15, "twigs": 1, "way": "opposite", "angle": 55, "droop": 0.05, "sky": 0.35, "fine": 0.05},
+  "leaf": {"kind": "privet", "size": 0.04, "n": 85000, "per": 11, "shoot": 0.12, "twigs": 1, "way": "opposite", "angle": 55, "droop": 0.05, "sky": 0.35, "fine": 0.034},
   "season": "summer",
   "wind": 0.35
 }

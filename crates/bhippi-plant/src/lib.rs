@@ -7,6 +7,7 @@
 mod bark;
 mod dress;
 mod fill;
+mod flowers;
 mod fronds;
 mod fruit;
 mod green;
@@ -18,6 +19,7 @@ mod pic;
 pub mod spec;
 mod spray;
 mod trunk;
+mod tuft;
 mod wood;
 
 use bhippi_formats::glb_scene::{
@@ -113,6 +115,7 @@ pub fn make(s: &Spec, far: bool, fetch: Fetch<'_>) -> Result<Plant, String> {
         "fronds" => fronds::grow(s)?,
         "fill" => fill::fill(s)?,
         "climb" => fill::climb(s)?,
+        "tuft" => tuft::grow(s)?,
         o => return Err(format!("no habit is called {o}")),
     };
     let twig = hex(&bark.twig)?;
@@ -156,8 +159,8 @@ pub fn make(s: &Spec, far: bool, fetch: Fetch<'_>) -> Result<Plant, String> {
         turns,
         tall: tall as f64,
     };
-    if far {
-        grow::thinned(&mut g, 46);
+    if far && s.frond.is_none() && s.tuft.is_none() {
+        grow::thinned(&mut g, 40);
     }
     let mut woods = wood::Wood::default();
     let ridges = !far && bark.deep >= 0.004 && s.trunk.r >= 0.09 && s.trunk.belly < 0.2;
@@ -183,6 +186,11 @@ pub fn make(s: &Spec, far: bool, fetch: Fetch<'_>) -> Result<Plant, String> {
         greens.extend(all);
         dressed.extend(meshes);
         leaves += n;
+    }
+    if let Some(h) = &s.head {
+        let (m, one) = flowers::heads(&mut book, s, h, &flowers::places(s, h, &g), far, &mut thin)?;
+        greens.extend([m, Mesh::default()]);
+        dressed.push(one);
     }
     let fruit =
         s.fruit.as_ref().filter(|_| !far).map(|f| fruit::grow(s, f, &g)).unwrap_or_default();

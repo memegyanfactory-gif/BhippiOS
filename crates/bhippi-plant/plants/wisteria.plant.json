@@ -1,0 +1,23 @@
+{
+  "format": "bhippi-plant",
+  "version": 1,
+  "name": "Wisteria",
+  "kind": "Climber",
+  "category": "climbing",
+  "order": 48010,
+  "about": "Long hanging bunches of lilac flowers on a wall.",
+  "habit": "climb",
+  "seed": 3,
+  "age": 0.8,
+  "height": 2.8,
+  "crown": {"shape": "ball", "width": 2.8},
+  "trunk": {"r": 0.03, "stems": 2},
+  "branches": [
+    {}
+  ],
+  "bark": "bush",
+  "leaf": {"kind": "wisteria", "size": 0.24, "n": 900, "per": 4, "shoot": 0.16, "twigs": 0, "way": "alternate", "angle": 60, "droop": 0.5, "sky": 0.2, "fine": 0.45},
+  "flower": {"kind": "wisteria-floret", "size": 0.024, "n": 5280, "per": 120, "shoot": 0.34, "twigs": 0, "way": "panicle", "wide": 0.044, "card": true, "stand": -0.9, "gone": [0, 0.1, 1, 1, 1]},
+  "season": "summer",
+  "wind": 0.8
+}

@@ -17,7 +17,7 @@
   ],
   "bark": "bush",
   "fill": {"boxes": [[-1.0, 0, -0.17, 1.0, 0.5, 0.17]], "deep": 0.09, "rough": 0.018, "gap": 0.2},
-  "leaf": {"kind": "box", "size": 0.022, "n": 120000, "per": 14, "shoot": 0.08, "twigs": 2, "way": "opposite", "angle": 55, "droop": 0.0, "sky": 0.3, "fine": 0.035},
+  "leaf": {"kind": "box", "size": 0.022, "n": 150000, "per": 12, "shoot": 0.07, "twigs": 2, "way": "opposite", "angle": 55, "droop": 0.0, "sky": 0.3, "fine": 0.03},
   "season": "summer",
   "wind": 0.35
 }

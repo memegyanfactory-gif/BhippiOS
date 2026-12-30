@@ -1,0 +1,24 @@
+{
+  "format": "bhippi-plant",
+  "version": 1,
+  "name": "Meadow grass",
+  "kind": "Grass",
+  "category": "grasses",
+  "order": 47000,
+  "about": "A tuft of green blades with a few dry ones and thin seed heads.",
+  "habit": "tuft",
+  "seed": 1,
+  "age": 0.8,
+  "height": 0.5,
+  "crown": {"shape": "ball", "width": 0.6},
+  "trunk": {"r": 0.004, "stems": 1},
+  "branches": [
+    {}
+  ],
+  "bark": "green",
+  "leaf": {"kind": "grass", "size": 0.2},
+  "tuft": {"blades": 185, "blade": [0.36, 0.0058], "spread": 0.1, "lean": 36, "bow": 1.1, "dry": 0.1, "stems": 9, "stem": [0.52, 0.0009], "differs": 0.3, "sag": 22},
+  "season": "summer",
+  "wind": 1.2,
+  "flower": {"kind": "grass-seed", "size": 0.01, "n": 234, "per": 26, "shoot": 0.11, "twigs": 0, "way": "panicle", "wide": 0.014, "card": true, "stand": 0}
+}

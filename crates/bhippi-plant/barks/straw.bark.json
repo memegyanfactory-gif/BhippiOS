@@ -1,0 +1,17 @@
+{
+  "format": "bhippi-bark",
+  "name": "Straw",
+  "kind": "smooth",
+  "gap": [0.01, 0.02],
+  "deep": 0.0002,
+  "wrinkle": 0.2,
+  "lumps": 0.2,
+  "grain": 0.1,
+  "color": "#c2a45c",
+  "second": "#a98b48",
+  "inner": "#7a6230",
+  "fresh": "#d2ba7c",
+  "motley": 0.3,
+  "rough": 0.6,
+  "twig": "#b99b52"
+}

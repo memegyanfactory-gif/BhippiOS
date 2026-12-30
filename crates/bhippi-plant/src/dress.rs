@@ -87,6 +87,11 @@ impl<'a> Dress<'a> {
         Dress { s, o, l, blades }
     }
 
+    /// Each leaf one flat picture.
+    pub fn flat(s: &'a Spec, o: &'a Leaves, l: &'a LeafSpec, card: Blade) -> Dress<'a> {
+        Dress { s, o, l, blades: vec![card] }
+    }
+
     /// Leaves on all shoots. `far`: at most so many pictures and nothing
     /// else, each as much larger as there are fewer.
     pub fn shoots(
@@ -177,8 +182,8 @@ impl<'a> Dress<'a> {
         let flat = sh.dir.cross(sky.across(sh.dir).unit());
         for k in 0..o.twigs {
             let t = twig_at(k, o.twigs);
-            let a = (o.fork + rng.near() * 9.0).to_radians();
-            let side = flat * if k % 2 == 0 { 1.0 } else { -1.0 } + sky * (0.22 * rng.near());
+            let a = (o.fork + rng.near() * 13.0).to_radians();
+            let side = flat * if k % 2 == 0 { 1.0 } else { -1.0 } + sky * (0.40 * rng.near());
             let one = Shoot {
                 at: sh.at + sh.dir * (sh.long * t),
                 dir: (sh.dir * a.cos() + side.unit() * a.sin()).unit(),
@@ -189,6 +194,38 @@ impl<'a> Dress<'a> {
             n += self.twig(&one, sky, leaf, thin, rng);
         }
         n
+    }
+
+    /// One of many small flowers that make a cone along a shoot or a ball at
+    /// its end; each looks outwards.
+    fn floret(&self, sh: &Shoot, k: usize, per: usize, r: [f64; 5], leaf: &mut Mesh) -> usize {
+        let [a, b, c, e, own] = r;
+        let o = self.o;
+        let Some(row) = season(self.s, self.l, own) else { return 0 };
+        let round = k as f64 * 2.399_963 + a * 0.2;
+        let x = beside(sh.dir);
+        let side = turn(x, sh.dir, round);
+        let t = (k as f64 + 0.5) / per as f64;
+        let scale = sh.long / o.shoot;
+        let (at, out) = if o.way == "ball" {
+            let up = mix(1.0, -0.55, t);
+            let d = side * (1.0 - up * up).max(0.0).sqrt() + sh.dir * up;
+            (sh.at + sh.dir * sh.long + d * (o.wide * scale * (1.0 + 0.10 * b)), d)
+        } else {
+            // More of them where the cone is wide.
+            let t = t.powf(1.25);
+            let form = (1.0 - t).powf(0.65) * smooth(-0.10, 0.16, t);
+            let far = o.wide * scale * form * (0.72 + 0.32 * c);
+            (sh.at + sh.dir * (sh.long * t) + side * far, (side + sh.dir * 0.45).unit())
+        };
+        let up = (out + (x * e + sh.dir * b + side * a) * 0.35).unit();
+        let way = turn(beside(up), up, own * TAU);
+        let size = o.size * (0.82 + 0.36 * c);
+        let look = ((own * 7.0).fract() * LOOKS as f64) as usize;
+        let one = &self.blades[(own * 6.0) as usize % self.blades.len()];
+        let stand = Stand { at, way, up, size };
+        one.put(leaf, &stand, look.min(LOOKS - 1), row, Sway { own, ..sh.sway }, out, 0.45);
+        1
     }
 
     fn twig(&self, sh: &Shoot, sky: V, leaf: &mut Mesh, thin: &mut Mesh, rng: &mut Rng) -> usize {
@@ -230,6 +267,10 @@ impl<'a> Dress<'a> {
             };
             let own = rng.next();
             let (a, b, c, e) = (rng.near(), rng.near(), rng.next(), rng.near());
+            if o.way == "panicle" || o.way == "ball" {
+                n += self.floret(sh, k, per, [a, b, c, e, own], leaf);
+                continue;
+            }
             let Some(row) = season(self.s, self.l, own) else { continue };
             let bloom = o.way == "bloom";
             let end = !sh.hangs && k + 1 == per && o.way != "opposite" && !bloom;

@@ -3,6 +3,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::math::{mix, smooth};
+
 pub type P2 = [f64; 2];
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -30,6 +32,8 @@ pub struct Spec {
     pub leaf: Leaves,
     /// Flowers, set out like leaves: `kind` names petals in `leaves/`.
     pub flower: Option<Leaves>,
+    /// Flower heads built of petals.
+    pub head: Option<Head>,
     pub fruit: Option<Extra>,
     pub season: String,
     pub wind: f64,
@@ -67,6 +71,7 @@ impl Default for Spec {
             bark: "oak".into(),
             leaf: Leaves::default(),
             flower: None,
+            head: None,
             fruit: None,
             season: "summer".into(),
             wind: 1.0,
@@ -229,6 +234,12 @@ pub struct Leaves {
     /// How many are gone in spring, summer, autumn, late autumn and winter,
     /// if not as usual for their kind.
     pub gone: Option<[f64; 5]>,
+    /// Each is one flat picture with holes: small florets of which there are
+    /// many.
+    pub card: bool,
+    /// The ways `panicle` (a cone of florets along the shoot) and `ball`
+    /// (round its end): how far from the middle they sit, in metres.
+    pub wide: f64,
 }
 
 impl Default for Leaves {
@@ -251,6 +262,8 @@ impl Default for Leaves {
             stand: 0.0,
             inner: 0.2,
             gone: None,
+            card: false,
+            wide: 0.03,
         }
     }
 }
@@ -367,35 +380,220 @@ impl Default for Extra {
     }
 }
 
-/// Grasses, reeds and flowers: many stems from one foot.
+/// Grasses, reeds and flowers: long leaves from the ground and stems.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Tuft {
+    /// Long leaves from the ground: how many, how long and how wide.
     pub blades: usize,
     pub blade: P2,
+    /// Quads across and along one.
+    pub quads: [usize; 2],
+    /// Where one is widest, as a share of its length; how pointed: 0 blunt to
+    /// 1 a needle; how far its halves are folded up.
+    pub widest: f64,
+    pub point: f64,
+    pub fold: f64,
+    /// Share of them that is dry.
+    pub dry: f64,
+    /// Half the width of its foot, or the length and the width of a bed.
     pub spread: f64,
+    pub bed: P2,
+    /// How far the outer ones lean, in degrees, and how far they bow over.
+    pub lean: f64,
     pub bow: f64,
+    /// Stems: how many, how high, how thick (radius), how unlike one another,
+    /// how far their ends hang over, in degrees.
     pub stems: usize,
-    pub stem_r: f64,
-    /// What stands on the stems: `wheat` `sunflower` `tulip` `poppy` `reed`
-    /// `plume` `daisy` `spike`.
-    pub head: String,
-    pub head_size: f64,
-    pub colors: Vec<String>,
+    pub stem: P2,
+    pub differs: f64,
+    pub sag: f64,
+    /// Leaves on each stem, between which shares of it, and how large the
+    /// upper ones are against the lower ones.
+    pub on: usize,
+    pub on_from: P2,
+    pub on_top: f64,
 }
 
 impl Default for Tuft {
     fn default() -> Self {
         Self {
-            blades: 60,
+            blades: 0,
             blade: [0.4, 0.008],
-            spread: 0.12,
-            bow: 0.5,
+            quads: [1, 5],
+            widest: 0.3,
+            point: 0.9,
+            fold: 0.35,
+            dry: 0.05,
+            spread: 0.08,
+            bed: [0.0; 2],
+            lean: 28.0,
+            bow: 0.9,
             stems: 0,
-            stem_r: 0.002,
-            head: String::new(),
-            head_size: 0.08,
-            colors: Vec::new(),
+            stem: [0.5, 0.002],
+            differs: 0.2,
+            sag: 10.0,
+            on: 0,
+            on_from: [0.1, 0.8],
+            on_top: 0.5,
+        }
+    }
+}
+
+impl Tuft {
+    /// How wide a leaf is at a share of its length.
+    pub fn form(&self, t: f64) -> f64 {
+        let low = 0.45 + 0.55 * smooth(0.0, self.widest.max(0.02), t);
+        let u = ((t - self.widest) / (1.0 - self.widest).max(0.05)).clamp(0.0, 1.0);
+        low * mix((1.0 - u.powi(4)).max(0.0).sqrt(), 1.0 - u.powf(1.3), self.point).max(0.05)
+    }
+}
+
+/// One round of petals of a flower head.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Petals {
+    pub n: usize,
+    /// How long and how wide, in metres.
+    pub size: P2,
+    /// Where it is widest, as a share of its length; how wide its foot is
+    /// against that; its tip: 0 pointed, 1 round, 2 cut off.
+    pub widest: f64,
+    pub narrow: f64,
+    pub blunt: f64,
+    /// Away from the stalk in degrees at its foot (0 upright, 90 flat), and
+    /// how far it bends outwards from there to its tip.
+    pub open: f64,
+    pub bend: f64,
+    /// 0 flat, 1 hollow like a spoon.
+    pub cup: f64,
+    /// Waves in its rim.
+    pub wave: f64,
+    /// How unlike one another they are, in degrees.
+    pub wild: f64,
+    /// Where it sits: from the middle, and above the foot of the head.
+    pub at: P2,
+    /// Set in a spiral, not side by side.
+    pub spiral: bool,
+    pub color: String,
+    /// At its foot, which ends between these shares of its length; at its rim.
+    pub foot: String,
+    pub stain: P2,
+    pub rim: String,
+    /// Quads across half of it and along it.
+    pub quads: [usize; 2],
+}
+
+impl Default for Petals {
+    fn default() -> Self {
+        Self {
+            n: 5,
+            size: [0.04, 0.03],
+            widest: 0.6,
+            narrow: 0.3,
+            blunt: 1.0,
+            open: 40.0,
+            bend: 30.0,
+            cup: 0.4,
+            wave: 0.1,
+            wild: 5.0,
+            at: [0.003, 0.0],
+            spiral: false,
+            color: "#c02838".into(),
+            foot: String::new(),
+            stain: [0.05, 0.25],
+            rim: String::new(),
+            quads: [1, 4],
+        }
+    }
+}
+
+/// What stands on the middle of a flower: stamens, the florets of a sunflower.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Seeds {
+    pub n: usize,
+    /// From which distance to which from the middle.
+    pub r: P2,
+    /// Above the foot of the head, and how much higher the middle is.
+    pub up: f64,
+    pub high: f64,
+    /// How wide and how long one is, and how wide its end is against that.
+    pub size: P2,
+    pub tip: f64,
+    /// How far the outer ones lean out, in degrees.
+    pub lean: f64,
+    pub color: String,
+    pub second: String,
+}
+
+impl Default for Seeds {
+    fn default() -> Self {
+        Self {
+            n: 60,
+            r: [0.0, 0.01],
+            up: 0.0,
+            high: 0.0,
+            size: [0.002, 0.006],
+            tip: 0.7,
+            lean: 30.0,
+            color: "#d8b13a".into(),
+            second: String::new(),
+        }
+    }
+}
+
+/// A flower head: rounds of petals, a turned body, what stands on it.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Head {
+    /// On a bush: how many. A tuft has one on each stem.
+    pub n: usize,
+    /// On a bush: 1 upright, 0 as their shoot, -1 hanging.
+    pub stand: f64,
+    /// Against the sizes below, and how unlike one another they are.
+    pub scale: f64,
+    pub differs: f64,
+    /// How far it nods, in degrees.
+    pub nod: f64,
+    /// A short stalk of its own, and its radius.
+    pub stalk: f64,
+    pub stalk_r: f64,
+    pub petals: Vec<Petals>,
+    /// Up to four colours for the first two rounds, one for each head.
+    pub mixed: Vec<String>,
+    /// Radius and height from below, in metres.
+    pub body: Vec<P2>,
+    pub sides: usize,
+    pub body_color: String,
+    pub body_top: String,
+    pub seeds: Option<Seeds>,
+    pub rough: f64,
+    pub through: [f64; 3],
+    /// How many are gone in spring, summer, autumn, late autumn and winter.
+    pub gone: [f64; 5],
+}
+
+impl Default for Head {
+    fn default() -> Self {
+        Self {
+            n: 20,
+            stand: 0.6,
+            scale: 1.0,
+            differs: 0.15,
+            nod: 12.0,
+            stalk: 0.0,
+            stalk_r: 0.0015,
+            petals: Vec::new(),
+            mixed: Vec::new(),
+            body: Vec::new(),
+            sides: 10,
+            body_color: "#4a6a2c".into(),
+            body_top: String::new(),
+            seeds: None,
+            rough: 0.6,
+            through: [0.3, 0.2, 0.1],
+            gone: [0.0, 0.0, 0.6, 1.0, 1.0],
         }
     }
 }

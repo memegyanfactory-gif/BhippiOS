@@ -1,0 +1,23 @@
+{
+  "format": "bhippi-plant",
+  "version": 1,
+  "name": "Fern",
+  "kind": "Fern",
+  "category": "grasses",
+  "order": 47100,
+  "about": "A crown of long feathers that arch from one place.",
+  "habit": "fronds",
+  "seed": 2,
+  "age": 0.8,
+  "height": 0.8,
+  "crown": {"shape": "ball", "width": 1.5},
+  "trunk": {"r": 0.03, "taper": 0.3, "lean": 0, "bend": 0, "flare": 0.3, "roots": 0, "fork": 0.03},
+  "branches": [
+    {}
+  ],
+  "bark": "green",
+  "frond": {"n": 15, "long": 0.88, "up": [20, 74], "bow": 62, "bare": 0.1, "pairs": 26, "angle": [80, 52], "lift": 0.02, "r": 0.0042},
+  "leaf": {"kind": "fern", "size": 0.19, "droop": 0.03},
+  "season": "summer",
+  "wind": 1.0
+}

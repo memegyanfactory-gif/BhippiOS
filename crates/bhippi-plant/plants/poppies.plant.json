@@ -1,0 +1,24 @@
+{
+  "format": "bhippi-plant",
+  "version": 1,
+  "name": "Poppies",
+  "kind": "Flower",
+  "category": "flowers",
+  "order": 46020,
+  "about": "Field poppies: crumpled red petals on thin hairy stems.",
+  "habit": "tuft",
+  "seed": 9,
+  "age": 0.8,
+  "height": 0.5,
+  "crown": {"shape": "ball", "width": 0.8},
+  "trunk": {"r": 0.004, "stems": 1},
+  "branches": [
+    {}
+  ],
+  "bark": "green",
+  "leaf": {"kind": "poppy", "size": 0.15, "angle": 52, "droop": 0.12},
+  "tuft": {"bed": [0.7, 0.5], "stems": 19, "stem": [0.42, 0.0014], "differs": 0.28, "lean": 16, "sag": 16, "on": 5, "on_from": [0.02, 0.34], "on_top": 0.6},
+  "season": "summer",
+  "wind": 1.2,
+  "head": {"nod": 18, "differs": 0.2, "rough": 0.55, "through": [0.62, 0.07, 0.03], "gone": [0.6, 0, 0.9, 1, 1], "petals": [{"n": 2, "size": [0.04, 0.066], "widest": 0.82, "narrow": 0.16, "blunt": 1.3, "open": 48, "bend": 22, "cup": 0.4, "wave": 1.0, "wild": 9, "at": [0.004, 0.001], "color": "#d6200f", "foot": "#160a10", "stain": [0.1, 0.19], "rim": "#e63a1c", "quads": [3, 5]}, {"n": 2, "size": [0.043, 0.072], "widest": 0.82, "narrow": 0.16, "blunt": 1.3, "open": 62, "bend": 18, "cup": 0.35, "wave": 1.0, "wild": 9, "at": [0.005, 0], "color": "#d6200f", "foot": "#160a10", "stain": [0.1, 0.19], "rim": "#e63a1c", "quads": [3, 5]}], "body": [[0.0014, 0], [0.005, 0.003], [0.0062, 0.009], [0.0064, 0.0115], [0.0004, 0.013]], "body_color": "#6d8a4c", "body_top": "#5a4a3a", "seeds": {"n": 80, "r": [0.006, 0.0115], "up": 0.001, "size": [0.0009, 0.0105], "tip": 2.0, "lean": 48, "color": "#120c14", "second": "#2c2230"}}
+}

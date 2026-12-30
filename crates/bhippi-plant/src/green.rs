@@ -8,7 +8,7 @@ use crate::dress::{Dress, Green};
 use crate::grow::{Grown, Shoot};
 use crate::mesh::Mesh;
 use crate::spec::*;
-use crate::{fronds, leaf, spray};
+use crate::{fronds, leaf, spray, tuft};
 
 /// How a plant is asked for.
 #[derive(Clone, Copy)]
@@ -60,12 +60,19 @@ pub fn dressed(
     let mut picture = None;
     if s.habit == "fronds" && !l.petal {
         fronds::dress(s, l, g, &mut green, ask.far);
+    } else if s.habit == "tuft" && !l.petal && std::ptr::eq(o, &s.leaf) {
+        tuft::dress(s, o, l, g, &mut green, ask.far);
+    } else if o.card {
+        let (one, card) = spray::flat(l, &paint[0], 128)?;
+        Dress::flat(s, o, l, card).cut(shoots, &mut green, thin);
+        std::mem::swap(&mut green.leaf, &mut green.spray);
+        picture = Some(one);
     } else if o.fine >= 1.0 && !ask.far {
         Dress::new(s, o, l).cut(shoots, &mut green, thin);
     } else {
         let summer = Spec { season: "summer".into(), ..s.clone() };
         let one = spray::draw(&Dress::new(&summer, o, l), &paint[0], ask.twig, 224)?;
-        let most = if l.petal { 700 } else { 2600 };
+        let most = if l.petal { 700 } else { 2400 };
         Dress::new(s, o, l).shoots(shoots, &one, ask.far.then_some(most), &mut green, thin);
         picture = Some(one);
     }
