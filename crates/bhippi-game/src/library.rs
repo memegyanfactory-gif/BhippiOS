@@ -639,7 +639,6 @@ fn finished(id: &str, making: &Making<'_>) -> Option<Vec<u8>> {
     let quiet = |_, _| {};
     let file = online::here(id)
         .map_or_else(|| online::fetch(id, making.told.unwrap_or(&quiet)), Ok)
-        .inspect_err(|e| tracing::info!("{id} is made here: {e}"))
         .ok()?;
     std::fs::read(file).ok()
 }
