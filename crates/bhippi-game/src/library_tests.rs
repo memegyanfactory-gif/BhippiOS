@@ -800,7 +800,7 @@ fn png_of(out: &ToolOutput, name: &str) -> RgbaImage {
 #[test]
 fn every_piece_on_the_lists_is_in_the_program() {
     let mut all = 0;
-    for pack in library_pieces::packs() {
+    for pack in crate::library_pieces::packs() {
         assert!(!pack.pack.items.is_empty(), "{} opens", pack.id);
         for item in &pack.pack.items {
             let of = library_made::Maker::of(&item.files[0]).unwrap();

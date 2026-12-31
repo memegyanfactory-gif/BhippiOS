@@ -934,6 +934,7 @@ The chat that made them joins their lists, pictures and materials; this is the r
 - [ ] **U63.3** The Library panel shows their shelves with pictures.
 - [ ] **U63.4** The new chair, stool, table, bookcase, park bench and street lamp take the places of the old six; the old names still find them.
 - [ ] **U63.5** `engine_docs` topics `buildings` and `plants`, and short tips; their examples are run by tests.
+- [ ] **U63.7** The library is linked to the website while the app runs (owner, 2026-12-31: "dynamically linked … if the AI needs to download it, they can too"): models that only the website has stand on the shelves and come with `library_search`, `library_look` and `library_add`; materials put there later join `material_search` and the shelf, and their recipe goes into the project. Without a network all that is in the program works as before. Not covered: a material whose surface (its shader) this version does not know is left out until a newer version has it.
 - [ ] **U63.6** Shown in a project: a house with one more floor, an autumn tree and a wider bed stand in a scene, and one walks into the house.
 
 ## U40 The git panel is slow and crooked (owner, 2026-12-27: "it took like 3 to 4 seconds to open … when I close the panel the full app runs smooth")

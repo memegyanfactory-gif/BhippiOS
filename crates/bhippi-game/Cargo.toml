@@ -27,6 +27,7 @@ bhippi-vehicle.workspace = true
 bhippi-building.workspace = true
 bhippi-plant.workspace = true
 bhippi-updater.workspace = true
+tracing.workspace = true
 # Finds and changes materials for the parts of things (G3.55b).
 bhippi-material = { workspace = true, features = ["pictures"] }
 serde_json.workspace = true

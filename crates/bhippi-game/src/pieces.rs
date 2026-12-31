@@ -17,7 +17,7 @@ use bhippi_formats::far;
 
 use crate::library::Library;
 use crate::library_vehicles;
-use crate::packed::{self, BUILDINGS, PLANTS, VEHICLES};
+use crate::packed::{BUILDINGS, PLANTS, VEHICLES};
 
 pub mod online;
 
