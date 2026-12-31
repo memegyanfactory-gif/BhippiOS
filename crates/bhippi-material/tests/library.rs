@@ -70,6 +70,7 @@ fn every_material_is_good_and_makes_its_table() {
         }
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
+    assert!(photographs > 0, "no material starts from a photograph");
 }
 
 /// The table of `Look.told()` and what `Painter.told()` paints from, number
