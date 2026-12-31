@@ -710,7 +710,8 @@ impl Path {
                 }
                 a
             });
-            let moved = (0..2).any(|s| dot(sub(ends[s], all[i][s]), sub(ends[s], all[i][s])) > 1e-12);
+            let moved =
+                (0..2).any(|s| dot(sub(ends[s], all[i][s]), sub(ends[s], all[i][s])) > 1e-12);
             let across = unit(sub(ends[1], ends[0]));
             let into = [-across[1], across[0]];
             let inside = sub(all[k][0], ends[0]);
@@ -732,8 +733,9 @@ impl Path {
         let mut rings: Vec<Vec<V>> = (0..n)
             .map(|i| all.iter().flat_map(|r| r[i]).map(|q| v(q[0], q[1], 0.0)).collect())
             .collect();
-        let of: Vec<usize> =
-            (0..p.len()).flat_map(|i| std::iter::repeat_n(i, 1 + usize::from(cut.points[i]))).collect();
+        let of: Vec<usize> = (0..p.len())
+            .flat_map(|i| std::iter::repeat_n(i, 1 + usize::from(cut.points[i])))
+            .collect();
         let last = p.len() - 1;
         let ways: Vec<V> = (of.iter())
             .map(|i| {
@@ -812,14 +814,7 @@ impl Path {
     /// Its stroke raised: flat on top, a bevel and a flank all round it, in
     /// rows that follow it. `sink`: by what share of the thickness it lies
     /// lower than the letter's first one.
-    fn raised(
-        &self,
-        l: &Letter,
-        m: Mat,
-        soft: f64,
-        sink: f64,
-        put: &dyn Fn(P2, f64) -> V,
-    ) -> Geo {
+    fn raised(&self, l: &Letter, m: Mat, soft: f64, sink: f64, put: &dyn Fn(P2, f64) -> V) -> Geo {
         // Down the bevel and the flank: how far out, how high.
         const ROWS: [(f64, f64); 5] =
             [(0.0, 1.0), (0.45, 0.955), (0.80, 0.84), (1.0, 0.66), (1.0, -0.12)];

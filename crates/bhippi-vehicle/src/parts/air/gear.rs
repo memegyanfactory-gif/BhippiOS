@@ -700,9 +700,8 @@ fn spat(g: &Gear, m: Mat) -> Geo {
                     let sag = down * (1.0 - open / (a * 0.74)).max(0.0) * 0.04;
                     (0..3).map(|i| from.lerp(end, f64::from(i) / 3.0) - Y * sag).collect()
                 };
-                let over = (0..=200)
-                    .map(|i| round(mix(turn, TAU - turn, f64::from(i) / 200.0)))
-                    .collect();
+                let over =
+                    (0..=200).map(|i| round(mix(turn, TAU - turn, f64::from(i) / 200.0))).collect();
                 let mut p = foot(1.0);
                 p.extend(Line::new(over).even(24));
                 p.extend(foot(-1.0).into_iter().rev());

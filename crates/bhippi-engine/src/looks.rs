@@ -2,9 +2,10 @@
 //! component `looks`. It belongs to the one thing it is put on. The model's
 //! file and the library stay as they are, and without it a thing is drawn as
 //! its file says. `render::looks` draws it.
+use std::borrow::Cow;
 use std::path::Path;
 
-use bhippi_material::{Library, PHOTO};
+use bhippi_material::{Library, Material, PHOTO};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -60,15 +61,42 @@ pub fn pictures_of(photograph: &str) -> [String; 3] {
     PHOTO.map(|file| format!("assets/materials/{photograph}/{file}"))
 }
 
+/// Where a project has a material that is not in the program.
+pub fn recipe_of(look: &str) -> String {
+    format!("assets/materials/{look}/{look}.material.json")
+}
+
+/// A material by its name: the program's, or else the project's own.
+pub fn material<'a>(
+    library: &'a Library,
+    project: &Path,
+    look: &str,
+) -> Result<Cow<'a, Material>, String> {
+    let ours = library.material(look);
+    let plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
+    if ours.is_err()
+        && !look.is_empty()
+        && look.chars().all(plain)
+        && let Ok(text) = std::fs::read_to_string(project.join(recipe_of(look)))
+    {
+        return Material::read(look, &text).map(Cow::Owned);
+    }
+    ours.map(Cow::Borrowed)
+}
+
 /// What is wrong with the materials on the things of a scene, and the
-/// pictures that they need.
+/// files that they need.
 pub(crate) fn check(world: &World, project: &Path, file: &str) -> (Vec<EngineError>, Vec<String>) {
     let library = Library::built_in();
     let (mut wrong, mut pictures) = (Vec::new(), Vec::new());
     for (e, looks) in world.query::<Looks>() {
         let at = |i: usize| format!("{file}: {}/looks/parts/{i}", world.name_of(e));
         for (i, laid) in looks.parts.iter().enumerate() {
-            let m = library.material(&laid.look).and_then(|m| m.changed(library, &laid.set));
+            if library.materials.get(&laid.look).is_none() {
+                pictures.push(recipe_of(&laid.look));
+            }
+            let m =
+                material(library, project, &laid.look).and_then(|m| m.changed(library, &laid.set));
             let m = match m {
                 Ok(m) => m,
                 Err(e) => {

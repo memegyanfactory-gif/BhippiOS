@@ -183,9 +183,8 @@ impl Hull {
                 let upright = mix(stern, bow, t);
                 let near = |(over, _): (f64, f64), d: f64| (1.0 - d / over).max(0.0);
                 let (a, b) = (near(aft, upright - stern), near(fore, bow - upright));
-                let z = upright
-                    + (tail[k] - stern) * a.powf(aft.1)
-                    + (head[k] - bow) * b.powf(fore.1);
+                let z =
+                    upright + (tail[k] - stern) * a.powf(aft.1) + (head[k] - bow) * b.powf(fore.1);
                 let blunt = if t < 0.5 { !round } else { !sharp };
                 let mut y = level(k, z, blunt);
                 if (2..=1 + below).contains(&k) {

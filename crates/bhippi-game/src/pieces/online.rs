@@ -18,8 +18,12 @@ use ureq::http::Response;
 /// The website. A trial names one on this PC in `BHIPPI_PIECES_SITE`.
 const SITE: &str = "https://bhippi.com";
 const LIST: &str = "library.json";
+/// All materials with what each is made of.
+const RECIPES: (&str, &str) = ("/materials/recipes.json", "recipes.json");
 /// The largest list and the largest model, in bytes.
 const MOST: [u64; 2] = [16 << 20, 1 << 30];
+/// The largest picture.
+const PICTURE: u64 = 4 << 20;
 /// The list is asked for again after this long; after a failure, sooner.
 const AGAIN: [Duration; 2] = [Duration::from_secs(6 * 3600), Duration::from_secs(300)];
 
@@ -121,6 +125,25 @@ impl List {
     }
 }
 
+/// Each material's id with its own file, as `bhippi_material` reads it.
+pub(crate) type Recipes = Vec<(String, String)>;
+
+fn read_recipes(text: &[u8]) -> Option<Recipes> {
+    #[derive(Deserialize)]
+    struct All {
+        materials: Vec<serde_json::Map<String, serde_json::Value>>,
+    }
+    let all: All = serde_json::from_slice(text).ok()?;
+    let good = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
+    let one = |mut m: serde_json::Map<String, serde_json::Value>| {
+        let id = m.remove("id")?.as_str()?.to_string();
+        let fits = !id.is_empty() && id.len() <= 80 && id.chars().all(good);
+        fits.then(|| (id, serde_json::Value::Object(m).to_string()))
+    };
+    let out: Recipes = all.materials.into_iter().filter_map(one).collect();
+    (!out.is_empty()).then_some(out)
+}
+
 const SILENT: &str = "The website does not answer. Is this PC online?";
 
 /// The website, and where what came from it is kept.
@@ -181,20 +204,59 @@ impl Site {
         List::read(&std::fs::read(self.folder.join(LIST)).ok()?)
     }
 
+    /// The last good recipes of the materials.
+    fn recipes(&self) -> Option<Recipes> {
+        read_recipes(&std::fs::read(self.folder.join(RECIPES.1)).ok()?)
+    }
+
+    /// A picture that is here, or comes now.
+    fn picture(&self, path: &str, name: &str, wait: bool) -> Option<Vec<u8>> {
+        let webp = |b: &Vec<u8>| b.len() > 12 && b.starts_with(b"RIFF") && b[8..12] == *b"WEBP";
+        let file = self.folder.join("pictures").join(name);
+        if let Some(here) = std::fs::read(&file).ok().filter(webp) {
+            return Some(here);
+        }
+        if !wait {
+            return None;
+        }
+        let mut answer = self.ask(path, None).ok()?;
+        let came = answer.body_mut().with_config().limit(PICTURE).read_to_vec().ok()?;
+        let came = Some(came).filter(webp)?;
+        if std::fs::create_dir_all(self.folder.join("pictures")).is_ok() {
+            let _ = super::put(&came, &file);
+        }
+        Some(came)
+    }
+
     /// Asks for the list. `None`: it is still the one that is here.
     fn refresh(&self) -> Result<Option<List>, String> {
-        let (file, mark) = (self.folder.join(LIST), self.folder.join("library.etag"));
+        let wrong = "The website has no list of models yet.";
+        self.newer(&format!("/{LIST}"), LIST, self.copy().is_some(), &List::read, wrong)
+    }
+
+    /// Asks for a list of the website whose last copy lies here as `name`;
+    /// `good`: that copy can be read. `None`: it is still the same.
+    fn newer<T>(
+        &self,
+        path: &str,
+        name: &str,
+        good: bool,
+        read: &dyn Fn(&[u8]) -> Option<T>,
+        wrong: &str,
+    ) -> Result<Option<T>, String> {
+        let file = self.folder.join(name);
+        let mark = file.with_extension("etag");
         // A copy that cannot be read, after a power cut say, comes anew.
         let known = std::fs::read_to_string(&mark).ok();
-        let known = known.filter(|m| !m.is_empty() && self.copy().is_some());
-        let mut answer = self.ask(&format!("/{LIST}"), known.map(|m| ("If-None-Match", m)))?;
+        let known = known.filter(|m| !m.is_empty() && good);
+        let mut answer = self.ask(path, known.map(|m| ("If-None-Match", m)))?;
         if answer.status() == 304 {
             return Ok(None);
         }
         let new = answer.headers().get("etag").and_then(|v| v.to_str().ok()).map(String::from);
         let text = answer.body_mut().with_config().limit(MOST[0]).read_to_vec();
         let text = text.map_err(|_| SILENT)?;
-        let list = List::read(&text).ok_or("The website has no list of models yet.")?;
+        let list = read(&text).ok_or(wrong)?;
         if std::fs::create_dir_all(&self.folder).is_ok() && super::put(&text, &file).is_ok() {
             let _ = std::fs::write(mark, new.unwrap_or_default());
         }
@@ -292,11 +354,13 @@ struct Known {
     /// The copy on this PC was looked for.
     read: bool,
     list: Option<Arc<List>>,
+    recipes: Option<Arc<Recipes>>,
     /// When it was asked last, and what went wrong.
     asked: Option<(Instant, Option<String>)>,
 }
 
-static KNOWN: Mutex<Known> = Mutex::new(Known { read: false, list: None, asked: None });
+static KNOWN: Mutex<Known> =
+    Mutex::new(Known { read: false, list: None, recipes: None, asked: None });
 
 /// Asks for the list and keeps what came.
 fn learn(site: &Site) -> Result<(), String> {
@@ -305,6 +369,12 @@ fn learn(site: &Site) -> Result<(), String> {
     known.asked = Some((Instant::now(), new.as_ref().err().cloned()));
     if let Some(list) = new? {
         known.list = Some(Arc::new(list));
+    }
+    drop(known);
+    // Without them the program still has its own.
+    let good = site.recipes().is_some();
+    if let Ok(Some(new)) = site.newer(RECIPES.0, RECIPES.1, good, &read_recipes, "") {
+        super::lock(&KNOWN).recipes = Some(Arc::new(new));
     }
     Ok(())
 }
@@ -317,6 +387,7 @@ pub fn known() -> Option<Arc<List>> {
     if !known.read {
         known.read = true;
         known.list = site.copy().map(Arc::new);
+        known.recipes = site.recipes().map(Arc::new);
     }
     let again = |(when, wrong): &(Instant, Option<String>)| {
         when.elapsed() > AGAIN[usize::from(wrong.is_some())]
@@ -327,6 +398,62 @@ pub fn known() -> Option<Arc<List>> {
         let _ = std::thread::Builder::new().name("models-list".into()).spawn(ask);
     }
     known.list.clone()
+}
+
+/// The website's materials as far as they are known. Never waits.
+pub(crate) fn recipes() -> Option<Arc<Recipes>> {
+    known();
+    super::lock(&KNOWN).recipes.clone()
+}
+
+/// Asks the website now what it has, and waits for the answer. True when
+/// that is not what was known before.
+pub fn newest() -> bool {
+    let what = || {
+        known();
+        let known = super::lock(&KNOWN);
+        (known.list.as_ref().map(Arc::as_ptr), known.recipes.as_ref().map(Arc::as_ptr))
+    };
+    let before = what();
+    Site::ours().is_some_and(|site| learn(&site).is_ok() && what() != before)
+}
+
+/// The same for who has never heard from the website; else at once.
+pub(crate) fn first_known() {
+    let asked = |k: &Known| k.asked.as_ref().is_some_and(|a| a.1.is_some());
+    if known().is_none()
+        && !asked(&super::lock(&KNOWN))
+        && let Some(site) = Site::ours()
+    {
+        let _ = learn(&site);
+    }
+}
+
+/// Which picture of the website.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Picture {
+    /// Of a model, for a shelf.
+    Small,
+    /// Of a model, to look at it.
+    Large,
+    /// Of a material, on a ball.
+    Material,
+}
+
+/// A picture as a webp file: from this PC, or with `wait` from the website.
+pub fn picture(id: &str, of: Picture, wait: bool) -> Option<Vec<u8>> {
+    let good = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
+    if id.is_empty() || !id.chars().all(good) {
+        return None;
+    }
+    // Another version of a model has another picture.
+    let sum = || Some(known()?.get(id)?.full.sha256[..8].to_string());
+    let (path, name) = match of {
+        Picture::Small => (format!("/thumbs/s/{id}.webp"), format!("{id}-{}.webp", sum()?)),
+        Picture::Large => (format!("/thumbs/{id}.webp"), format!("{id}-{}-large.webp", sum()?)),
+        Picture::Material => (format!("/materials/{id}.webp"), format!("material-{id}.webp")),
+    };
+    Site::ours()?.picture(&path, &name, wait)
 }
 
 /// How large the download of a finished model is, in bytes. `None`: the
@@ -518,6 +645,25 @@ mod tests {
         assert_eq!(site.get(oak, Size::Full, &|_, _| {}).unwrap_err(), SILENT);
         assert!(site.refresh().is_err());
         assert!(site.copy().unwrap().get("oak").is_some(), "the last good list stays");
+        on.gone.store(false, Ordering::Relaxed);
+
+        // Materials, and pictures that are asked for once.
+        std::fs::create_dir_all(web.join("materials")).unwrap();
+        let all = json!({ "materials": [{ "id": "new-gold", "name": "Gold" }, { "id": "../x" }] });
+        std::fs::write(web.join("materials/recipes.json"), all.to_string()).unwrap();
+        let ask = |good| site.newer(RECIPES.0, RECIPES.1, good, &read_recipes, "");
+        let came = ask(false).unwrap().unwrap();
+        assert_eq!(came, [("new-gold".to_string(), r#"{"name":"Gold"}"#.to_string())]);
+        assert_eq!(site.recipes().unwrap(), came);
+        assert!(ask(true).unwrap().is_none(), "it is still the same");
+        std::fs::write(web.join("materials/a.webp"), b"RIFF0000WEBPxxxx").unwrap();
+        std::fs::write(web.join("materials/b.webp"), b"<html>no picture</html>").unwrap();
+        asked();
+        assert!(site.picture("/materials/a.webp", "a.webp", false).is_none());
+        assert!(site.picture("/materials/a.webp", "a.webp", true).is_some());
+        assert!(site.picture("/materials/a.webp", "a.webp", false).is_some());
+        assert!(site.picture("/materials/b.webp", "b.webp", true).is_none());
+        assert_eq!(asked(), ["/materials/a.webp", "/materials/b.webp"]);
         std::fs::remove_dir_all(&dir).ok();
     }
 }

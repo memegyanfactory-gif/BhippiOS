@@ -403,7 +403,8 @@ impl Physics3d {
     fn build(&mut self, world: &World, e: Entity) {
         self.remove(e);
         let t = world.get::<Transform>(e).copied().unwrap_or_default();
-        let collider = world.get::<Collider>(e).and_then(|c| Some(built(c, shape_of(c.shape, t.scale)?)));
+        let collider =
+            world.get::<Collider>(e).and_then(|c| Some(built(c, shape_of(c.shape, t.scale)?)));
         let character = world.has::<Character>(e);
         match world.get::<RigidBody>(e) {
             Some(rb) => {

@@ -279,7 +279,9 @@ impl Close {
             }
         }
         let gone: Vec<Entity> = (self.firm.iter())
-            .filter(|(e, (file, _))| !is.iter().any(|(i, f, _, body)| i == *e && f == file && !body))
+            .filter(|(e, (file, _))| {
+                !is.iter().any(|(i, f, _, body)| i == *e && f == file && !body)
+            })
             .map(|(e, _)| *e)
             .collect();
         for e in gone {

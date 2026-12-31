@@ -588,8 +588,8 @@ fn key_of(laid: &Laid) -> String {
 }
 
 /// What the library has under that name, with what is changed in it.
-fn read(library: &Library, laid: &Laid) -> Result<Told, String> {
-    let m = library.material(&laid.look)?.changed(library, &laid.set)?;
+fn read(library: &Library, project: &Path, laid: &Laid) -> Result<Told, String> {
+    let m = crate::looks::material(library, project, &laid.look)?.changed(library, &laid.set)?;
     let told = told(library, &m, Onto::Any);
     if told.tiles.is_empty() { Err("no layer of it is on".into()) } else { Ok(told) }
 }
@@ -664,7 +664,7 @@ impl Layers {
         let painter = &self.painter;
         let known = self.known.entry(key.clone()).or_insert_with(|| {
             self.refused.clear();
-            let told = read(painter.library, laid);
+            let told = read(painter.library, &painter.project, laid);
             let told = told.map_err(|e| self.wrong.push(format!("looks: {}: {e}", laid.look)));
             let told = told.ok()?;
             let mut numbers = told.table.as_flattened().to_vec();

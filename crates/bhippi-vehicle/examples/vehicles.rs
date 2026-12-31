@@ -193,7 +193,10 @@ fn print_folds(id: &str, all: &[bhippi_vehicle::Count], corners: bool) {
     for c in all.iter().filter(|c| c.what.starts_with("surface ")) {
         let places: usize = c.folds.iter().map(|f| f.many).sum();
         let [x, y, z] = c.folds[0].at;
-        println!("  {} runs back past itself in {places} places, as at {x:.3} {y:.3} {z:.3}", c.what);
+        println!(
+            "  {} runs back past itself in {places} places, as at {x:.3} {y:.3} {z:.3}",
+            c.what
+        );
     }
     let mut list: Vec<_> = (all.iter().filter(|c| !c.what.starts_with("surface ")))
         .flat_map(|c| c.folds.iter().map(move |f| (c, f)))

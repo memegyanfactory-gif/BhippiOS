@@ -157,8 +157,9 @@ pub struct Item {
     /// Its files in the pack, the main one first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<String>,
-    /// Built-in packs only: the Poly Haven asset it is; it has no files and
-    /// is downloaded when it is added.
+    /// Built-in packs only: the Poly Haven asset it is, or in the pack
+    /// `website` the model of our website; it has no files and is downloaded
+    /// when it is added.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub online: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -350,6 +351,8 @@ impl Library {
             .collect(),
             refused: Vec::new(),
         };
+        // What our website has besides, as far as it is known.
+        out.packs.extend(crate::library_online::pack(&out.packs));
         let project = root.map(project_dir);
         for (source, dir) in [(Source::Yours, yours), (Source::Project, project.as_deref())] {
             let Some(dir) = dir else { continue };
@@ -516,6 +519,11 @@ impl Loaded {
         Self { source: Source::BuiltIn, id: id.into(), pack, dir: None }
     }
 
+    /// Whether it lies in the program, not in a folder.
+    pub(crate) fn is_built_in(&self) -> bool {
+        self.dir.is_none()
+    }
+
     pub fn licence<'a>(&'a self, item: &'a Item) -> &'a str {
         item.licence.as_deref().unwrap_or(&self.pack.licence)
     }
@@ -533,8 +541,12 @@ impl Loaded {
         }
     }
 
-    /// The item's picture as it is kept, a PNG or a JPEG.
+    /// The item's picture as it is kept, a PNG, a JPEG or a WebP. One of the
+    /// website only when it is on this PC already.
     pub fn picture(&self, item: &Item) -> Option<Vec<u8>> {
+        if let Some(picture) = crate::library_online::picture(self, item, false) {
+            return Some(picture);
+        }
         self.read(item.thumbnail.as_deref()?).ok()
     }
 
@@ -546,7 +558,8 @@ impl Loaded {
 
     /// The item's picture as a PNG, when it has one.
     pub fn thumbnail(&self, item: &Item) -> Option<Vec<u8>> {
-        let bytes = self.read(item.thumbnail.as_deref()?).ok()?;
+        let bytes = crate::library_online::picture(self, item, true)
+            .or_else(|| self.read(item.thumbnail.as_deref()?).ok())?;
         if bytes.starts_with(b"\x89PNG") {
             return Some(bytes);
         }
@@ -633,16 +646,23 @@ fn add_with(
     name: &str,
     making: Making<'_>,
 ) -> Result<Vec<String>, EngineError> {
-    match downloaded(root, item)? {
+    match downloaded(root, pack, item)? {
         Some((pack, item)) => import_item(root, &pack, &item, name, making, false),
         None => import_item(root, pack, item, name, making, false),
     }
 }
 
-/// An online item as it lies in the project's library, downloaded first when
-/// it is not there yet. `None`: it is not an online item.
-fn downloaded(root: &Path, item: &Item) -> Result<Option<(Loaded, Item)>, EngineError> {
+/// An item of Poly Haven as it lies in the project's library, downloaded
+/// first when it is not there yet. `None`: it is not from there.
+fn downloaded(
+    root: &Path,
+    pack: &Loaded,
+    item: &Item,
+) -> Result<Option<(Loaded, Item)>, EngineError> {
     let Some(asset) = &item.online else { return Ok(None) };
+    if crate::library_online::is(pack, item) {
+        return Ok(None);
+    }
     let library = project_dir(root);
     let id = id_of(&scan_name(asset, item.kind.name()));
     if !has_item(&library, &id)? {
@@ -689,7 +709,8 @@ fn import_item(
     }
     // The same thing changed once more takes the place of the one before.
     let again = making.own.is_some() && credited(root, pack, item, name);
-    let new = (makes_glb || made.is_some()).then_some(&glb);
+    let comes = crate::library_online::is(pack, item);
+    let new = (makes_glb || made.is_some() || comes).then_some(&glb);
     let taken = files.iter().map(|(f, _)| f).chain(new);
     for f in taken.filter(|_| !again) {
         if root.join(f).exists() {
@@ -722,6 +743,20 @@ fn import_item(
             bytes
         } else {
             library_made::glb_of(settings, making.own, making.pictures, making.light)?
+        };
+        files.insert(0, (glb.clone(), bytes));
+    }
+    if comes {
+        let bytes = if preview {
+            Vec::new()
+        } else {
+            let quiet = |_, _| {};
+            let told = making.told.unwrap_or(&quiet);
+            let file = crate::pieces::online::fetch(&item.id, told).map_err(|e| {
+                EngineError::new("website", item.id.as_str(), e)
+                    .fix("Try again in a moment, or take an item without `download: true`.")
+            })?;
+            std::fs::read(file).map_err(|e| failed(&glb, e.to_string()))?
         };
         files.insert(0, (glb.clone(), bytes));
     }
@@ -767,7 +802,7 @@ pub type ToPlace = (String, Vec<(String, Option<String>)>);
 pub fn add_to_place(root: &Path, library: &Library, id: &str) -> Result<ToPlace, EngineError> {
     let (pack, item) = library.find(id)?;
     let mut name = item.id.clone();
-    let here = downloaded(root, item)?;
+    let here = downloaded(root, pack, item)?;
     let (pack, item) = here.as_ref().map_or((pack, item), |(p, i)| (p, i));
     for n in 2..100 {
         let files = match import_item(root, pack, item, &name, Making::default(), true) {
@@ -1437,7 +1472,7 @@ fn only_made(what: &str, pack: &Loaded, item: &Item) -> EngineError {
 fn look(library: &Library, args: &Value) -> Result<ToolOutput, EngineError> {
     let (pack, item) = library.find(need_str(args, "item")?)?;
     let Some((settings, maker)) = made(pack, item) else {
-        return Err(only_made("item", pack, item));
+        return seen_online(pack, item);
     };
     let own = changes_arg(pack, item, args)?;
     let mut pose = Vec::new();
@@ -1469,6 +1504,26 @@ fn look(library: &Library, args: &Value) -> Result<ToolOutput, EngineError> {
     Ok(out)
 }
 
+/// A model of the website as its picture shows it, with its facts.
+fn seen_online(pack: &Loaded, item: &Item) -> Result<ToolOutput, EngineError> {
+    use crate::pieces::online;
+    let picture = Some(item)
+        .filter(|i| crate::library_online::is(pack, i))
+        .and_then(|i| online::picture(&i.id, online::Picture::Large, true))
+        .and_then(|b| image::load_from_memory(&b).ok());
+    let Some(picture) = picture else { return Err(only_made("item", pack, item)) };
+    let list = online::known();
+    let of = list.as_ref().and_then(|l| l.get(&item.id));
+    let mut out = ok(json!({
+        "item": full_id(pack, item), "name": item.name, "about": of.map(|o| &o.about),
+        "size_m": item.size_m, "triangles": item.triangles, "licence": pack.licence(item),
+        "download_bytes": of.map(|o| o.full.bytes),
+        "next": "library_add downloads it into the project; material_put gives its parts other materials.",
+    }));
+    asset_tools::show(&mut out, &picture.to_rgba8(), format!("{}.", item.name))?;
+    Ok(out)
+}
+
 /// What the asset gate must be told of an item in the plan's content.
 fn for_the_plan(item: &Item, files: &[String]) -> Option<Value> {
     let plain = Expect::default();
@@ -1496,11 +1551,16 @@ pub(crate) fn call(
     match name {
         "library_fetch" => fetch_cc0(root, need_str(args, "id")?, need_str(args, "kind")?),
         "library_search" => {
+            crate::pieces::online::first_known();
             let library = Library::open(yours, Some(root));
             search(&library, args)
         }
-        "library_look" => look(&Library::open(yours, Some(root)), args),
+        "library_look" => {
+            crate::pieces::online::first_known();
+            look(&Library::open(yours, Some(root)), args)
+        }
         "library_add" => {
+            crate::pieces::online::first_known();
             let library = Library::open(yours, Some(root));
             let (pack, item) = library.find(need_str(args, "item")?)?;
             let name = args.get("name").and_then(Value::as_str).unwrap_or(&item.id);
@@ -1517,7 +1577,8 @@ pub(crate) fn call(
                     "Leave it out. For vehicles and buildings, pictures: 1024 makes them lighter.",
                 ));
             }
-            let making = Making { pictures: pictures_arg(args)?, own: own.as_deref(), light, told: None };
+            let making =
+                Making { pictures: pictures_arg(args)?, own: own.as_deref(), light, told: None };
             if preview && item.online.is_some() {
                 return Ok(ok(
                     json!({"dry_run":true,"item":full_id(pack,item),"downloads_from":item.source,"credit_file":"docs/credits.md","licence":pack.licence(item)}),
@@ -1535,6 +1596,9 @@ pub(crate) fn call(
                 ));
             }
             let next = match item.kind {
+                ItemKind::Model if crate::library_online::is(pack, item) => {
+                    "Use it in a scene: mesh { model: file }. Other materials for its parts: material_put."
+                }
                 ItemKind::Model if let Some((_, maker)) = made(pack, item) => maker.use_it(),
                 ItemKind::Model => {
                     "Use it in a scene: mesh { model: file }. Change it with model_run and paint_run when it has those files."

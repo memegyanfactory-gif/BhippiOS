@@ -644,7 +644,11 @@ fn loft_cage(l: &Loft) -> Result<(Cage, Vec<usize>), String> {
                 if p.min(*q) > 1e-6 && p.max(*q) > 2.2 * p.min(*q) {
                     // Twice as long as the short one, next to it.
                     let f = (2.0 * p.min(*q) / p.max(*q)).min(0.5);
-                    if p > q { new.insert(a, 1.0 - f) } else { new.insert(b, f) };
+                    if p > q {
+                        new.insert(a, 1.0 - f)
+                    } else {
+                        new.insert(b, f)
+                    };
                 }
             }
         }

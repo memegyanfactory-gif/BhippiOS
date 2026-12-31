@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use bhippi_game::library::{self, ItemKind, Library, Source};
+use bhippi_game::library_online;
 use bhippi_game::pieces::online;
 use bhippi_ui::icons::{Icon, icon};
 use bhippi_ui::theme::{RADIUS_SM, SPACE_SM, SPACE_XS, TEXT_META, TEXT_UI, Theme, active_theme};
@@ -57,7 +58,29 @@ impl Render for LibraryDrag {
 /// Packs as read, with a picture for each item by its full id.
 struct Shelf {
     library: Library,
-    pictures: std::collections::HashMap<String, Arc<Image>>,
+    pictures: Pictures,
+}
+
+type Pictures = std::collections::HashMap<String, Arc<Image>>;
+
+fn image_of(bytes: Vec<u8>) -> Arc<Image> {
+    let format = if bytes.starts_with(b"\x89PNG") {
+        ImageFormat::Png
+    } else if bytes.starts_with(b"RIFF") {
+        ImageFormat::Webp
+    } else {
+        ImageFormat::Jpeg
+    };
+    Arc::new(Image::from_bytes(format, bytes))
+}
+
+fn read_shelf(project: Option<&Path>) -> Arc<Shelf> {
+    let library = Library::open(own_library().as_deref(), project);
+    let pictures = library
+        .items()
+        .filter_map(|(p, i)| Some((library::full_id(p, i), image_of(p.picture(i)?))))
+        .collect();
+    Arc::new(Shelf { library, pictures })
 }
 
 enum Note {
@@ -109,6 +132,8 @@ pub struct LibraryPanel {
     turning: Option<(String, Entity<super::model_view::ModelView>)>,
     finished: Option<Finished>,
     note: Option<Note>,
+    /// Pictures that came from the website since the shelf was read.
+    late: Pictures,
 }
 
 /// The user's own library, for every project.
@@ -133,26 +158,60 @@ impl LibraryPanel {
         .detach();
         let from = folder.clone();
         cx.spawn(async move |this, cx| {
-            let shelf = cx
-                .background_spawn(async move {
-                    let library = Library::open(own_library().as_deref(), from.as_deref());
-                    let pictures = library
-                        .items()
-                        .filter_map(|(p, i)| {
-                            let bytes = p.picture(i)?;
-                            let png = bytes.starts_with(b"\x89PNG");
-                            let format = if png { ImageFormat::Png } else { ImageFormat::Jpeg };
-                            let picture = Image::from_bytes(format, bytes);
-                            Some((library::full_id(p, i), Arc::new(picture)))
-                        })
-                        .collect();
-                    Arc::new(Shelf { library, pictures })
+            let project = from.clone();
+            let mut shelf =
+                cx.background_spawn(async move { read_shelf(project.as_deref()) }).await;
+            let show = |this: &gpui::WeakEntity<Self>, shelf: &Arc<Shelf>, cx: &mut _| {
+                let shelf = shelf.clone();
+                gpui::WeakEntity::update(this, cx, |this: &mut Self, cx| {
+                    this.shelf = Some(shelf);
+                    cx.notify();
                 })
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                this.shelf = Some(shelf);
-                cx.notify();
-            });
+            };
+            if show(&this, &shelf, cx).is_err() {
+                return;
+            }
+            // What the website has got since then joins the shelves.
+            if cx.background_spawn(async { online::newest() }).await {
+                shelf = cx.background_spawn(async move { read_shelf(from.as_deref()) }).await;
+                if show(&this, &shelf, cx).is_err() {
+                    return;
+                }
+            }
+            this.update(cx, |this, cx| {
+                if let Some(id) = this.chosen.clone().filter(|_| this.finished.is_none()) {
+                    this.look_up(id, cx);
+                }
+            })
+            .ok();
+            // The pictures of what is only there, a few at a time.
+            let away: Vec<String> = library_online::without_picture(&shelf.library)
+                .into_iter()
+                .map(|(p, i)| library::full_id(p, i))
+                .collect();
+            for some in away.chunks(12) {
+                let (some, shelf) = (some.to_vec(), shelf.clone());
+                let came = cx
+                    .background_spawn(async move {
+                        let one = |id: &String| {
+                            let (p, i) = shelf.library.find(id).ok()?;
+                            Some((id.clone(), image_of(p.thumbnail(i)?)))
+                        };
+                        some.iter().filter_map(one).collect::<Vec<_>>()
+                    })
+                    .await;
+                // The website does not answer: next time.
+                if came.is_empty() {
+                    break;
+                }
+                let on = this.update(cx, |this, cx| {
+                    this.late.extend(came);
+                    cx.notify();
+                });
+                if on.is_err() {
+                    break;
+                }
+            }
         })
         .detach();
         Self {
@@ -166,7 +225,12 @@ impl LibraryPanel {
             turning: None,
             finished: None,
             note: None,
+            late: Pictures::new(),
         }
+    }
+
+    fn picture(&self, shelf: &Shelf, id: &str) -> Option<Arc<Image>> {
+        shelf.pictures.get(id).or_else(|| self.late.get(id)).cloned()
     }
 
     pub fn chosen(&self) -> Option<String> {
@@ -188,7 +252,7 @@ impl LibraryPanel {
     fn look_up(&mut self, id: String, cx: &mut Context<Self>) {
         let Some(shelf) = &self.shelf else { return };
         let Ok((pack, item)) = shelf.library.find(&id) else { return };
-        if !pack.is_made(item) {
+        if !comes(pack, item) {
             return;
         }
         let name = item.id.clone();
@@ -481,7 +545,7 @@ impl LibraryPanel {
     ) -> impl IntoElement {
         let first = shelf.library.items().filter(|(_, i)| within(&i.category, path));
         let picture = (first.filter(|(_, i)| self.kind.is_none_or(|k| i.kind == k)))
-            .find_map(|(p, i)| shelf.pictures.get(&library::full_id(p, i)).cloned());
+            .find_map(|(p, i)| self.picture(shelf, &library::full_id(p, i)));
         let picture = match picture {
             Some(p) => img(p).size_full().rounded(px(4.)).into_any_element(),
             None => {
@@ -566,8 +630,8 @@ impl LibraryPanel {
             found.iter().take(self.shown).map(|(p, i)| {
                 let id = library::full_id(p, i);
                 let on = self.chosen.as_deref() == Some(id.as_str());
-                let picture = match shelf.pictures.get(&id) {
-                    Some(p) => img(p.clone()).size_full().rounded(px(4.)).into_any_element(),
+                let picture = match self.picture(shelf, &id) {
+                    Some(p) => img(p).size_full().rounded(px(4.)).into_any_element(),
                     None => icon(glyph_of(i.kind))
                         .size(px(24.))
                         .text_color(theme.text_muted)
@@ -612,7 +676,7 @@ impl LibraryPanel {
                                 id: id.clone(),
                                 kind: i.kind,
                                 name: i.name.clone(),
-                                picture: shelf.pictures.get(&id).cloned(),
+                                picture: self.picture(shelf, &id),
                             };
                             d.on_drag(drag, |drag, _, _, cx| cx.new(|_| drag.clone()))
                         },
@@ -658,6 +722,7 @@ impl LibraryPanel {
         let (pack, item) = shelf.library.find(&id).ok()?;
         let fact = |label, value: String| super::game_pane::fact(label, value, theme);
         let from = match pack.source {
+            Source::BuiltIn if item.online.is_some() => "Our website",
             Source::BuiltIn => "Built in",
             Source::Yours => "Yours",
             Source::Project => "This project",
@@ -666,7 +731,7 @@ impl LibraryPanel {
         let load = self.finished.map(|f| self.load_button(f, &id, theme, cx));
         // Its picture at once, then the model itself.
         let turning = self.turning.as_ref().filter(|(of, _)| *of == id).map(|(_, v)| v.clone());
-        let large = pack.is_made(item).then(|| {
+        let large = comes(pack, item).then(|| {
             div()
                 .flex_none()
                 .h(px(VIEW))
@@ -678,10 +743,10 @@ impl LibraryPanel {
                 .border_1()
                 .border_color(theme.border)
                 .bg(theme.bg)
-                .map(|d| match (turning, shelf.pictures.get(&id)) {
+                .map(|d| match (turning, self.picture(shelf, &id)) {
                     (Some(view), _) => d.child(div().size_full().child(view)),
                     (None, Some(p)) => {
-                        d.child(img(p.clone()).h_full().object_fit(gpui::ObjectFit::Contain))
+                        d.child(img(p).h_full().object_fit(gpui::ObjectFit::Contain))
                     }
                     (None, None) => {
                         d.child(icon(Icon::Cube).size(px(24.)).text_color(theme.text_muted))
@@ -819,7 +884,7 @@ impl LibraryPanel {
             Finished::There(bytes) => {
                 let (can, id) = (!self.busy(), id.to_string());
                 super::game_pane::button("library-load", Icon::Download, false, theme)
-                        .when(!can, |b| b.opacity(0.5).cursor_default())
+                    .when(!can, |b| b.opacity(0.5).cursor_default())
                     .tooltip(bhippi_ui::kit::tooltip(format!("Download ({})", size_text(bytes))))
                     .when(can, |b| {
                         b.on_click(cx.listener(move |this, _, _, cx| this.fetch(id.clone(), cx)))
@@ -828,6 +893,12 @@ impl LibraryPanel {
             }
         }
     }
+}
+
+/// Whether the website can have the finished model of an item.
+fn comes(pack: &library::Loaded, item: &library::Item) -> bool {
+    pack.is_made(item)
+        || (pack.source == Source::BuiltIn && pack.id == "website" && item.online.is_some())
 }
 
 fn finished(name: &str) -> Option<Finished> {
@@ -878,7 +949,7 @@ fn glyph_of(kind: ItemKind) -> Icon {
 }
 
 /// Adds an item under its own name, or with a number when that is taken.
-fn add_free(
+pub(super) fn add_free(
     root: &Path,
     library: &Library,
     id: &str,
@@ -893,7 +964,8 @@ fn add_free(
             Ok(files) => return Ok(files.into_iter().next().unwrap_or_default()),
         }
     }
-    library::add_told(root, pack, item, &name, told).map(|f| f.into_iter().next().unwrap_or_default())
+    library::add_told(root, pack, item, &name, told)
+        .map(|f| f.into_iter().next().unwrap_or_default())
 }
 
 /// A dropped item's files are in the project at `root`, or why not.

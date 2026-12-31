@@ -554,10 +554,8 @@ fn crossings(ring: &[V], z: f64) -> Vec<[f64; 2]> {
         l.sort_by(f64::total_cmp);
         l
     };
-    let mut all: Vec<[f64; 2]> = [z + 1e-6, z - 1e-6]
-        .iter()
-        .flat_map(|z| cut(*z).as_chunks::<2>().0.to_vec())
-        .collect();
+    let mut all: Vec<[f64; 2]> =
+        [z + 1e-6, z - 1e-6].iter().flat_map(|z| cut(*z).as_chunks::<2>().0.to_vec()).collect();
     all.sort_by(|a, b| a[0].total_cmp(&b[0]));
     let mut out: Vec<[f64; 2]> = Vec::new();
     for s in all {
@@ -613,7 +611,9 @@ fn tipped(ring: &[V], m: Mat) -> (Vec<V>, Geo) {
         let (a, p, b) = (r[(i + n - 1) % n], r[i], r[(i + 1) % n]);
         let flat = |q: V| (q.z - p.z).abs() <= (q.x - p.x).abs() * LEAN + 1e-9;
         // An edge across is there already, unless both of a wide point are.
-        if flat(a) != flat(b) || (flat(a) && ((p.z - a.z).abs() < 0.011 || (p.z - b.z).abs() < 0.011)) {
+        if flat(a) != flat(b)
+            || (flat(a) && ((p.z - a.z).abs() < 0.011 || (p.z - b.z).abs() < 0.011))
+        {
             continue;
         }
         let cut = |q: V| p.lerp(q, (0.07 / (q - p).len().max(1e-9)).min(0.4));

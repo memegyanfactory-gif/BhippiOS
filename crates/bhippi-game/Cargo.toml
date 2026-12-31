@@ -36,7 +36,7 @@ bhippi-mcp.workspace = true
 schemars = "1.2"
 base64 = "0.22"
 sha2 = "0.10"
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "hdr"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "hdr"] }
 ureq = "3"
 # Listening to sounds: the same crate the engine plays with.
 kira = { version = "0.12", default-features = false, features = ["cpal"] }

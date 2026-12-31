@@ -4,8 +4,9 @@
 //! changes; its model's file and the library stay as they are.
 
 use std::path::Path;
+use std::sync::{Arc, Mutex, PoisonError};
 
-use bhippi_engine::looks::{Laid, Looks, pictures_of};
+use bhippi_engine::looks::{Laid, Looks, pictures_of, recipe_of};
 use bhippi_engine::render::GameRenderer;
 use bhippi_engine::render::components::MeshRenderer;
 use bhippi_engine::world::{EngineError, did_you_mean, load_scene};
@@ -68,6 +69,53 @@ pub(crate) fn definitions() -> Vec<Value> {
     ]
 }
 
+/// Every material there is: the program's, and those that the website has
+/// besides, as far as they are known and this program can paint them.
+pub fn all() -> Arc<Library> {
+    static ALL: Mutex<Option<(usize, Arc<Library>)>> = Mutex::new(None);
+    let recipes = crate::pieces::online::recipes();
+    let which = recipes.as_ref().map_or(0, |r| Arc::as_ptr(r) as usize);
+    let mut kept = ALL.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((_, library)) = kept.as_ref().filter(|(of, _)| *of == which) {
+        return library.clone();
+    }
+    let library = Arc::new(with(Library::built_in(), recipes.as_deref().map_or(&[], |r| r)));
+    *kept = Some((which, library.clone()));
+    library
+}
+
+/// A library with more materials. One that it has stays as it is: things of
+/// games must not change by themselves.
+fn with(library: &Library, more: &[(String, String)]) -> Library {
+    let mut out = library.clone();
+    for (id, text) in more.iter().filter(|(id, _)| !library.materials.contains_key(id)) {
+        let read = Material::read(id, text);
+        // It may be of a surface that only a newer program can paint.
+        if let Ok(m) = read.map_err(drop)
+            && bhippi_material::check::check(library, &m).is_empty()
+        {
+            out.materials.insert(id.clone(), m);
+        }
+    }
+    out
+}
+
+/// A material that the program does not have goes into the project with its
+/// recipe, so that the game has it wherever it is played.
+fn bring_recipe(root: &Path, look: &str) -> Result<Option<String>, EngineError> {
+    let (at, all) = (recipe_of(look), all());
+    let path = root.join(&at);
+    if Library::built_in().materials.contains_key(look) || path.is_file() {
+        return Ok(None);
+    }
+    let Some(m) = all.materials.get(look) else { return Ok(None) };
+    let text = serde_json::to_string_pretty(m).expect("a material as text") + "\n";
+    std::fs::create_dir_all(path.parent().unwrap_or(root))
+        .and_then(|()| bhippi_formats::save::write_file(&path, text.as_bytes()))
+        .map_err(|e| EngineError::new("write_failed", at.as_str(), e.to_string()))?;
+    Ok(Some(at))
+}
+
 pub(crate) fn call(root: &Path, name: &str, args: &Value) -> Result<ToolOutput, EngineError> {
     match name {
         "material_search" => search(args),
@@ -83,7 +131,8 @@ fn text<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
 }
 
 fn search(args: &Value) -> Result<ToolOutput, EngineError> {
-    let library = Library::built_in();
+    crate::pieces::online::first_known();
+    let library = all();
     let kinds = library.kinds();
     let kind = text(args, "kind").unwrap_or_default().to_lowercase();
     if !kind.is_empty() && !kinds.contains_key(kind.as_str()) {
@@ -127,7 +176,7 @@ fn changes(args: &Value) -> Result<Map<String, Value>, EngineError> {
     }
 }
 
-fn material(library: &'static Library, name: &str) -> Result<&'static Material, EngineError> {
+fn material<'a>(library: &'a Library, name: &str) -> Result<&'a Material, EngineError> {
     library.materials.get(name).ok_or_else(|| {
         let all = library.materials.keys().map(String::as_str);
         EngineError::new("unknown_material", "material", format!("There is no material `{name}`."))
@@ -137,7 +186,7 @@ fn material(library: &'static Library, name: &str) -> Result<&'static Material, 
 }
 
 /// A material with changes in it, as it will look.
-fn changed(library: &'static Library, laid: &Laid) -> Result<Material, EngineError> {
+fn changed(library: &Library, laid: &Laid) -> Result<Material, EngineError> {
     material(library, &laid.look)?.changed(library, &laid.set).map_err(|e| {
         EngineError::new("bad_change", "set", format!("{}: {e}", laid.look)).fix(
             "material_read says what can be set about it; engine_docs `materials` has every word.",
@@ -154,10 +203,10 @@ pub fn bring_pictures(
     look: &str,
     set: &Map<String, Value>,
 ) -> Result<Vec<String>, EngineError> {
-    let library = Library::built_in();
+    let library = &*all();
     let laid = Laid { part: None, look: look.into(), set: set.clone() };
     let m = changed(library, &laid)?;
-    let mut came = Vec::new();
+    let mut came: Vec<String> = bring_recipe(root, look)?.into_iter().collect();
     for name in library.photographs(&m) {
         let failed = |e: String| EngineError::new("write_failed", name, e);
         let files = photo(name).ok_or_else(|| failed("It is not in this program.".into()))?;
@@ -254,7 +303,10 @@ fn ball(laid: &Laid, wide: f64) -> Result<image::RgbaImage, String> {
     ] });
     let world = load_scene(&scene.to_string(), &bhippi_engine::registry(), "a ball")
         .map_err(|e| e.message)?;
-    let mut renderer = GameRenderer::new(&std::env::temp_dir())?;
+    // One of the website is read from a project: this is all there is of it.
+    let project = std::env::temp_dir().join("bhippi-materials");
+    bring_recipe(&project, &laid.look).map_err(|e| e.message)?;
+    let mut renderer = GameRenderer::new(&project)?;
     let f = renderer.render(&world, &[], &[], SIDE, SIDE)?;
     if let Some(e) = renderer.errors.first() {
         return Err(e.clone());
@@ -367,7 +419,7 @@ fn parts_of(model: &Path) -> Vec<String> {
 }
 
 fn read(root: &Path, args: &Value) -> Result<ToolOutput, EngineError> {
-    let library = Library::built_in();
+    let library = &*all();
     let set = changes(args)?;
     if let Some(name) = text(args, "material") {
         let laid = Laid { part: None, look: name.into(), set };
@@ -430,7 +482,7 @@ fn together(library: &Library, was: &Laid, new: Map<String, Value>) -> Map<Strin
 }
 
 fn put(root: &Path, args: &Value) -> Result<ToolOutput, EngineError> {
-    let library = Library::built_in();
+    let library = &*all();
     let (file, key) = (need_str(args, "file")?, need_str(args, "entity")?);
     let set = changes(args)?;
     let mut thing = Thing::find(root, file, key)?;
@@ -820,5 +872,37 @@ mod tests {
         for d in definitions() {
             assert!(text.contains(d["name"].as_str().unwrap()), "{}", d["name"]);
         }
+    }
+
+    #[test]
+    fn a_material_of_the_website_joins_and_comes_with_its_recipe() {
+        let ours = Library::built_in();
+        let gold = &ours.materials["gold-polished"];
+        let text = |m: &Material| serde_json::to_string(m).unwrap();
+        let named = |name: &str| Material { name: name.into(), ..gold.clone() };
+        let mut strange = named("Of tomorrow");
+        strange.layers[0].surface = "not_there_yet".into();
+        let all = with(
+            ours,
+            &[
+                ("gold-new".into(), text(&named("Gold, new"))),
+                ("gold-polished".into(), text(&named("Another"))),
+                ("tomorrow".into(), text(&strange)),
+                ("broken".into(), "{".into()),
+            ],
+        );
+        assert_eq!(all.materials.len(), ours.materials.len() + 1);
+        assert_eq!(all.materials["gold-new"].name, "Gold, new");
+        assert_eq!(all.materials["gold-polished"].name, gold.name, "ours stay as they are");
+
+        // The engine reads one from the project that the program has not.
+        let dir = project("site-material");
+        let at = dir.path().join(recipe_of("gold-new"));
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(&at, text(&all.materials["gold-new"])).unwrap();
+        let read = |look: &str| bhippi_engine::looks::material(ours, dir.path(), look);
+        assert_eq!(read("gold-new").unwrap().name, "Gold, new");
+        assert_eq!(read("gold-polished").unwrap().name, gold.name);
+        assert!(read("../gold-new").is_err() && read("gold-old").is_err());
     }
 }

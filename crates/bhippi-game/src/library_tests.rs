@@ -867,8 +867,9 @@ fn pieces_are_seen_changed_and_taken() {
     assert!((is[0] - was[0] - 0.4).abs() < 0.08, "{was:?} {is:?}");
 
     // What is not there is told, and nothing is made.
-    let e = run("library_add", json!({ "item": bed, "name": "x", "changes": { "parts.9.with.w": 2 } }))
-        .unwrap_err();
+    let e =
+        run("library_add", json!({ "item": bed, "name": "x", "changes": { "parts.9.with.w": 2 } }))
+            .unwrap_err();
     assert!(!e.message.is_empty() && !d.0.join("assets/models/x.glb").exists(), "{e:?}");
 }
 
@@ -881,7 +882,8 @@ fn a_plant_has_seasons_and_a_light_version() {
     let green = png_of(&run("library_look", json!({ "item": birch })).unwrap(), "birch");
     let autumn = json!({ "item": birch, "changes": { "season": "autumn" } });
     let gold = png_of(&run("library_look", autumn).unwrap(), "birch-autumn");
-    let warm = |p: &RgbaImage| p.pixels().filter(|c| c[0] > 70 && c[0] > c[1].saturating_add(12)).count();
+    let warm =
+        |p: &RgbaImage| p.pixels().filter(|c| c[0] > 70 && c[0] > c[1].saturating_add(12)).count();
     assert!(warm(&gold) > warm(&green) + 5_000, "{} {}", warm(&green), warm(&gold));
     let args = json!({ "item": birch, "name": "far-birch", "light": true });
     let out = said(&run("library_add", args).unwrap());
