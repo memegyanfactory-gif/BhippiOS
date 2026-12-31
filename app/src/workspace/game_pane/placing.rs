@@ -5,6 +5,7 @@
 //! anywhere: it is laid on the object under the pointer (G3.55b).
 use super::*;
 use crate::workspace::game_library::{Imported, Lay, LibraryDrag, OnObject};
+use bhippi_engine::world::StableId;
 use bhippi_game::library::ItemKind;
 use gpui::{DragMoveEvent, Point};
 
