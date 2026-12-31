@@ -462,6 +462,15 @@ pub fn size(id: &str) -> Option<u64> {
     Some(known()?.get(id)?.full.bytes)
 }
 
+/// The same, but the very first time it waits for the website's list: on a
+/// thread of its own.
+pub fn size_now(id: &str) -> Option<u64> {
+    if known().is_none() {
+        learn(&Site::ours()?).ok()?;
+    }
+    size(id)
+}
+
 /// The finished model, when it is on this PC already. Never waits.
 pub fn here(id: &str) -> Option<PathBuf> {
     let list = known()?;

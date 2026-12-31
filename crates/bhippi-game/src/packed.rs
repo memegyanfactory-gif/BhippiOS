@@ -14,6 +14,9 @@ pub(crate) static BUILDINGS: Packed =
     Packed(include_bytes!(concat!(env!("OUT_DIR"), "/buildings.bin")));
 /// The plants' settings, their leaves and barks.
 pub(crate) static PLANTS: Packed = Packed(include_bytes!(concat!(env!("OUT_DIR"), "/plants.bin")));
+/// A small picture of each material.
+pub(crate) static MATERIALS: Packed =
+    Packed(include_bytes!(concat!(env!("OUT_DIR"), "/materials.bin")));
 
 impl Packed {
     /// A file as it lies in the program.

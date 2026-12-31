@@ -96,6 +96,7 @@ fn makers(out: &Path) {
                 pictures("plants/"),
             ],
         ),
+        ("materials.bin", vec![pictures("materials/")]),
     ];
     let mut hash = Sha256::new();
     for (name, folders) in packs {

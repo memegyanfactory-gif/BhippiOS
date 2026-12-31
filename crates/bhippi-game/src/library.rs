@@ -347,7 +347,7 @@ impl Library {
             ]
             .into_iter()
             .chain(crate::library_pieces::packs())
-            .chain([crate::library_built_in::scans()])
+            .chain([crate::materials::shelf(), crate::library_built_in::scans()])
             .collect(),
             refused: Vec::new(),
         };
@@ -520,8 +520,13 @@ impl Loaded {
     }
 
     /// Whether it lies in the program, not in a folder.
-    pub(crate) fn is_built_in(&self) -> bool {
+    pub(crate) fn in_program(&self) -> bool {
         self.dir.is_none()
+    }
+
+    /// Whether it is this pack of the program.
+    pub(crate) fn is_built_in(&self, id: &str) -> bool {
+        self.source == Source::BuiltIn && self.id == id
     }
 
     pub fn licence<'a>(&'a self, item: &'a Item) -> &'a str {
@@ -537,6 +542,7 @@ impl Loaded {
                 .map(<[u8]>::to_vec)
                 .or_else(|| library_vehicles::file(file))
                 .or_else(|| crate::library_pieces::file(file))
+                .or_else(|| crate::materials::picture(file))
                 .ok_or_else(|| failed("It is not in the program.".into())),
         }
     }
@@ -792,6 +798,15 @@ fn import_item(
     Ok(files.into_iter().map(|(f, _)| f).collect())
 }
 
+/// A material of the library is nothing to place: it is laid on a thing.
+fn lies_on_a_thing(pack: &Loaded, item: &Item) -> Result<(), EngineError> {
+    let Some(look) = crate::materials::of(pack, item) else { return Ok(()) };
+    let message = format!("{} is a material: it goes on a thing, not in a file.", item.name);
+    Err(EngineError::new("goes_on_a_thing", full_id(pack, item), message).fix(format!(
+        "material_put {{ file, entity, part, material: \"{look}\" }}; engine_docs `materials`."
+    )))
+}
+
 /// An item's file to place in a scene, and the files written for it, each
 /// with its text before (none when it is new).
 pub type ToPlace = (String, Vec<(String, Option<String>)>);
@@ -801,6 +816,7 @@ pub type ToPlace = (String, Vec<(String, Option<String>)>);
 /// a number.
 pub fn add_to_place(root: &Path, library: &Library, id: &str) -> Result<ToPlace, EngineError> {
     let (pack, item) = library.find(id)?;
+    lies_on_a_thing(pack, item)?;
     let mut name = item.id.clone();
     let here = downloaded(root, pack, item)?;
     let (pack, item) = here.as_ref().map_or((pack, item), |(p, i)| (p, i));
@@ -1557,12 +1573,18 @@ pub(crate) fn call(
         }
         "library_look" => {
             crate::pieces::online::first_known();
-            look(&Library::open(yours, Some(root)), args)
+            let library = Library::open(yours, Some(root));
+            let (pack, item) = library.find(need_str(args, "item")?)?;
+            match crate::materials::of(pack, item) {
+                Some(look) => crate::materials::shown(root, look, args.get("changes")),
+                None => look(&library, args),
+            }
         }
         "library_add" => {
             crate::pieces::online::first_known();
             let library = Library::open(yours, Some(root));
             let (pack, item) = library.find(need_str(args, "item")?)?;
+            lies_on_a_thing(pack, item)?;
             let name = args.get("name").and_then(Value::as_str).unwrap_or(&item.id);
             let preview = bool_arg(args, "dry_run")?;
             let own = changes_arg(pack, item, args)?;

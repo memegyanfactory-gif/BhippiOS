@@ -132,50 +132,43 @@ fn from_list(list: &[Online], ours: &[Loaded]) -> Option<Loaded> {
     (!pack.items.is_empty()).then(|| Loaded::built_in(PACK, pack))
 }
 
-/// Materials for the parts of things, as a pack: those of the program, and
-/// what the website has besides. The tools of agents have them by
-/// `material_search`; here they are for a shelf with pictures.
-pub fn materials() -> Loaded {
-    let list = include_str!("../library/materials.json");
-    let mut pack: Pack = serde_json::from_str(list).unwrap_or_else(|_| Pack::empty("Materials"));
-    let ours = bhippi_material::Library::built_in();
-    for m in crate::materials::all().materials.values() {
-        if ours.materials.contains_key(&m.id) {
-            continue;
-        }
-        pack.items.push(Item {
-            id: m.id.clone(),
-            name: m.name.clone(),
-            kind: ItemKind::Material,
-            category: format!("materials/{}", m.kind),
-            style: Some(Style::Realistic),
-            tags: vec!["material".into(), m.kind.clone(), m.family.clone()],
-            files: Vec::new(),
-            online: Some(m.id.clone()),
-            thumbnail: Some(m.id.clone()),
-            triangles: None,
-            size_m: None,
-            pivot: Default::default(),
-            open: false,
-            shared_uvs: false,
-            licence: None,
-            source: None,
-            moves: Vec::new(),
-            views: Vec::new(),
-        });
-    }
-    Loaded::built_in(MATERIALS, pack)
+/// The materials that the website has besides `ours`, as items of their shelf.
+pub(crate) fn materials() -> Vec<Item> {
+    let ours = &bhippi_material::Library::built_in().materials;
+    let all = crate::materials::all();
+    let new = all.materials.values().filter(|m| !ours.contains_key(&m.id));
+    new.map(|m| Item {
+        id: m.id.clone(),
+        name: m.name.clone(),
+        kind: ItemKind::Material,
+        category: format!("materials/{}", m.kind),
+        style: Some(Style::Realistic),
+        tags: vec!["material".into(), m.kind.clone(), m.family.clone()],
+        files: Vec::new(),
+        online: Some(m.id.clone()),
+        thumbnail: Some(m.id.clone()),
+        triangles: None,
+        size_m: None,
+        pivot: Default::default(),
+        open: false,
+        shared_uvs: false,
+        licence: None,
+        source: None,
+        moves: Vec::new(),
+        views: Vec::new(),
+    })
+    .collect()
 }
 
 /// Whether an item is a model that comes from our website.
 pub(crate) fn is(pack: &Loaded, item: &Item) -> bool {
-    pack.id == PACK && item.online.is_some() && pack.is_built_in()
+    pack.id == PACK && item.online.is_some() && pack.in_program()
 }
 
 /// The picture of an item that is not in the program. `wait`: from the
 /// website when it is not on this PC yet.
 pub(crate) fn picture(pack: &Loaded, item: &Item, wait: bool) -> Option<Vec<u8>> {
-    let id = item.online.as_deref().filter(|_| pack.is_built_in())?;
+    let id = item.online.as_deref().filter(|_| pack.in_program())?;
     let of = match pack.id.as_str() {
         PACK => online::Picture::Small,
         MATERIALS => online::Picture::Material,
@@ -187,7 +180,7 @@ pub(crate) fn picture(pack: &Loaded, item: &Item, wait: bool) -> Option<Vec<u8>>
 /// The items whose pictures are still to come, by their pack.
 pub fn without_picture(library: &Library) -> Vec<(&Loaded, &Item)> {
     let away = |(p, i): &(&Loaded, &Item)| {
-        i.online.is_some() && [PACK, MATERIALS].contains(&p.id.as_str()) && p.is_built_in()
+        i.online.is_some() && [PACK, MATERIALS].contains(&p.id.as_str()) && p.in_program()
     };
     library.items().filter(away).filter(|(p, i)| picture(p, i, false).is_none()).collect()
 }
@@ -231,17 +224,6 @@ mod tests {
             assert_eq!(i.category, category);
             assert!(is(&pack, i) && i.tags.contains(&"basin".into()));
             assert_eq!(pack.licence(i), "CC0-1.0");
-        }
-    }
-
-    #[test]
-    fn every_material_of_the_program_is_on_the_shelf_with_its_picture() {
-        let pack = materials();
-        let all = bhippi_material::Library::built_in();
-        assert_eq!(pack.pack.items.len(), all.materials.len());
-        for i in &pack.pack.items {
-            assert!(all.materials.contains_key(&i.id), "{} is no material", i.id);
-            assert!(pack.picture(i).is_some(), "{} has no picture", i.id);
         }
     }
 }

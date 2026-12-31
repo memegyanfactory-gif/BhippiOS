@@ -673,7 +673,9 @@ impl GamePane {
         }
         cx.subscribe(&panel, |this, _, e: &super::game_library::Imported, cx| this.imported(e, cx))
             .detach();
+        cx.subscribe(&panel, |this, _, e: &super::game_library::Lay, cx| this.lay(e, cx)).detach();
         self.library = Some(panel);
+        self.aim_library(cx);
     }
 
     fn shut_down(&mut self) {

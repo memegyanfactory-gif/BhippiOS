@@ -16,6 +16,9 @@ use bhippi_mcp::rpc::{ToolOutput, tool_def as tool};
 use serde_json::{Map, Value, json};
 
 use crate::agent::{inside, need_str, ok};
+use crate::library::{Item, Loaded, Pack};
+use crate::packed::MATERIALS;
+use crate::pieces::online::Recipes;
 
 /// So many materials in one answer.
 const PAGE: usize = 20;
@@ -72,15 +75,19 @@ pub(crate) fn definitions() -> Vec<Value> {
 /// Every material there is: the program's, and those that the website has
 /// besides, as far as they are known and this program can paint them.
 pub fn all() -> Arc<Library> {
-    static ALL: Mutex<Option<(usize, Arc<Library>)>> = Mutex::new(None);
+    type Kept = (Option<Arc<Recipes>>, Arc<Library>);
+    static ALL: Mutex<Option<Kept>> = Mutex::new(None);
     let recipes = crate::pieces::online::recipes();
-    let which = recipes.as_ref().map_or(0, |r| Arc::as_ptr(r) as usize);
+    let same = |of: &Option<Arc<Recipes>>| match (of, &recipes) {
+        (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+        (a, b) => a.is_none() && b.is_none(),
+    };
     let mut kept = ALL.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some((_, library)) = kept.as_ref().filter(|(of, _)| *of == which) {
+    if let Some((_, library)) = kept.as_ref().filter(|(of, _)| same(of)) {
         return library.clone();
     }
     let library = Arc::new(with(Library::built_in(), recipes.as_deref().map_or(&[], |r| r)));
-    *kept = Some((which, library.clone()));
+    *kept = Some((recipes, library.clone()));
     library
 }
 
@@ -114,6 +121,51 @@ fn bring_recipe(root: &Path, look: &str) -> Result<Option<String>, EngineError> 
         .and_then(|()| bhippi_formats::save::write_file(&path, text.as_bytes()))
         .map_err(|e| EngineError::new("write_failed", at.as_str(), e.to_string()))?;
     Ok(Some(at))
+}
+
+/// The shelf of them in the library, with a small picture of each: the list
+/// is written by `tools/library/pieces.py`. What the website has besides
+/// stands there too.
+const SHELF: &str = "materials";
+
+pub(crate) fn shelf() -> Loaded {
+    let mut pack: Pack = serde_json::from_str(include_str!("../library/materials.json"))
+        .unwrap_or_else(|_| Pack::empty("Materials"));
+    pack.items.extend(crate::library_online::materials());
+    Loaded::built_in(SHELF, pack)
+}
+
+/// The small picture of one (`materials/gold-polished.jpg`).
+pub(crate) fn picture(name: &str) -> Option<Vec<u8>> {
+    MATERIALS.file(name)
+}
+
+/// The name of the material that an item of the library is. It is laid on a
+/// thing of a scene ([`lay`]) and is no file that could stand in one.
+pub fn of<'a>(pack: &Loaded, item: &'a Item) -> Option<&'a str> {
+    pack.is_built_in(SHELF).then_some(item.id.as_str())
+}
+
+/// How a material looks on a ball, and what can be set about it.
+pub(crate) fn shown(
+    root: &Path,
+    look: &str,
+    set: Option<&Value>,
+) -> Result<ToolOutput, EngineError> {
+    read(root, &json!({ "material": look, "picture": true, "set": set }))
+}
+
+/// Lays a material on a thing of a scene's file, on one part of it or
+/// (`None`) on all of it, as `material_put` does for an AI.
+pub fn lay(
+    root: &Path,
+    file: &str,
+    entity: &str,
+    part: Option<&str>,
+    look: &str,
+) -> Result<(), EngineError> {
+    put(root, &json!({ "file": file, "entity": entity, "part": part, "material": look }))?;
+    Ok(())
 }
 
 pub(crate) fn call(root: &Path, name: &str, args: &Value) -> Result<ToolOutput, EngineError> {
@@ -399,8 +451,9 @@ impl Thing {
     }
 }
 
-/// How a model's file calls its materials, each once.
-fn parts_of(model: &Path) -> Vec<String> {
+/// How a model's file calls its materials, each once: the parts of it that a
+/// material can be laid on by itself.
+pub fn parts_of(model: &Path) -> Vec<String> {
     let names: Vec<String> = match bhippi_formats::head(model) {
         Some(head) => (head["materials"].as_array().into_iter().flatten())
             .filter_map(|m| m["name"].as_str().map(str::to_string))
