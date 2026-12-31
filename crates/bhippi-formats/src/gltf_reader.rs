@@ -623,6 +623,18 @@ fn texture_image(doc: &Doc, texture: usize) -> Option<usize> {
         .or_else(|| uint(t, "source"))
 }
 
+/// The picture of a material's stain. Programs that make a file smaller for
+/// the web give its pictures new numbers and leave `extras` as they are, or
+/// throw it out, as nothing but `extras` names it. In a file of our makers it
+/// goes by its name therefore.
+fn stain_image(doc: &Doc, texture: usize) -> Option<usize> {
+    let called = |name: &str| arr(&doc.json, "images").iter().position(|i| i["name"] == name);
+    match called("color") {
+        None if called("sky_edge_mud").is_none() => texture_image(doc, texture),
+        found => found,
+    }
+}
+
 pub fn read(path: &Path) -> Result<Model, ReadError> {
     let doc = Doc::open(path)?;
     let mut out = Model::default();
@@ -670,7 +682,8 @@ pub fn read(path: &Path) -> Result<Model, ReadError> {
         let tiled = tiles != first;
         let mut map = |info: Option<&Value>, what: &str, sets: &[usize]| {
             let source = color_source([1.0; 4], info);
-            let img = texture_image(&doc, source.texture?)?;
+            let of = if what == "stain" { stain_image } else { texture_image };
+            let img = of(&doc, source.texture?)?;
             if !sets.contains(&source.tex_coord) {
                 out.warnings.push(format!("the {what} map uses other UVs and is not shown"));
                 return None;
@@ -1462,7 +1475,7 @@ mod tests {
             like,
             ..SceneNode::default()
         };
-        let scene = Scene {
+        let mut scene = Scene {
             textures: [10, 20, 30, CLEAN].map(picture).to_vec(),
             materials: vec![wall, SceneMaterial::default()],
             nodes: vec![
@@ -1496,6 +1509,27 @@ mod tests {
         let moved: Vec<_> =
             window.positions.iter().map(|p| model::transform_point(&like.place, *p)).collect();
         assert_eq!((moved, again.positions[0]), (again.positions.clone(), [7.0, 0.0, 0.0]));
+
+        // Made smaller for the web: `extras` say a number that is by now the
+        // one of its relief.
+        scene.textures[3].name = "color".into();
+        let mut bytes = write_scene(&scene).unwrap();
+        let said = b"\"stain\":{\"index\":";
+        let at = bytes.windows(said.len()).position(|w| w == said).unwrap() + said.len();
+        assert_eq!(bytes[at], b'3');
+        bytes[at] = b'1';
+        std::fs::write(&path, bytes).unwrap();
+        let small = read(&path).unwrap();
+        std::fs::remove_file(&path).ok();
+        assert_eq!(small.materials[0].stain_texture, wall.stain_texture);
+        assert_ne!(wall.stain_texture, wall.normal_texture);
+        // Or it was thrown out: better none than another one.
+        scene.textures[2].name = "sky_edge_mud".into();
+        scene.textures[3].name = "relief".into();
+        std::fs::write(&path, write_scene(&scene).unwrap()).unwrap();
+        let without = read(&path).unwrap();
+        std::fs::remove_file(&path).ok();
+        assert_eq!(without.materials[0].stain_texture, None);
     }
 
     /// A lamp of another program: its glow lies by the first UVs, its sky
