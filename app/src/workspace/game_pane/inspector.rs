@@ -29,7 +29,7 @@ struct Entry {
 
 #[derive(Default)]
 pub(super) struct Inspector {
-    details: Option<Box<Details>>,
+    pub(super) details: Option<Box<Details>>,
     boxes: HashMap<String, Entry>,
     /// By field: what is wrong with the typed value.
     errors: HashMap<String, String>,
