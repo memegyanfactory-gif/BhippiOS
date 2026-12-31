@@ -976,7 +976,7 @@ impl LibraryPanel {
 }
 
 fn finished(name: &str) -> Option<Finished> {
-    let bytes = online::size(name)?;
+    let bytes = online::size_now(name)?;
     Some(online::here(name).map_or(Finished::There(bytes), |_| Finished::Here))
 }
 
