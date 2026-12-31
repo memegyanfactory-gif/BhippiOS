@@ -694,8 +694,8 @@ for real lights: { "dynamic": { "lights": [{ "kind": "beam", "group": "beam", "p
 const BUILDINGS: &str = r##"# Houses, roads, street things, stones and furniture
 
 These come with the engine, already finished, and are made when you add them. Shelves: buildings (homes, apartments,
-shops, offices, public, churches, industry, farm), street (roads, lamps and signs, city, fences and walls, goods,
-cover), stones (rocks, ground, cliffs), furniture (beds, sofas and chairs, tables, storage). Take one as it is,
+shops, offices, public, churches, industry, farm), street (roads, lamps-and-signs, city, fences-and-walls, goods,
+cover), stones (rocks, ground, cliffs), furniture (beds, sofas-and-chairs, tables, storage). Take one as it is,
 change it, or make your own: whatever suits the game.
 
 - library_search { category: "buildings/homes" }, or words: { query: "victorian house" }.
@@ -735,7 +735,7 @@ In a scene:
 const PLANTS: &str = r##"# Trees, bushes, flowers and grass
 
 They come with the engine and grow when you add them: library_search { category: "plants" } has the shelves
-broadleaf, fruit, conifers, palms, bushes, hedges, flowers, grasses, climbing, cacti, dead wood and mushrooms.
+broadleaf, fruit, conifers, palms, bushes, hedges, flowers, grasses, climbing, cacti, dead-wood and mushrooms.
 library_look { item: "plants/oak" } shows one with all that can be changed; library_add takes it, with the same
 changes if you like. The library's own stays as it is.
 
