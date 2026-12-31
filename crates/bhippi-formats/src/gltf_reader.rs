@@ -25,6 +25,10 @@ use crate::model::{
 use crate::motion::{Aim, Belt, Follow, Move, MoveKind, Viewpoint};
 use crate::pose;
 
+mod palette;
+
+use palette::Palette;
+
 type M4 = [[f32; 4]; 4];
 
 const GLB_MAGIC: &[u8; 4] = b"glTF";
@@ -382,7 +386,7 @@ fn node_local(n: &Value) -> M4 {
 }
 
 /// KHR_texture_transform: offset, rotation (radians) and scale of UVs.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct UvTransform {
     offset: [f32; 2],
     rotation: f32,
@@ -643,7 +647,10 @@ pub fn read(path: &Path) -> Result<Model, ReadError> {
     // Materials, and the images their base colours use (each decoded once).
     let mut image_slot: HashMap<usize, Option<usize>> = HashMap::new();
     let mut ways = Vec::new();
+    let mut palettes = Vec::new();
     for m in arr(&doc.json, "materials") {
+        let joined = Palette::of(&doc, m);
+        let m = joined.as_ref().map_or(m, |(_, rest)| rest);
         let mut color = material_color(m);
         let mut load = |out: &mut Model, img: usize| {
             // Decoded later (`Model::decode_textures`), several at a time.
@@ -758,6 +765,7 @@ pub fn read(path: &Path) -> Result<Model, ReadError> {
         } else {
             Ways { first: by_tiles, tiles: None }
         });
+        palettes.push(joined.map(|(palette, _)| palette).zip(out.materials.last().cloned()));
     }
 
     // Bones: every node of the scene, parents first.
@@ -851,6 +859,8 @@ pub fn read(path: &Path) -> Result<Model, ReadError> {
         bone_of: &bone_of,
         animated: !animations.is_empty(),
         ways: &ways,
+        palettes: &palettes,
+        plain: RefCell::default(),
         first: RefCell::default(),
     };
 
@@ -919,13 +929,67 @@ struct Ctx<'a> {
     bone_of: &'a HashMap<usize, usize>,
     animated: bool,
     ways: &'a [Ways],
-    /// The first mesh of the model made of each of the file's (its number,
-    /// the primitive, and whether it is mirrored), and where it stands.
+    /// The materials that were joined, as they are without their squares.
+    palettes: &'a [Option<(Palette, Material)>],
+    /// The model's material for each square (the file's material, the square).
+    plain: RefCell<HashMap<(usize, usize), usize>>,
+    /// The first mesh of the model made of each of the file's, and where it
+    /// stands.
     first: RefCell<HashMap<Shape, (usize, M4)>>,
 }
 
-/// A mesh of the file, one of its primitives, and whether it is mirrored.
-type Shape = (usize, usize, bool);
+impl Ctx<'_> {
+    /// The faces of a primitive by their materials: one part, unless its
+    /// material was joined out of several.
+    fn parts(
+        &self,
+        material: Option<usize>,
+        by: impl Fn(Set) -> Vec<[f32; 2]>,
+        faces: Vec<u32>,
+        out: &mut Model,
+    ) -> Vec<(Option<usize>, Vec<u32>)> {
+        let joined = material.and_then(|m| Some((m, self.palettes.get(m)?.as_ref()?)));
+        let Some((m, (palette, joined))) = joined else { return vec![(material, faces)] };
+        let mut plain = self.plain.borrow_mut();
+        let mut place = |square: usize| {
+            if let Some(known) = plain.get(&(m, square)) {
+                return *known;
+            }
+            let one = palette.plain(joined, square);
+            // The first one takes the place of the joined material.
+            let at = if plain.keys().any(|(of, _)| *of == m) {
+                out.materials.push(one);
+                out.materials.len() - 1
+            } else {
+                out.materials[m] = one;
+                m
+            };
+            plain.insert((m, square), at);
+            at
+        };
+        let parts = palette.parts(&by(palette.by), &faces);
+        parts.into_iter().map(|(square, faces)| (Some(place(square)), faces)).collect()
+    }
+}
+
+/// A mesh of the file, one of its primitives, a part of that, and whether it
+/// is mirrored.
+type Shape = (usize, usize, usize, bool);
+
+/// The corners that a part of a mesh needs, numbered anew in its faces.
+fn needed(faces: &mut [u32], corners: usize) -> Vec<u32> {
+    let mut number = vec![u32::MAX; corners];
+    let mut needed = Vec::new();
+    for corner in faces {
+        let Some(new) = number.get_mut(*corner as usize) else { continue };
+        if *new == u32::MAX {
+            *new = needed.len() as u32;
+            needed.push(*corner);
+        }
+        *corner = *new;
+    }
+    needed
+}
 
 fn add_mesh(
     ctx: &Ctx,
@@ -980,7 +1044,7 @@ fn add_mesh(
             .and_then(|a| doc.read::<3>(a))
             .filter(|v| v.len() == n)
             .unwrap_or_default();
-        let material = uint(prim, "material").filter(|&m| m < out.materials.len());
+        let material = uint(prim, "material").filter(|&m| m < ctx.ways.len());
         let ways = material.and_then(|m| ctx.ways.get(m)).copied().unwrap_or_default();
         let by = |(set, moved): Set| {
             let mut uvs: Vec<[f32; 2]> = attr(&format!("TEXCOORD_{set}"))
@@ -1075,37 +1139,55 @@ fn add_mesh(
         }
         // A node that shares its mesh with an earlier one looks like that.
         let alone = bone.is_none() || skin.is_some() || !morphs.is_empty();
-        let like = if alone {
-            None
-        } else {
-            let mut first = ctx.first.borrow_mut();
-            match first.get(&(mesh_index, pi, mirrored)) {
-                Some((mesh, at)) => model::inverse(at)
-                    .map(|back| Like { mesh: *mesh, place: model::mul(&world, &back) }),
-                None => {
-                    first.insert((mesh_index, pi, mirrored), (out.meshes.len(), world));
-                    None
+        let parts = ctx.parts(material, by, indices, out);
+        // What moves by its corners keeps them all, whichever part it is.
+        let several = parts.len() > 1;
+        let whole = !several || skin.is_some() || !morphs.is_empty();
+        let mut rest = Mesh { positions, normals, uvs, uvs2, morphs, skin, ..Mesh::default() };
+        let last = parts.len().max(1) - 1;
+        for (part, (material, mut indices)) in parts.into_iter().enumerate() {
+            let like = if alone {
+                None
+            } else {
+                let mut first = ctx.first.borrow_mut();
+                let shape = (mesh_index, pi, part, mirrored);
+                match first.get(&shape) {
+                    Some((mesh, at)) => model::inverse(at)
+                        .map(|back| Like { mesh: *mesh, place: model::mul(&world, &back) }),
+                    None => {
+                        first.insert(shape, (out.meshes.len(), world));
+                        None
+                    }
                 }
-            }
-        };
-        out.meshes.push(Mesh {
-            like,
-            morphs,
-            name: match mesh_name {
+            };
+            let name = match mesh_name {
                 Some(name) if pi == 0 => name.to_string(),
                 Some(name) => format!("{name}.{pi}"),
                 None => format!("Mesh {}", out.meshes.len() + 1),
-            },
-            positions,
-            normals,
-            uvs,
-            uvs2,
-            indices,
-            material,
-            skin,
-            node,
-        });
+            };
+            let of = if !whole {
+                let needed = needed(&mut indices, n);
+                Mesh {
+                    positions: some(&rest.positions, &needed),
+                    normals: some(&rest.normals, &needed),
+                    uvs: some(&rest.uvs, &needed),
+                    uvs2: some(&rest.uvs2, &needed),
+                    ..Mesh::default()
+                }
+            } else if part == last {
+                std::mem::take(&mut rest)
+            } else {
+                rest.clone()
+            };
+            let name = if part == 0 { name } else { format!("{name}.{part}") };
+            out.meshes.push(Mesh { like, name, indices, material, node, ..of });
+        }
     }
+}
+
+/// These of all.
+fn some<T: Copy>(all: &[T], which: &[u32]) -> Vec<T> {
+    which.iter().filter_map(|i| all.get(*i as usize).copied()).collect()
 }
 
 /// One JOINTS_n / WEIGHTS_n pair as read.
