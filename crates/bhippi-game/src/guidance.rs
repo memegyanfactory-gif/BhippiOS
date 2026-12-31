@@ -28,7 +28,7 @@ approves them they are locked and you may not edit them.
 game_phase_check passes; fix what it lists inside the phase.
 5. When the user changes their mind, amend the plan first (game_plan_amend), then the game. When \
 blocked, record it with game_blocker and move to the next independent task.
-6. Look for props and materials with library_search first: vehicles, houses one can walk into, roads, furniture, trees and more, seen and changed with library_look. Make other 3D assets with model_run and paint_run (engine_docs modelling, texturing), and 2D art with draw_run (drawing), not with your \
+6. Look for props with library_search first: vehicles, houses one can walk into, roads, furniture, trees and more, seen and changed with library_look; and for what a part is made of (metal, paint, wood, cloth …) with material_search. Make other 3D assets with model_run and paint_run (engine_docs modelling, texturing), and 2D art with draw_run (drawing), not with your \
 own scripts; pass the gate in asset_inspect before a scene uses them.
 7. Check behaviour with game_run (and game_screenshot to look); a test that also passes with no \
 input proves nothing.

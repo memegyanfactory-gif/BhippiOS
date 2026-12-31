@@ -494,6 +494,7 @@ Ready props and materials for any project. Three sources are searched together: 
 - Vehicles, buildings, roads, street things, stones, furniture and plants are made when they are added, and can
   be changed before: another colour, one more floor, autumn. library_look shows them from all sides. Topics
   `vehicles`, `buildings`, `plants`.
+- Materials for any part of any thing, in layers one can change, have tools of their own; topic `materials`.
 - library_add { item: \"furniture/furniture-chair-slats\", name: \"kitchen-chair\" }: copies it into assets/ and writes its
   licence in docs/credits.md. Items with a .model.txt are recipes: change them with model_run and
   paint_run (keep_steps goes back to an earlier step), as if you had made them.
@@ -755,7 +756,7 @@ changes if you like. The library's own stays as it is.
 const INDEX: &str = "\
 engine_docs topics: editor (how the user looks, selects and moves things, with every key), components (every component), <component name> (its JSON schema), files,
 scripts (the script API as TypeScript), plan (the plan.json schema), scene, ui, game (file schemas),
-tests (acceptance tests), recipes, animation (characters that move), modelling and texturing (3D assets with model_run and paint_run), drawing and drawing_commands (2D art with draw_run), library (ready assets and packs), buildings (houses one can walk into, roads, street things, stones, furniture), plants (trees, bushes, flowers, grass), characters (people with hair, faces, clothes and movement), vehicles (cars, trucks, tanks, planes, ships: mud, scratches, dents, lamps, indicators, wheels, turrets, landing gear), graphs (node graphs), nodes (every node type), <node type>. Read the schema before writing a component; errors name the field and the fix.";
+tests (acceptance tests), recipes, animation (characters that move), modelling and texturing (3D assets with model_run and paint_run), drawing and drawing_commands (2D art with draw_run), library (ready assets and packs), materials (metal, paint, wood, stone, cloth ... for any part of a thing, and how to change them), buildings (houses one can walk into, roads, street things, stones, furniture), plants (trees, bushes, flowers, grass), characters (people with hair, faces, clothes and movement), vehicles (cars, trucks, tanks, planes, ships: mud, scratches, dents, lamps, indicators, wheels, turrets, landing gear), graphs (node graphs), nodes (every node type), <node type>. Read the schema before writing a component; errors name the field and the fix.";
 
 fn generator() -> SchemaGenerator {
     SchemaGenerator::new(SchemaSettings::draft2020_12())
@@ -892,6 +893,7 @@ pub fn topic(name: &str) -> String {
             out
         }
         "library" => LIBRARY.to_string(),
+        "materials" => crate::materials::guide(),
         "vehicles" | "vehicle" | "cars" | "car" | "blinkers" | "indicators" | "headlights" => {
             VEHICLES.to_string()
         }
@@ -951,6 +953,7 @@ pub fn topic(name: &str) -> String {
                 "modelling",
                 "texturing",
                 "library",
+                "materials",
                 "vehicles",
                 "buildings",
                 "plants",

@@ -1050,6 +1050,7 @@ dependencies = [
  "bhippi-geom",
  "bhippi-governor",
  "bhippi-graph",
+ "bhippi-material",
  "bhippi-mcp",
  "bhippi-media",
  "bhippi-plant",
