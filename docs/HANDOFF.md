@@ -114,6 +114,8 @@ buildings, trees, roads, stones and one world made of all of it; then for a libr
 - **Materials:** `crates/bhippi-material` (guide `docs/materials/GUIDE.md`): up to eight layers with masks, like Quixel Mixer,
   painted by formulas in true size, a few from photographs; a mixer on the page, any material laid on any piece to look at,
   maps saved for other programs. They stand apart: **the pieces keep the materials they have** (owner, 2026-12-30).
+- **After a new Windows:** `docs/vehicles/FLEET.md` says how the page's data is made again and where the unfinished drafts are.
+  Builds that leave the PC usable: `scripts/gentle/gentle.sh <log> <cargo arguments>`, one at a time over all chats.
 - **Not done:** doors, bonnets and boots of the cars do not open yet (vans, buses, lorries, aircraft and ships do); colliders
   do not follow moving parts or dents; what else is set aside stands at the top of `docs/vehicles/FLEET.md`.
 
