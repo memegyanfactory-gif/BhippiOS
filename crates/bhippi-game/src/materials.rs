@@ -85,19 +85,19 @@ pub(crate) fn picture(name: &str) -> Option<Vec<u8>> {
     MATERIALS.file(name)
 }
 
-/// The material that an item of the library is. It is laid on a thing of a
-/// scene ([`lay`]) and is no file that could stand in one.
-pub fn of(pack: &Loaded, item: &Item) -> Option<&'static Material> {
-    pack.is_built_in(SHELF).then(|| Library::built_in().materials.get(&item.id)).flatten()
+/// The name of the material that an item of the library is. It is laid on a
+/// thing of a scene ([`lay`]) and is no file that could stand in one.
+pub fn of<'a>(pack: &Loaded, item: &'a Item) -> Option<&'a str> {
+    pack.is_built_in(SHELF).then_some(item.id.as_str())
 }
 
 /// How a material looks on a ball, and what can be set about it.
 pub(crate) fn shown(
     root: &Path,
-    m: &Material,
+    look: &str,
     set: Option<&Value>,
 ) -> Result<ToolOutput, EngineError> {
-    read(root, &json!({ "material": m.id, "picture": true, "set": set }))
+    read(root, &json!({ "material": look, "picture": true, "set": set }))
 }
 
 /// Lays a material on a thing of a scene's file, on one part of it or
@@ -392,8 +392,9 @@ impl Thing {
     }
 }
 
-/// How a model's file calls its materials, each once.
-fn parts_of(model: &Path) -> Vec<String> {
+/// How a model's file calls its materials, each once: the parts of it that a
+/// material can be laid on by itself.
+pub fn parts_of(model: &Path) -> Vec<String> {
     let names: Vec<String> = match bhippi_formats::head(model) {
         Some(head) => (head["materials"].as_array().into_iter().flatten())
             .filter_map(|m| m["name"].as_str().map(str::to_string))

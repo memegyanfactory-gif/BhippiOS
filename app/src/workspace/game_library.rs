@@ -9,7 +9,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use bhippi_engine::world::StableId;
 use bhippi_game::library::{self, ItemKind, Library, Source};
+use bhippi_game::materials;
 use bhippi_game::pieces::online;
 use bhippi_ui::icons::{Icon, icon};
 use bhippi_ui::theme::{RADIUS_SM, SPACE_SM, SPACE_XS, TEXT_META, TEXT_UI, Theme, active_theme};
@@ -38,6 +40,8 @@ pub(super) struct LibraryDrag {
     /// Its full id.
     pub id: String,
     pub kind: ItemKind,
+    /// The material that it is: that goes on an object.
+    pub look: Option<String>,
     name: String,
     picture: Option<Arc<Image>>,
 }
@@ -67,6 +71,8 @@ enum Note {
     /// To this PC only.
     Fetching(Arc<Came>),
     Added(String),
+    /// A material, on this object.
+    Laid(String),
     Failed(String),
 }
 
@@ -95,6 +101,23 @@ enum Finished {
     Here,
 }
 
+/// The object that is chosen in the scene, for a material to lie on.
+#[derive(Clone, PartialEq)]
+pub(super) struct OnObject {
+    pub id: StableId,
+    pub name: String,
+    /// Its model's file in the project; none for a simple shape.
+    pub model: Option<String>,
+}
+
+/// A material is to be laid on an object, or on one part of its model.
+#[derive(Clone)]
+pub(super) struct Lay {
+    pub look: String,
+    pub id: StableId,
+    pub part: Option<String>,
+}
+
 pub struct LibraryPanel {
     folder: Option<PathBuf>,
     /// `None` while the packs are being read.
@@ -109,6 +132,11 @@ pub struct LibraryPanel {
     turning: Option<(String, Entity<super::model_view::ModelView>)>,
     finished: Option<Finished>,
     note: Option<Note>,
+    /// What a material would be laid on: the object, how its model's parts
+    /// are called, and the part, if not all of it.
+    on: Option<OnObject>,
+    parts: Vec<String>,
+    part: Option<String>,
 }
 
 /// The user's own library, for every project.
@@ -166,6 +194,9 @@ impl LibraryPanel {
             turning: None,
             finished: None,
             note: None,
+            on: None,
+            parts: Vec::new(),
+            part: None,
         }
     }
 
@@ -246,6 +277,43 @@ impl LibraryPanel {
             });
         })
         .detach();
+    }
+
+    /// Another object is chosen in the scene, or none.
+    pub(super) fn aim(&mut self, on: Option<OnObject>, cx: &mut Context<Self>) {
+        if self.on == on {
+            return;
+        }
+        (self.on, self.part) = (on, None);
+        self.parts.clear();
+        if matches!(self.note, Some(Note::Laid(_))) {
+            self.note = None;
+        }
+        cx.notify();
+        let model = self.on.as_ref().and_then(|on| on.model.clone());
+        let Some(file) = self.folder.as_ref().zip(model).map(|(root, m)| root.join(m)) else {
+            return;
+        };
+        let of = self.on.clone();
+        cx.spawn(async move |this, cx| {
+            let parts = cx.background_spawn(async move { materials::parts_of(&file) }).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.on == of {
+                    this.parts = parts;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Lays the chosen material on the object, or on the part of it.
+    fn lay(&mut self, look: String, cx: &mut Context<Self>) {
+        let Some(on) = &self.on else { return };
+        let what = self.part.clone().map_or(on.name.clone(), |p| format!("{}, {p}", on.name));
+        cx.emit(Lay { look, id: on.id, part: self.part.clone() });
+        self.note = Some(Note::Laid(what));
+        cx.notify();
     }
 
     fn busy(&self) -> bool {
@@ -565,6 +633,7 @@ impl LibraryPanel {
         let grid = div().grid().grid_cols(COLUMNS).gap(px(SPACE_XS)).children(shelves).children(
             found.iter().take(self.shown).map(|(p, i)| {
                 let id = library::full_id(p, i);
+                let look = materials::of(p, i).map(str::to_string);
                 let on = self.chosen.as_deref() == Some(id.as_str());
                 let picture = match shelf.pictures.get(&id) {
                     Some(p) => img(p.clone()).size_full().rounded(px(4.)).into_any_element(),
@@ -606,11 +675,16 @@ impl LibraryPanel {
                             .child(i.name.clone()),
                     )
                     .when(
-                        matches!(i.kind, ItemKind::Model | ItemKind::Sprite | ItemKind::Texture),
+                        look.is_some()
+                            || matches!(
+                                i.kind,
+                                ItemKind::Model | ItemKind::Sprite | ItemKind::Texture
+                            ),
                         |d| {
                             let drag = LibraryDrag {
                                 id: id.clone(),
                                 kind: i.kind,
+                                look,
                                 name: i.name.clone(),
                                 picture: shelf.pictures.get(&id).cloned(),
                             };
@@ -662,11 +736,12 @@ impl LibraryPanel {
             Source::Yours => "Yours",
             Source::Project => "This project",
         };
+        let look = materials::of(pack, item).map(str::to_string);
         let can_add = self.folder.is_some() && !self.busy();
         let load = self.finished.map(|f| self.load_button(f, &id, theme, cx));
         // Its picture at once, then the model itself.
         let turning = self.turning.as_ref().filter(|(of, _)| *of == id).map(|(_, v)| v.clone());
-        let large = pack.is_made(item).then(|| {
+        let large = (look.is_some() || pack.is_made(item)).then(|| {
             div()
                 .flex_none()
                 .h(px(VIEW))
@@ -688,16 +763,20 @@ impl LibraryPanel {
                     }
                 })
         });
-        let add = super::game_pane::button("library-add", Icon::Plus, can_add, theme)
-            .when(!can_add, |b| b.opacity(0.5).cursor_default())
-            .tooltip(bhippi_ui::kit::tooltip(if self.folder.is_some() {
-                "Add to this project"
-            } else {
-                "Open a project to add it"
-            }))
-            .when(can_add, |b| {
-                b.on_click(cx.listener(move |this, _, _, cx| this.add(id.clone(), cx)))
-            });
+        let on_object = look.as_ref().map(|_| self.on_object(theme, cx));
+        let add = match look {
+            Some(look) => self.lay_button(look, theme, cx),
+            None => super::game_pane::button("library-add", Icon::Plus, can_add, theme)
+                .when(!can_add, |b| b.opacity(0.5).cursor_default())
+                .tooltip(bhippi_ui::kit::tooltip(if self.folder.is_some() {
+                    "Add to this project"
+                } else {
+                    "Open a project to add it"
+                }))
+                .when(can_add, |b| {
+                    b.on_click(cx.listener(move |this, _, _, cx| this.add(id.clone(), cx)))
+                }),
+        };
         let bar = match &self.note {
             Some(Note::Adding(_, _, came) | Note::Fetching(came)) => came.now(),
             _ => None,
@@ -729,6 +808,7 @@ impl LibraryPanel {
                 }
                 Note::Adding(..) => (Icon::Loader, theme.text_muted, "Adding…".to_string()),
                 Note::Added(f) => (Icon::CircleCheck, theme.accent_green, format!("Added {f}")),
+                Note::Laid(on) => (Icon::CircleCheck, theme.accent_green, format!("On {on}")),
                 Note::Failed(e) => (Icon::AlertTriangle, theme.danger, e.clone()),
             };
             div()
@@ -773,6 +853,7 @@ impl LibraryPanel {
                         .children(load)
                         .child(add),
                 )
+                .children(on_object)
                 .when_some(item.size_m, |d, [x, y, z]| {
                     d.child(fact("Width × height × depth", format!("{x:.2} × {y:.2} × {z:.2} m")))
                 })
@@ -798,6 +879,70 @@ impl LibraryPanel {
         )
     }
 
+    /// Lays the chosen material on the object that is chosen in the scene.
+    fn lay_button(
+        &self,
+        look: String,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let can = self.on.is_some();
+        super::game_pane::button("library-lay", Icon::Bucket, can, theme)
+            .when(!can, |b| b.opacity(0.5).cursor_default())
+            .tooltip(bhippi_ui::kit::tooltip(if can {
+                "Lay it on the chosen object"
+            } else {
+                "Choose an object in the scene first, or drag the material onto one"
+            }))
+            .when(can, |b| {
+                b.on_click(cx.listener(move |this, _, _, cx| this.lay(look.clone(), cx)))
+            })
+    }
+
+    /// The object a material would be laid on, and which part of it.
+    fn on_object(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+        let name = self.on.as_ref().map_or("Choose one in the scene".into(), |on| on.name.clone());
+        let hover = theme.bg_hover;
+        let pill = |n: usize, part: Option<&String>| {
+            let (on, part) = (self.part.as_ref() == part, part.cloned());
+            div()
+                .id(("library-part", n))
+                .px(px(6.))
+                .py(px(1.))
+                .rounded_full()
+                .border_1()
+                .border_color(if on { theme.accent } else { theme.border })
+                .when(on, |d| d.bg(theme.bg_active))
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .text_color(if on { theme.text } else { theme.text_muted })
+                .child(part.as_deref().map_or("All of it".into(), part_name))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.part = part.clone();
+                    cx.notify();
+                }))
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(SPACE_XS))
+            .child(super::game_pane::fact("Object", name, theme))
+            .when(self.parts.len() > 1, |d| {
+                d.child(
+                    div()
+                        .id("library-parts")
+                        .max_h(px(96.))
+                        .overflow_y_scroll()
+                        .flex()
+                        .flex_wrap()
+                        .gap(px(SPACE_XS))
+                        .text_size(px(TEXT_META))
+                        .child(pill(0, None))
+                        .children(self.parts.iter().enumerate().map(|(n, p)| pill(n + 1, Some(p)))),
+                )
+            })
+    }
+
     /// Download, or the sign that it is on this PC.
     fn load_button(
         &self,
@@ -819,7 +964,7 @@ impl LibraryPanel {
             Finished::There(bytes) => {
                 let (can, id) = (!self.busy(), id.to_string());
                 super::game_pane::button("library-load", Icon::Download, false, theme)
-                        .when(!can, |b| b.opacity(0.5).cursor_default())
+                    .when(!can, |b| b.opacity(0.5).cursor_default())
                     .tooltip(bhippi_ui::kit::tooltip(format!("Download ({})", size_text(bytes))))
                     .when(can, |b| {
                         b.on_click(cx.listener(move |this, _, _, cx| this.fetch(id.clone(), cx)))
@@ -842,6 +987,13 @@ fn size_text(bytes: u64) -> String {
 
 fn came_text((n, of): (u64, u64)) -> String {
     format!("Downloading: {} of {}", size_text(n), size_text(of))
+}
+
+/// "glass_clear" as "Glass clear".
+fn part_name(name: &str) -> String {
+    let words = name.replace(['_', '-'], " ");
+    let mut letters = words.chars();
+    letters.next().map_or(words.clone(), |c| c.to_uppercase().chain(letters).collect())
 }
 
 /// Whether a shelf's path is this one or below it.
@@ -893,7 +1045,8 @@ fn add_free(
             Ok(files) => return Ok(files.into_iter().next().unwrap_or_default()),
         }
     }
-    library::add_told(root, pack, item, &name, told).map(|f| f.into_iter().next().unwrap_or_default())
+    library::add_told(root, pack, item, &name, told)
+        .map(|f| f.into_iter().next().unwrap_or_default())
 }
 
 /// A dropped item's files are in the project at `root`, or why not.
@@ -903,6 +1056,7 @@ pub(super) struct Imported {
 }
 
 impl gpui::EventEmitter<Imported> for LibraryPanel {}
+impl gpui::EventEmitter<Lay> for LibraryPanel {}
 
 impl Render for LibraryPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

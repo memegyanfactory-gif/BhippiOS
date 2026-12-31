@@ -765,12 +765,10 @@ fn import_item(
 
 /// A material of the library is nothing to place: it is laid on a thing.
 fn lies_on_a_thing(pack: &Loaded, item: &Item) -> Result<(), EngineError> {
-    let Some(m) = crate::materials::of(pack, item) else { return Ok(()) };
-    let message =
-        format!("{} is a material: it goes on a thing in a scene, not in a file.", m.name);
+    let Some(look) = crate::materials::of(pack, item) else { return Ok(()) };
+    let message = format!("{} is a material: it goes on a thing, not in a file.", item.name);
     Err(EngineError::new("goes_on_a_thing", full_id(pack, item), message).fix(format!(
-        "material_put {{ file, entity, part, material: \"{}\" }}; engine_docs `materials`.",
-        m.id
+        "material_put {{ file, entity, part, material: \"{look}\" }}; engine_docs `materials`."
     )))
 }
 
@@ -1521,7 +1519,7 @@ pub(crate) fn call(
             let library = Library::open(yours, Some(root));
             let (pack, item) = library.find(need_str(args, "item")?)?;
             match crate::materials::of(pack, item) {
-                Some(m) => crate::materials::shown(root, m, args.get("changes")),
+                Some(look) => crate::materials::shown(root, look, args.get("changes")),
                 None => look(&library, args),
             }
         }
@@ -1543,7 +1541,8 @@ pub(crate) fn call(
                     "Leave it out. For vehicles and buildings, pictures: 1024 makes them lighter.",
                 ));
             }
-            let making = Making { pictures: pictures_arg(args)?, own: own.as_deref(), light, told: None };
+            let making =
+                Making { pictures: pictures_arg(args)?, own: own.as_deref(), light, told: None };
             if preview && item.online.is_some() {
                 return Ok(ok(
                     json!({"dry_run":true,"item":full_id(pack,item),"downloads_from":item.source,"credit_file":"docs/credits.md","licence":pack.licence(item)}),

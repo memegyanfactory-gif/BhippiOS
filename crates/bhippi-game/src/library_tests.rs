@@ -165,7 +165,8 @@ fn search_ranks_by_name_then_tag() {
     assert_eq!(barrels[0], "barrel", "the name counts more than the tag: {barrels:?}");
     assert!(barrels.contains(&"oil-drum".to_string()));
     assert_eq!(ids("wood medieval", None), ["barrel", "gothic-coffee-table"]);
-    assert!(ids("wood", Some(ItemKind::Material)).iter().all(|i| i.ends_with("wood")));
+    let woods = library.search("wood", Some(ItemKind::Material), None);
+    assert!(woods.len() > 20 && woods.iter().all(|(_, i)| i.kind == ItemKind::Material));
     assert!(ids("spaceship", None).is_empty());
     assert_eq!(ids("", None).len(), library.items().count());
 }
@@ -889,4 +890,29 @@ fn a_plant_has_seasons_and_a_light_version() {
     let out = said(&run("library_add", args).unwrap());
     let light = bhippi_formats::read(&d.0.join(out["files"][0].as_str().unwrap())).unwrap();
     assert!(light.stats.triangles <= 8_000, "{}", light.stats.triangles);
+}
+
+/// G3.55b: every material has its tile with a picture and is one that can be
+/// laid on; who tries to put one in a scene by itself hears how it is done.
+#[test]
+fn materials_have_a_shelf_and_go_on_things() {
+    let known = &bhippi_material::Library::built_in().materials;
+    let shelf = crate::materials::shelf();
+    assert_eq!(shelf.pack.items.len(), known.len(), "tools/library/pieces.py writes the list");
+    for item in &shelf.pack.items {
+        assert!(known.contains_key(&item.id), "{}", item.id);
+        assert!(item.category.starts_with("materials/"), "{}: {}", item.id, item.category);
+        let picture = shelf.thumbnail(item).unwrap_or_else(|| panic!("{}: no picture", item.id));
+        assert!(picture.starts_with(b"\x89PNG"), "{}", item.id);
+        assert_eq!(crate::materials::of(&shelf, item), Some(item.id.as_str()));
+    }
+    let d = Dir::new("looks-shelf");
+    let run = |tool: &str, args: Value| call(None, &d.0, tool, &args);
+    let found = json!({ "category": "materials/metals", "query": "gold polished" });
+    let found = said(&run("library_search", found).unwrap());
+    assert_eq!(found["items"][0]["item"], "materials/gold-polished", "{found}");
+    let e = run("library_add", json!({ "item": "materials/gold-polished" })).unwrap_err();
+    assert!(e.fix.contains("material_put") && e.fix.contains("gold-polished"), "{e:?}");
+    assert!(add_to_place(&d.0, &Library::open(None, None), "materials/gold-polished").is_err());
+    assert!(!d.0.join("assets").exists() && !d.0.join("docs").exists(), "nothing was written");
 }

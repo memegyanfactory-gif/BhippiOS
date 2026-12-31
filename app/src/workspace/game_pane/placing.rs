@@ -1,9 +1,10 @@
 //! Drag to place (engine plan G4.7): models, pictures and prefabs from the
 //! Library and the Files pane. The player says where the thing would stand
 //! under the pointer (one question at a time, the newest waits), the marker
-//! shows it, and the drop puts it exactly there.
+//! shows it, and the drop puts it exactly there. A material does not stand
+//! anywhere: it is laid on the object under the pointer (G3.55b).
 use super::*;
-use crate::workspace::game_library::{Imported, LibraryDrag};
+use crate::workspace::game_library::{Imported, Lay, LibraryDrag, OnObject};
 use bhippi_game::library::ItemKind;
 use gpui::{DragMoveEvent, Point};
 
@@ -47,6 +48,8 @@ enum Kind {
     Model,
     Picture,
     Prefab,
+    /// A material of the library.
+    Look,
 }
 
 fn kind_of(path: &str) -> Option<Kind> {
@@ -68,6 +71,7 @@ fn glyph_of(path: &str) -> Icon {
         Some(Kind::Model) => Icon::Cube,
         Some(Kind::Picture) => Icon::FileImage,
         Some(Kind::Prefab) => Icon::Tiles,
+        Some(Kind::Look) => Icon::Palette,
         None => Icon::File,
     }
 }
@@ -81,6 +85,8 @@ pub(in crate::workspace) fn can_place(path: &str) -> bool {
 enum What {
     Library(String),
     File(String),
+    /// A material by its name.
+    Look(String),
 }
 
 pub(super) struct Placing {
@@ -90,6 +96,8 @@ pub(super) struct Placing {
     /// Where it would stand, and where that shows on the picture (0 to 1).
     position: Option<[f32; 3]>,
     at: [f32; 2],
+    /// The object a material would be laid on, with its name.
+    on: Option<(StableId, String)>,
     waiting: bool,
     /// The pointer moved on since the last question.
     moved: bool,
@@ -110,6 +118,7 @@ fn refusal(kind: Option<Kind>, flat: bool) -> Option<&'static str> {
         (None, _) => Some("This kind of file cannot stand in a scene"),
         (Some(Kind::Model), true) => Some("A 2D scene takes pictures and prefabs"),
         (Some(Kind::Picture), false) => Some("A 3D scene takes models and prefabs"),
+        (Some(Kind::Look), true) => Some("Materials lie on things in a 3D scene"),
         _ => None,
     }
 }
@@ -131,12 +140,15 @@ impl GamePane {
         cx: &mut Context<Self>,
     ) {
         let drag = e.drag(cx).clone();
-        let kind = match drag.kind {
-            ItemKind::Model => Some(Kind::Model),
-            ItemKind::Texture | ItemKind::Sprite => Some(Kind::Picture),
-            _ => None,
+        let (what, kind) = match (drag.look, drag.kind) {
+            (Some(look), _) => (What::Look(look), Some(Kind::Look)),
+            (_, ItemKind::Model) => (What::Library(drag.id), Some(Kind::Model)),
+            (_, ItemKind::Texture | ItemKind::Sprite) => {
+                (What::Library(drag.id), Some(Kind::Picture))
+            }
+            _ => (What::Library(drag.id), None),
         };
-        self.dragged(e.event.position, What::Library(drag.id), kind, None, cx);
+        self.dragged(e.event.position, what, kind, None, cx);
     }
 
     pub(super) fn file_dragged(&mut self, e: &DragMoveEvent<FileDrag>, cx: &mut Context<Self>) {
@@ -193,6 +205,7 @@ impl GamePane {
                     pixel,
                     position: None,
                     at: pointer,
+                    on: None,
                     waiting: false,
                     moved: true,
                     dropped: false,
@@ -205,12 +218,80 @@ impl GamePane {
     }
 
     fn ask_place(&mut self, cx: &mut Context<Self>) {
+        let sequence = self.displayed.map_or(0, |d| d.0);
         let Some(p) = self.placing.as_mut() else { return };
         if p.refused.is_none() && p.moved && !p.waiting {
             (p.moved, p.waiting) = (false, true);
-            let pixel = Some(p.pixel);
-            self.send(Command::PlacePreview { pixel }, cx);
+            let pixel = p.pixel;
+            let ask = match p.what {
+                What::Look(_) => Command::SceneUnder { sequence, pixel },
+                _ => Command::PlacePreview { pixel: Some(pixel) },
+            };
+            self.send(ask, cx);
         }
+    }
+
+    /// What lies under a material that is dragged over the scene. False when
+    /// none is: then somebody else asked.
+    pub(super) fn look_over(
+        &mut self,
+        pixel: [u32; 2],
+        id: Option<StableId>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some((_, w, h)) = self.displayed else { return false };
+        let over = self.placing.as_mut().filter(|p| matches!(p.what, What::Look(_)));
+        let Some(p) = over else { return false };
+        let named = |id| self.scene.rows.iter().find(|r| r.id == id).map(|r| r.name.clone());
+        p.on = id.map(|id| (id, named(id).unwrap_or_else(|| "this object".into())));
+        p.at = [pixel[0] as f32 / w as f32, pixel[1] as f32 / h as f32];
+        p.waiting = false;
+        if p.moved {
+            self.ask_place(cx);
+        } else if p.dropped {
+            self.put_down(cx);
+        }
+        cx.notify();
+        true
+    }
+
+    /// Lays a material of the library on an object. The photographs that
+    /// some are painted from come into the project first.
+    pub(super) fn lay(&mut self, e: &Lay, cx: &mut Context<Self>) {
+        let Some(root) = self.game_root().map(Path::to_owned) else { return };
+        let Lay { look, id, part } = e.clone();
+        cx.spawn(async move |this, cx| {
+            let of = look.clone();
+            let came = cx
+                .background_spawn(async move {
+                    bhippi_game::materials::bring_pictures(&root, &of, &Default::default())
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                match came {
+                    Ok(_) => this.send(Command::SceneLay { id, part, look: Some(look) }, cx),
+                    Err(e) => this.tools.error = Some(format!("{} {}", e.message, e.fix)),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Tells the Library panel which object a material would be laid on.
+    pub(super) fn aim_library(&mut self, cx: &mut Context<Self>) {
+        let Some(panel) = self.library.clone() else { return };
+        let chosen = self.inspector.details.as_ref().filter(|d| {
+            self.run == Run::Stopped
+                && d.widget.is_none()
+                && d.parts.iter().any(|p| p.component == "mesh")
+        });
+        let on = chosen.map(|d| OnObject {
+            id: d.id,
+            name: d.name.clone(),
+            model: self.inspector.selected_model(d.id).map(str::to_string),
+        });
+        panel.update(cx, |p, cx| p.aim(on, cx));
     }
 
     pub(super) fn place_came(
@@ -254,6 +335,17 @@ impl GamePane {
 
     fn put_down(&mut self, cx: &mut Context<Self>) {
         let Some(p) = &self.placing else { return };
+        if let What::Look(look) = &p.what {
+            match &p.on {
+                Some((id, _)) => {
+                    let e = Lay { look: look.clone(), id: *id, part: None };
+                    self.lay(&e, cx);
+                }
+                None => self.tools.error = Some("Drop a material on an object.".into()),
+            }
+            self.end_placing(cx);
+            return;
+        }
         let Some(position) = p.position else {
             self.tools.error = Some("Nothing to stand on here. Drop it on the ground.".into());
             self.end_placing(cx);
@@ -261,6 +353,7 @@ impl GamePane {
         };
         match p.what.clone() {
             What::File(file) => self.place_file(file, position, Vec::new(), cx),
+            What::Look(_) => {}
             What::Library(id) => match &self.library {
                 // The marker stays until the files are in the project.
                 Some(panel) => panel.update(cx, |panel, cx| panel.import(id, cx)),
@@ -304,8 +397,10 @@ impl GamePane {
         let (_, w, h) = self.displayed?;
         let x = ox + p.at[0] * w as f32 / scale;
         let y = oy + p.at[1] * h as f32 / scale;
-        let nowhere = p.position.is_none() && !p.waiting;
-        let why = p.refused.or(nowhere.then_some("Nothing to stand on here"));
+        let look = matches!(p.what, What::Look(_));
+        let nowhere = if look { p.on.is_none() } else { p.position.is_none() } && !p.waiting;
+        let nothing = if look { "No object here" } else { "Nothing to stand on here" };
+        let why = p.refused.or(nowhere.then_some(nothing));
         let color = if why.is_some() { theme.danger } else { theme.accent };
         let mut note = card(theme)
             .absolute()
@@ -321,6 +416,10 @@ impl GamePane {
             note = note
                 .child(icon(Icon::AlertTriangle).size(px(13.)).text_color(theme.danger))
                 .child(div().text_color(theme.text).child(why));
+        } else if let Some((_, name)) = &p.on {
+            note = note
+                .child(icon(Icon::Cube).size(px(13.)).text_color(theme.accent))
+                .child(div().text_color(theme.text).child(name.clone()));
         } else if let Some(at) = p.position {
             for (name, n) in
                 ["X", "Y", "Z"].into_iter().zip(at).take(if self.scene.flat { 2 } else { 3 })
@@ -348,7 +447,7 @@ impl GamePane {
                 .inset_0()
                 .child(ring(22.).border_2().border_color(color))
                 .child(ring(6.).bg(color))
-                .when(why.is_some() || p.position.is_some(), |d| d.child(note)),
+                .when(why.is_some() || p.position.is_some() || p.on.is_some(), |d| d.child(note)),
         )
     }
 }
@@ -367,5 +466,7 @@ mod tests {
         assert!(refusal(Some(Kind::Picture), true).is_none());
         assert!(refusal(Some(Kind::Picture), false).is_some());
         assert!(refusal(Some(Kind::Prefab), true).is_none() && refusal(None, true).is_some());
+        assert!(refusal(Some(Kind::Look), false).is_none());
+        assert!(refusal(Some(Kind::Look), true).is_some());
     }
 }

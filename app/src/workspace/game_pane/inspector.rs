@@ -209,6 +209,7 @@ impl GamePane {
         }
         self.inspector.details = details;
         self.inspector.fresh = true;
+        self.aim_library(cx);
         self.inspector_demo(cx);
         cx.notify();
     }

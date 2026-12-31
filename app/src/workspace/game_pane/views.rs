@@ -394,6 +394,9 @@ impl GamePane {
         ground: bool,
         cx: &mut Context<Self>,
     ) {
+        if self.look_over(pixel, id, cx) {
+            return;
+        }
         // The ground moves only when it was chosen before.
         let chosen = id.is_some() && self.tools.selected.map(|s| s.id) == id;
         let id = id.filter(|_| !ground || chosen);
