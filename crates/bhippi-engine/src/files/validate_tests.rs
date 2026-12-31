@@ -153,6 +153,24 @@ fn each_mistake_gives_one_actionable_error() {
     std::fs::remove_dir_all(&root).ok();
 }
 
+/// The models of a world are used by the folder that its scene names.
+#[test]
+fn the_models_of_a_world_are_in_use() {
+    let root = project("pieces");
+    write(&root, "assets/pieces/oak.glb", "a model");
+    write(&root, "world/town.json", r#"{"size":[100,100],"ground":{"step":50}}"#);
+    let unused = || {
+        let r = validate_project(&root, &crate::registry(), &Migrations::new());
+        r.errors.iter().filter(|e| e.code == "unused_asset").count()
+    };
+    assert_eq!(unused(), 1, "no scene has a world");
+    let scene = r#"{ "version": 1, "entities": [ { "id": 1, "name": "World",
+         "components": { "landscape": { "file": "world/town.json" } } } ] }"#;
+    write(&root, "scenes/level-1.scene.json", scene);
+    assert_eq!(unused(), 0);
+    std::fs::remove_dir_all(&root).ok();
+}
+
 /// Materials of the library on things: what is wrong with one is told, and
 /// the pictures that one is painted from are missed, or in use.
 #[test]

@@ -3,6 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::Arc;
 
 use bhippi_formats::Model;
 use rapier3d::prelude::{ColliderHandle, Pose, Rotation, SharedShape, TriMeshFlags, Vector};
@@ -22,6 +23,9 @@ pub type Solid = (SharedShape, Pose);
 /// What of a world's file is in the physics.
 #[derive(Default)]
 pub struct Laid {
+    /// The world it is of, with the folder of its pieces, and its ground.
+    of: Option<(Arc<Land>, String)>,
+    ground: Option<ColliderHandle>,
     turn: u64,
     pieces: HashSet<String>,
     /// Where each kind's middle is and how far it reaches from there.
@@ -30,11 +34,32 @@ pub struct Laid {
     pub(crate) seats: HashMap<(usize, usize), ColliderHandle>,
 }
 
+/// Takes out what is in there of a world.
+fn lift(physics: &mut Physics3d) {
+    let old = std::mem::take(&mut physics.laid);
+    let mut seats: Vec<_> = old.seats.into_iter().collect();
+    seats.sort_by_key(|s| s.0);
+    for handle in old.ground.into_iter().chain(seats.into_iter().map(|s| s.1)) {
+        physics.take(handle);
+    }
+}
+
 /// Puts what the world's file has, if there is one, into its physics, and
 /// later what has come since.
 pub fn under(world: &World, project: &Path, physics: &mut Physics3d) {
-    let Some((e, of)) = world.query::<Landscape>().next() else { return };
+    let Some((e, of)) = world.query::<Landscape>().next() else {
+        if physics.laid.of.is_some() {
+            lift(physics);
+        }
+        return;
+    };
     let Ok(land) = Land::load(project, &of.file) else { return };
+    // Another world, or its file was changed: all of it anew.
+    let its = physics.laid.of.as_ref();
+    if !its.is_some_and(|(l, p)| Arc::ptr_eq(l, &land) && *p == of.pieces) {
+        lift(physics);
+        physics.laid.of = Some((land.clone(), of.pieces.clone()));
+    }
     let made = land.made(project, of);
     if physics.laid.turn == made.turn {
         return;
@@ -45,7 +70,7 @@ pub fn under(world: &World, project: &Path, physics: &mut Physics3d) {
     let ids: HashSet<String> =
         land.sets.iter().map(|s| s.id.as_str()).filter(new).map(str::to_string).collect();
     if let Some((shape, at)) = first.then(|| ground(&land)).flatten() {
-        physics.lay(e, shape, at);
+        physics.laid.ground = Some(physics.lay(e, shape, at));
     }
     let mut boxes = HashMap::new();
     for (seat, (shape, at)) in solids(project, of, &land, &ids, &mut boxes) {
@@ -203,5 +228,39 @@ mod tests {
             assert!((high - land.ground.height(x, z)).abs() < 1e-3, "{x} {z}: {high}");
         }
         assert!(physics.raycast([15.0, 20.0, 0.0], [0.0, -1.0, 0.0], 100.0).is_none());
+    }
+
+    /// Another file, the same one changed, and none at all.
+    #[test]
+    fn a_changed_world_is_solid_as_it_is_now() {
+        let dir = std::env::temp_dir().join(format!("bhippi-changed-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let flat = |file: &str, high: u32| {
+            let four = format!("[{high},{high},{high},{high}]");
+            let text = format!(r#"{{"size":[40,40],"ground":{{"step":40,"heights":{four}}}}}"#);
+            std::fs::write(dir.join(file), text).unwrap();
+        };
+        flat("a.json", 1);
+        flat("b.json", 3);
+        let mut world = World::default();
+        let e = world.spawn();
+        let mut physics = Physics3d::default();
+        let mut high = |world: &mut World| {
+            under(world, &dir, &mut physics);
+            physics.step(world, 1.0 / 60.0);
+            let hit = physics.raycast([5.0, 20.0, 3.0], [0.0, -1.0, 0.0], 100.0);
+            hit.map(|h| (20.0 - h.distance).round() as u32)
+        };
+        world.insert(e, Landscape { file: "a.json".into(), ..Default::default() });
+        assert_eq!(high(&mut world), Some(1));
+        world.insert(e, Landscape { file: "b.json".into(), ..Default::default() });
+        assert_eq!(high(&mut world), Some(3));
+        // A file's time is not finer than some milliseconds.
+        std::thread::sleep(std::time::Duration::from_millis(40));
+        flat("b.json", 5);
+        assert_eq!(high(&mut world), Some(5));
+        world.remove::<Landscape>(e);
+        assert_eq!(high(&mut world), None);
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

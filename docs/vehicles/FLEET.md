@@ -46,14 +46,14 @@ spaceships, UFOs, flying cars, pickups, garbage trucks, minivans, scooters, bike
 inside and outside both. It should have everything." 300 to 400 pieces in total, properly categorized, all of them on
 the page (`docs/vehicles/index.html`; `python docs/vehicles/serve.py` shows it at http://localhost:8731).
 
-## After a new Windows (the owner formats this PC, 31 December 2026)
+## On a fresh PC
 
 Everything that makes the pieces is in git: settings files, makers, the page, its scripts. Not in git, because it can be made
 again: the page's data (`docs/vehicles/data`, 6 GB). Build the makers (`cargo build --release -p bhippi-vehicle --example
 vehicles`, the same for `buildings` and `plants`), run each over its settings files with `--viewer docs/vehicles/data`, then
 `python docs/vehicles/viewer/pack.py --thumbs`, `python docs/materials/pack.py` and `python docs/vehicles/viewer/pieces.py`. The
-finished models themselves are at https://bhippi.com/library.json. What the chat had not finished, and the scripts it
-checked with: branch `drafts/vehicles-2026-12-31`.
+finished models themselves are at https://bhippi.com/library.json. Unfinished drafts are not in this repository, which is
+public.
 
 ## How to go on with this work
 

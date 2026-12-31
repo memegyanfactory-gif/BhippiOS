@@ -150,7 +150,7 @@ A private, personal Windows desktop app, **100% Rust** (GPUI 0.2.2 pinned, no El
 that runs many AI coding CLIs (Claude Code, Codex, OpenCode, Gemini, Kimi, Grok, …) in many chats
 and projects, with panels (terminal, editor, diff, browser, usage, tasks), an Orchestrator bubble
 (double-tap Ctrl), voice (wake word "Chamunda"), pets, computer use, a notification-area icon and
-self-updates from the private GitHub repo `memegyanfactory-gif/BhippiOS`.
+self-updates from the GitHub repo `memegyanfactory-gif/BhippiOS` (public: no drafts, no private paths, no keys in it).
 
 - Repo: `D:\Projects\Bhippi OS`. Last release on GitHub: **v0.1.42** (commit `6a595fb`, branch `main`). Installed on this
   PC at `%LOCALAPPDATA%\Programs\Bhippi OS`: see START HERE.

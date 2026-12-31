@@ -362,12 +362,27 @@ impl Physics3d {
 
     /// What drives about gets a body as large as it is.
     fn follow_riders(&mut self, world: &World) {
+        let mut gone: Vec<Entity> =
+            self.riders.keys().filter(|e| !world.has::<Rides>(**e)).copied().collect();
+        gone.sort_unstable();
+        for e in gone {
+            if let Some(body) = self.riders.remove(&e) {
+                self.by_collider.retain(|_, of| *of != e);
+                self.world.remove_body_with_colliders(body, true);
+            }
+        }
         for (e, ride) in world.query::<Rides>() {
             let Some([middle, half]) = ride.size else { continue };
             let pose = pose_of(&world.get::<Transform>(e).copied().unwrap_or_default());
             if let Some(body) = self.riders.get(&e) {
                 if let Some(body) = self.world.bodies.get_mut(*body) {
-                    body.set_next_kinematic_position(pose);
+                    // At the end of an open way it begins again: it is put
+                    // there and pushes nothing on the way.
+                    if (body.position().translation - pose.translation).length() > 20.0 {
+                        body.set_position(pose, true);
+                    } else {
+                        body.set_next_kinematic_position(pose);
+                    }
                 }
                 continue;
             }
@@ -711,6 +726,25 @@ mod tests {
             },
         );
         g
+    }
+
+    /// What drives about is in the way, and is not once a script took it out.
+    #[test]
+    fn a_vehicle_that_is_gone_is_in_nobodys_way() {
+        let mut w = World::new();
+        let car = w.spawn();
+        w.insert(car, Transform::default());
+        let kind = crate::land::going::Going::Rolls;
+        let size = Some([[0.0, 0.7, 0.0], [0.9, 0.7, 2.0]]);
+        w.insert(car, Rides { way: 0, kind, metres: 0.0, speed: 0.0, waits: 0.0, size });
+        let mut p = Physics3d::default();
+        let mut hit = |w: &mut World| {
+            (0..2).for_each(|_| p.step(w, 1.0 / 60.0));
+            p.raycast([0.0, 10.0, 0.0], [0.0, -1.0, 0.0], 20.0).map(|h| h.entity)
+        };
+        assert_eq!(hit(&mut w), Some(car));
+        w.despawn(car);
+        assert_eq!(hit(&mut w), None);
     }
 
     /// B14 (part): a dropped box comes to rest on the ground within 2 s of

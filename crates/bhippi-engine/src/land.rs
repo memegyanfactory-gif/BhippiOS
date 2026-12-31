@@ -542,6 +542,7 @@ impl Land {
     pub fn made(&self, root: &Path, of: &Landscape) -> Arc<Made> {
         struct Known {
             key: (PathBuf, String, String),
+            all: Vec<String>,
             looked: Instant,
             made: Arc<Made>,
         }
@@ -555,7 +556,7 @@ impl Land {
             if missing.is_empty() { 0 } else { noted().unwrap_or(0) }
         };
         let its = |k: &&mut Known| {
-            k.key.0 == root && k.key.1 == of.file && k.key.2 == of.pieces && k.made.all == all.len()
+            k.key.0 == root && k.key.1 == of.file && k.key.2 == of.pieces && k.all == all
         };
         if let Some(k) = known.iter_mut().find(its) {
             if !k.made.missing.is_empty() && k.looked.elapsed() > LOOKS_AGAIN {
@@ -576,7 +577,8 @@ impl Land {
         let made = Arc::new(Made { turn: 1, all: all.len(), missing, making });
         let key = (root.to_path_buf(), of.file.clone(), of.pieces.clone());
         known.retain(|k| k.key != key);
-        known.push(Known { key, looked: Instant::now(), made: made.clone() });
+        let all = all.iter().map(|id| id.to_string()).collect();
+        known.push(Known { key, all, looked: Instant::now(), made: made.clone() });
         made
     }
 
