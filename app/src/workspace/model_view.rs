@@ -105,6 +105,8 @@ pub struct ModelView {
     posed: bool,
     /// The shapes show; their textures are still being read.
     refining: bool,
+    /// Inside a panel: the model alone, without tools and facts.
+    small: bool,
 }
 
 fn linear(c: f32) -> f32 {
@@ -281,7 +283,13 @@ impl ModelView {
             clip_menu: false,
             posed: false,
             refining: false,
+            small: false,
         }
+    }
+
+    /// The model alone, to turn it inside a panel.
+    pub fn small(path: PathBuf, cx: &mut Context<Self>) -> Self {
+        Self { small: true, ..Self::new(path, cx) }
     }
 
     /// Shows a model that has been put in the renderer. The first one frames
@@ -303,6 +311,7 @@ impl ModelView {
             let (w, h) = self.pixel_size().unwrap_or((800, 600));
             let mut view = View::framing(l.bounds, w, h);
             view.background = self.background;
+            view.overlays.gizmo = !self.small;
             self.view = Some(view);
             self.goal = Some(view);
         }
@@ -1208,7 +1217,7 @@ impl Render for ModelView {
                 .child(icon(glyph).size(px(20.)).text_color(theme.text_faint))
                 .child(m)
         }));
-        let ready = matches!(self.load, Load::Ready);
+        let ready = matches!(self.load, Load::Ready) && !self.small;
         let gap = px(SPACE_SM);
         // Wide: stats card left, toolbar right. Narrow: the toolbar (which
         // wraps) above the stats card; very narrow: no stats card.

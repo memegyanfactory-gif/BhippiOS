@@ -6,9 +6,11 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use bhippi_game::library::{self, ItemKind, Library, Source};
+use bhippi_game::pieces::online;
 use bhippi_ui::icons::{Icon, icon};
 use bhippi_ui::theme::{RADIUS_SM, SPACE_SM, SPACE_XS, TEXT_META, TEXT_UI, Theme, active_theme};
 use bhippi_ui::{TextInput, TextInputEvent};
@@ -18,6 +20,9 @@ use gpui::{Context, Entity, Image, ImageFormat, Render, Window, div, img, prelud
 const TILES: usize = 60;
 const COLUMNS: u16 = 3;
 const PICTURE: f32 = 88.;
+
+/// How high the chosen model is shown.
+const VIEW: f32 = 210.;
 
 /// What the list is narrowed to.
 const KINDS: [(Option<ItemKind>, Icon, &str); 4] = [
@@ -56,10 +61,38 @@ struct Shelf {
 }
 
 enum Note {
-    /// Since when, and whether it has to be made first.
-    Adding(Instant, bool),
+    /// Since when, whether it has to be made first, and what of its download
+    /// is here.
+    Adding(Instant, bool, Arc<Came>),
+    /// To this PC only.
+    Fetching(Arc<Came>),
     Added(String),
     Failed(String),
+}
+
+/// How many bytes of how many of a download are here.
+#[derive(Default)]
+struct Came([AtomicU64; 2]);
+
+impl Came {
+    fn tell(&self, done: u64, of: u64) {
+        self.0[0].store(done, Ordering::Relaxed);
+        self.0[1].store(of, Ordering::Relaxed);
+    }
+
+    /// None before the first of them, and when none are to come.
+    fn now(&self) -> Option<(u64, u64)> {
+        let [done, of] = [&self.0[0], &self.0[1]].map(|n| n.load(Ordering::Relaxed));
+        (of > 0).then_some((done.min(of), of))
+    }
+}
+
+/// Where the finished model of a chosen item can be had.
+#[derive(Clone, Copy, PartialEq)]
+enum Finished {
+    /// The website has it: bytes.
+    There(u64),
+    Here,
 }
 
 pub struct LibraryPanel {
@@ -72,6 +105,9 @@ pub struct LibraryPanel {
     place: String,
     shown: usize,
     chosen: Option<String>,
+    /// The chosen model to turn and look at, by its id.
+    turning: Option<(String, Entity<super::model_view::ModelView>)>,
+    finished: Option<Finished>,
     note: Option<Note>,
 }
 
@@ -127,6 +163,8 @@ impl LibraryPanel {
             place: String::new(),
             shown: TILES,
             chosen: None,
+            turning: None,
+            finished: None,
             note: None,
         }
     }
@@ -139,7 +177,79 @@ impl LibraryPanel {
     pub fn choose(&mut self, id: &str, cx: &mut Context<Self>) {
         self.chosen = Some(id.into());
         self.note = None;
+        self.finished = None;
+        self.turning = None;
+        self.look_up(id.into(), cx);
         cx.notify();
+    }
+
+    /// Whether the website has the finished model; then the small one is
+    /// fetched to turn it. Nothing waits for that.
+    fn look_up(&mut self, id: String, cx: &mut Context<Self>) {
+        let Some(shelf) = &self.shelf else { return };
+        let Ok((pack, item)) = shelf.library.find(&id) else { return };
+        if !pack.is_made(item) {
+            return;
+        }
+        let name = item.id.clone();
+        cx.spawn(async move |this, cx| {
+            let of = name.clone();
+            let state = cx.background_spawn(async move { finished(&of) }).await;
+            let still = this.update(cx, |this, cx| {
+                let still = this.chosen.as_deref() == Some(id.as_str());
+                if still {
+                    this.finished = state;
+                    cx.notify();
+                }
+                still
+            });
+            if state.is_none() || !still.unwrap_or(false) {
+                return;
+            }
+            let small = cx.background_spawn(async move { online::quick(&name) }).await;
+            let Ok(file) = small else { return };
+            let _ = this.update(cx, |this, cx| {
+                if this.chosen.as_deref() == Some(id.as_str()) {
+                    let view = cx.new(|cx| super::model_view::ModelView::small(file, cx));
+                    this.turning = Some((id, view));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Gets the finished model onto this PC, for every project.
+    fn fetch(&mut self, id: String, cx: &mut Context<Self>) {
+        let Some(shelf) = self.shelf.clone().filter(|_| !self.busy()) else { return };
+        let Ok((_, item)) = shelf.library.find(&id) else { return };
+        let (name, came) = (item.id.clone(), Arc::new(Came::default()));
+        self.note = Some(Note::Fetching(came.clone()));
+        self.count(cx);
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let done = cx
+                .background_spawn(async move { online::fetch(&name, &|n, of| came.tell(n, of)) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                let still = this.chosen.as_deref() == Some(id.as_str());
+                this.note = match done {
+                    Ok(_) => {
+                        if still {
+                            this.finished = Some(Finished::Here);
+                        }
+                        None
+                    }
+                    Err(e) => Some(Note::Failed(e)),
+                };
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn busy(&self) -> bool {
+        matches!(self.note, Some(Note::Adding(..) | Note::Fetching(_)))
     }
 
     /// Opens a shelf.
@@ -151,19 +261,27 @@ impl LibraryPanel {
 
     /// Says that an item is on its way. The seconds count on while one is
     /// made; nothing runs otherwise.
-    fn adding(&mut self, id: &str, library: &Library, cx: &mut Context<Self>) {
+    fn adding(&mut self, id: &str, library: &Library, cx: &mut Context<Self>) -> Arc<Came> {
         let made = library.find(id).is_ok_and(|(p, i)| p.is_made(i));
-        self.chosen = Some(id.into());
-        self.note = Some(Note::Adding(Instant::now(), made));
-        cx.notify();
-        if !made {
-            return;
+        if self.chosen.as_deref() != Some(id) {
+            self.choose(id, cx);
         }
+        let came = Arc::new(Came::default());
+        self.note = Some(Note::Adding(Instant::now(), made, came.clone()));
+        cx.notify();
+        if made {
+            self.count(cx);
+        }
+        came
+    }
+
+    /// Shows how far it is, twice a second, as long as something is on its way.
+    fn count(&self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor().timer(Duration::from_secs(1)).await;
+                cx.background_executor().timer(Duration::from_millis(500)).await;
                 let goes_on = this.update(cx, |this, cx| {
-                    let on = matches!(this.note, Some(Note::Adding(..)));
+                    let on = this.busy();
                     if on {
                         cx.notify();
                     }
@@ -181,19 +299,43 @@ impl LibraryPanel {
     /// kept as its recipe is made first.
     fn add(&mut self, id: String, cx: &mut Context<Self>) {
         let (Some(root), Some(shelf)) = (self.folder.clone(), self.shelf.clone()) else { return };
-        if matches!(self.note, Some(Note::Adding(..))) {
+        if self.busy() {
             return;
         }
-        self.adding(&id, &shelf.library, cx);
+        let came = self.adding(&id, &shelf.library, cx);
         cx.spawn(async move |this, cx| {
-            let done =
-                cx.background_spawn(async move { add_free(&root, &shelf.library, &id) }).await;
+            let done = cx
+                .background_spawn(async move {
+                    add_free(&root, &shelf.library, &id, &|n, of| came.tell(n, of))
+                })
+                .await;
             let _ = this.update(cx, |this, cx| {
+                // A download on the way stays on this PC.
+                if done.is_ok() && matches!(this.finished, Some(Finished::There(_))) {
+                    this.look_again(cx);
+                }
                 this.note = Some(match done {
                     Ok(file) => Note::Added(file),
                     Err(e) => Note::Failed(format!("{} {}", e.message, e.fix)),
                 });
                 cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Asks once more whether the chosen one is on this PC.
+    fn look_again(&mut self, cx: &mut Context<Self>) {
+        let (Some(id), Some(shelf)) = (self.chosen.clone(), self.shelf.clone()) else { return };
+        let Ok((_, item)) = shelf.library.find(&id) else { return };
+        let name = item.id.clone();
+        cx.spawn(async move |this, cx| {
+            let state = cx.background_spawn(async move { finished(&name) }).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.chosen.as_deref() == Some(id.as_str()) {
+                    this.finished = state;
+                    cx.notify();
+                }
             });
         })
         .detach();
@@ -520,8 +662,32 @@ impl LibraryPanel {
             Source::Yours => "Yours",
             Source::Project => "This project",
         };
-        let adding = matches!(self.note, Some(Note::Adding(..)));
-        let can_add = self.folder.is_some() && !adding;
+        let can_add = self.folder.is_some() && !self.busy();
+        let load = self.finished.map(|f| self.load_button(f, &id, theme, cx));
+        // Its picture at once, then the model itself.
+        let turning = self.turning.as_ref().filter(|(of, _)| *of == id).map(|(_, v)| v.clone());
+        let large = pack.is_made(item).then(|| {
+            div()
+                .flex_none()
+                .h(px(VIEW))
+                .flex()
+                .items_center()
+                .justify_center()
+                .overflow_hidden()
+                .rounded(px(RADIUS_SM))
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.bg)
+                .map(|d| match (turning, shelf.pictures.get(&id)) {
+                    (Some(view), _) => d.child(div().size_full().child(view)),
+                    (None, Some(p)) => {
+                        d.child(img(p.clone()).h_full().object_fit(gpui::ObjectFit::Contain))
+                    }
+                    (None, None) => {
+                        d.child(icon(Icon::Cube).size(px(24.)).text_color(theme.text_muted))
+                    }
+                })
+        });
         let add = super::game_pane::button("library-add", Icon::Plus, can_add, theme)
             .when(!can_add, |b| b.opacity(0.5).cursor_default())
             .tooltip(bhippi_ui::kit::tooltip(if self.folder.is_some() {
@@ -532,12 +698,33 @@ impl LibraryPanel {
             .when(can_add, |b| {
                 b.on_click(cx.listener(move |this, _, _, cx| this.add(id.clone(), cx)))
             });
+        let bar = match &self.note {
+            Some(Note::Adding(_, _, came) | Note::Fetching(came)) => came.now(),
+            _ => None,
+        };
+        let bar = bar.filter(|(n, of)| n < of).map(|(n, of)| {
+            div().h(px(3.)).rounded_full().bg(theme.bg_active).child(
+                div()
+                    .h_full()
+                    .rounded_full()
+                    .bg(theme.accent)
+                    .w(gpui::relative(n as f32 / of as f32)),
+            )
+        });
         let note = self.note.as_ref().map(|n| {
             let (glyph, color, text) = match n {
-                Note::Adding(since, true) => {
-                    let seconds = since.elapsed().as_secs();
-                    let text =
-                        format!("Making it: {seconds} s of about 20. You can go on working.");
+                Note::Adding(since, true, came) => {
+                    let text = came.now().filter(|(n, of)| n < of).map_or_else(
+                        || {
+                            let seconds = since.elapsed().as_secs();
+                            format!("Making it: {seconds} s. You can go on working.")
+                        },
+                        came_text,
+                    );
+                    (Icon::Loader, theme.text_muted, text)
+                }
+                Note::Fetching(came) => {
+                    let text = came.now().map_or("Asking the website…".into(), came_text);
                     (Icon::Loader, theme.text_muted, text)
                 }
                 Note::Adding(..) => (Icon::Loader, theme.text_muted, "Adding…".to_string()),
@@ -567,6 +754,7 @@ impl LibraryPanel {
                 .p(px(SPACE_SM))
                 .border_t_1()
                 .border_color(theme.border)
+                .children(large)
                 .child(
                     div()
                         .flex()
@@ -582,12 +770,20 @@ impl LibraryPanel {
                                 .text_color(theme.text)
                                 .child(item.name.clone()),
                         )
+                        .children(load)
                         .child(add),
                 )
                 .when_some(item.size_m, |d, [x, y, z]| {
                     d.child(fact("Width × height × depth", format!("{x:.2} × {y:.2} × {z:.2} m")))
                 })
                 .when_some(item.triangles, |d, n| d.child(fact("Triangles", n.to_string())))
+                .when_some(self.finished, |d, f| {
+                    let (label, value) = match f {
+                        Finished::There(bytes) => ("Download", size_text(bytes)),
+                        Finished::Here => ("Finished model", "On this PC".into()),
+                    };
+                    d.child(fact(label, value))
+                })
                 .child(fact("From", from.into()))
                 .child(
                     div()
@@ -597,9 +793,55 @@ impl LibraryPanel {
                         .child(div().text_color(theme.text_muted).child("Licence"))
                         .child(div().text_color(theme.text).child(pack.licence(item).to_string())),
                 )
+                .children(bar)
                 .children(note),
         )
     }
+
+    /// Download, or the sign that it is on this PC.
+    fn load_button(
+        &self,
+        f: Finished,
+        id: &str,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        match f {
+            Finished::Here => div()
+                .id("library-here")
+                .size(px(26.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .tooltip(bhippi_ui::kit::tooltip("On this PC"))
+                .child(icon(Icon::CircleCheck).size(px(14.)).text_color(theme.accent_green))
+                .into_any_element(),
+            Finished::There(bytes) => {
+                let (can, id) = (!self.busy(), id.to_string());
+                super::game_pane::button("library-load", Icon::Download, false, theme)
+                        .when(!can, |b| b.opacity(0.5).cursor_default())
+                    .tooltip(bhippi_ui::kit::tooltip(format!("Download ({})", size_text(bytes))))
+                    .when(can, |b| {
+                        b.on_click(cx.listener(move |this, _, _, cx| this.fetch(id.clone(), cx)))
+                    })
+                    .into_any_element()
+            }
+        }
+    }
+}
+
+fn finished(name: &str) -> Option<Finished> {
+    let bytes = online::size(name)?;
+    Some(online::here(name).map_or(Finished::There(bytes), |_| Finished::Here))
+}
+
+fn size_text(bytes: u64) -> String {
+    let mb = bytes as f64 / 1e6;
+    if mb < 10. { format!("{mb:.1} MB") } else { format!("{mb:.0} MB") }
+}
+
+fn came_text((n, of): (u64, u64)) -> String {
+    format!("Downloading: {} of {}", size_text(n), size_text(of))
 }
 
 /// Whether a shelf's path is this one or below it.
@@ -640,17 +882,18 @@ fn add_free(
     root: &Path,
     library: &Library,
     id: &str,
+    told: &dyn Fn(u64, u64),
 ) -> Result<String, bhippi_engine::world::EngineError> {
     let (pack, item) = library.find(id)?;
     let mut name = item.id.clone();
     for n in 2..100 {
-        match library::add(root, pack, item, &name) {
+        match library::add_told(root, pack, item, &name, told) {
             Err(e) if e.code == "file_exists" => name = format!("{}-{n}", item.id),
             Err(e) => return Err(e),
             Ok(files) => return Ok(files.into_iter().next().unwrap_or_default()),
         }
     }
-    library::add(root, pack, item, &name).map(|f| f.into_iter().next().unwrap_or_default())
+    library::add_told(root, pack, item, &name, told).map(|f| f.into_iter().next().unwrap_or_default())
 }
 
 /// A dropped item's files are in the project at `root`, or why not.
@@ -747,7 +990,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("bhippi-add-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let library = Library::open(None, Some(&root));
-        let add = || add_free(&root, &library, "starter/raw-wood").unwrap();
+        let add = || add_free(&root, &library, "starter/raw-wood", &|_, _| {}).unwrap();
         assert_eq!(add(), "assets/models/raw-wood.paint.txt");
         assert_eq!(add(), "assets/models/raw-wood-2.paint.txt");
         let _ = std::fs::remove_dir_all(&root);
