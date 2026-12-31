@@ -573,11 +573,20 @@ struct Making<'a> {
     own: Option<&'a str>,
     /// Plants: the light version, for where many stand.
     light: bool,
+    /// Hears how much of a download is here.
+    told: Option<&'a dyn Fn(u64, u64)>,
+}
+
+impl Making<'_> {
+    /// Nothing asked for: the finished one from the website is the same.
+    fn plain(&self) -> bool {
+        self.own.is_none() && !self.light && self.pictures == *library_vehicles::PICTURES.end()
+    }
 }
 
 impl Default for Making<'_> {
     fn default() -> Self {
-        Self { pictures: *library_vehicles::PICTURES.end(), own: None, light: false }
+        Self { pictures: *library_vehicles::PICTURES.end(), own: None, light: false, told: None }
     }
 }
 
@@ -590,6 +599,30 @@ pub fn add(
     name: &str,
 ) -> Result<Vec<String>, EngineError> {
     add_with(root, pack, item, name, Making::default())
+}
+
+/// The same; `told` hears how many bytes of how many of a download are here.
+pub fn add_told(
+    root: &Path,
+    pack: &Loaded,
+    item: &Item,
+    name: &str,
+    told: &dyn Fn(u64, u64),
+) -> Result<Vec<String>, EngineError> {
+    add_with(root, pack, item, name, Making { told: Some(told), ..Making::default() })
+}
+
+/// The finished model from this PC or from the website, when it has it. Without
+/// it the model is made here.
+fn finished(id: &str, making: &Making<'_>) -> Option<Vec<u8>> {
+    use crate::pieces::online;
+    online::size(id).filter(|_| making.plain())?;
+    let quiet = |_, _| {};
+    let file = online::here(id)
+        .map_or_else(|| online::fetch(id, making.told.unwrap_or(&quiet)), Ok)
+        .inspect_err(|e| tracing::info!("{id} is made here: {e}"))
+        .ok()?;
+    std::fs::read(file).ok()
 }
 
 /// The same for a thing that is made, in the way asked for.
@@ -685,6 +718,8 @@ fn import_item(
     if let Some((settings, _)) = made {
         let bytes = if preview {
             Vec::new()
+        } else if let Some(bytes) = finished(&item.id, &making) {
+            bytes
         } else {
             library_made::glb_of(settings, making.own, making.pictures, making.light)?
         };
@@ -1482,7 +1517,7 @@ pub(crate) fn call(
                     "Leave it out. For vehicles and buildings, pictures: 1024 makes them lighter.",
                 ));
             }
-            let making = Making { pictures: pictures_arg(args)?, own: own.as_deref(), light };
+            let making = Making { pictures: pictures_arg(args)?, own: own.as_deref(), light, told: None };
             if preview && item.online.is_some() {
                 return Ok(ok(
                     json!({"dry_run":true,"item":full_id(pack,item),"downloads_from":item.source,"credit_file":"docs/credits.md","licence":pack.licence(item)}),
