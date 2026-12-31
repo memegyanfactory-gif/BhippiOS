@@ -44,7 +44,7 @@ pub(super) fn within(t: &bhippi_formats::Texture, most: u32) -> (u32, u32, Cow<'
         let mut half = Vec::with_capacity(half_w * half_h * 4);
         for rows in rgba.chunks_exact(line * 2).take(half_h) {
             let (above, below) = rows.split_at(line);
-            for (a, b) in above.chunks_exact(8).zip(below.chunks_exact(8)) {
+            for (a, b) in above.as_chunks::<8>().0.iter().zip(below.as_chunks::<8>().0) {
                 half.extend((0..4).map(|c| {
                     let sum = [a[c], a[c + 4], b[c], b[c + 4]].map(u16::from).iter().sum::<u16>();
                     ((sum + 2) / 4) as u8

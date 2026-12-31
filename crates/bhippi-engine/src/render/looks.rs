@@ -757,6 +757,7 @@ impl Layers {
         }
     }
 
+    #[expect(clippy::type_complexity, reason = "said once, and the comment says what it is")]
     /// Makes the groups of what is shown. `map` has the map of a guide.
     fn bind(&mut self, map: &dyn Fn(&(Arc<str>, usize)) -> Option<wgpu::TextureView>) {
         if self.noise.is_none() {
@@ -815,7 +816,7 @@ impl Layers {
     fn least(&self, known: &Known) -> f32 {
         let Some(set) = self.sets.iter().find(|s| s.tiles == known.told.tiles) else { return 1.0 };
         let mut least = 1.0f32;
-        for (row, own) in known.told.table.chunks_exact(ROWS).zip(&set.least) {
+        for (row, own) in known.told.table.as_chunks::<ROWS>().0.iter().zip(&set.least) {
             if row[8][3] <= 0.05 {
                 least = least.min((own * row[2][1] + row[2][0]).clamp(0.02, 1.0));
             }

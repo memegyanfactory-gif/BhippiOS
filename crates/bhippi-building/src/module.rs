@@ -137,7 +137,7 @@ fn counts(word: &str, i: usize, n: usize) -> Option<u32> {
     let (hit, score) = match word {
         "*" => (true, 0),
         "odd" => (i % 2 == 1, 1),
-        "even" => (i % 2 == 0, 1),
+        "even" => (i.is_multiple_of(2), 1),
         "first" => (i == 0, 3),
         "last" | "top" => (i == last, 3),
         "mid" => (2 * i == last || 2 * i == last + 1 || 2 * i + 1 == last, 3),

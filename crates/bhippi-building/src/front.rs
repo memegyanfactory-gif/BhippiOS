@@ -163,7 +163,7 @@ pub(crate) fn walls(work: &mut Work<'_>, at: usize) -> Result<(), String> {
                 let high = |x: f64| if gable { gable_room(&crown, x) } else { y1 - y0 };
                 for (k, v) in [
                     ("w", x[1] - x[0]),
-                    ("free", clear(&body, &side, x)),
+                    ("free", clear(&body, side, x)),
                     ("h", high(mid)),
                     // Under a gable's slope its two sides are not as high.
                     ("high_l", high(x[0])),

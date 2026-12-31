@@ -92,7 +92,7 @@ pub(crate) fn check(world: &World, project: &Path, file: &str) -> (Vec<EngineErr
     for (e, looks) in world.query::<Looks>() {
         let at = |i: usize| format!("{file}: {}/looks/parts/{i}", world.name_of(e));
         for (i, laid) in looks.parts.iter().enumerate() {
-            if library.materials.get(&laid.look).is_none() {
+            if !library.materials.contains_key(&laid.look) {
                 pictures.push(recipe_of(&laid.look));
             }
             let m =
