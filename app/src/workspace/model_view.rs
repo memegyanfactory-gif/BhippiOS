@@ -289,7 +289,9 @@ impl ModelView {
 
     /// The model alone, to turn it inside a panel.
     pub fn small(path: PathBuf, cx: &mut Context<Self>) -> Self {
-        Self { small: true, ..Self::new(path, cx) }
+        let mut view = Self::new(path, cx);
+        view.small = true;
+        view
     }
 
     /// Shows a model that has been put in the renderer. The first one frames
