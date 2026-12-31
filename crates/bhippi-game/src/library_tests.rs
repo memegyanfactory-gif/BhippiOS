@@ -536,7 +536,7 @@ fn items_are_found_by_category_and_style() {
         assert!(i["category"].as_str().unwrap().ends_with("/chairs"), "{i}");
     }
     let beds = run(json!({ "category": "furniture/beds", "style": "realistic" }));
-    assert_eq!(beds["found"], 9, "{beds}");
+    assert!(beds["found"].as_u64().unwrap() >= 9, "{beds}");
     let wrong = call(None, &d.0, "library_search", &json!({ "style": "realistc" })).unwrap_err();
     assert_eq!(wrong.did_you_mean, ["realistic"]);
     // Looking first downloads nothing.

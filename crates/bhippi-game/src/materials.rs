@@ -884,8 +884,9 @@ mod tests {
         if let Some(to) = std::env::var_os("BHIPPI_SHOW") {
             img.save(Path::new(&to).join("ball.png")).unwrap();
         }
-        // The middle of it is yellow, the corner is sky.
-        let [r, _, b, _] = img.get_pixel(SIDE / 2, SIDE / 2).0;
+        // Below the middle it mirrors the grey floor, in gold; above it the
+        // blue of the sky. The corner is sky.
+        let [r, _, b, _] = img.get_pixel(SIDE / 2, SIDE * 7 / 10).0;
         assert!(r > b.saturating_add(25), "{r} {b}");
         let [r, _, b, _] = img.get_pixel(4, 4).0;
         assert!(b > r, "{r} {b}");
