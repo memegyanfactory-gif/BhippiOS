@@ -130,6 +130,7 @@ fn pixels(r: &GameRenderer, from: &wgpu::Texture, side: u32) -> Vec<[f32; 4]> {
 
 /// How much a tile jumps where it meets itself, against the most that any two
 /// lines of pixels in it differ.
+#[expect(clippy::needless_range_loop, reason = "a channel of every pixel, not a pixel")]
 fn jump(pixels: &[[f32; 4]], side: usize) -> f32 {
     let mut worst = 0.0f32;
     for channel in 0..4 {
@@ -221,7 +222,8 @@ fn nothing_gives_back_more_light_than_it_gets() {
     // Some by name, and the first with each of the rarer ways of light.
     let library = Library::built_in();
     let mut names: Vec<&str> = THREE.to_vec();
-    let words: [(&str, fn(&bhippi_material::material::Look) -> bool); 5] = [
+    type Has = fn(&bhippi_material::material::Look) -> bool;
+    let words: [(&str, Has); 5] = [
         ("coat", |l| l.coat.is_some_and(|v| v > 0.5)),
         ("sheen", |l| l.sheen.is_some_and(|v| v > 0.3)),
         ("scatter", |l| l.scatter.is_some_and(|v| v > 0.3)),
@@ -364,7 +366,7 @@ fn a_look_is_on_the_part_that_it_names() {
     let half = |f: &Frame, right: bool| Frame {
         width: 128,
         height: 128,
-        bgra: (f.bgra.chunks_exact(256 * 4))
+        bgra: (f.bgra.as_chunks::<{ 256 * 4 }>().0.iter())
             .flat_map(|row| if right { &row[512..] } else { &row[..512] })
             .copied()
             .collect(),

@@ -243,7 +243,7 @@ fn slopes(body: &Body, c: &Crowns) -> Vec<Slope> {
     let half = if c.along_x { d } else { w } / 2.0;
     let cos = |p: f64| p.to_radians().cos();
     let y = body.top() + upright(roof, roof.pitch);
-    let eaves = |i: usize| (i % 2 == 0) == c.along_x;
+    let eaves = |i: usize| i.is_multiple_of(2) == c.along_x;
     let one = |i: usize, inset: f64, y: f64, pitch: f64, to: f64| {
         Slope::of(&body.sides[i], i, inset, y, pitch, to)
     };
@@ -339,10 +339,13 @@ pub(crate) fn cuts(work: &mut Work<'_>) -> Result<(), String> {
     Ok(())
 }
 
+/// Eaves that run together: their lines, the roof they are of, their height.
+type Eaves = (Vec<[P2; 2]>, Roof, f64);
+
 /// All roofs.
 pub(crate) fn roofs(work: &mut Work<'_>) -> Result<(), String> {
     // Eaves of the same height and section run round corners together.
-    let mut eaves: BTreeMap<(i64, String), (Vec<[P2; 2]>, Roof, f64)> = BTreeMap::new();
+    let mut eaves: BTreeMap<(i64, String), Eaves> = BTreeMap::new();
     for i in 0..work.bodies.len() {
         let (body, crowns) = (work.bodies[i].clone(), work.crowns[i].clone());
         let n = body.n.clone();

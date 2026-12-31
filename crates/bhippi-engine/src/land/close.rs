@@ -715,7 +715,6 @@ mod tests {
                 name: "Front door".into(),
                 axis: [0.0, 1.0, 0.0],
                 range: [0.0, 95.0],
-                ..SceneMotion::default()
             }),
             ..SceneNode::default()
         };
