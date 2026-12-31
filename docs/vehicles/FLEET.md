@@ -4,8 +4,8 @@ STATUS: WORKING, gently
 
 The owner on 31 December 2026: "Carry on gently" and "continue everything and push commit and then push to git and make sure
 to install it here on my local PC when everything is done". So: **one build or test at a time over ALL chats**, two jobs,
-the lowest priority, a third of the processor: `bash D:/BhippiBuild/tools/gentle.sh <log> <cargo arguments>` does all of
-it, `python D:/BhippiBuild/tools/now.py` shows what runs. No script that starts a build again by itself, no heavy work on the
+the lowest priority, a third of the processor: `bash scripts/gentle/gentle.sh <log> <cargo arguments>` does all of
+it, `python scripts/gentle/now.py` shows what runs. No script that starts a build again by itself, no heavy work on the
 graphics card. (On 30 December, 20:20, a helper's own build on all 32 threads beside two other chats' work brought the PC
 to its knees: "my system is crashing pause everything".)
 
@@ -45,6 +45,15 @@ spaceships, UFOs, flying cars, pickups, garbage trucks, minivans, scooters, bike
 5 warships up to the biggest one where helicopters land, and helicopters. "With same precision and same detailing from
 inside and outside both. It should have everything." 300 to 400 pieces in total, properly categorized, all of them on
 the page (`docs/vehicles/index.html`; `python docs/vehicles/serve.py` shows it at http://localhost:8731).
+
+## After a new Windows (the owner formats this PC, 31 December 2026)
+
+Everything that makes the pieces is in git: settings files, makers, the page, its scripts. Not in git, because it can be made
+again: the page's data (`docs/vehicles/data`, 6 GB). Build the makers (`cargo build --release -p bhippi-vehicle --example
+vehicles`, the same for `buildings` and `plants`), run each over its settings files with `--viewer docs/vehicles/data`, then
+`python docs/vehicles/viewer/pack.py --thumbs`, `python docs/materials/pack.py` and `python docs/vehicles/viewer/pieces.py`. The
+finished models themselves are at https://bhippi.com/library.json. What the chat had not finished, and the scripts it
+checked with: branch `drafts/vehicles-2026-12-31`.
 
 ## How to go on with this work
 
