@@ -41,16 +41,16 @@ const PLACES: [(&str, &str, &str); 37] = [
     ("furniture", "noticeboard", "furniture/office"),
     ("furniture", "letterboxes", "furniture/office"),
     ("furniture", "cooler", "furniture/office"),
-    ("street", "fence", "street/fences and walls"),
-    ("street", "hoarding", "street/fences and walls"),
+    ("street", "fence", "street/fences-and-walls"),
+    ("street", "hoarding", "street/fences-and-walls"),
     ("street", "hay", "street/goods"),
     ("street", "crate", "street/goods"),
     ("street", "churns", "street/goods"),
     ("street", "logs", "street/goods"),
-    ("street", "signpost", "street/lamps and signs"),
-    ("street", "power", "street/lamps and signs"),
-    ("street", "flagpole", "street/lamps and signs"),
-    ("street", "billboard", "street/lamps and signs"),
+    ("street", "signpost", "street/lamps-and-signs"),
+    ("street", "power", "street/lamps-and-signs"),
+    ("street", "flagpole", "street/lamps-and-signs"),
+    ("street", "billboard", "street/lamps-and-signs"),
 ];
 
 /// Our shelf for a model: by a word of its id; else the shelf where all the

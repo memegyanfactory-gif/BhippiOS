@@ -281,8 +281,9 @@ mod tests {
         assert_eq!(b.y, vec![0.5, 4.0, 7.0]);
         let names: Vec<&str> = b.sides.iter().map(|s| s.name.as_str()).collect();
         assert_eq!(names, ["front", "right", "back", "left"]);
-        let yaw: Vec<i64> = b.sides.iter().map(|s| s.yaw.round() as i64).collect();
-        assert_eq!(yaw, [0, 90, 180, -90]);
+        let yaw: Vec<i64> =
+            b.sides.iter().map(|s| (s.yaw.round() as i64).rem_euclid(360)).collect();
+        assert_eq!(yaw, [0, 90, 180, 270]);
         // One metre along and half a metre out of the front, and of the right.
         assert_eq!(b.sides[0].place(1.0, 0.5).0, [-2.0, 2.5]);
         let p = b.sides[1].place(1.0, 0.5).0;

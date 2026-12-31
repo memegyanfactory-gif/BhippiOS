@@ -46,7 +46,7 @@ SHELVES = {
     "roads": ("street/roads", "road street"),
     "stones": ("stones/rocks", "stone rock nature"),
     "beds": ("furniture/beds", "furniture bed sleep indoor"),
-    "sofas and chairs": ("furniture/sofas and chairs", "furniture seat indoor"),
+    "sofas and chairs": ("furniture/sofas-and-chairs", "furniture seat indoor"),
     "tables": ("furniture/tables", "furniture table desk indoor"),
     "storage": ("furniture/storage", "furniture storage indoor"),
     "broadleaf": ("plants/broadleaf", "plant tree broadleaf deciduous nature"),
@@ -59,14 +59,14 @@ SHELVES = {
     "grasses": ("plants/grasses", "plant grass fern reed nature"),
     "climbing": ("plants/climbing", "plant climber ivy vine nature"),
     "cacti": ("plants/cacti", "plant cactus desert succulent nature"),
-    "dead wood": ("plants/dead wood", "plant wood log stump dead nature"),
+    "dead wood": ("plants/dead-wood", "plant wood log stump dead nature"),
     "mushrooms": ("plants/mushrooms", "plant mushroom fungus forest nature"),
 }
 # The page has all street things on one shelf; here the kind tells which.
 STREET = [
-    (r"lamp|signal|sign", "street/lamps and signs", "street city traffic"),
+    (r"lamp|signal|sign", "street/lamps-and-signs", "street city traffic"),
     (r"bench|bin|letterbox|phone|hydrant|dumpster|stand", "street/city", "street city outdoor"),
-    (r"fence|gate|bollard|barrier|^wall", "street/fences and walls", "fence wall outdoor border"),
+    (r"fence|gate|bollard|barrier|^wall", "street/fences-and-walls", "fence wall outdoor border"),
     (r"obstacle|cover|ruin|rubble|tyres|pipes", "street/cover", "cover battlefield military outdoor"),
     (r"", "street/goods", "container goods storage outdoor"),
 ]

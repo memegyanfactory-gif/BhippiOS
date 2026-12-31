@@ -881,6 +881,9 @@ mod tests {
         assert_eq!(out.content[1]["type"], "image");
         let gold = Laid { part: None, look: "gold-polished".into(), set: Map::new() };
         let img = ball(&gold, 0.3).unwrap();
+        if let Some(to) = std::env::var_os("BHIPPI_SHOW") {
+            img.save(Path::new(&to).join("ball.png")).unwrap();
+        }
         // The middle of it is yellow, the corner is sky.
         let [r, _, b, _] = img.get_pixel(SIDE / 2, SIDE / 2).0;
         assert!(r > b.saturating_add(25), "{r} {b}");
