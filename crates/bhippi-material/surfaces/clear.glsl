@@ -7,7 +7,7 @@
 //! set frost 0.0 0..1 How dull it is
 //! set bubbles 0.0 0..1 Bubbles
 //! set smears 0.12 0..1 Finger marks
-//! color main #f4faf7 What colour is left after its own depth
+//! color main #f4faf7 Its colour: what is left of white light after its own depth
 //! look coat=0 ior=1.52 glass=1 glass_depth=0.1
 float smearsOf(vec2 u){float t=0.;for(int k=0;k<2;k++){t=max(t,spots(bend(u,ivec2(4),2,.3,31+k),ivec2(5+k*2),.35,.4,33+k*7)*(.5+.5*sin(120.*fbm(u,ivec2(3+k),2,.5,37+k))));}return sat(t);}
 void surface(vec2 u,inout Surf s){

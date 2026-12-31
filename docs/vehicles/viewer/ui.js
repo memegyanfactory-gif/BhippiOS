@@ -49,6 +49,8 @@
   const button = (icon, tip, go, o = {}) => h('button', { class: 'ib ' + (o.class || ''), type: 'button', tip, onclick: go, html: svg(icon, o.size) + (o.label ? `<span>${o.label}</span>` : ''), 'data-key': o.key, disabled: !!o.disabled });
   const say = (e, tip) => { e.dataset.tip = tip; e.setAttribute('aria-label', tip.replace(/\s*\[.*\]$/, '')); };
   const press = (b, on) => { if (b) { b.classList.toggle('on', !!on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); } };
+  // Who made it says something only where there is more than one maker.
+  let makers = 0; const made = (v) => (makers = makers || new Set((window.VEHICLES || []).map((o) => o.maker)).size) > 1 && BV.sectionOf(v) !== 'materials';
   const tag = (maker, small) => h('span', { class: `tag ${maker}${small ? ' small' : ''}`, tip: maker === 'claude' ? 'Made by Claude' : 'Made by Codex' }, h('i'), BV.MAKERS[maker]);
   const row = (k, v, tip) => h('div', { class: 'kv', tip }, h('span', {}, k), h('b', {}, v));
   const group = (name, ...kids) => h('section', { class: 'group' }, name ? h('h3', {}, name) : null, ...kids);
@@ -133,7 +135,7 @@
     toast(icon, text, bad) { const t = this.elToast; t.innerHTML = svg(icon) + `<span></span>`; t.lastChild.textContent = text; t.classList.toggle('bad', !!bad); t.classList.add('on'); clearTimeout(this.tt); this.tt = setTimeout(() => t.classList.remove('on'), 2600); }
     pop(anchor, content, cls = '') {
       const same = this.popFor === anchor; this.closePop(); if (same) return null; const p = h('div', { class: 'card pop ' + cls }, content); this.root.append(p); this.popEl = p; this.popFor = anchor; press(anchor, true);
-      const b = anchor.getBoundingClientRect(), up = b.top > window.innerHeight / 2, W = p.offsetWidth; p.style.left = Math.max(10, Math.min(window.innerWidth - W - 10, b.left + b.width / 2 - W / 2)) + 'px'; if (up) { p.style.bottom = window.innerHeight - b.top + 12 + 'px'; p.style.maxHeight = b.top - 22 + 'px'; } else p.style.top = b.bottom + 12 + 'px'; return p;
+      const b = anchor.getBoundingClientRect(), up = b.top > window.innerHeight / 2, W = p.offsetWidth; p.style.left = Math.max(10, Math.min(window.innerWidth - W - 10, b.left + b.width / 2 - W / 2)) + 'px'; if (up) { p.style.bottom = window.innerHeight - b.top + 12 + 'px'; p.style.maxHeight = b.top - 22 + 'px'; } else { p.style.top = b.bottom + 12 + 'px'; p.style.maxHeight = window.innerHeight - b.bottom - 22 + 'px'; } return p;
     }
     // A long list stands beside the piece, not before it, where there is room.
     aside(p) { if (!p) return; const r = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--right')) || 0, l = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--left')) || 0, w = window.innerWidth; if (w - l - r > 900) p.style.left = w - r - p.offsetWidth - 10 + 'px'; }
@@ -144,9 +146,10 @@
     // ---- the name on top, one for each half
     titles() {
       const a = this.app, two = a.comparing; document.body.classList.toggle('two', two);
+      if (!a.slots.some((s) => s.car)) this.fitBar();
       this.elTitles.replaceChildren(...a.slots.map((s, i) => {
         const v = a.entry(s.id); if (!v) return h('div'); const busy = s.busy || !!s.bake, t = h('div', { class: 'pill title' + (two && i === a.active ? ' active' : ''), style: two ? `left:${i ? 'calc((50% + 100% - var(--right)) / 2)' : 'calc((var(--left) + 50%) / 2)'}` : null, onclick: () => a.setActive(i) });
-        if (!two) t.append(button('left', 'The one before [←]', () => this.step(-1))); t.append(h('div', { class: 'who' }, h('b', {}, v.name), v.kind && v.kind !== v.name ? h('small', {}, v.kind) : null), tag(v.maker)); if (!two) t.append(button('right', 'The next one [→]', () => this.step(1))); else t.append(button('close', 'Take this one away', (e) => { e.stopPropagation(); a.single(a.slots[1 - i].id); }, { size: 14 }));
+        if (!two) t.append(button('left', 'The one before [←]', () => this.step(-1))); t.append(h('div', { class: 'who' }, h('b', {}, v.name), v.kind && v.kind !== v.name ? h('small', {}, v.kind) : null), ...(made(v) ? [tag(v.maker)] : [])); if (!two) t.append(button('right', 'The next one [→]', () => this.step(1))); else t.append(button('close', 'Take this one away', (e) => { e.stopPropagation(); a.single(a.slots[1 - i].id); }, { size: 14 }));
         const p = h('i', { class: 'share' + (busy ? ' on' : '') }); p.style.setProperty('--at', (s.share || 0) * 100 + '%'); p.dataset.slot = i; t.append(p); return t;
       }));
       // The name stands in the middle, but never under the list or the tools beside it.
@@ -175,7 +178,10 @@
     night(on) { const a = this.app, now = a.look.place === 'night'; if (on === undefined) on = !now; if (on === now) return; if (on) this.dayPlace = a.look.place; a.setPlace(on ? 'night' : this.dayPlace || 'sunset'); this.lights(on ? 2 : 0); }
     // Only what the vehicles shown can do has a button.
     fitBar() {
-      const a = this.app, cars = a.slots.map((s) => s.car).filter(Boolean); if (!cars.length) return; this.fitViews(viewsOf(a.car || cars[0])); if (cars.every((c) => c.rooted)) { this.fitHome(cars); return; } this.bNight.hidden = this.bPour.hidden = true; const some = (f) => cars.some(f), wheels = some((c) => c.belts.length || c.groups.some((g) => g.wheel && !g.hub)), can = (...k) => wheels || some((c) => k.some((x) => c.can(x)));
+      const a = this.app, cars = a.slots.map((s) => s.car).filter(Boolean);
+      // Until the first thing is there, no buttons of a car for what is none.
+      if (!cars.length) { const v = a.entry(a.slots[0].id); if (v && BV.sectionOf(v) !== 'vehicles') for (const e of [this.elViews, this.elLights, this.bDrive, this.bSteer, this.bParts, this.bFloat]) e.hidden = true; return; }
+      this.elViews.hidden = false; this.fitViews(viewsOf(a.car || cars[0])); if (cars.every((c) => c.rooted)) { this.fitHome(cars); return; } this.bNight.hidden = this.bPour.hidden = true; const some = (f) => cars.some(f), wheels = some((c) => c.belts.length || c.groups.some((g) => g.wheel && !g.hub)), can = (...k) => wheels || some((c) => k.some((x) => c.can(x)));
       this.bViews.wheel.hidden = !wheels; this.bViews.cabin.hidden = !some((c) => c.sitsIn); this.bDrive.hidden = this.bAuto.hidden = !wheels;
       const turn = can('turn'), brake = can('brake'), rev = can('reverse'), lamp = can('day', 'beam', 'tail', 'fog'), flash = some((c) => c.can('flash')), steers = wheels || some((c) => c.moves.some((m) => m.by === 'steer')); this.bLeft.hidden = this.bRight.hidden = this.bHaz.hidden = !turn; this.bBrake.hidden = !brake; this.bRev.hidden = !rev; this.bLamp.hidden = !lamp; this.bFlash.hidden = !flash; this.bFog.hidden = !some((c) => c.can('fog')); this.bSteer.hidden = !steers; this.elLights.hidden = !turn && !brake && !rev && !lamp && !flash;
       // What turns when it drives: wheels, tracks or both.
@@ -313,7 +319,7 @@
 
     panelFacts(v, c) {
       const f = v.facts || {}, size = f.size_m || (c && c.size) || [0, 0, 0], share = f.quad_share === undefined ? null : f.quad_share > 1 ? f.quad_share / 100 : f.quad_share, own = c && c.ownPaint, mb = (n) => (n / 1048576).toFixed(1) + ' MB';
-      this.elBody.append(...[group(null, h('div', { class: 'whois' }, h('div', {}, h('b', {}, v.name), h('small', {}, v.kind)), tag(v.maker)), v.about ? h('p', { class: 'about' }, v.about) : null),
+      this.elBody.append(...[group(null, h('div', { class: 'whois' }, h('div', {}, h('b', {}, v.name), h('small', {}, v.kind)), made(v) ? tag(v.maker) : null), v.about ? h('p', { class: 'about' }, v.about) : null),
         group('Model', row('Quads', num(f.quads || 0)), row('Made of quads', share === null ? '–' : (share >= 0.9995 ? '100' : (share * 100).toFixed(1)) + '%', 'The share of the surface pieces with four corners'), row('Triangles', num(f.triangles || 0)), row('Points', num(f.vertices || 0))),
         group('Size', row('Length', size[2].toFixed(2) + ' m'), row('Width', size[0].toFixed(2) + ' m'), row('Height', size[1].toFixed(2) + ' m')),
         c && c.belts.length ? group('Tracks', row(c.belts.length > 1 ? 'Links in each' : 'Links', [...new Set(c.belts.map((b) => b.n))].join(' and ')), row('Once round', [...new Set(c.belts.map((b) => b.long.toFixed(2)))].join(' and ') + ' m')) : null,
@@ -412,5 +418,5 @@
     }
     brush(by) { const t = this.app.tools; if (!t.on) return; t.size[t.on] = Math.max(0, Math.min(1, t.size[t.on] + by)); if (this.live && this.live.tools) this.live.tools(); }
   }
-  Object.assign(BV, { Ui, svg, ICON, dom: { h, button, say, press, tag, num, slider, toggle, row, group, far, pct } });
+  Object.assign(BV, { Ui, svg, ICON, dom: { h, button, say, press, tag, made, num, slider, toggle, row, group, far, pct } });
 })();

@@ -1,0 +1,19 @@
+{
+ "format": "layered-material",
+ "version": 2,
+ "name": "Dug garden soil",
+ "kind": "ground",
+ "family": "soil",
+ "about": "Loose brown crumbs, small roots and stones, freshly dug.",
+ "order": 603,
+ "show": {
+  "shape": "sphere",
+  "size": 0.9,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "photo_soil_dark"
+  }
+ ]
+}

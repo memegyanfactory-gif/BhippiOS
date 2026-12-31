@@ -4,6 +4,7 @@
  "photos": {
   "oak_bark": {
    "text": "the bark of a very old oak tree, seen straight on, the trunk standing upright: coarse interlocking ridges that run from bottom to top, split and join again at sharp angles like a net of long diamonds, between them deep dark brown furrows of different width, dry grey-brown weathered wood fibres and fine cracks across the ridges, here and there a little pale grey-green lichen, 70 cm wide.",
+   "mean": 106,
    "size": 0.7,
    "deep": 0.035,
    "pick": 12,
@@ -11,26 +12,32 @@
   },
   "moss_cushion": {
    "text": "a thick carpet of living forest moss, thousands of tiny feathery star-shaped stems packed into soft cushions of different height, deep green to yellow-green with a few brown stems, a couple of brown pine needles and one small dead leaf, 40 cm wide.",
+   "mean": 84,
+   "relief": 5,
    "size": 0.4,
    "deep": 0.02
   },
   "forest_floor": {
    "text": "the floor of a beech and oak forest in autumn, completely covered with brown and tan fallen leaves 5 to 12 cm long that lie over one another at all angles, some torn, curled and half rotten, thin bare twigs, a few acorn cups, dark damp soil in the gaps, a little moss, 1.5 metres wide.",
+   "mean": 88,
    "size": 1.5,
    "deep": 0.05
   },
   "rock_cliff": {
    "text": "the raw face of a granite cliff, rough broken grey stone with sharp edges, stepped ledges and cracks, warm brown iron stains running down, small patches of pale lichen, coarse crystals of the stone visible, 2 metres wide.",
+   "mean": 118,
    "size": 2.0,
    "deep": 0.16
   },
   "lawn": {
    "text": "a natural lawn seen straight from above, short green grass blades 3 to 6 cm long that lie in all directions, many thin blades of different greens, some yellow dry ones, tiny clover leaves and a few small daisies, dark gaps down to the soil, 1 metres wide.",
+   "mean": 90,
    "size": 1.0,
    "deep": 0.04
   },
   "gravel": {
    "text": "crushed grey gravel of a path, angular broken stones 1 to 4 cm large, grey, beige and a few bluish and reddish ones, all lying loosely on top of one another, fine dust and small chips between them, 80 cm wide.",
+   "mean": 126,
    "size": 0.8,
    "deep": 0.03
   },
@@ -41,6 +48,7 @@
   },
   "soil_dark": {
    "text": "freshly dug dark brown garden soil, loose crumbs and clods of different size, small roots, tiny stones and bits of old leaves, 80 cm wide.",
+   "mean": 68,
    "size": 0.8,
    "deep": 0.04
   },
@@ -51,6 +59,7 @@
   },
   "rubble_wall": {
    "text": "an old wall of rough natural field stones of very different size and shape, fitted closely, grey, ochre and brown, with old crumbling lime mortar deep in the joints, a little moss and lichen, 1.8 metres wide.",
+   "mean": 136,
    "size": 1.8,
    "deep": 0.07
   },
@@ -61,8 +70,10 @@
   },
   "thatch": {
    "text": "the thatched roof of an old cottage, thousands of thin dry reed stalks lying side by side from top to bottom, cut ends in rough rows, grey and golden brown, some moss, 1 metres wide.",
+   "mean": 118,
    "size": 1.0,
-   "deep": 0.05
+   "deep": 0.05,
+   "relief": 6
   },
   "firewood": {
    "text": "the front of a stack of split firewood, cut ends of logs of birch, beech and oak, quarter and half rounds of 8 to 20 cm, growth rings and radial cracks, bark at the edges, dark gaps between the logs, 1.4 metres wide.",
@@ -71,33 +82,42 @@
   },
   "ivy_wall": {
    "text": "a wall completely overgrown with ivy, dark glossy lobed leaves 4 to 9 cm large with pale veins that overlap like shingles, some young bright green leaves, a few brown stems, deep dark gaps, 1.2 metres wide.",
+   "mean": 72,
    "size": 1.2,
-   "deep": 0.07
+   "deep": 0.07,
+   "relief": 3.5
   },
   "rust_flaking": {
    "text": "very old steel plate eaten by rust, thick layers of rust that flake off in scales, dark brown, orange and nearly black, pits and blisters, a few last chips of old blue paint, 50 cm wide.",
+   "mean": 84,
    "size": 0.5,
    "deep": 0.006
   },
   "bark_pine": {
    "text": "the bark of an old Scots pine tree, seen straight on, the trunk standing upright: thick reddish brown plates like pieces of a puzzle, each made of thin papery layers, deep dark cracks between them, a few drops of dried resin, 60 cm wide.",
+   "mean": 112,
    "size": 0.6,
    "deep": 0.03
   },
   "leaves_autumn": {
    "text": "fallen maple leaves in autumn, bright red, orange, yellow and brown leaves 6 to 14 cm large with clear veins, lying flat over one another at all angles, a few curled ones, small dark gaps, 1 metres wide.",
+   "mean": 112,
    "size": 1.0,
-   "deep": 0.03
+   "deep": 0.03,
+   "relief": 3
   },
   "rock_mossy": {
    "text": "a big boulder in a damp forest, rough dark grey stone partly covered with thick soft green moss in patches, small ferns in the cracks, pale lichen spots, 1.2 metres wide.",
+   "mean": 80,
    "size": 1.2,
    "deep": 0.07
   },
   "cobble_old": {
    "text": "an old street of worn granite setts, rounded square stones of 9 to 11 cm in rows that are not quite straight, polished by wheels, grey with some reddish ones, dark dirt, sand and tiny grass tufts in the joints, 1.2 metres wide.",
+   "mean": 104,
    "size": 1.2,
-   "deep": 0.025
+   "deep": 0.025,
+   "relief": 4
   },
   "bread_crust": {
    "text": "the crust of a dark rustic sourdough bread, golden to deep brown, blistered and cracked, dusted with white flour, tears that show the pale crumb, 16 cm wide.",

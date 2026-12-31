@@ -24,8 +24,6 @@ interface State {
   name: number;
   /** What could be opened where one looks. */
   door: ReturnType<typeof engine.moves.at>;
-  /** How many models were there at the last look, and since when. */
-  models: { ready: number; since: number };
 }
 
 /** From the middle of who walks to the eyes, metres. */
@@ -164,7 +162,7 @@ function look(s: State, n: number) {
 export function onStart(s: State) {
   Object.assign(s, {
     way: "fly", yaw: 0, pitch: 0, eye: [0, 12, 40], speed: [0, 0, 0], heading: 0, view: 0,
-    wet: false, help: true, held: {}, shown: {}, name: 0, door: undefined, models: { ready: -1, since: 0 },
+    wet: false, help: true, held: {}, shown: {}, name: 0, door: undefined,
   });
   look(s, 0);
   // Where the first view is one of somebody who stands there, one stands there.
@@ -263,12 +261,9 @@ export function onUpdate(s: State, dt: number) {
   models(s);
 }
 
-/** The first time the models of a world are made on this PC, while it runs. */
+/** The first time somebody comes to a place on this PC, the models there are made while it runs. */
 function models(s: State) {
-  const { ready, all } = engine.land.pieces();
-  if (ready !== s.models.ready) s.models = { ready, since: engine.time() };
-  // One that cannot be made must not be waited for.
-  const making = ready < all && engine.time() - s.models.since < 240;
-  visible(s, "making", making);
-  if (making) show(s, "making-text", `Making the models of this world: ${ready} of ${all}`);
+  const { making } = engine.land.pieces();
+  visible(s, "making", making > 0);
+  if (making > 0) show(s, "making-text", `The models around you are coming: ${making} to go`);
 }

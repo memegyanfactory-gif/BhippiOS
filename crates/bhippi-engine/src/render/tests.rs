@@ -7,7 +7,9 @@ use crate::world::{Name, Transform};
 
 mod baked;
 mod lamps;
+mod looks;
 mod moves;
+mod room;
 mod tiles;
 mod worn;
 

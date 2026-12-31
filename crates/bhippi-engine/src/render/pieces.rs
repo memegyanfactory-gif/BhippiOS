@@ -31,6 +31,11 @@ pub(crate) const VERSIONS: usize = far::STEPS + 1;
 const LEAST: f32 = 1.1;
 /// How far from the eye things in a world throw shadows.
 pub(super) const SHADOWS: f32 = 240.0;
+/// Video memory for the models of a world, in bytes. A town has more kinds of
+/// pieces than any card has room for; so many are never seen at once.
+pub(super) const ROOM: u64 = 2560 << 20;
+/// So many pictures after it was last needed a model may go.
+pub(super) const UNSEEN: u64 = 600;
 /// How many street lamps throw light at a time, and how far.
 const LAMPS: usize = 10;
 const LAMP_REACH: f32 = 24.0;
@@ -64,6 +69,11 @@ struct Ready {
     /// Number of its first object; for each place all its parts follow.
     first: u32,
     parts: Vec<PartOf>,
+    /// Its model is there. It may have gone while nobody saw it; its objects
+    /// stay.
+    here: bool,
+    /// The number of the last picture that needed it.
+    seen: u64,
 }
 
 struct PartOf {
@@ -179,7 +189,7 @@ impl Loader {
                             asked = more.wait(asked).unwrap_or_else(|e| e.into_inner());
                         }
                     };
-                    let model = maker.model(&project.join(&file));
+                    let model = maker.model(&project.join(&file), super::maker::AMONG_MANY);
                     if give.send((file, model)).is_err() {
                         return;
                     }
@@ -280,12 +290,10 @@ impl Pieces {
 
 impl GameRenderer {
     /// Puts what other threads have read into the models, a few at a time.
-    fn take_loaded(&mut self) -> bool {
-        let Some(loader) = &mut self.loader else { return false };
-        let mut any = false;
+    fn take_loaded(&mut self) {
+        let Some(loader) = &mut self.loader else { return };
         while let Ok((file, model)) = loader.got.try_recv() {
             loader.waiting.remove(&file);
-            any = true;
             let model = match model {
                 Ok(model) => Some(model),
                 Err(e) => {
@@ -298,12 +306,15 @@ impl GameRenderer {
             };
             self.models.insert(file, model);
         }
-        any
     }
 
     /// Whether a model is there. One that is not is read now, or, in a
     /// running game, on another thread.
     pub(super) fn have(&mut self, file: &str, first: bool) -> bool {
+        match self.needed.get_mut(file) {
+            Some(last) => *last = self.looks,
+            None => _ = self.needed.insert(file.to_string(), self.looks),
+        }
         if self.models.contains_key(file) {
             return true;
         }
@@ -329,7 +340,9 @@ impl GameRenderer {
     /// being read, or pieces of the world are still to be made.
     pub fn awaits(&self) -> bool {
         let missing = |p: &Pieces| p.kinds.iter().any(|k| k.awaited);
-        self.loading() || self.pieces.as_ref().is_some_and(missing)
+        self.loading()
+            || self.pieces.as_ref().is_some_and(missing)
+            || self.layers.as_ref().is_some_and(|l| l.grows)
     }
 
     /// Looks which world there is, and which versions of its pieces this eye
@@ -342,7 +355,8 @@ impl GameRenderer {
         hour: Option<&Hour>,
         rain: f32,
     ) -> bool {
-        let loaded = self.take_loaded();
+        self.looks += 1;
+        self.take_loaded();
         let found = world.query::<Landscape>().next().map(|(e, l)| (e, l.clone()));
         let Some((entity, of)) = found else {
             return self.pieces.take().is_some();
@@ -376,6 +390,10 @@ impl GameRenderer {
         };
         pieces.entity = entity;
         let made = land.made(&self.project, &of);
+        // Whoever makes them begins with what one would see from here.
+        if !self.patient && !made.missing.is_empty() {
+            land.want(&self.project, &of, eye.pos);
+        }
         if pieces.turn != made.turn {
             pieces.turn = made.turn;
             self.versions.clear();
@@ -397,7 +415,10 @@ impl GameRenderer {
         let mut changed = before == 0 || close != pieces.close;
         pieces.close = close;
         for k in 0..pieces.kinds.len() {
-            changed |= self.ready_kind(&mut pieces, k, eye, height, loaded);
+            changed |= self.ready_kind(&mut pieces, k, eye, height);
+        }
+        if self.looks.is_multiple_of(64) {
+            changed |= self.let_go(&mut pieces);
         }
         let steps = |v: f32, n: f32| (v * n).round() / n;
         let night = hour.map_or([0.0; 2], |h| [steps(h.night, 24.0), steps(h.awake, 200.0)]);
@@ -501,14 +522,7 @@ impl GameRenderer {
     }
 
     /// The versions of one kind that this eye needs. True when one is new.
-    fn ready_kind(
-        &mut self,
-        pieces: &mut Pieces,
-        k: usize,
-        eye: &Eye,
-        height: u32,
-        loaded: bool,
-    ) -> bool {
+    fn ready_kind(&mut self, pieces: &mut Pieces, k: usize, eye: &Eye, height: u32) -> bool {
         if pieces.kinds[k].failed {
             return false;
         }
@@ -525,9 +539,6 @@ impl GameRenderer {
             }
         }
         let kind = &pieces.kinds[k];
-        if !loaded && kind.ready.iter().all(Option::is_some) {
-            return changed;
-        }
         let Some((middle, radius)) = kind.round else { return changed };
         // What the nearest of them needs, and with that all in between.
         let mut nearest = VERSIONS;
@@ -539,17 +550,68 @@ impl GameRenderer {
             }
         }
         for v in (nearest..VERSIONS).rev() {
-            if pieces.kinds[k].ready[v].is_some() {
-                continue;
-            }
             // The model itself is not drawn from here: the first version has
             // all that shows of it.
             let file = pieces.kinds[k].files[v].clone();
+            if let Some(ready) = &mut pieces.kinds[k].ready[v] {
+                ready.seen = self.looks;
+                // It had gone, and somebody has come back.
+                if !ready.here && self.have(&file, false) {
+                    ready.here = self.models.get(&*file).is_some_and(Option::is_some);
+                    changed |= ready.here;
+                }
+                continue;
+            }
             if self.have(&file, false) {
                 changed |= self.take_version(pieces, k, v);
             }
         }
         changed
+    }
+
+    /// Lets models go that no picture has needed for a while, when there are
+    /// more than there is room for. Who comes back gets them again.
+    fn let_go(&mut self, pieces: &mut Pieces) -> bool {
+        let bytes = |m: &Option<GpuModel>| m.as_ref().map_or(0, GpuModel::bytes);
+        let mut all: u64 = self.models.values().map(bytes).sum();
+        let (room, unseen) = self.room;
+        if all <= room {
+            return false;
+        }
+        // When each file was last needed. The smallest version stays: it says
+        // how large a piece is, and stands in for the others.
+        let mut last: HashMap<&Arc<str>, u64> = HashMap::new();
+        for kind in &pieces.kinds {
+            for (v, file) in kind.files[..VERSIONS - 1].iter().enumerate() {
+                if *file != kind.files[VERSIONS - 1] && self.models.contains_key(&**file) {
+                    let own = self.needed.get(&**file).copied().unwrap_or(0);
+                    let seen = kind.ready[v].as_ref().map_or(0, |r| r.seen).max(own);
+                    let known = last.entry(file).or_insert(0);
+                    *known = seen.max(*known);
+                }
+            }
+        }
+        let mut old: Vec<(u64, Arc<str>)> = last
+            .into_iter()
+            .filter(|(_, seen)| seen + unseen < self.looks)
+            .map(|(file, seen)| (seen, file.clone()))
+            .collect();
+        old.sort();
+        let mut gone: HashSet<Arc<str>> = HashSet::new();
+        for (_, file) in old {
+            // Some more than it must be, so that it is not done all the time.
+            if all <= room / 5 * 4 {
+                break;
+            }
+            if let Some(model) = self.models.remove(&*file) {
+                all = all.saturating_sub(bytes(&model));
+                gone.insert(file);
+            }
+        }
+        for ready in pieces.kinds.iter_mut().flat_map(|k| k.ready.iter_mut().flatten()) {
+            ready.here &= !gone.contains(&ready.file);
+        }
+        !gone.is_empty()
     }
 
     /// Makes the objects of all places for a version that has been read.
@@ -658,7 +720,8 @@ impl GameRenderer {
         for of in parts.iter().filter(|p| p.painted) {
             self.painted.ready(&self.device, &self.layouts, of.kind);
         }
-        pieces.kinds[k].ready[v] = Some(Ready { file, first, parts });
+        let seen = self.looks;
+        pieces.kinds[k].ready[v] = Some(Ready { file, first, parts, here: true, seen });
         true
     }
 
@@ -697,7 +760,7 @@ impl GameRenderer {
                 }
                 let want = version(pixels).max(1);
                 // While it is being read the next one stands in.
-                let there = |v: &usize| kind.ready[*v].is_some();
+                let there = |v: &usize| kind.ready[*v].as_ref().is_some_and(|r| r.here);
                 let v = (want..VERSIONS).find(there).or_else(|| (0..want).rev().find(there));
                 let Some((v, ready)) = v.and_then(|v| Some((v, kind.ready[v].as_ref()?))) else {
                     continue;
@@ -737,6 +800,7 @@ impl GameRenderer {
                         dented: false,
                         glass: part.glass,
                         shiny: part.shiny,
+                        look: None,
                     });
                 }
             }

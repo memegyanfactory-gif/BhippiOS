@@ -190,7 +190,7 @@ void main(){vec2 u=gl_FragCoord.xy*uPx;float a=fb(bend(u,ivec2(3),3,.6,3),ivec2(
     defs() { return this.glass ? { GLASS: 1 } : {}; }
     // Paints what changed. While a slider moves the tiles are smaller.
     refresh(quick) {
-      const list = this.layers(), n = list.length, size = quick ? 512 : n > 5 ? 1024 : 2048; if (!n) return false; if (!this.dirty && this.tiles && (quick || this.tiles.size >= size)) return false;
+      const list = this.layers(), n = list.length, size = quick ? 512 : n > (this.foreign ? 1 : 5) ? 1024 : 2048; if (!n) return false; if (!this.dirty && this.tiles && (quick || this.tiles.size >= size)) return false;
       if (!this.tiles || this.tiles.n !== n || (this.tiles.size !== size)) { if (this.tiles) this.tiles.free(); this.tiles = new BV.Tiles(this.g, n, size); }
       let some = false; list.forEach((l, i) => { some = Look.painter.paint(this.tiles, i, l) || some; }); if (some) this.tiles.mips(); this.dirty = false; return some;
     }

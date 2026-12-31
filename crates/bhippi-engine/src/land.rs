@@ -72,6 +72,8 @@ pub struct Made {
     pub all: usize,
     /// Those without a model.
     pub missing: Vec<String>,
+    /// How many of those somebody is making now (`MAKING`).
+    pub making: usize,
 }
 
 impl Made {
@@ -79,6 +81,14 @@ impl Made {
         !self.missing.iter().any(|m| m == id)
     }
 }
+
+/// Who makes models for a running game notes in this file, in the folder of a
+/// world's pieces, how many are still to come.
+pub const MAKING: &str = ".making";
+/// Then the game notes in this one which pieces have no model yet, and how many
+/// metres off the nearest of each stands: a line for each, the ones first that
+/// would show the most.
+pub const WANTED: &str = ".wanted";
 
 /// What covers the ground, in the order of their numbers there.
 pub const KINDS: [&str; 12] = [
@@ -538,7 +548,12 @@ impl Land {
         static KNOWN: Mutex<Vec<Known>> = Mutex::new(Vec::new());
         let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
         let all = self.pieces();
-        let there = |id: &str| root.join(&of.pieces).join(format!("{id}.glb")).is_file();
+        let folder = root.join(&of.pieces);
+        let there = |id: &str| folder.join(format!("{id}.glb")).is_file();
+        let making = |missing: &[String]| -> usize {
+            let noted = || std::fs::read_to_string(folder.join(MAKING)).ok()?.trim().parse().ok();
+            if missing.is_empty() { 0 } else { noted().unwrap_or(0) }
+        };
         let its = |k: &&mut Known| {
             k.key.0 == root && k.key.1 == of.file && k.key.2 == of.pieces && k.made.all == all.len()
         };
@@ -547,18 +562,64 @@ impl Land {
                 k.looked = Instant::now();
                 let still = |id: &&String| !there(id);
                 let missing: Vec<_> = k.made.missing.iter().filter(still).cloned().collect();
-                if missing.len() < k.made.missing.len() {
-                    k.made = Arc::new(Made { turn: k.made.turn + 1, all: all.len(), missing });
+                let new = u64::from(missing.len() < k.made.missing.len());
+                let making = making(&missing);
+                if new > 0 || making != k.made.making {
+                    let turn = k.made.turn + new;
+                    k.made = Arc::new(Made { turn, all: all.len(), missing, making });
                 }
             }
             return k.made.clone();
         }
-        let missing = all.iter().filter(|id| !there(id)).map(|id| id.to_string()).collect();
-        let made = Arc::new(Made { turn: 1, all: all.len(), missing });
+        let missing: Vec<_> = all.iter().filter(|id| !there(id)).map(|s| s.to_string()).collect();
+        let making = making(&missing);
+        let made = Arc::new(Made { turn: 1, all: all.len(), missing, making });
         let key = (root.to_path_buf(), of.file.clone(), of.pieces.clone());
         known.retain(|k| k.key != key);
         known.push(Known { key, looked: Instant::now(), made: made.clone() });
         made
+    }
+
+    /// These pieces with the metres to the nearest of each, the ones first that
+    /// show the most from a place: the near ones, and those there are many of.
+    pub fn nearest<'a>(&self, from: [f32; 3], of: &'a [String]) -> Vec<(&'a str, f32)> {
+        let mut near: HashMap<&str, (f32, usize)> = HashMap::new();
+        let mut put = |id, [x, _, z]: [f32; 3]| {
+            let n = near.entry(id).or_insert((f32::MAX, 0));
+            *n = (n.0.min((x - from[0]).hypot(z - from[2])), n.1 + 1);
+        };
+        for set in &self.sets {
+            set.at.iter().for_each(|seat| put(set.id.as_str(), seat.at));
+        }
+        self.moving.iter().for_each(|way| put(way.id.as_str(), way.at(way.start).0));
+        let its = |id: &str| near.get(id).copied().unwrap_or((f32::MAX, 1));
+        let mut all: Vec<_> = of.iter().map(|id| (id.as_str(), its(id))).collect();
+        let weight = |(d, n): (f32, usize)| d / (n as f32).sqrt();
+        all.sort_by(|a, b| weight(a.1).total_cmp(&weight(b.1)));
+        all.into_iter().map(|(id, (metres, _))| (id, metres)).collect()
+    }
+
+    /// Notes which pieces a game lacks from here (`WANTED`), every other
+    /// second while somebody is there to make them.
+    pub fn want(&self, root: &Path, of: &Landscape, from: [f32; 3]) {
+        static LAST: Mutex<Option<(Instant, String)>> = Mutex::new(None);
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        if last.as_ref().is_some_and(|(when, _)| when.elapsed() < LOOKS_AGAIN) {
+            return;
+        }
+        let folder = root.join(&of.pieces);
+        let mut text = String::new();
+        if folder.join(MAKING).is_file() {
+            for (id, metres) in self.nearest(from, &self.made(root, of).missing) {
+                text += &format!("{id} {metres:.0}\n");
+            }
+            let note = folder.join(WANTED);
+            let same = last.as_ref().is_some_and(|(_, before)| *before == text);
+            if !(same && note.is_file()) {
+                let _ = std::fs::write(note, &text);
+            }
+        }
+        *last = Some((Instant::now(), text));
     }
 
     /// Every piece it needs from the library, once.

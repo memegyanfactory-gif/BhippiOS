@@ -35,6 +35,11 @@ fn copy_tree(from: &Path, to: &Path, count: &mut usize) -> std::io::Result<()> {
     std::fs::create_dir_all(to)?;
     for e in std::fs::read_dir(from)?.flatten() {
         let (src, dst) = (e.path(), to.join(e.file_name()));
+        // Notes for the running game, and files still being written.
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') || name.ends_with(".part") {
+            continue;
+        }
         if e.file_type()?.is_dir() {
             copy_tree(&src, &dst, count)?;
         } else if !src.to_string_lossy().ends_with(".d.ts") {

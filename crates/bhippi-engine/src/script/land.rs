@@ -94,9 +94,9 @@ pub(super) fn install(ctx: &Ctx<'_>, frame: &Rc<RefCell<Frame>>) -> rquickjs::Re
     };
     let pieces: Ask = |_, land, of, project| {
         let made = land.made(project, of);
-        json!({ "ready": made.all - made.missing.len(), "all": made.all })
+        json!({ "ready": made.all - made.missing.len(), "all": made.all, "making": made.making })
     };
-    let none = json!({ "ready": 0, "all": 0 });
+    let none = json!({ "ready": 0, "all": 0, "making": 0 });
     for (name, ask, none) in
         [("views", views, json!([])), ("moving", moving, json!([])), ("pieces", pieces, none)]
     {

@@ -17,6 +17,7 @@ use serde_json::Value;
 
 use crate::ReadError;
 use crate::lamps::{Lamp, LampFunction, LampLight, LampShape, LampSide};
+use crate::meshopt::{self, Filter, Mode};
 use crate::model::{
     self, Bone, Clip, FLAKE_SIZE, Like, Material, Mesh, Model, Morph, MorphChannel, MorphShape,
     Skin, Surface, TextureSource, Track, WeightTrack,
@@ -146,7 +147,49 @@ impl Doc {
             };
             buffers.push(data);
         }
-        Ok(Self { json, buffers, dir, warnings })
+        let mut doc = Self { json, buffers, dir, warnings };
+        doc.unpack();
+        Ok(doc)
+    }
+
+    /// Unpacks the buffer views that were made small for the web, each into a
+    /// buffer of its own.
+    fn unpack(&mut self) {
+        let views = self.json.get_mut("bufferViews").map(Value::take).unwrap_or_default();
+        let mut views = views.as_array().cloned().unwrap_or_default();
+        for (i, view) in views.iter_mut().enumerate() {
+            let Some(how) = view["extensions"].get("EXT_meshopt_compression") else { continue };
+            let one = || {
+                let (from, long) = (uint(how, "byteOffset").unwrap_or(0), uint(how, "byteLength")?);
+                let packed = self.buffers.get(uint(how, "buffer")?)?;
+                let packed = packed.get(from..from.checked_add(long)?)?;
+                let mode = match how.get("mode")?.as_str()? {
+                    "ATTRIBUTES" => Mode::Attributes,
+                    "TRIANGLES" => Mode::Triangles,
+                    "INDICES" => Mode::Indices,
+                    _ => return None,
+                };
+                let filter = match how.get("filter").and_then(Value::as_str).unwrap_or("NONE") {
+                    "NONE" => Filter::None,
+                    "OCTAHEDRAL" => Filter::Octahedral,
+                    "QUATERNION" => Filter::Quaternion,
+                    "EXPONENTIAL" => Filter::Exponential,
+                    _ => return None,
+                };
+                let size = (uint(how, "count")?, uint(how, "byteStride")?);
+                Some(meshopt::unpack(packed, size, mode, filter))
+            };
+            match one().unwrap_or(Err("a packing nobody knows".into())) {
+                Ok(bytes) => {
+                    view["buffer"] = self.buffers.len().into();
+                    view["byteOffset"] = 0.into();
+                    view["byteLength"] = bytes.len().into();
+                    self.buffers.push(bytes);
+                }
+                Err(e) => self.warnings.push(format!("buffer view {i} could not be read: {e}")),
+            }
+        }
+        self.json["bufferViews"] = views.into();
     }
 
     /// The bytes of a buffer view, and its stride.

@@ -52,7 +52,7 @@ def load(name):
     hi = np.asarray(Image.open(p('height')), np.float32)
     hi = hi / (65535 if hi.max() > 255 else 255)
     one = lambda m: np.asarray(Image.open(p(m)).convert('L'), np.float32) / 255
-    return col, nor, hi, one('rough'), one('ao')
+    return col, nor, hi, one('rough')
 
 
 def fuse(nor, hi, soft):
@@ -91,34 +91,52 @@ def small(a, px):
     return w(b) if a.ndim == 2 else np.stack([w(b[..., i]) for i in range(a.shape[2])], -1)
 
 
+def open_(H):
+    """How much of the sky each spot of a closed height sees: 1 all of it. Twelve ways, near and far."""
+    seen = np.zeros_like(H)
+    for i in range(12):
+        a, up = 2 * np.pi * i / 12, np.zeros_like(H)
+        for r in (1.5, 3, 6, 11, 20, 36, 64):
+            x, y = int(round(np.cos(a) * r)), int(round(np.sin(a) * r))
+            up = np.maximum(up, (np.roll(H, (y, x), (0, 1)) - H) / np.hypot(x, y))
+        seen += 1 / (1 + up * up)  # cos squared of where the sky begins
+    return seen / 12
+
+
 def make(name, want, px):
     q = want['photos'][name]
-    col, nor, hi, rough, ao = load(name)
+    col, nor, hi, rough = load(name)
     H, seen = fuse(nor, hi, q.get('soft', 14))
     n = H.shape[0]
     size = q['size']
     lo, top = np.percentile(H, [0.05, 99.95])
-    deep = (top - lo) / n * size * q.get('relief', 1.0)
+    deep = (top - lo) / n * size
+    # Photographs from straight above look flatter than the thing is: up to twice as deep, towards the true depth.
+    relief = q.get('relief', float(np.clip(q['deep'] / deep, 0.8, 2.0)))
+    deep *= relief
     # Large light and dark places would be seen again and again: most of them go.
     lin = np.where(col <= 0.04045, col / 12.92, ((col + 0.055) / 1.055) ** 2.4)
     lum = lin @ np.array([0.2126, 0.7152, 0.0722], np.float32)
     wide = blur(lum, n / 7)
     lin = lin * ((lum.mean() / np.maximum(wide, 1e-4)) ** q.get('even', 0.7))[..., None]
-    lin = lin * q.get('light', 1.0)
-    lin, H, rough, ao = small(lin, px), small(H, px), small(rough, px), small(ao, px)
+    # A camera sets its own brightness: `mean` is how light the real thing is, as the sRGB grey (0..255) of its luminance.
+    if 'mean' in q:
+        lin = lin * ((q['mean'] / 255 + 0.055) / 1.055) ** 2.4 / float((lin @ np.array([0.2126, 0.7152, 0.0722], np.float32)).mean())
+    lin, H, rough = small(lin, px), small(H, px), small(rough, px)
     gx, gy = grad(H)
     k = px / n  # the net is wider now, the heights are not
-    gx, gy = gx * k * q.get('relief', 1.0), gy * k * q.get('relief', 1.0)
+    gx, gy = gx * k * relief, gy * k * relief
     e = lambda g: 0.5 + 0.5 * g / np.sqrt(1 + g * g)
     h = np.clip((H - lo) / (top - lo), 0, 1)
+    ao = open_(H * k * relief)
     out = OUT / name
     out.mkdir(parents=True, exist_ok=True)
     shown = np.where(lin <= 0.0031308, lin * 12.92, 1.055 * np.clip(lin, 0, 1) ** (1 / 2.4) - 0.055)
     say = lambda a, f, qu, sub: Image.fromarray((np.clip(a, 0, 1) * 255 + 0.5).astype(np.uint8)).save(out / f, quality=qu, subsampling=sub, optimize=True)
-    say(shown, 'color.jpg', 88, 2)
-    say(np.stack([e(gx), e(gy), h], -1), 'shape.jpg', 90, 0)
+    say(shown, 'color.jpg', 86, 2)
+    say(np.stack([e(gx), e(gy), h], -1), 'shape.jpg', 86, 0)
     t = rough * q.get('rough', [0, 1])[1] + q.get('rough', [0, 1])[0]
-    say(np.stack([t, ao, np.zeros_like(t)], -1), 'touch.jpg', 84, 2)
+    say(np.stack([t, ao, np.zeros_like(t)], -1), 'touch.jpg', 72, 2)
     mean = lin.reshape(-1, 3).mean(0)
     m = np.where(mean <= 0.0031308, mean * 12.92, 1.055 * mean ** (1 / 2.4) - 0.055)
     src = photo.WORK / f"{name}-{q.get('pick', 1)}.txt"
@@ -126,7 +144,7 @@ def make(name, want, px):
     about = {'size': size, 'deep': round(float(deep), 5), 'main': '#' + ''.join(f'{int(round(float(x) * 255)):02x}' for x in m), 'made_with': {'minimax': 'MiniMax H3 Image, Comfy Tatami', 'flux': 'FLUX.2 klein 4B, Comfy Tatami'}.get(made.get('made_with'), 'Comfy Tatami'), 'seed': made.get('seed'), 'px': px}
     (out / 'about.json').write_text(json.dumps(about, indent=1) + '\n', encoding='utf-8', newline='\n')
     kb = sum(p.stat().st_size for p in out.glob('*.jpg')) // 1024
-    print(f"{name}: {deep * 1000:.0f} mm deep in {size} m, normals and height agree {seen['agree']}, flip {seen['flip']}, seams colour {seam(shown):.2f} height {seam(H):.2f}, mean {about['main']}, rough {t.mean():.2f}, {kb} KB")
+    print(f"{name}: {deep * 1000:.0f} mm deep in {size} m (relief {relief:.2f}), normals and height agree {seen['agree']}, flip {seen['flip']}, seams colour {seam(shown):.2f} height {seam(H):.2f}, mean {about['main']}, rough {t.mean():.2f}, {kb} KB")
 
 
 def main():

@@ -1,0 +1,19 @@
+{
+ "format": "layered-material",
+ "version": 2,
+ "name": "Old oak",
+ "kind": "woods",
+ "family": "bark",
+ "about": "Ridges and furrows of a very old trunk, pale lichen on them.",
+ "order": 225,
+ "show": {
+  "shape": "sphere",
+  "size": 0.9,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "photo_oak_bark"
+  }
+ ]
+}

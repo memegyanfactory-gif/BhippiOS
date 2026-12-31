@@ -29,7 +29,7 @@ pub const ALL: [Template; 6] = [
     Template {
         key: "world",
         name: "Ready World",
-        about: "3D: a whole town with traffic, water, night and rain. Walk, fly and ride through it.",
+        about: "3D: a town by the sea with harbour, airfield, traffic, night and rain. Walk, fly and ride through it.",
         two_d: false,
         files: &[
             ("docs/README.md", include_str!("../templates/world/docs/README.md")),

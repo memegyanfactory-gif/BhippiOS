@@ -146,7 +146,7 @@ fn models_with_the_same_picture_share_it() {
         let material = |i| SceneMaterial { base_color_texture: Some(i), ..Default::default() };
         let nodes = vec![body(vec![board([-1., 0.], 0), board([0., 1.], 1)])];
         save(&dir, file, &[material(0), material(1)], tones.map(plaster).to_vec(), nodes);
-        r.maker.model(&dir.join(file)).unwrap()
+        r.maker.model(&dir.join(file), u32::MAX).unwrap()
     };
     let (one, other) = (make("one.glb", [200, 90]), make("other.glb", [90, 40]));
     let alike = |a: &GpuModel, b: &GpuModel| {

@@ -1,0 +1,19 @@
+{
+ "format": "layered-material",
+ "version": 2,
+ "name": "Old rubble wall",
+ "kind": "masonry",
+ "family": "stone walls",
+ "about": "Field stones of every size, ochre and grey, in crumbling mortar.",
+ "order": 541,
+ "show": {
+  "shape": "sphere",
+  "size": 2.2,
+  "rise": 1
+ },
+ "layers": [
+  {
+   "surface": "photo_rubble_wall"
+  }
+ ]
+}

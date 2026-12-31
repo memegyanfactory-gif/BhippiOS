@@ -22,7 +22,7 @@ use super::{FileKind, Migrations, check_file};
 use crate::world::{EngineError, Registry, did_you_mean};
 
 /// Top-level entries a project may have.
-const TOP_LEVEL: [&str; 16] = [
+const TOP_LEVEL: [&str; 17] = [
     "LICENSE",
     "LICENSE.md",
     "game.json",
@@ -32,6 +32,7 @@ const TOP_LEVEL: [&str; 16] = [
     "docs",
     "scenes",
     "prefabs",
+    "world",
     "scripts",
     "ui",
     "materials",
@@ -455,7 +456,12 @@ pub fn validate_project(root: &Path, registry: &Registry, migrations: &Migration
             FileKind::Scene => {
                 let read = super::prefab::from_project(root);
                 match super::prefab::load(&text, registry, path, &read) {
-                    Ok(world) => errors.extend(crate::anim::check(&world, &mut rigs, path)),
+                    Ok(world) => {
+                        errors.extend(crate::anim::check(&world, &mut rigs, path));
+                        let (wrong, pictures) = crate::looks::check(&world, root, path);
+                        errors.extend(wrong);
+                        mentioned.extend(pictures.into_iter().map(|p| p + "\n"));
+                    }
                     Err(e) => errors.push(e),
                 }
             }
