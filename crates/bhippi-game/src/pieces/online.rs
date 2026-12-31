@@ -181,8 +181,10 @@ impl Site {
             .https_only(address.starts_with("https://"))
             .timeout_connect(Some(Duration::from_secs(8)))
             .timeout_recv_response(Some(Duration::from_secs(20)))
-            // A large one may take its time.
+            // A large one may take its time, but one that has gone silent is
+            // given up: it goes on from there the next time.
             .timeout_recv_body(Some(Duration::from_secs(3600)))
+            .timeout_per_read(Some(Duration::from_secs(30)))
             .build()
             .into();
         let mut ask = agent.get(format!("{address}{path}")).header("User-Agent", "library/1");
@@ -246,9 +248,11 @@ impl Site {
     ) -> Result<Option<T>, String> {
         let file = self.folder.join(name);
         let mark = file.with_extension("etag");
-        // A copy that cannot be read, after a power cut say, comes anew.
+        // A copy that cannot be read, after a power cut say, comes anew. The
+        // mark may hold zeros then, which no question can carry.
         let known = std::fs::read_to_string(&mark).ok();
-        let known = known.filter(|m| !m.is_empty() && good);
+        let fits = |m: &String| !m.is_empty() && m.bytes().all(|b| (32..127).contains(&b));
+        let known = known.filter(|m| good && fits(m));
         let mut answer = self.ask(path, known.map(|m| ("If-None-Match", m)))?;
         if answer.status() == 304 {
             return Ok(None);
