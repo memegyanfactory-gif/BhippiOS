@@ -275,7 +275,7 @@
       "id": "painted-metal",
       "name": "Painted metal, worn",
       "kind": "material",
-      "category": "materials/metal",
+      "category": "materials/metals",
       "style": "stylized",
       "tags": [
         "metal",
@@ -291,7 +291,7 @@
       "id": "worn-steel",
       "name": "Worn steel",
       "kind": "material",
-      "category": "materials/metal",
+      "category": "materials/metals",
       "style": "stylized",
       "tags": [
         "metal",
@@ -307,7 +307,7 @@
       "id": "oiled-wood",
       "name": "Oiled wood",
       "kind": "material",
-      "category": "materials/wood",
+      "category": "materials/woods",
       "style": "stylized",
       "tags": [
         "wood",
@@ -322,7 +322,7 @@
       "id": "raw-wood",
       "name": "Raw planks",
       "kind": "material",
-      "category": "materials/wood",
+      "category": "materials/woods",
       "style": "stylized",
       "tags": [
         "wood",
@@ -337,7 +337,7 @@
       "id": "dusty-stone",
       "name": "Dusty stone",
       "kind": "material",
-      "category": "materials/stone",
+      "category": "materials/stones",
       "style": "stylized",
       "tags": [
         "stone",
@@ -353,7 +353,7 @@
       "id": "fired-clay",
       "name": "Fired clay",
       "kind": "material",
-      "category": "materials/clay",
+      "category": "materials/ceramics",
       "style": "stylized",
       "tags": [
         "clay",
@@ -368,7 +368,7 @@
       "id": "fabric",
       "name": "Fabric",
       "kind": "material",
-      "category": "materials/fabric",
+      "category": "materials/cloth",
       "style": "stylized",
       "tags": [
         "cloth",

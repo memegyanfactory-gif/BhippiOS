@@ -8,7 +8,7 @@
       "id": "verdigris-copper",
       "name": "Verdigris Copper",
       "kind": "material",
-      "category": "materials/metal",
+      "category": "materials/metals",
       "style": "stylized",
       "files": [
         "verdigris-copper.paint.txt"
@@ -26,7 +26,7 @@
       "id": "glacier-ceramic",
       "name": "Glacier Ceramic",
       "kind": "material",
-      "category": "materials/clay",
+      "category": "materials/ceramics",
       "style": "stylized",
       "files": [
         "glacier-ceramic.paint.txt"
@@ -44,7 +44,7 @@
       "id": "volcanic-brass",
       "name": "Volcanic Brass",
       "kind": "material",
-      "category": "materials/metal",
+      "category": "materials/metals",
       "style": "stylized",
       "files": [
         "volcanic-brass.paint.txt"
@@ -62,7 +62,7 @@
       "id": "rock-wall",
       "name": "Rock Wall 02",
       "kind": "texture",
-      "category": "materials/stone",
+      "category": "materials/stones",
       "style": "realistic",
       "files": [
         "rock-wall-diff.jpg",
