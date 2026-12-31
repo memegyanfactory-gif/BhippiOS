@@ -157,8 +157,16 @@ impl Doc {
     fn unpack(&mut self) {
         let views = self.json.get_mut("bufferViews").map(Value::take).unwrap_or_default();
         let mut views = views.as_array().cloned().unwrap_or_default();
+        // A few bytes can be packed that would fill the memory many times.
+        let mut left = 2usize << 30;
         for (i, view) in views.iter_mut().enumerate() {
             let Some(how) = view["extensions"].get("EXT_meshopt_compression") else { continue };
+            let [count, stride] = ["count", "byteStride"].map(|k| uint(how, k).unwrap_or(0));
+            let Some(less) = left.checked_sub(count.saturating_mul(stride)) else {
+                self.warnings.push(format!("buffer view {i} is too large and is left out"));
+                continue;
+            };
+            left = less;
             let one = || {
                 let (from, long) = (uint(how, "byteOffset").unwrap_or(0), uint(how, "byteLength")?);
                 let packed = self.buffers.get(uint(how, "buffer")?)?;
@@ -654,7 +662,8 @@ pub fn read(path: &Path) -> Result<Model, ReadError> {
             Some(source.tex_coord)
         };
         let coloured = color.texture.map(|_| color.tex_coord);
-        let tiles = coloured.or_else(|| set(rough)).or_else(|| set(relief));
+        let others = || set(rough).or_else(|| set(relief)).or_else(|| set(shine));
+        let tiles = coloured.or_else(others);
         let live = own.is_object().then_some(0);
         let first = set(sky).or_else(|| set(stain)).or(live).or(tiles).unwrap_or(0);
         let tiles = tiles.unwrap_or(first);
@@ -1487,6 +1496,47 @@ mod tests {
         let moved: Vec<_> =
             window.positions.iter().map(|p| model::transform_point(&like.place, *p)).collect();
         assert_eq!((moved, again.positions[0]), (again.positions.clone(), [7.0, 0.0, 0.0]));
+    }
+
+    /// A lamp of another program: its glow lies by the first UVs, its sky
+    /// light by the second ones, and it has no other picture.
+    #[test]
+    fn a_glow_shows_by_uvs_of_its_own() {
+        use base64::Engine as _;
+        use serde_json::json;
+        let coded = |mime: &str, bytes: &[u8]| {
+            let text = base64::engine::general_purpose::STANDARD.encode(bytes);
+            format!("data:{mime};base64,{text}")
+        };
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbImage::new(1, 1).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let points = [0.0f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+        let uvs = [0.0f32, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 3.0, 0.0, 0.0, 3.0];
+        let bin: Vec<u8> = points.iter().chain(&uvs).flat_map(|f| f.to_le_bytes()).collect();
+        let view =
+            |at: usize, long: usize| json!({ "buffer": 0, "byteOffset": at, "byteLength": long });
+        let of = |view: usize, kind: &str| json!({ "bufferView": view, "componentType": 5126, "count": 3, "type": kind });
+        let file = json!({
+            "asset": { "version": "2.0" }, "nodes": [{ "mesh": 0 }],
+            "meshes": [{ "primitives": [{ "material": 0,
+                "attributes": { "POSITION": 0, "TEXCOORD_0": 1, "TEXCOORD_1": 2 } }] }],
+            "materials": [{ "emissiveFactor": [1, 1, 1], "emissiveTexture": { "index": 0 },
+                "occlusionTexture": { "index": 0, "texCoord": 1 } }],
+            "textures": [{ "source": 0 }],
+            "images": [{ "uri": coded("image/png", png.get_ref()) }],
+            "buffers": [{ "byteLength": bin.len(), "uri": coded("application/octet-stream", &bin) }],
+            "bufferViews": [view(0, 36), view(36, 24), view(60, 24)],
+            "accessors": [of(0, "VEC3"), of(1, "VEC2"), of(2, "VEC2")],
+        });
+        let path = std::env::temp_dir().join(format!("glow-{}.gltf", std::process::id()));
+        std::fs::write(&path, file.to_string()).unwrap();
+        let model = read(&path).unwrap();
+        std::fs::remove_file(&path).ok();
+        assert_eq!(model.warnings, Vec::<String>::new());
+        let (lamp, mesh) = (&model.materials[0], &model.meshes[0]);
+        assert!(lamp.emissive_texture.is_some() && lamp.occlusion_texture.is_some());
+        assert!(lamp.tiled && lamp.glow_tiled);
+        assert_eq!((mesh.uvs[1], mesh.uvs2[1]), ([3.0, 0.0], [1.0, 0.0]));
     }
 
     #[test]

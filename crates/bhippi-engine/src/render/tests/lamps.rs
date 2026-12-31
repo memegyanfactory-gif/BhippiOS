@@ -3,7 +3,7 @@
 use bhippi_formats::glb_scene::{
     Scene as File, SceneLamp, SceneLight, SceneMaterial, SceneMesh, SceneNode, write_scene,
 };
-use bhippi_formats::{LampFunction, LampLight, LampShape};
+use bhippi_formats::{LampFunction, LampLight, LampShape, far};
 
 use super::worn::{apart, block, model, picture};
 use super::*;
@@ -350,6 +350,31 @@ fn a_brake_lamp_outshines_a_tail_lamp_by_day_and_by_night() {
         }
         assert!(around(Lamps { glare: 0., ..Lamps { brake: 1., ..Default::default() } }) == off);
     }
+}
+
+/// In a street full of traffic nobody waits for a whole model because of its
+/// lamps: they glare from the version for farther off.
+#[test]
+fn glare_needs_no_whole_model() {
+    let dir = project("lamps-far");
+    let Some(mut r) = renderer(&dir) else { return };
+    car(&dir);
+    let mut w = World::new();
+    night(&mut w);
+    let one = model(&mut w, "car.glb", [0.; 3]);
+    w.insert(one, Lamps { brake: 1., auto: false, ..Default::default() });
+    lamps::step(&mut w, DT);
+    let behind = |r: &mut GameRenderer| r.glares(&w, [0., 1., -12.], [0., 0., 1.], 1.).len();
+    let whole = behind(&mut r);
+    assert!(whole >= 2, "both brake lamps: {whole}");
+    let mut car = bhippi_formats::read(&dir.join("car.glb")).unwrap();
+    for (glb, step) in far::versions(&mut car).unwrap().into_iter().zip(1..) {
+        std::fs::write(dir.join(far::beside("car.glb", step)), glb).unwrap();
+    }
+    (r.models, r.versions) = Default::default();
+    assert_eq!(behind(&mut r), whole);
+    assert!(!r.models.contains_key("car.glb") && r.models.contains_key("car.far1.glb"));
+    std::fs::remove_dir_all(&dir).ok();
 }
 
 /// Glare lies over what stands beside its lamp, as light in a lens does, and

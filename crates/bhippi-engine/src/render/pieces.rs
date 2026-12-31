@@ -510,13 +510,13 @@ impl GameRenderer {
         (files[v].clone(), false)
     }
 
-    /// The file that says where a model's lamps throw their light from: the
-    /// first version for farther off, when there is one. None while it is
-    /// still being read.
+    /// The file that says where a model's lamps are and throw their light
+    /// from: the first version for farther off, when there is one. None while
+    /// it is still being read.
     pub(super) fn lamps_of(&mut self, file: &str) -> Option<Arc<str>> {
-        let with: Arc<str> = match self.versions.get(file) {
-            Some(Some(files)) => files[1].clone(),
-            _ => file.into(),
+        let with: Arc<str> = match self.versions_of(file) {
+            Some(files) => files[1].clone(),
+            None => file.into(),
         };
         self.have(&with, false).then_some(with)
     }
@@ -662,8 +662,17 @@ impl GameRenderer {
         let core = paint::core(model.bounds, [0.0; 4]);
         for s in kind.seats.clone() {
             let seat = &pieces.seats[s];
-            let normal = math::transpose(&math::invert(&seat.m));
+            let turned = |m: &M4| math::transpose(&math::invert(m));
+            let whole = turned(&seat.m);
             for (part, of) in model.parts.iter().zip(&parts) {
+                // One that is like an earlier part has that one's vertices.
+                let (stands, normal) = match &part.copy {
+                    Some((_, place)) => {
+                        let stands = math::mul(&seat.m, place);
+                        (stands, turned(&stands))
+                    }
+                    None => (seat.m, whole),
+                };
                 let m = part.material.and_then(|i| model.materials.get(i));
                 let finish = m.and_then(|m| m.finish);
                 let mut color = m.map_or([0.8, 0.8, 0.8, 1.0], |m| m.color);
@@ -701,7 +710,7 @@ impl GameRenderer {
                     coat: finish.map_or([0.0; 4], |f| f.coat),
                     worn: finish.map_or([0.0; 4], |f| f.worn(0)),
                     core: if finish.is_some() { core } else { [0; 4] },
-                    model: seat.m,
+                    model: stands,
                     normal,
                     color,
                     material: [
