@@ -297,6 +297,36 @@ fn three_materials_on_balls_look_like_themselves() {
     assert!(off(steel, machine) > 25.0 && off(machine, gold) > 25.0, "each its own");
 }
 
+/// Milk in a clear thing shows in its own colour, however thick the thing is.
+#[test]
+fn what_is_cloudy_has_the_colour_of_its_milk() {
+    let dir = project("looks-milk");
+    let Some(mut r) = renderer(&dir) else { return };
+    let library = Library::built_in();
+    let milk = |m: &Material| -> Option<V3> {
+        let l = m.layers.first()?;
+        let look = bhippi_material::look_of(l, library.surface(&l.surface).ok()?);
+        look.cloudy.filter(|c| *c > 15.0)?;
+        Some(look.cloud_color?.light().map(|v| v as f32))
+    };
+    // The one with the most colour in its milk.
+    let span = |c: V3| {
+        c.into_iter().fold(0.0, f32::max) / c.into_iter().fold(f32::MAX, f32::min).max(0.001)
+    };
+    let all = library.materials.values().filter_map(|m| Some((m, milk(m)?)));
+    let (m, color) = all.max_by(|a, b| span(a.1).total_cmp(&span(b.1))).unwrap();
+    let mut w = World::new();
+    eye(&mut w, [0.0, 0.0, 1.2], 32.0);
+    daylight(&mut w);
+    ball(&mut w, [0.0; 3], &m.id);
+    let f = picture(&mut r, &w, (128, 128));
+    let seen = px(&f, 64, 64).map(|v| (f32::from(v) / 255.0).powf(2.2));
+    let most = (0..3).max_by(|a, b| color[*a].total_cmp(&color[*b])).unwrap();
+    let others = (0..3).filter(|k| *k != most).map(|k| seen[k]).fold(0.0, f32::max);
+    eprintln!("{}: milk {color:?}, seen {seen:?}", m.id);
+    assert!(seen[most] > 0.03 && seen[most] > others * 2.0, "{}: {seen:?} of {color:?}", m.id);
+}
+
 /// A model of a box with two materials: only the part that is named changes,
 /// a wrong name is told, and without the component all is as it was.
 #[test]

@@ -492,6 +492,7 @@ Ready props and materials for any project. Three sources are searched together: 
 - Items with download: true are detailed CC0 models of Poly Haven. library_add downloads them with their
   credit (needs the internet); look with dry_run: true first. They have no command list to edit.
 - Vehicles (category vehicles/cars, vehicles/jets ...) are made when they are added; topic `vehicles`.
+- Materials for any part of any thing, in layers one can change, have tools of their own; topic `materials`.
 - library_add { item: \"starter/chair\", name: \"kitchen-chair\" }: copies it into assets/ and writes its
   licence in docs/credits.md. Items with a .model.txt are recipes: change them with model_run and
   paint_run (keep_steps goes back to an earlier step), as if you had made them.
@@ -689,7 +690,7 @@ for real lights: { "dynamic": { "lights": [{ "kind": "beam", "group": "beam", "p
 const INDEX: &str = "\
 engine_docs topics: editor (how the user looks, selects and moves things, with every key), components (every component), <component name> (its JSON schema), files,
 scripts (the script API as TypeScript), plan (the plan.json schema), scene, ui, game (file schemas),
-tests (acceptance tests), recipes, animation (characters that move), modelling and texturing (3D assets with model_run and paint_run), drawing and drawing_commands (2D art with draw_run), library (ready assets and packs), characters (people with hair, faces, clothes and movement), vehicles (cars, trucks, tanks, planes, ships: mud, scratches, dents, lamps, indicators, wheels, turrets, landing gear), graphs (node graphs), nodes (every node type), <node type>. Read the schema before writing a component; errors name the field and the fix.";
+tests (acceptance tests), recipes, animation (characters that move), modelling and texturing (3D assets with model_run and paint_run), drawing and drawing_commands (2D art with draw_run), library (ready assets and packs), materials (metal, paint, wood, stone, cloth ... for any part of a thing, and how to change them), characters (people with hair, faces, clothes and movement), vehicles (cars, trucks, tanks, planes, ships: mud, scratches, dents, lamps, indicators, wheels, turrets, landing gear), graphs (node graphs), nodes (every node type), <node type>. Read the schema before writing a component; errors name the field and the fix.";
 
 fn generator() -> SchemaGenerator {
     SchemaGenerator::new(SchemaSettings::draft2020_12())
@@ -826,6 +827,7 @@ pub fn topic(name: &str) -> String {
             out
         }
         "library" => LIBRARY.to_string(),
+        "materials" => crate::materials::guide(),
         "vehicles" | "vehicle" | "cars" | "car" | "blinkers" | "indicators" | "headlights" => {
             VEHICLES.to_string()
         }
@@ -882,6 +884,7 @@ pub fn topic(name: &str) -> String {
                 "modelling",
                 "texturing",
                 "library",
+                "materials",
                 "vehicles",
                 "characters",
                 "character-shapes",
