@@ -463,6 +463,10 @@ impl Library {
                         return None;
                     };
                 }
+                // "barrel" is the barrel before the barrel cactus.
+                if !words.is_empty() && name.split_whitespace().eq(words.iter()) {
+                    score += 1;
+                }
                 Some((score, p, i))
             })
             .collect();

@@ -591,7 +591,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let web = dir.join("web");
         std::fs::create_dir_all(web.join("models/full")).unwrap();
-        let model: Vec<u8> = (0..300_000u32).map(|i| (i * i / 7) as u8).collect();
+        let model: Vec<u8> = (0..300_000u32).map(|i| (i.wrapping_mul(i) / 7) as u8).collect();
         let file = web.join("models/full/oak.glb");
         std::fs::write(&file, &model).unwrap();
         let of = |path: &str| json!({ "path": path, "bytes": model.len(), "sha256": verify::sha256_bytes(&model) });

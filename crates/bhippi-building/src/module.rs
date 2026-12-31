@@ -226,7 +226,7 @@ fn entry(v: &Value) -> Result<Entry, String> {
         });
     }
     let word = v.as_str().ok_or_else(|| format!("{v} is no module"))?;
-    if let Some((name, n)) = word.split_once('*') {
+    if let Some((name, n)) = word.split_once('*').filter(|(name, _)| !name.ends_with('/')) {
         let times = if n.is_empty() {
             None
         } else {

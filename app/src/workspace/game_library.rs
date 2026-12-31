@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use bhippi_engine::world::StableId;
-use bhippi_game::library::{self, ItemKind, Library, Source};
+use bhippi_game::library::{self, Item, ItemKind, Library, Source};
 use bhippi_game::library_online;
 use bhippi_game::materials;
 use bhippi_game::pieces::online;
@@ -669,11 +669,11 @@ impl LibraryPanel {
     fn tiles(&self, shelf: &Shelf, theme: &Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
         let query = self.search.read(cx).text().to_string();
         let mut found = shelf.library.search(&query, self.kind, None);
-        found.retain(|(_, i)| i.on_shelf(&self.place));
+        found.retain(|(_, i)| self.place.is_empty() || within(&i.category, &self.place));
         // Without words: the shelves below first, then what stands right here.
         let below = if query.trim().is_empty() {
             let kind = self.kind;
-            shelf.library.shelves_below(&self.place, |i| kind.is_none_or(|k| i.kind == k))
+            shelves_in(&shelf.library, &self.place, |i| kind.is_none_or(|k| i.kind == k))
         } else {
             Vec::new()
         };
@@ -1072,6 +1072,16 @@ fn within(category: &str, path: &str) -> bool {
     category.strip_prefix(path).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
+/// The shelves right below one of them. "plants" is the shelf of that name,
+/// not also "nature/plants", as it is for a search.
+fn shelves_in(
+    library: &Library,
+    place: &str,
+    fits: impl Fn(&Item) -> bool,
+) -> Vec<(String, usize)> {
+    library.shelves_below(place, |i| (place.is_empty() || within(&i.category, place)) && fits(i))
+}
+
 /// The last part of a shelf's path as people read it.
 fn shelf_name(path: &str) -> String {
     let last = path.rsplit('/').next().unwrap_or(path);
@@ -1192,7 +1202,7 @@ mod tests {
     fn the_shelves_lead_to_everything() {
         let library = Library::open(None, None);
         fn count(library: &Library, place: &str) -> usize {
-            let below = library.shelves_below(place, |_| true);
+            let below = shelves_in(library, place, |_| true);
             let here = (library.items())
                 .filter(|(_, i)| within(&i.category, place) || place.is_empty())
                 .filter(|(_, i)| !below.iter().any(|(b, _)| within(&i.category, b)))

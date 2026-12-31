@@ -1261,6 +1261,7 @@ impl GamePane {
             "library-cars" => "vehicles/cars",
             "library-homes" => "buildings/homes",
             "library-plants" => "plants",
+            "library-materials" => "materials",
             _ => "",
         };
         if let Some(p) = &self.library {
@@ -1327,7 +1328,7 @@ impl GamePane {
                 self.reload_plan();
             }
             "library" | "library-item" | "library-shelf" | "library-cars" | "library-homes"
-            | "library-plants" => {
+            | "library-plants" | "library-materials" => {
                 let what = what.to_string();
                 // The pane closes its panels when it turns to the chat's folder.
                 cx.spawn(async move |this, cx| {
