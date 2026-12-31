@@ -344,9 +344,11 @@ fn ball(laid: &Laid, wide: f64) -> Result<image::RgbaImage, String> {
             "transform": { "translation": at(0.0, 0.95, 2.5), "rotation": tilt(-10.0) },
             "camera": { "fov": 28, "near": 0.02 * wide, "far": 100.0 * wide } } },
         { "id": 2, "name": "sun", "components": {
-            "transform": { "rotation": tilt(-50.0) },
-            "light": { "kind": "directional", "intensity": 2.6 },
-            "sky": {}, "environment": { "atmosphere": true } } },
+            "transform": { "rotation": [-0.365, 0.2778, 0.1151, 0.8811] },
+            "light": { "kind": "directional", "intensity": 2.2 },
+            // Evenly bright: under a blue sky every mirror is blue.
+            "sky": { "top": [0.62, 0.66, 0.72], "horizon": [0.92, 0.94, 0.96],
+                     "ground": [0.4, 0.39, 0.38], "ambient": 0.5 } } },
         { "id": 3, "name": "floor", "components": {
             "transform": { "scale": at(30.0, 1.0, 30.0) },
             "mesh": { "primitive": "plane", "surface": floor } } },

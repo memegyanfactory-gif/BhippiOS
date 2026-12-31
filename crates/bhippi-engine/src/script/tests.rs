@@ -604,12 +604,11 @@ fn engine_land_knows_the_ground_and_what_goes_about() {
         engine.log([land.height(0, 0), land.height(25, 0), land.water()].join());
         engine.log([view.name, view.hour, view.rain, view.lens, view.at[2]].join());
         engine.log([van.piece, van.kind, van.ready, engine.find("van 1") === van.id].join());
-        const { ready, all, making } = land.pieces();
-        engine.log([ready, all, making].join());
+        const p = land.pieces(); engine.log([p.all, p.making, p.ready].join());
     }"#;
     host.load("scripts/a.ts", code).unwrap();
     let logs = host.update(&mut w, &reg, &Default::default(), 1.0 / 60.0).unwrap();
-    let want = ["8,4,-2", "Hill,19,true,55,30", "van,rolls,false,true", "0,2,0"];
+    let want = ["8,4,-2", "Hill,19,true,55,30", "van,rolls,false,true", "2,0,0"];
     assert_eq!(logs, want);
     // Without a world there is nothing to know.
     let mut empty = World::default();
