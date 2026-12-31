@@ -931,8 +931,9 @@ struct Ctx<'a> {
     ways: &'a [Ways],
     /// The materials that were joined, as they are without their squares.
     palettes: &'a [Option<(Palette, Material)>],
-    /// The model's material for each square (the file's material, the square).
-    plain: RefCell<HashMap<(usize, usize), usize>>,
+    /// The model's material for each square (the file's material, the square,
+    /// and 1 for the lamps on the right or behind).
+    plain: RefCell<HashMap<(usize, usize, usize), usize>>,
     /// The first mesh of the model made of each of the file's, and where it
     /// stands.
     first: RefCell<HashMap<Shape, (usize, M4)>>,
@@ -945,30 +946,47 @@ impl Ctx<'_> {
         &self,
         material: Option<usize>,
         by: impl Fn(Set) -> Vec<[f32; 2]>,
+        places: &[[f32; 3]],
         faces: Vec<u32>,
         out: &mut Model,
     ) -> Vec<(Option<usize>, Vec<u32>)> {
         let joined = material.and_then(|m| Some((m, self.palettes.get(m)?.as_ref()?)));
         let Some((m, (palette, joined))) = joined else { return vec![(material, faces)] };
         let mut plain = self.plain.borrow_mut();
-        let mut place = |square: usize| {
-            if let Some(known) = plain.get(&(m, square)) {
+        let mut place = |square: usize, end: usize, lamp: Option<crate::Lamp>| {
+            if let Some(known) = plain.get(&(m, square, end)) {
                 return *known;
             }
-            let one = palette.plain(joined, square);
+            let one = Material { lamp, ..palette.plain(joined, square) };
             // The first one takes the place of the joined material.
-            let at = if plain.keys().any(|(of, _)| *of == m) {
+            let at = if plain.keys().any(|(of, ..)| *of == m) {
                 out.materials.push(one);
                 out.materials.len() - 1
             } else {
                 out.materials[m] = one;
                 m
             };
-            plain.insert((m, square), at);
+            plain.insert((m, square, end), at);
             at
         };
-        let parts = palette.parts(&by(palette.by), &faces);
-        parts.into_iter().map(|(square, faces)| (Some(place(square)), faces)).collect()
+        let mut parts = Vec::new();
+        for (square, faces) in palette.parts(&by(palette.by), &faces) {
+            let (along, lamps) = palette.lamps(joined, square);
+            let ahead = |face: &[u32; 3]| {
+                let at = |c: &u32| places.get(*c as usize).map_or(0.0, |p| p[along.unwrap_or(0)]);
+                along.is_none() || face.iter().map(at).sum::<f32>() >= 0.0
+            };
+            let mut ends = [const { Vec::new() }; 2];
+            for face in faces.as_chunks::<3>().0 {
+                ends[usize::from(!ahead(face))].extend(face);
+            }
+            for (end, faces) in ends.into_iter().enumerate() {
+                if !faces.is_empty() {
+                    parts.push((Some(place(square, end, lamps[end])), faces));
+                }
+            }
+        }
+        parts
     }
 }
 
@@ -1139,7 +1157,7 @@ fn add_mesh(
         }
         // A node that shares its mesh with an earlier one looks like that.
         let alone = bone.is_none() || skin.is_some() || !morphs.is_empty();
-        let parts = ctx.parts(material, by, indices, out);
+        let parts = ctx.parts(material, by, &positions, indices, out);
         // What moves by its corners keeps them all, whichever part it is.
         let several = parts.len() > 1;
         let whole = !several || skin.is_some() || !morphs.is_empty();

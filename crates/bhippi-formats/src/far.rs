@@ -10,7 +10,7 @@
 //! on the screen. Wheels stay nodes of their own in the first two, so that
 //! they can turn.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::glb_scene::{
     Scene, SceneLamp, SceneLight, SceneMaterial, SceneMesh, SceneNode, ScenePlant, SceneTexture,
@@ -53,7 +53,6 @@ pub fn is_far(file: &std::path::Path) -> bool {
 pub fn versions(model: &mut Model) -> Result<Vec<Vec<u8>>, String> {
     let mut soup = Soup::of(model);
     windows(model, &mut soup);
-    let model = &*model;
     if soup.faces.is_empty() {
         return Err("there is nothing to see of it".into());
     }
@@ -61,10 +60,17 @@ pub fn versions(model: &mut Model) -> Result<Vec<Vec<u8>>, String> {
     // this one may be.
     let mut made = Vec::new();
     for step in 0..STEPS {
-        let (mut scene, rest) = soup.version(model, step);
-        if step == 0 && scene.nodes.iter().any(|n| n.name == "body") {
-            // Where its lamps throw their light from: a game reads it here.
-            scene.lights = model.lights.iter().map(light).collect();
+        soup.lift(model, step);
+        let (mut scene, mut rest) = soup.version(model, step);
+        if step == 0 {
+            if scene.nodes.iter().any(|n| n.name == "body") {
+                // Where its lamps throw their light from: a game reads it
+                // here.
+                scene.lights = model.lights.iter().map(light).collect();
+            }
+            // From here on nobody looks through a pane any more.
+            let shine = rest.lenses(model);
+            rest.lamps_out(model, &shine);
         }
         made.push(write_scene(&scene)?);
         soup = rest;
@@ -135,6 +141,14 @@ fn cuts(m: Option<&Material>) -> bool {
 
 fn see_through(m: &Material) -> bool {
     m.transmission > 0.0 || m.base_color[3] < 0.98
+}
+
+/// The lens of a lamp: clear, or red or amber. A window or a canopy is dark
+/// from farther off, for it is dark behind it.
+fn is_lens(m: &Material) -> bool {
+    let [r, g, b, _] = m.base_color;
+    let (least, most) = (r.min(g).min(b), r.max(g).max(b));
+    see_through(m) && (least > 0.65 || (least < 0.09 && most > 0.4))
 }
 
 impl Soup {
@@ -343,6 +357,46 @@ impl Soup {
         out
     }
 
+    /// What lies on something else, no thicker than paint, comes out a little:
+    /// once both have fewer faces, what is behind it would come through.
+    fn lift(&mut self, model: &Model, step: usize) {
+        /// Plates and letters, and by how many pixels.
+        const ON_TOP: [(&str, f32); 3] = [("plate_text", 1.6), ("plate", 0.8), ("letter", 0.8)];
+        let pixel = self.size() * 0.5 / UNTIL[step];
+        let kind = |f: usize| {
+            let m = model.materials.get(self.of[f])?;
+            ON_TOP.iter().position(|(name, _)| m.name.starts_with(name))
+        };
+        let mut moves = Vec::new();
+        for (k, (_, by)) in ON_TOP.iter().enumerate() {
+            let faces: Vec<usize> = (0..self.faces.len())
+                .filter(|f| self.shows[*f][usize::from(step > 0)] && kind(*f) == Some(k))
+                .collect();
+            for group in self.groups(&faces) {
+                let (mut normal, mut whole) = ([0.0; 3], 0.0);
+                for f in &group {
+                    let [a, b, c] = self.corners_of(*f);
+                    let n = cross(sub(b, a), sub(c, a));
+                    (normal, whole) = (add(normal, n), whole + dot(n, n).sqrt());
+                }
+                // What is round does not lie on anything.
+                if dot(normal, normal).sqrt() > whole * 0.3 {
+                    moves.push((group, scale(unit(normal), by * pixel)));
+                }
+            }
+        }
+        for (group, by) in moves {
+            let (mut places, mut done) = (HashMap::new(), HashSet::new());
+            for c in group.iter().flat_map(|f| self.faces[*f]).filter(|c| done.insert(*c)) {
+                let corner = &mut self.corners[c as usize];
+                corner.point = *places.entry(corner.point).or_insert_with(|| {
+                    self.points.push(add(self.points[corner.point as usize], by));
+                    self.points.len() as u32 - 1
+                });
+            }
+        }
+    }
+
     /// The scene of a version, and what of it is there for the next.
     fn version(&self, model: &Model, step: usize) -> (Scene, Self) {
         let plain = step + 1 == STEPS;
@@ -369,16 +423,27 @@ impl Soup {
             dot(d, d).sqrt() >= pixel * least
         };
         // Lamps shine further than they are large.
-        let shines = |g: &Vec<usize>| Shines::of(model.materials.get(self.of[g[0]])).is_some();
+        let kind = |f: &usize| Shines::of(model.materials.get(self.of[*f]));
+        let shines = |g: &Vec<usize>| g.iter().any(|f| kind(f).is_some());
         let stays = |g: &Vec<usize>| large(g, if shines(g) { 0.6 } else { 2.0 });
-        let mut lamps = Vec::new();
-        let mut solid = self.groups(&solid);
+        let (mut lamps, mut solid) = (Vec::new(), solid);
         if plain {
             // From far away a lamp or a window is flat: a square will do.
-            (lamps, solid) = solid.into_iter().partition(shines);
+            let mut kinds: Vec<(Option<Shines>, Vec<usize>)> = vec![(None, Vec::new())];
+            for f in solid {
+                let kind = kind(&f);
+                match kinds.iter_mut().find(|(k, _)| *k == kind) {
+                    Some((_, all)) => all.push(f),
+                    None => kinds.push((kind, vec![f])),
+                }
+            }
+            solid = std::mem::take(&mut kinds[0].1);
+            lamps = kinds.iter().flat_map(|(_, faces)| self.groups(faces)).collect();
             lamps = self.near_by(lamps, model);
+            lamps = lamps.into_iter().flat_map(|l| self.straight(l, pixel * 3.0)).collect();
             lamps.retain(stays);
         }
+        let mut solid = self.groups(&solid);
         solid.retain(stays);
         if plain && lamps.len() > SQUARES {
             solid.append(&mut lamps);
@@ -479,9 +544,6 @@ impl Soup {
             }
         }
         rest.shows = if step == 0 { rest.seen(model) } else { vec![[true; 2]; rest.faces.len()] };
-        if step == 0 {
-            rest.lamps_out(model);
-        }
         (out.finish(), rest)
     }
 
@@ -596,34 +658,190 @@ impl Soup {
         out.into_iter().map(|(_, _, faces)| faces).collect()
     }
 
-    /// Lamps behind a lens, which from farther off is taken for solid, are
-    /// put before it as squares; so are many small ones side by side.
-    fn lamps_out(&mut self, model: &Model) {
+    /// A lamp that runs around a corner, in parts that are nearly flat, each
+    /// not much shorter than `least` metres.
+    fn straight(&self, faces: Vec<usize>, least: f32) -> Vec<Vec<usize>> {
+        let (mut lo, mut hi, mut normal) = ([f32::MAX; 3], [f32::MIN; 3], [0.0; 3]);
+        for f in &faces {
+            let c = self.corners_of(*f);
+            normal = add(normal, cross(sub(c[1], c[0]), sub(c[2], c[0])));
+            for p in c {
+                lo = [0, 1, 2].map(|k| lo[k].min(p[k]));
+                hi = [0, 1, 2].map(|k| hi[k].max(p[k]));
+            }
+        }
+        let size = sub(hi, lo);
+        let along = (0..3).max_by(|a, b| size[*a].total_cmp(&size[*b])).unwrap_or(0);
+        let normal = unit(normal);
+        let deep = |[a, b]: [f32; 2], p: V3| [a.min(dot(p, normal)), b.max(dot(p, normal))];
+        let [near, far] =
+            (faces.iter().flat_map(|f| self.corners_of(*f))).fold([f32::MAX, f32::MIN], deep);
+        if size[along] < least * 2.0 || far - near < size[along] * 0.05 {
+            return vec![faces];
+        }
+        let middle = (lo[along] + hi[along]) * 1.5;
+        let first = |f: &usize| self.corners_of(*f).iter().map(|p| p[along]).sum::<f32>() < middle;
+        let (a, b): (Vec<usize>, Vec<usize>) = faces.into_iter().partition(first);
+        if a.is_empty() || b.is_empty() {
+            return vec![[a, b].concat()];
+        }
+        [a, b].into_iter().flat_map(|part| self.straight(part, least)).collect()
+    }
+
+    /// The lenses of lamps, now that nobody looks through a pane any more:
+    /// each has its own colour, and where a lamp is right behind it, it shines
+    /// itself, all of it together as bright as the lamp. The faces that do,
+    /// and of the lamps those that have such a lens.
+    fn lenses(&mut self, model: &mut Model) -> Vec<bool> {
+        /// No lamp is deeper behind its lens, in metres.
+        const DEEP: f32 = 0.35;
+        let mut done = vec![false; self.faces.len()];
+        let of = |f: usize| model.materials.get(self.of[f]);
+        let faces = 0..self.faces.len();
+        let lenses: Vec<usize> = (faces.clone())
+            .filter(|f| self.shows[*f][1] && of(*f).is_some_and(|m| is_lens(m) && m.lamp.is_none()))
+            .collect();
+        let lamps: Vec<(usize, V3)> = faces
+            .filter(|f| {
+                self.shows[*f][0] && of(*f).is_some_and(|m| m.lamp.is_some() && !see_through(m))
+            })
+            .map(|f| (f, scale(self.corners_of(f).into_iter().fold([0.0; 3], add), 1.0 / 3.0)))
+            .collect();
+        // A lamp is seen a little larger than it is.
+        let round = self.size() * 0.5 / UNTIL[1];
+        let normal = |f: usize| {
+            let [a, b, c] = self.corners_of(f);
+            unit(cross(sub(b, a), sub(c, a)))
+        };
+        // The lamp of each lens' face, and of each pair of materials how much
+        // there is of the lamp and of the lens.
+        let mut behind: Vec<Option<usize>> = vec![None; lenses.len()];
+        let mut much: HashMap<(usize, usize), [f32; 2]> = HashMap::new();
+        let mut nearest = vec![(f32::MAX, 0); lamps.len()];
+        for (i, &lens) in lenses.iter().enumerate() {
+            let (c, n) = (self.corners_of(lens), normal(lens));
+            let mut best = round;
+            for (k, (f, p)) in lamps.iter().enumerate() {
+                let v = sub(*p, c[0]);
+                let deep = -dot(v, n);
+                // It may even come out a little, for neither is quite in its
+                // place any more.
+                if !(-round..DEEP).contains(&deep) {
+                    continue;
+                }
+                // How far beside the face it is.
+                let on = add(v, scale(n, deep));
+                let beside = (0..3)
+                    .map(|k| {
+                        let (a, b) = (sub(c[k], c[0]), sub(c[(k + 1) % 3], c[0]));
+                        dot(sub(on, a), unit(cross(sub(b, a), n)))
+                    })
+                    .fold(0.0, f32::max);
+                if beside < round && beside + deep * 0.1 < nearest[k].0 {
+                    nearest[k] = (beside + deep * 0.1, lens);
+                    done[*f] = true;
+                }
+                if beside < best {
+                    best = beside;
+                    behind[i] = Some(self.of[*f]);
+                }
+            }
+            if let Some(lamp) = behind[i] {
+                much.entry((lamp, self.of[lens])).or_default()[1] += self.area(lens);
+            }
+        }
+        for ((f, _), (beside, lens)) in lamps.iter().zip(&nearest) {
+            if *beside < f32::MAX {
+                let turned = dot(normal(*f), normal(*lens)).max(0.0);
+                let one = much.entry((self.of[*f], self.of[*lens])).or_default();
+                one[0] += self.area(*f) * turned;
+            }
+        }
+        for (f, _) in lamps.iter().filter(|(f, _)| done[*f]) {
+            self.shows[*f] = [false; 2];
+        }
+        let mut made: HashMap<(Option<usize>, usize), usize> = HashMap::new();
+        for (lens, lamp) in lenses.into_iter().zip(behind) {
+            let pane = self.of[lens];
+            self.of[lens] = *made.entry((lamp, pane)).or_insert_with(|| {
+                let pane = &model.materials[pane];
+                let mut one = pane.clone();
+                if let Some(lamp) = lamp {
+                    let [lit, all] = much.get(&(lamp, self.of[lens])).copied().unwrap_or_default();
+                    let part = (lit / all.max(1e-9)).clamp(0.06, 1.0);
+                    let lamp = &model.materials[lamp];
+                    one.name.clone_from(&lamp.name);
+                    one.emissive = lamp.emissive.map(|v| v * part);
+                    one.lamp = lamp.lamp.map(|l| dimmed(&l, part));
+                }
+                // Behind it there are mirrors and dark corners.
+                let [r, g, b, _] = pane.base_color;
+                one.base_color = [r * 0.5, g * 0.5, b * 0.5, 1.0];
+                (one.transmission, one.roughness) = (0.0, one.roughness.max(0.12));
+                self.new_material(model, one)
+            });
+            done[lens] = true;
+        }
+        done
+    }
+
+    /// One more material. Faces without any have the number after the last.
+    fn new_material(&mut self, model: &mut Model, one: Material) -> usize {
+        let new = model.materials.len();
+        self.of.iter_mut().filter(|m| **m == new).for_each(|m| *m = new + 1);
+        model.materials.push(one);
+        new
+    }
+
+    /// Lamps behind a dark pane are put before it as squares; so are many
+    /// small ones side by side. Not those of which a part is `done`.
+    fn lamps_out(&mut self, model: &mut Model, done: &[bool]) {
+        /// How much of it one sees through the pane, off and on.
+        const DIM: [f32; 2] = [0.1, 0.5];
         let of = |f: usize| model.materials.get(self.of[f]);
         let is_lamp = |f: usize| Shines::of(of(f)).is_some_and(|s| !matches!(s, Shines::Window(_)));
         let all = 0..self.faces.len();
         let behind = |f: &usize| is_lamp(*f) && self.shows[*f][0] && !self.shows[*f][1];
-        let lamps: Vec<usize> = all.clone().filter(|f| is_lamp(*f) && self.shows[*f][0]).collect();
+        let lamps: Vec<usize> =
+            all.clone().filter(|f| is_lamp(*f) && (done[*f] || self.shows[*f][0])).collect();
         if lamps.is_empty() {
             return;
         }
         let (panes, solid): (Vec<usize>, Vec<usize>) = all
-            .filter(|f| !is_lamp(*f) && !cuts(of(*f)))
+            .filter(|f| Shines::of(of(*f)).is_none() && !cuts(of(*f)))
             .partition(|f| of(*f).is_some_and(see_through));
         let small = self.size() * 0.5 / UNTIL[1] * 0.5;
         let mut squares = Vec::new();
-        let groups = self.near_by(self.groups(&lamps), model);
-        let one = |g: &&Vec<usize>| g.iter().any(behind) || self.groups(g).len() > 3;
-        for group in groups.iter().filter(one).take(SQUARES) {
+        let mut groups = self.groups(&lamps);
+        groups.retain(|g| !g.iter().any(|f| done[*f]));
+        let groups = self.near_by(groups, model).into_iter();
+        let one = |g: &Vec<usize>| g.iter().any(behind) || self.groups(g).len() > 3;
+        let groups = groups.filter(one).flat_map(|g| self.straight(g, small * 8.0));
+        for group in groups.take(SQUARES) {
+            let dim = group.iter().any(behind);
             let (f, first) = (group[0], self.corners[self.faces[group[0]][0] as usize]);
-            for (corners, normal) in self.squares(group, small * 0.1, &solid, &panes) {
+            for (corners, normal) in self.squares(&group, small * 0.1, &solid, &panes) {
                 if dot(sub(corners[2], corners[0]), sub(corners[2], corners[0])).sqrt() < small {
                     continue;
                 }
-                squares.push((corners, normal, f, first));
+                squares.push((corners, normal, f, first, dim));
             }
         }
-        for (corners, normal, f, first) in squares {
+        let mut dark: HashMap<usize, usize> = HashMap::new();
+        for (corners, normal, f, first, dim) in squares {
+            let lamp = self.of[f];
+            let of = if dim && lamp < model.materials.len() {
+                *dark.entry(lamp).or_insert_with(|| {
+                    let mut one = model.materials[lamp].clone();
+                    let [r, g, b, a] = one.base_color;
+                    one.base_color = [r * DIM[0], g * DIM[0], b * DIM[0], a];
+                    one.emissive = one.emissive.map(|v| v * DIM[1]);
+                    one.lamp = one.lamp.map(|l| dimmed(&l, DIM[1]));
+                    self.new_material(model, one)
+                })
+            } else {
+                lamp
+            };
             let at = self.corners.len() as u32;
             for p in corners {
                 self.points.push(p);
@@ -632,7 +850,7 @@ impl Soup {
             }
             for face in [[at, at + 1, at + 2], [at, at + 2, at + 3]] {
                 self.faces.push(face);
-                self.of.push(self.of[f]);
+                self.of.push(of);
                 self.on.push(self.on[f]);
                 self.shows.push([true; 2]);
             }
@@ -1215,6 +1433,15 @@ struct Colours {
     all: Vec<Swatch>,
 }
 
+/// A lamp that gives so much of its light.
+fn dimmed(l: &crate::Lamp, part: f32) -> crate::Lamp {
+    let some = |all: crate::Lamp, f| match l.gives(f) {
+        Some(rgb) => all.with(f, rgb.map(|v| v * part)),
+        None => all,
+    };
+    LampFunction::ALL.into_iter().fold(crate::Lamp::new(l.side), some)
+}
+
 /// A kind of lamp as one tells them apart from far away.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Shines {
@@ -1222,6 +1449,8 @@ enum Shines {
     Rear,
     Window(usize),
     Street,
+    /// Writing that glows in a colour.
+    Sign,
 }
 
 impl Shines {
@@ -1235,7 +1464,9 @@ impl Shines {
         } else if gives(LampFunction::Tail) || gives(LampFunction::Brake) {
             Some(Self::Rear)
         } else {
-            gives(LampFunction::Day).then_some(Self::Street)
+            let day = m.lamp.as_ref().and_then(|l| l.gives(LampFunction::Day))?;
+            let [least, most] = [f32::min, f32::max].map(|of| day.into_iter().reduce(of));
+            Some(if least < most.map(|v| v * 0.3) { Self::Sign } else { Self::Street })
         }
     }
 }
@@ -1301,10 +1532,20 @@ impl Colours {
             lamps: Vec::new(),
             all: Vec::new(),
         };
-        // First what shines, so that its numbers are known.
-        for &f in faces.iter().chain(lamps.iter().filter_map(|g| g.first())) {
-            let m = model.materials.get(soup.of[f]);
-            let Some((kind, m)) = Shines::of(m).zip(m) else { continue };
+        // First what shines, so that its numbers are known. Each kind looks
+        // like what there is most of.
+        let mut much: Vec<(Shines, usize, f32, usize)> = Vec::new();
+        for &f in faces.iter().chain(lamps.iter().flatten()) {
+            let i = soup.of[f];
+            let Some(kind) = Shines::of(model.materials.get(i)) else { continue };
+            match much.iter_mut().find(|m| (m.0, m.1) == (kind, i)) {
+                Some(m) => m.2 += soup.area(f),
+                None => much.push((kind, i, soup.area(f), f)),
+            }
+        }
+        much.sort_by(|a, b| b.2.total_cmp(&a.2));
+        for (kind, i, _, f) in much {
+            let m = &model.materials[i];
             if s.lamps.iter().all(|l| l.0 != kind) {
                 let c = soup.corners[soup.faces[f][0] as usize];
                 let [r, g, b] = colour_of(model, Some(m), c.uv, c.uv2).0;
@@ -1609,7 +1850,13 @@ impl Net {
     /// each.
     fn simplify(&mut self, most: usize, off: f64, plain: bool) {
         self.measure();
-        let small = off * off * 0.2;
+        let small = off * off * 0.05;
+        // Rather some faces more than a part that is missing.
+        let limit = off * off * 4.0;
+        // What is smooth shall stay so: a normal that is turned by twenty
+        // degrees is as bad as a place that is off by almost a pixel.
+        // From far away it has no such normals; there no colour may spread.
+        let bend = off * off * if plain { 3.0 } else { 12.0 };
         let held = self.thin(off, most);
         // In each round the cheapest moves that do not touch each other.
         for _ in 0..90 {
@@ -1621,7 +1868,7 @@ impl Net {
             let mut pairs: Vec<u64> = self.edges().into_iter().map(|e| e.0).collect();
             pairs.dedup();
             let over = left.saturating_sub(most);
-            let mut folds = self.weigh(&pairs, &ring, small, plain, &held);
+            let mut folds = self.weigh(&pairs, &ring, [small, limit, bend], plain, &held);
             folds.retain(|f| f.free || (over > 0 && f.cost.is_finite()));
             folds.sort_unstable_by(|a, b| {
                 a.cost.total_cmp(&b.cost).then((a.from, a.to).cmp(&(b.from, b.to)))
@@ -1728,7 +1975,7 @@ impl Net {
             .collect();
         // Not so many that nothing is left for the rest.
         thin.sort_unstable_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
-        thin.truncate(most / 26);
+        thin.truncate(most / 60);
         let held: HashMap<u32, f64> =
             thin.into_iter().map(|(k, _, r)| (k, (r * 0.45).powi(2) * 0.2)).collect();
         (0..n as u32).map(|i| *held.get(&top(&mut up, i)).unwrap_or(&f64::INFINITY)).collect()
@@ -1739,7 +1986,7 @@ impl Net {
         &self,
         pairs: &[u64],
         ring: &Ring,
-        small: f64,
+        [small, limit, bend]: [f64; 3],
         plain: bool,
         held: &[f64],
     ) -> Vec<Fold> {
@@ -1753,8 +2000,8 @@ impl Net {
                         let mut out = Vec::with_capacity(pairs.len());
                         for pair in pairs {
                             let (a, b) = ((pair >> 32) as u32, *pair as u32);
-                            let (one, two) =
-                                (self.cost(a, b, ring, plain), self.cost(b, a, ring, plain));
+                            let cost = |from, to| self.cost(from, to, ring, plain, bend);
+                            let (one, two) = (cost(a, b), cost(b, a));
                             let (cost, from, to) =
                                 if one <= two { (one, a, b) } else { (two, b, a) };
                             let much =
@@ -1762,7 +2009,7 @@ impl Net {
                             let free =
                                 cost <= small.min(held[a as usize].min(held[b as usize])) * much;
                             // What is thin may not fall flat.
-                            let most = held[a as usize].min(held[b as usize]);
+                            let most = held[a as usize].min(held[b as usize]).min(limit);
                             let cost = if cost > most * much { f64::INFINITY } else { cost };
                             out.push(Fold { cost: cost as f32, free, from, to });
                         }
@@ -1774,12 +2021,37 @@ impl Net {
         })
     }
 
-    fn cost(&self, from: u32, to: u32, ring: &Ring, plain: bool) -> f64 {
+    fn cost(&self, from: u32, to: u32, ring: &Ring, plain: bool, bend: f64) -> f64 {
         let (a, b) = (from as usize, to as usize);
         let at = self.points[b];
         let along = sub64(at, self.points[a]);
         let far = dot64(along, along);
         let mut cost = self.quadrics[a].at(at).max(0.0) + self.quadrics[b].at(at).max(0.0);
+        // A blade that falls together leaves nothing, though none of it comes
+        // out of its plane: what is lost counts by how far it goes.
+        let mut lost = 0.0;
+        // And how much of each colour there is more than before.
+        let mut more = [(usize::MAX, 0.0); 4];
+        for &f in ring.at(from) {
+            let c = self.faces[f as usize];
+            let area = |[p, q, r]: [[f64; 3]; 3]| {
+                let n = cross64(sub64(q, p), sub64(r, p));
+                dot64(n, n).sqrt() * 0.5
+            };
+            let mut less = area(c.map(|c| self.at(c)));
+            if !c.iter().any(|c| self.point(*c) == to) {
+                less -= area(c.map(|c| if self.point(c) == from { at } else { self.at(c) }));
+            }
+            lost += less;
+            let of = self.of[f as usize];
+            if let Some(m) = more.iter_mut().find(|m| m.0 == of || m.0 == usize::MAX) {
+                *m = (of, m.1 - less);
+            }
+        }
+        cost += lost.max(0.0) * far * 0.5;
+        if plain {
+            cost += more.iter().map(|m| m.1.max(0.0)).sum::<f64>() * bend;
+        }
         if !plain {
             // What lies on faces that find no corner of theirs there is
             // pulled along.
@@ -1789,12 +2061,18 @@ impl Net {
                 if c.iter().any(|c| self.point(*c) == to) {
                     continue;
                 }
-                let own = c.into_iter().find(|c| self.point(*c) == from);
-                if own.is_some_and(|own| !mates.iter().any(|m| m.0 == own)) {
-                    let [p, q, r] = c.map(|c| self.at(c));
-                    let n = cross64(sub64(q, p), sub64(r, p));
-                    cost += dot64(n, n).sqrt() * 0.5 * far * 0.25;
-                }
+                let Some(own) = c.into_iter().find(|c| self.point(*c) == from) else { continue };
+                let [p, q, r] = c.map(|c| self.at(c));
+                let n = cross64(sub64(q, p), sub64(r, p));
+                let area = dot64(n, n).sqrt() * 0.5;
+                cost += area
+                    * match mates.iter().find(|m| m.0 == own) {
+                        Some((_, mate)) => {
+                            let n = [own, *mate].map(|c| self.corners[c as usize].normal);
+                            bend * f64::from(1.0 - dot(n[0], n[1])).max(0.0)
+                        }
+                        None => far * 0.25,
+                    };
             }
         }
         // Where all else is equal the shortest goes first.
@@ -2146,8 +2424,24 @@ mod tests {
                 let mesh = far.meshes.iter().find(lamp).expect("it is there");
                 let looks = |y: f32| mesh.normals.iter().any(|n| n[1] * y > 0.9);
                 assert!(looks(-1.0) && !looks(1.0), "{:?}", mesh.normals);
-                let low = mesh.positions.iter().map(|p| p[1]).fold(9.0, f32::min);
-                assert!(low < 7.991, "before the lens: {low}");
+                // From below nothing lies before it.
+                let (from, up) = ([0.02, 5.0, 0.5], [0.0, 1.0, 0.0]);
+                let hit = |m: &Mesh| -> f32 {
+                    let faces = m.indices.as_chunks::<3>().0.iter();
+                    let far = faces.filter_map(|f| {
+                        let [a, b, c] = f.map(|c| m.positions[c as usize]);
+                        let n = cross(sub(b, a), sub(c, a));
+                        let deep = dot(sub(a, from), n) / dot(up, n);
+                        let at = add(from, scale(up, deep));
+                        let inside = [(a, b), (b, c), (c, a)]
+                            .into_iter()
+                            .all(|(a, b)| dot(cross(sub(b, a), sub(at, a)), n) >= 0.0);
+                        (deep.is_finite() && deep > 0.0 && inside).then_some(deep)
+                    });
+                    far.fold(f32::MAX, f32::min)
+                };
+                let first = far.meshes.iter().min_by(|a, b| hit(a).total_cmp(&hit(b))).unwrap();
+                assert!(lamp(&first) && hit(first) < 4.0, "{:?}", first.positions);
             }
         }
     }

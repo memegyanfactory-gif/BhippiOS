@@ -4,11 +4,16 @@
 //! on one square. Here they become plain materials again: a pane lets its
 //! light through, a grip keeps its relief, and nothing that makes a picture
 //! smaller mixes two squares that lie side by side.
+//!
+//! What the materials had in `extras` is lost, but for that of one of them,
+//! which stands for all: as if the seats were brake lights as well. So here a
+//! lamp of our makers' files is known by what its square looks like.
 
 use serde_json::Value;
 
-use super::{Doc, Set, color_source, texture_image};
+use super::{Doc, Set, arr, color_source, texture_image};
 use crate::model::{Material, srgb_to_linear};
+use crate::{Lamp, LampFunction, LampSide};
 
 /// How its materials are called.
 const NAME: &str = "PaletteMaterial";
@@ -21,6 +26,20 @@ const NONE: f32 = 0.1;
 /// are, one sees it.
 const DARK: f32 = 0.3;
 const TINT: f32 = 0.12;
+/// The colours (sRGB) that our makers' lamps have while they are off, how far
+/// packing may turn them, and how rough they are.
+const WHITE: [f32; 3] = [0.95; 3];
+const AMBER: [f32; 3] = [0.87, 0.58, 0.25];
+const RED: [f32; 3] = [0.64, 0.07, 0.09];
+const BLUE: [f32; 3] = [0.11, 0.25, 0.68];
+const TURNED: f32 = 0.14;
+const ROUGH: std::ops::Range<f32> = 0.28..0.39;
+/// What they give when they are on.
+const HIGH: [f32; 3] = [14.0, 13.6, 12.9];
+const REVERSE: [f32; 3] = [9.0, 8.7, 8.3];
+const TURN: [f32; 3] = [9.0, 1.7, 0.05];
+const BRAKE: [f32; 3] = [13.0, 0.26, 0.16];
+const FLASH: [f32; 3] = [0.35, 1.6, 16.0];
 
 /// What a joined material says on each of its squares, from 0 to 1.
 pub(super) struct Palette {
@@ -32,6 +51,8 @@ pub(super) struct Palette {
     glow: Option<Vec<[f32; 4]>>,
     /// Its colours' alpha counts.
     clear: bool,
+    /// The file is a vehicle with lamps, as our makers write them.
+    lamps: bool,
 }
 
 impl Palette {
@@ -58,7 +79,12 @@ impl Palette {
         let glow = take(material, "emissiveTexture", &mut rest);
         let squares = [&color, &rough, &glow].into_iter().flatten().map(Vec::len).min()?;
         let clear = matches!(material["alphaMode"].as_str(), Some("BLEND" | "MASK"));
-        Some((Self { by: by?, squares, color, rough, glow, clear }, rest))
+        let lamp = |m: &Value| {
+            let lamp = &m["extras"]["dynamic"]["lamp"];
+            ["beam", "tail", "brake", "turn"].iter().any(|f| lamp[f].is_array())
+        };
+        let lamps = arr(&doc.json, "materials").iter().any(lamp);
+        Some((Self { by: by?, squares, color, rough, glow, clear, lamps }, rest))
     }
 
     /// The faces of each square, in the order in which the squares are met.
@@ -73,6 +99,48 @@ impl Palette {
             }
         }
         parts
+    }
+
+    /// The lamp of a square: one for all its faces, or one for those ahead
+    /// (left, in front) and one for those behind, and along which axis. One
+    /// that is on keeps the lamp of the joined material, and one that is off
+    /// is known by its look.
+    pub fn lamps(&self, joined: &Material, square: usize) -> (Option<usize>, [Option<Lamp>; 2]) {
+        let on = |strip: &Option<Vec<[f32; 4]>>| strip.as_ref().map(|s| s[square]);
+        let one = |f, light| Some(Lamp::default().with(f, light));
+        let lamp = if on(&self.glow).is_some_and(|c| c[0].max(c[1]).max(c[2]) > NONE) {
+            joined.lamp
+        } else if let (Some(c), Some([_, rough, metal, _]), true) =
+            (on(&self.color), on(&self.rough), self.lamps && !self.clear)
+        {
+            let looks = |of: [f32; 3]| {
+                let near = (0..3).all(|k| (c[k] - of[k]).abs() < TURNED);
+                near && ROUGH.contains(&rough) && metal < TURNED
+            };
+            if looks(WHITE) {
+                let ends = [(LampFunction::High, HIGH), (LampFunction::Reverse, REVERSE)];
+                return (Some(2), ends.map(|(f, light)| one(f, light)));
+            }
+            let known = [
+                (AMBER, LampFunction::Turn, TURN),
+                (RED, LampFunction::Brake, BRAKE),
+                (BLUE, LampFunction::Flash, FLASH),
+            ];
+            known.into_iter().find(|l| looks(l.0)).and_then(|(_, f, light)| one(f, light))
+        } else {
+            None
+        };
+        // The left one and the right one were joined as well.
+        if lamp.is_some_and(|l| l.gives(LampFunction::Turn).is_some()) {
+            let on = |side| {
+                lamp.map(|mut l| {
+                    l.side = side;
+                    l
+                })
+            };
+            return (Some(0), [LampSide::Left, LampSide::Right].map(on));
+        }
+        (None, [lamp; 2])
     }
 
     /// The material of a square, from the joined one without its strips.
@@ -136,7 +204,11 @@ fn squares(doc: &Doc, texture: usize) -> Option<Vec<[f32; 4]>> {
 #[cfg(test)]
 mod tests {
     use super::super::*;
-    use crate::glb_scene::{Scene, SceneMaterial, SceneMesh, SceneNode, SceneTexture, write_scene};
+    use super::BRAKE;
+    use crate::glb_scene::{
+        Scene, SceneLamp, SceneMaterial, SceneMesh, SceneNode, SceneTexture, write_scene,
+    };
+    use crate::{Lamp, LampFunction, LampSide};
 
     fn picture(name: &str, size: [u32; 2], of: impl Fn(u32) -> [u8; 4]) -> SceneTexture {
         let mut bytes = std::io::Cursor::new(Vec::new());
@@ -238,5 +310,84 @@ mod tests {
         assert_eq!([again, more].map(|m| m.like.map(|l| l.mesh)), [Some(0), Some(1)]);
         assert_eq!(more.positions[0], [2.0, 3.0, 0.0]);
         assert!(model.meshes.iter().all(|m| m.uvs2.is_empty()));
+    }
+
+    /// What `extras` said of the others is lost once materials are joined, so
+    /// a seat is no brake light though it shares a material with one, and a
+    /// lamp that is off is known by its look: on the left and on the right, in
+    /// front and behind.
+    #[test]
+    fn joined_lamps_are_told_apart_again() {
+        let looks: [[u8; 4]; 5] = [
+            [162, 18, 22, 255],   // a brake light
+            [39, 38, 38, 255],    // leather
+            [221, 149, 63, 255],  // a blinker
+            [243, 243, 243, 255], // a high beam and a reverse light
+            [221, 221, 222, 255], // satin metal
+        ];
+        let plastic = [0, 89, 0, 255];
+        let rough = [plastic, [0, 128, 0, 255], plastic, plastic, [0, 84, 255, 255]];
+        let strip =
+            |name: &str, of: [[u8; 4]; 5]| picture(name, [20, 4], move |x| of[x as usize / 4]);
+        let mut mesh = SceneMesh::default();
+        // Each one ahead on the left, and behind on the right.
+        for (k, [x, z]) in (0..5).flat_map(|k| [(k, [1.0, 2.0]), (k, [-1.0, -2.0f32])]) {
+            let first = mesh.positions.len() as u32;
+            mesh.positions.extend([[x, 0.0, z], [x + 0.1, 0.0, z], [x, 0.1, z]]);
+            mesh.normals.extend([[0.0, 0.0, 1.0]; 3]);
+            mesh.uvs.extend([[(k as f32 + 0.5) / 5.0, 0.5]; 3]);
+            mesh.indices.extend([0, 1, 2].map(|i| first + i));
+        }
+        let mut material = SceneMaterial {
+            name: "PaletteMaterial001".into(),
+            base_color: [1.0; 4],
+            metallic: 1.0,
+            roughness: 1.0,
+            base_color_texture: Some(0),
+            metal_rough_texture: Some(1),
+            lamp: Some(SceneLamp { side: "both", gives: vec![("brake", BRAKE)] }),
+            ..SceneMaterial::default()
+        };
+        let mut lamps_of = |lamp: Option<SceneLamp>| {
+            material.lamp = lamp;
+            let scene = Scene {
+                textures: vec![strip("colours", looks), strip("rough", rough)],
+                materials: vec![material.clone()],
+                nodes: vec![SceneNode {
+                    name: "body".into(),
+                    meshes: vec![mesh.clone()],
+                    ..SceneNode::default()
+                }],
+                ..Scene::default()
+            };
+            let path = std::env::temp_dir().join(format!("lamps-{}.glb", std::process::id()));
+            std::fs::write(&path, write_scene(&scene).unwrap()).unwrap();
+            let model = read(&path).unwrap();
+            std::fs::remove_file(&path).ok();
+            let functions = |l: &Lamp| -> Vec<_> {
+                LampFunction::ALL.into_iter().filter(|f| l.gives(*f).is_some()).collect()
+            };
+            let of = |m: &Mesh| {
+                let lamp = m.material.and_then(|i| model.materials[i].lamp);
+                (m.positions[0][0] > 0.0, lamp.map(|l| (l.side, functions(&l))))
+            };
+            model.meshes.iter().map(of).collect::<Vec<_>>()
+        };
+        let brake = lamps_of(Some(SceneLamp { side: "both", gives: vec![("brake", BRAKE)] }));
+        let one = |side, f| Some((side, vec![f]));
+        assert_eq!(
+            brake,
+            [
+                (true, one(LampSide::Both, LampFunction::Brake)),
+                (true, None),
+                (true, one(LampSide::Left, LampFunction::Turn)),
+                (false, one(LampSide::Right, LampFunction::Turn)),
+                (true, one(LampSide::Both, LampFunction::High)),
+                (false, one(LampSide::Both, LampFunction::Reverse)),
+                (true, None),
+            ]
+        );
+        // A thing that is no vehicle has none of them.
+        assert!(lamps_of(None).iter().all(|(_, lamp)| lamp.is_none()));
     }
 }
