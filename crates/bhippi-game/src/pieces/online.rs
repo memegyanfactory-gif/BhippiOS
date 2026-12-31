@@ -629,7 +629,8 @@ mod tests {
         let got = site.get(oak, Size::Full, &|n, all| lock(&seen).push((n, all))).unwrap();
         assert_eq!((got, std::fs::read(&to).unwrap() == model), (to.clone(), true));
         assert_eq!(asked(), ["/models/full/oak.glb100000"]);
-        let (first, last) = (lock(&seen)[0], *lock(&seen).last().unwrap());
+        let seen = std::mem::take(&mut *lock(&seen));
+        let (first, last) = (seen[0], *seen.last().unwrap());
         assert_eq!((first, last), ((100_000, 300_000), (300_000, 300_000)));
         // Now it is here: nobody is asked.
         site.get(oak, Size::Full, &|_, _| {}).unwrap();
