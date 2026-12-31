@@ -102,7 +102,7 @@ pub const IMAGE_MAKERS: [&str; 1] = ["codex"];
 /// Starts a reviewer: (parent chat id, brief) → the reviewer's chat id.
 pub type Reviewer = Arc<dyn Fn(&str, String) -> Result<String, String> + Send + Sync>;
 
-const NAMES: [&str; 46] = [
+const NAMES: [&str; 50] = [
     "character_make",
     "game_status",
     "engine_docs",
@@ -147,6 +147,10 @@ const NAMES: [&str; 46] = [
     "library_add",
     "library_save",
     "library_fetch",
+    "material_search",
+    "material_read",
+    "material_put",
+    "material_take_off",
     "game_perf",
     "game_visual_round",
 ];
@@ -253,7 +257,7 @@ fn name_in(own: &Path, game: &Path) -> String {
 
 /// Tools for assets, which also work on files outside a game.
 fn needs_no_game(tool: &str) -> bool {
-    const TOOLS: [&str; 7] = [
+    const TOOLS: [&str; 9] = [
         "model_run",
         "paint_run",
         "asset_inspect",
@@ -261,6 +265,8 @@ fn needs_no_game(tool: &str) -> bool {
         "character_make",
         "draw_run",
         "reference_image",
+        "material_search",
+        "material_read",
     ];
     TOOLS.contains(&tool) || tool.starts_with("graph_") || tool.starts_with("library_")
 }
@@ -1085,6 +1091,9 @@ impl GameTools {
         if name.starts_with("library_") {
             return crate::library::call(self.library.as_deref(), &root, name, args);
         }
+        if name.starts_with("material_") {
+            return crate::materials::call(&root, name, args);
+        }
         match name {
             "game_plan_write" => {
                 let plan: PlanFile =
@@ -1703,6 +1712,7 @@ impl GameTools {
         defs.extend(crate::draw_tools::definitions());
         defs.extend(crate::character_tools::definitions());
         defs.extend(crate::library::definitions());
+        defs.extend(crate::materials::definitions());
         if self.unattended {
             defs.push(tool(
                 "game_approve",

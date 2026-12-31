@@ -5,6 +5,7 @@
 use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 
+use bhippi_engine::looks::Looks;
 use bhippi_engine::places::{self, On};
 use bhippi_engine::render::probes;
 use bhippi_engine::world::{EngineError, Name, load_scene, save_scene};
@@ -387,6 +388,11 @@ pub fn edit_scene(
     } else {
         save_scene(&world, &registry)?
     };
+    // Photographs that a material is painted from come before the scene that
+    // shows them. The scene is good without: the engine says what is missing.
+    for laid in world.query::<Looks>().flat_map(|(_, looks)| &looks.parts) {
+        let _ = crate::materials::bring_pictures(root, &laid.look, &laid.set);
+    }
     bhippi_formats::save::write_file(path, out.as_bytes())
         .map_err(|e| EngineError::new("write_failed", file, e.to_string()))?;
     Ok(count)

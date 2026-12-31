@@ -21,6 +21,7 @@ pub mod library;
 mod library_built_in;
 mod library_vehicles;
 pub mod listen;
+pub mod materials;
 mod packed;
 pub mod perf;
 pub mod picture;
