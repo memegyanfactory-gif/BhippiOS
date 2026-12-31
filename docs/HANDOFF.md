@@ -21,13 +21,15 @@ Written 2026-11-27, updated 2026-12-29. Read this first, then `PLAN.md` (§11 st
 - 416 vehicles, 27 buildings, 89 street pieces, 29 stones, 32 pieces of furniture, 74 plants and 486 layered materials on the
   Library panel's shelves, and for every agent: search, look from all sides, change any setting, add. The program carries
   what they are made from, not the finished models;
-- any material on any part of any model (component `looks`), with its layers and settings;
+- any material on any part of any model (component `looks`), with its layers and settings: by an AI (`material_search`,
+  `material_read`, `material_put`, `material_take_off`) or by hand from the Library panel, on the chosen object, on one
+  part of it, or dragged onto a thing in the scene; every step can be undone (`Command::SceneLay`);
 - the project template "Ready World": a harbour town with an airfield, a camp, a farm and a launch site, 500 kinds of
   pieces. Only what shows from where somebody is gets its model, the nearest first, while the world already runs; models
   nobody sees leave the video memory again;
-- finished models from the owner's website: Download beside the turning model (`crates/bhippi-game/src/pieces/online.rs`,
-  engine plan G3.56). The website is built in a chat of its own (`D:\Projects\BhippiWebsite`, its guide
-  `BHIPPI-OS-LIBRARY.md`); until it is live at https://bhippi.com every piece is made on the PC, as before.
+- finished models from the owner's website, https://bhippi.com (live since 2026-12-30, 736 models): Download beside the
+  turning model (`crates/bhippi-game/src/pieces/online.rs`, engine plan G3.56). Without a network every piece is made on the
+  PC. The website is built in a chat of its own (`D:\Projects\BhippiWebsite`, its guide `BHIPPI-OS-LIBRARY.md`).
 
 The owner's rules of that day: no more buildings, no more materials; no material or texture of a finished piece is changed;
 no model made by Codex anywhere.
