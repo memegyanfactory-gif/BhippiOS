@@ -350,9 +350,7 @@ impl LibraryPanel {
         }
         (self.on, self.part) = (on, None);
         self.parts.clear();
-        if matches!(self.note, Some(Note::Laid(_))) {
-            self.note = None;
-        }
+        self.forget_laid();
         cx.notify();
         let model = self.on.as_ref().and_then(|on| on.model.clone());
         let Some(file) = self.folder.as_ref().zip(model).map(|(root, m)| root.join(m)) else {
@@ -369,6 +367,14 @@ impl LibraryPanel {
             });
         })
         .detach();
+    }
+
+    /// Another object is chosen, or a step was undone: what was said of the
+    /// material laid last may not be so any more.
+    pub(super) fn forget_laid(&mut self) {
+        if matches!(self.note, Some(Note::Laid(_))) {
+            self.note = None;
+        }
     }
 
     /// Lays the chosen material on the object, or on the part of it.

@@ -432,6 +432,12 @@ impl GamePane {
         }
         self.tools.error = None;
         self.send(Command::SceneHistory { redo }, cx);
+        if let Some(library) = self.library.clone() {
+            library.update(cx, |p, cx| {
+                p.forget_laid();
+                cx.notify();
+            });
+        }
     }
 
     pub(super) fn history_shortcut(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
