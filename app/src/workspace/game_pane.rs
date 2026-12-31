@@ -739,11 +739,14 @@ impl GamePane {
             self.tools.reset();
             self.reset_inspector();
             self.reset_scene();
+            // Nothing is chosen any more: the Library has nothing to lay on.
+            self.aim_library(cx);
         }
         if matches!(
             command,
             Command::ScenePlace { .. }
                 | Command::SceneFields { .. }
+                | Command::SceneLay { .. }
                 | Command::SceneHistory { .. }
                 | Command::ScenePrefab { .. }
                 | Command::RemoveUnused { .. }
