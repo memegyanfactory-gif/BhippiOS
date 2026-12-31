@@ -1,15 +1,16 @@
 # The fleet: every vehicle of the library
 
-STATUS: PAUSED
+STATUS: WORKING, gently
 
-PAUSED since 30 December 2026, 20:20 (owner: "my system is crashing pause everything"). Start nothing, no build, no helper,
-no timer, until the owner says so. Then one build at a time over ALL chats (the website's and the splash screen's too),
-and `python D:/BhippiBuild/tools/light_guard2.py <pid of the session's claude.exe> 10` first: the old guard missed builds
-that a helper had started detached. Unfinished and saved: `D:/BhippiBuild/drafts/pause-2026-12-30` (the AI tools for
-materials, not compiled) and `D:/BhippiBuild/merge-main` at 95b99898 (joined, not tested).
+The owner on 31 December 2026: "Carry on gently" and "continue everything and push commit and then push to git and make sure
+to install it here on my local PC when everything is done". So: **one build or test at a time over ALL chats**, two jobs,
+the lowest priority, a third of the processor: `bash D:/BhippiBuild/tools/gentle.sh <log> <cargo arguments>` does all of
+it, `python D:/BhippiBuild/tools/now.py` shows what runs. No script that starts a build again by itself, no heavy work on the
+graphics card. (On 30 December, 20:20, a helper's own build on all 32 threads beside two other chats' work brought the PC
+to its knees: "my system is crashing pause everything".)
 
-GOING ON since 30 December 2026, 13:22, "lighter": two helpers at most, one build at a time (`D:/BhippiBuild/tools/one.sh`),
-everything of this work on a third of the processor (`D:/BhippiBuild/tools/light_guard.py`).
+The joined version is `D:/BhippiBuild/merge-main`, branch `merge/vehicles-main`. This chat finishes and tests the library
+there; the chat "Splash screen redesign" then runs all checks once, pushes, publishes and installs.
 
 NEXT: everything that is on the page, with its numbers, stands in `PIECES.md` (written by
 `python docs/vehicles/viewer/pieces.py`; run it after packing).

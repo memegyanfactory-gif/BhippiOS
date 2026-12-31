@@ -177,7 +177,7 @@ fn triangles(packed: &[u8], count: usize) -> Option<Vec<u32>> {
     let mut points = Lately([u32::MAX; 16], 0);
     let (mut next, mut last) = (0u32, 0u32);
     let mut out = Vec::with_capacity(count);
-    let mut new = |next: &mut u32| {
+    let new = |next: &mut u32| {
         *next = next.wrapping_add(1);
         next.wrapping_sub(1)
     };
@@ -255,8 +255,9 @@ fn short_at(e: &[u8], at: usize) -> i16 {
     i16::from_le_bytes([e[at], e[at + 1]])
 }
 
+/// A half goes to the even number, as in meshoptimizer's own unpacker.
 fn rounded(v: f32) -> i32 {
-    (v + if v >= 0.0 { 0.5 } else { -0.5 }) as i32
+    v.round_ties_even() as i32
 }
 
 /// A direction of the length `most` from its place on the folded square.
