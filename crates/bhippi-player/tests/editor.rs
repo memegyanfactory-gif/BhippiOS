@@ -780,6 +780,32 @@ fn files_changed_by_someone_else_are_read_again() {
     e.end();
 }
 
+/// The models of a world come one after the other while it is shown: that is
+/// no reason to read all of the project again. A change of one is, and so is
+/// one of the world's own file.
+#[test]
+fn a_world_takes_in_its_models_without_a_new_start() {
+    let scene = r#"{ "version": 1, "entities": [
+        { "id": 1, "name": "camera", "components": { "camera": {}, "transform": { "translation": [0, 1, 5] } } },
+        { "id": 2, "name": "world", "components": { "landscape": { "file": "world/town.json" } } }
+    ] }"#;
+    let town = r#"{"size":[100,100],"ground":{"step":50},"sets":[{"id":"stone","at":[[0,0,0]]}]}"#;
+    let mut e = Editor::new("arrive", "3d", &[(SCENE, scene), ("world/town.json", town)]);
+    let loads =
+        |events: &[Event]| events.iter().filter(|e| matches!(e, Event::Loaded { .. })).count();
+    // One that stands nowhere, so that nobody reads it.
+    let model = e.root.join("assets/pieces/oak.glb");
+    std::fs::create_dir_all(model.parent().unwrap()).unwrap();
+    std::fs::write(&model, "a model").unwrap();
+    std::fs::write(e.root.join("world/fir.missing.txt"), "fir: no such piece").unwrap();
+    assert_eq!(loads(&e.ok(Command::Refresh)), 0, "it came by itself");
+    std::fs::write(&model, "another model").unwrap();
+    assert_eq!(loads(&e.ok(Command::Refresh)), 1, "somebody changed it");
+    std::fs::write(e.root.join("world/town.json"), town.replace("50", "25")).unwrap();
+    assert_eq!(loads(&e.ok(Command::Refresh)), 1, "the world is another one");
+    e.end();
+}
+
 /// Another scene of the project opens in the editor, is the one saved, stays
 /// open when files change, and Load goes back to the start scene. A folder
 /// the game does not know is no reason not to open it.

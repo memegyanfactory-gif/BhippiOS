@@ -202,8 +202,9 @@ impl GameRenderer {
             }
             let shown = shown.in_light(dark);
             let spread = shown.glare * (SPREAD[0] + (SPREAD[1] - SPREAD[0]) * dark);
-            self.load_model(&file);
-            let Some(Some(model)) = self.models.get(&file) else { continue };
+            // A street full of cars is never read whole while it is drawn.
+            let Some(file) = self.lamps_of(&file) else { continue };
+            let Some(Some(model)) = self.models.get(&*file) else { continue };
             let moved = model.moved(world, e);
             for flare in &model.flares {
                 let by = flare.node.and_then(|n| *moved.get(n)?);

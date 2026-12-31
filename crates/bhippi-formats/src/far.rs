@@ -380,10 +380,8 @@ impl Soup {
             lamps.retain(stays);
         }
         solid.retain(stays);
-        if plain {
-            if lamps.len() > SQUARES {
-                solid.append(&mut lamps);
-            }
+        if plain && lamps.len() > SQUARES {
+            solid.append(&mut lamps);
         }
         let solid = solid.concat();
         let most = TRIANGLES[step];

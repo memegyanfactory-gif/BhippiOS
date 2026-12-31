@@ -168,8 +168,27 @@ fn search_ranks_by_name_then_tag() {
     assert_eq!(ids("wood medieval", None), ["barrel", "gothic-coffee-table"]);
     let woods = library.search("wood", Some(ItemKind::Material), None);
     assert!(woods.len() > 20 && woods.iter().all(|(_, i)| i.kind == ItemKind::Material));
-    assert!(ids("spaceship", None).is_empty());
+    assert!(ids("xylophone", None).is_empty());
     assert_eq!(ids("", None).len(), library.items().count());
+}
+
+/// Who asks for a spaceship or a mailbox gets what the lists call spacecraft
+/// and letterbox.
+#[test]
+fn everyday_words_find_what_the_lists_call_otherwise() {
+    let library = Library::open(None, None);
+    let ids = |q: &str| -> Vec<String> {
+        library.search(q, None, None).iter().map(|(p, i)| full_id(p, i)).collect()
+    };
+    for (asked, called) in ALSO {
+        let (found, wanted) = (ids(asked), ids(called));
+        assert!(!wanted.is_empty(), "nothing is called {called}");
+        let gone: Vec<_> = wanted.iter().filter(|w| !found.contains(w)).collect();
+        assert!(gone.is_empty(), "{asked} does not find {gone:?}");
+    }
+    assert!(ids("spaceships").contains(&"vehicles/cruiser-space".to_string()));
+    assert_eq!(ids("aeroplanes").len(), ids("airplane").len());
+    assert!(ids("old street light").iter().any(|i| i == "street/lamp-post-old"));
 }
 
 /// Models kept as command lists, as an own pack.
@@ -536,7 +555,7 @@ fn items_are_found_by_category_and_style() {
         assert!(i["category"].as_str().unwrap().ends_with("/chairs"), "{i}");
     }
     let beds = run(json!({ "category": "furniture/beds", "style": "realistic" }));
-    assert!(beds["found"].as_u64().unwrap() >= 9, "{beds}");
+    assert_eq!(beds["found"], 12, "{beds}");
     let wrong = call(None, &d.0, "library_search", &json!({ "style": "realistc" })).unwrap_err();
     assert_eq!(wrong.did_you_mean, ["realistic"]);
     // Looking first downloads nothing.

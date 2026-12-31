@@ -199,6 +199,21 @@ impl Player {
         if now == game.seen {
             return Ok(());
         }
+        // The models a world lacks come in by themselves while it is shown.
+        let of = game.rt.sim.world.query::<bhippi_engine::land::Landscape>().next();
+        let pieces = of.map(|(_, l)| format!("{}/", l.pieces.trim_end_matches('/')));
+        let comes = |f: &str| {
+            let new = !game.seen.contains_key(f);
+            f.ends_with(".glb.part")
+                || f.ends_with(".missing.txt")
+                || new && pieces.as_ref().is_some_and(|p| f.starts_with(p.as_str()))
+        };
+        let news = now.iter().any(|(f, s)| game.seen.get(f) != Some(s) && !comes(f))
+            || game.seen.keys().any(|f| !now.contains_key(f) && !comes(f));
+        if !news {
+            game.seen = now;
+            return Ok(());
+        }
         let (project, seed) = (game.project.clone(), game.seed);
         let history = std::mem::take(&mut game.history);
         let selected = game.selected.clone();

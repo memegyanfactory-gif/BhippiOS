@@ -6,10 +6,11 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use bhippi_engine::files::prefab::split_id;
 use bhippi_engine::looks::{Laid, Looks, pictures_of, recipe_of};
 use bhippi_engine::render::GameRenderer;
 use bhippi_engine::render::components::MeshRenderer;
-use bhippi_engine::world::{EngineError, did_you_mean, load_scene};
+use bhippi_engine::world::{EngineError, Entity, did_you_mean, load_scene};
 use bhippi_material::material::{Blend, LAYER, Look, Mask, Word};
 use bhippi_material::{Library, Material, measured, photo, tone};
 use bhippi_mcp::rpc::{ToolOutput, tool_def as tool};
@@ -200,7 +201,14 @@ fn search(args: &Value) -> Result<ToolOutput, EngineError> {
     let Some(query) = text(args, "query").or((!kind.is_empty()).then_some("")) else {
         return Ok(ok(json!({ "kinds": kinds, "next": "Search with words, a kind, or both." })));
     };
-    let found = library.find(query, &kind);
+    let mut found = Vec::new();
+    for words in crate::library::in_other_words(query) {
+        for m in library.find(&words.join(" "), &kind) {
+            if !found.iter().any(|f: &&Material| f.id == m.id) {
+                found.push(m);
+            }
+        }
+    }
     let from = args.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
     let shown: Vec<Value> = (found.iter().skip(from).take(PAGE))
         .map(|m| json!({ "material": m.id, "name": m.name, "kind": m.kind, "about": m.about }))
@@ -343,9 +351,11 @@ fn ball(laid: &Laid, wide: f64) -> Result<image::RgbaImage, String> {
             "transform": { "translation": at(0.0, 0.95, 2.5), "rotation": tilt(-10.0) },
             "camera": { "fov": 28, "near": 0.02 * wide, "far": 100.0 * wide } } },
         { "id": 2, "name": "sun", "components": {
-            "transform": { "rotation": tilt(-50.0) },
-            "light": { "kind": "directional", "intensity": 2.6 },
-            "sky": {}, "environment": { "atmosphere": true } } },
+            "transform": { "rotation": [-0.365, 0.2778, 0.1151, 0.8811] },
+            "light": { "kind": "directional", "intensity": 2.2 },
+            // Evenly bright: under a blue sky every mirror is blue.
+            "sky": { "top": [0.62, 0.66, 0.72], "horizon": [0.92, 0.94, 0.96],
+                     "ground": [0.4, 0.39, 0.38], "ambient": 0.5 } } },
         { "id": 3, "name": "floor", "components": {
             "transform": { "scale": at(30.0, 1.0, 30.0) },
             "mesh": { "primitive": "plane", "surface": floor } } },
@@ -383,13 +393,18 @@ impl Thing {
         let registry = bhippi_engine::registry();
         let world = bhippi_engine::files::prefab::load(&text, &registry, file, &read)?;
         let id = |e| world.stable_id(e).map(|id| id.0.to_string());
-        let found =
-            world.entities().find(|e| world.name_of(*e) == key || id(*e).as_deref() == Some(key));
+        // What `save` can write to: the scene's own, not a prefab's inner ones.
+        let own = |e: Entity| world.stable_id(e).is_none_or(|id| split_id(id).is_none());
+        let found = world
+            .entities()
+            .find(|e| own(*e) && (world.name_of(*e) == key || id(*e).as_deref() == Some(key)));
         let with_mesh = || -> Vec<String> {
-            world.query::<MeshRenderer>().map(|(e, _)| world.name_of(e)).collect()
+            let all = world.query::<MeshRenderer>().filter(|(e, _)| own(*e));
+            all.map(|(e, _)| world.name_of(e)).collect()
         };
         let Some(e) = found else {
-            let names: Vec<String> = world.entities().map(|e| world.name_of(e)).collect();
+            let names: Vec<String> =
+                world.entities().filter(|e| own(*e)).map(|e| world.name_of(e)).collect();
             return Err(EngineError::new(
                 "unknown_entity",
                 key,
@@ -435,8 +450,17 @@ impl Thing {
             true => Value::Null,
             false => json!(self.looks),
         };
-        let edit = json!({ "entity": key, "component": "looks", "value": value });
-        crate::project::edit_scene(root, &inside(root, file)?, file, "scene_set_component", &edit)?;
+        let at = inside(root, file)?;
+        let write = |value: &Value| {
+            let edit = json!({ "entity": key, "component": "looks", "value": value });
+            crate::project::edit_scene(root, &at, file, "scene_set_component", &edit)
+        };
+        write(&value)?;
+        // An instance that says nothing has what its prefab has: an empty
+        // list covers that.
+        if value.is_null() && !Self::find(root, file, key)?.looks.parts.is_empty() {
+            write(&json!({ "parts": [] }))?;
+        }
         Ok(())
     }
 
@@ -511,6 +535,19 @@ fn read(root: &Path, args: &Value) -> Result<ToolOutput, EngineError> {
     Ok(ok(out))
 }
 
+/// Lays `new` over what was there: objects into each other, the rest in its
+/// place.
+fn over(was: &mut Value, new: Value) {
+    match (was, new) {
+        (Value::Object(was), Value::Object(new)) => {
+            for (k, v) in new {
+                over(was.entry(k).or_insert(Value::Null), v);
+            }
+        }
+        (was, new) => *was = new,
+    }
+}
+
 /// The changes that were there with new ones over them. `null` for a change
 /// that was there takes it back.
 fn together(library: &Library, was: &Laid, new: Map<String, Value>) -> Map<String, Value> {
@@ -522,6 +559,10 @@ fn together(library: &Library, was: &Laid, new: Map<String, Value>) -> Map<Strin
             let below = format!("{path}.");
             out.retain(|k, _| !k.starts_with(&below));
         }
+        // What an object says now counts more than a single word before.
+        let said = |rest: &str| value.pointer(&format!("/{}", rest.replace('.', "/"))).is_some();
+        let below = format!("{path}.");
+        out.retain(|k, _| !k.strip_prefix(&below).is_some_and(said));
         // One of the library's layers has to be named to be gone.
         if value.is_null()
             && out.remove(&path).is_some_and(|v| !v.is_null())
@@ -529,7 +570,7 @@ fn together(library: &Library, was: &Laid, new: Map<String, Value>) -> Map<Strin
         {
             continue;
         }
-        out.insert(path, value);
+        over(out.entry(path).or_insert(Value::Null), value);
     }
     out
 }
@@ -803,6 +844,11 @@ mod tests {
         assert_eq!(now["now"]["set"].as_object().unwrap().len(), 3, "{now}");
         let there = said(go("material_read", json!({ "part": "paint" })));
         assert_eq!(there["there"]["layers_from_below"][1]["layer"], "dust", "{there}");
+        // Told as an object once more: what it does not name stays.
+        let more = json!({ "dust": { "mask": { "noise": 0.7 } } });
+        let now = said(go("material_put", json!({ "part": "paint", "set": more })));
+        let set_now = json!({ "metal_brushed.metal": "copper", "dust": { "mask": { "up": 1, "noise": 0.7 } } });
+        assert_eq!(now["now"]["set"], set_now);
         let e = go("material_put", json!({ "part": "paint", "set": { "dust.mask.upp": 1 } }))
             .unwrap_err();
         assert!(e.message.contains("up"), "{e:?}");
@@ -929,6 +975,50 @@ mod tests {
         for d in definitions() {
             assert!(text.contains(d["name"].as_str().unwrap()), "{}", d["name"]);
         }
+    }
+
+    /// What its prefab lays on an instance comes off, and a prefab's inner
+    /// parts are not taken for things of the scene.
+    #[test]
+    fn an_instance_of_a_prefab_has_its_own_materials() {
+        let dir = project("bhippi-looks-prefab");
+        let root = dir.path();
+        let cube = || json!({ "primitive": "cube" });
+        let prefab = json!({ "version": 1, "entities": [
+            { "id": 1, "name": "crate", "components": { "mesh": cube(),
+                "looks": { "parts": [{ "look": "gold-polished" }] } } },
+            { "id": 2, "parent": 1, "name": "lid", "components": { "mesh": cube() } },
+            { "id": 3, "parent": 1, "name": "hinge", "components": { "mesh": cube() } } ] });
+        std::fs::create_dir_all(root.join("prefabs")).unwrap();
+        std::fs::write(root.join("prefabs/crate.prefab.json"), prefab.to_string()).unwrap();
+        let scene = json!({ "version": 1, "entities": [
+            { "id": 1, "name": "box", "prefab": "prefabs/crate.prefab.json", "components": {} },
+            { "id": 2, "name": "lid", "components": { "mesh": cube() } } ] });
+        std::fs::write(root.join(SCENE), scene.to_string()).unwrap();
+        let go = |name: &str, entity: &str| {
+            let mut args = json!({ "file": SCENE, "entity": entity });
+            if name == "material_put" {
+                args["material"] = "steel-brushed".into();
+            }
+            call(root, name, &args)
+        };
+        let looks = |entity: usize| {
+            let text = std::fs::read_to_string(root.join(SCENE)).unwrap();
+            let scene: Value = serde_json::from_str(&text).unwrap();
+            scene["entities"][entity]["components"]["looks"].clone()
+        };
+
+        assert_eq!(said(go("material_take_off", "box"))["taken_off"], 1);
+        assert_eq!(looks(0), json!({ "parts": [] }), "over what its prefab has");
+        assert_eq!(go("material_take_off", "box").unwrap_err().code, "nothing_there");
+        go("material_put", "box").unwrap();
+        assert_eq!(looks(0)["parts"][0]["look"], "steel-brushed");
+
+        go("material_put", "lid").unwrap();
+        assert_eq!(looks(1)["parts"][0]["look"], "steel-brushed", "the scene's own lid");
+        let e = go("material_put", "hinge").unwrap_err();
+        assert_eq!(e.code, "unknown_entity");
+        assert!(e.fix.contains("box") && !e.fix.contains("hinge"), "{e:?}");
     }
 
     #[test]

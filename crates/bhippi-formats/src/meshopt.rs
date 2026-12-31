@@ -49,20 +49,22 @@ pub(crate) fn unpack(
     };
     match filter {
         Filter::None => {}
-        Filter::Octahedral if stride == 4 => out.chunks_exact_mut(4).for_each(|e| {
+        Filter::Octahedral if stride == 4 => out.as_chunks_mut::<4>().0.iter_mut().for_each(|e| {
             let v = [e[0], e[1], e[2]].map(|b| f32::from(b as i8));
             for (to, v) in e.iter_mut().zip(direction(v, 127.0)) {
                 *to = v as i8 as u8;
             }
         }),
-        Filter::Octahedral if stride == 8 => out.chunks_exact_mut(8).for_each(|e| {
+        Filter::Octahedral if stride == 8 => out.as_chunks_mut::<8>().0.iter_mut().for_each(|e| {
             let v = [0, 2, 4].map(|k| f32::from(short_at(e, k)));
-            for (to, v) in e.chunks_exact_mut(2).zip(direction(v, 32767.0)) {
+            for (to, v) in e.as_chunks_mut::<2>().0.iter_mut().zip(direction(v, 32767.0)) {
                 to.copy_from_slice(&(v as i16).to_le_bytes());
             }
         }),
-        Filter::Quaternion if stride == 8 => out.chunks_exact_mut(8).for_each(turn),
-        Filter::Exponential => out.chunks_exact_mut(4).for_each(|e| {
+        Filter::Quaternion if stride == 8 => {
+            out.as_chunks_mut::<8>().0.iter_mut().for_each(|e| turn(e));
+        }
+        Filter::Exponential => out.as_chunks_mut::<4>().0.iter_mut().for_each(|e| {
             let v = i32::from_le_bytes([e[0], e[1], e[2], e[3]]);
             let v = ((v << 8) >> 8) as f32 * f32::from_bits((((v >> 24) + 127) as u32) << 23);
             e.copy_from_slice(&v.to_le_bytes());
@@ -112,7 +114,7 @@ fn attributes(packed: &[u8], count: usize, stride: usize) -> Option<Vec<u8>> {
     // What the first differences start from stands at the end.
     let end = from.len().checked_sub(stride)?;
     let mut last = from[end..].to_vec();
-    let block = (8192 / stride & !(GROUP - 1)).min(256);
+    let block = ((8192 / stride) & !(GROUP - 1)).min(256);
     let mut out = vec![0; count * stride];
     for part in out.chunks_mut(block * stride) {
         let many = part.len() / stride;
@@ -241,7 +243,8 @@ fn indices(packed: &[u8], count: usize) -> Option<Vec<u32>> {
     let (0xd0 | 0xd1, rest) = packed.split_first()? else { return None };
     let mut data = rest.get(..rest.len().checked_sub(4)?)?;
     let mut last = [0u32; 2];
-    let mut out = Vec::with_capacity(count);
+    // Each takes a byte or more, whatever the file says.
+    let mut out = Vec::with_capacity(count.min(data.len()));
     for _ in 0..count {
         let v = number(&mut data)?;
         let last = &mut last[(v & 1) as usize];
@@ -277,7 +280,7 @@ fn turn(e: &mut [u8]) {
     let v = [0, 2, 4].map(|k| f32::from(short_at(e, k)) * s);
     let left = (1.0 - v.iter().map(|v| v * v).sum::<f32>()).max(0.0).sqrt();
     for (k, v) in [left, v[0], v[1], v[2]].into_iter().enumerate() {
-        let at = ((w & 3) as usize + k & 3) * 2;
+        let at = (((w & 3) as usize + k) & 3) * 2;
         e[at..at + 2].copy_from_slice(&(rounded(v * 32767.0) as i16).to_le_bytes());
     }
 }
@@ -296,6 +299,14 @@ mod tests {
     fn sum(of: &[u8]) -> u64 {
         let next = |h: u64, b: &u8| (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3);
         of.iter().fold(0xcbf2_9ce4_8422_2325, next)
+    }
+
+    /// A few bytes that say they are more than any memory holds.
+    #[test]
+    fn a_false_count_reserves_nothing() {
+        let most = (1usize << 40, 0);
+        assert!(unpack(&[0xd0, 0, 0, 0, 0], most, Mode::Indices, Filter::None).is_err());
+        assert!(unpack(&[0xe1; 20], most, Mode::Triangles, Filter::None).is_err());
     }
 
     /// Packed by meshoptimizer itself, with the sum of what its own unpacker

@@ -228,6 +228,8 @@ pub struct Close {
     known: HashMap<String, Option<Arc<Body>>>,
     asked: HashSet<String>,
     here: HashMap<(usize, usize), Here>,
+    /// The world its places are of.
+    land: Option<Arc<Land>>,
     /// Entities that are solid as their models are, and which model that was.
     firm: HashMap<Entity, (String, Here)>,
     /// The hulls of those that have a body, by model and scale.
@@ -326,6 +328,16 @@ impl Close {
             return;
         };
         let Ok(land) = Land::load(rigs.project(), &of.file) else { return };
+        // Another world, or its file was changed: its places are others.
+        if self.land.as_ref().is_some_and(|l| !Arc::ptr_eq(l, &land)) {
+            let mut all: Vec<_> = self.here.drain().collect();
+            all.sort_unstable_by_key(|(key, _)| *key);
+            for (_, here) in all {
+                here.leave(world, physics);
+            }
+            self.left.clear();
+        }
+        self.land = Some(land.clone());
         let place = |e| {
             let m = world.world_matrix(e);
             [m[3][0], m[3][1], m[3][2]]
@@ -366,8 +378,10 @@ impl Close {
         }
         near.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         near.truncate(MOST);
-        let gone: Vec<_> =
+        let mut gone: Vec<_> =
             self.here.keys().filter(|k| !near.iter().any(|n| n.1 == **k)).copied().collect();
+        // In the same order each run.
+        gone.sort_unstable();
         for key in gone {
             let Some(here) = self.here.remove(&key) else { continue };
             if let Some(moves) = world.get::<Moves>(here.entity).filter(|m| !m.to.is_empty()) {
@@ -450,13 +464,25 @@ impl Here {
             Some(own) => physics.lay_own(entity, own, shape, at),
             None => physics.lay(entity, shape, at),
         };
-        let by = size_of(&m);
+        let (_, _, by) = bhippi_formats::pose::decompose(&m);
+        let same = |v: f32| by.iter().all(|b| (b - v).abs() <= v.abs() * 1e-3);
         let still = body.still.as_ref().and_then(|s| {
-            let shape = if (by - 1.0).abs() < 1e-3 {
+            let shape = if same(1.0) {
                 s.0.clone()
-            } else {
-                let mesh = s.0.as_trimesh()?.clone().scaled(Vector::new(by, by, by));
+            } else if same(by[0]) {
+                let mesh = s.0.as_trimesh()?.clone().scaled(Vector::new(by[0], by[0], by[0]));
                 SharedShape::new(mesh)
+            } else {
+                // Stretched or mirrored: which way its faces look is found anew.
+                let mesh = s.0.as_trimesh()?;
+                let faces = mesh.indices().iter().map(|t| {
+                    let [a, b, c] = t.map(|i| {
+                        let p = mesh.vertices()[i as usize];
+                        [p.x * by[0], p.y * by[1], p.z * by[2]]
+                    });
+                    if by[0] < 0.0 { [a, c, b] } else { [a, b, c] }
+                });
+                solid::shape(faces)?
             };
             Some(lay(shape, solid::pose(&m)))
         });
@@ -464,7 +490,7 @@ impl Here {
             .leaves
             .iter()
             .map(|l| {
-                let half = math::scale(l.half, by);
+                let half = [0, 1, 2].map(|k| l.half[k] * by[k].abs());
                 // A leaf is as thin as it is, but not thinner than one feels.
                 let [x, y, z] = half.map(|v| v.max(0.01));
                 let large = half.iter().filter(|v| **v * 2.0 > STOPS).count() >= 2;
@@ -759,6 +785,34 @@ mod tests {
         assert!(hits[0].is_none() && (hits[2].unwrap() - 4.0).abs() < 0.02, "{hits:?}");
         world.remove::<Collider>(house);
         assert_eq!(run(&mut world, 10), [None; 3]);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Stretched one way, or mirrored, it is solid where it is drawn.
+    #[test]
+    fn a_stretched_house_is_solid_as_it_is_drawn() {
+        let dir = std::env::temp_dir().join(format!("bhippi-stretch-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("house.glb"), house()).unwrap();
+        for side in [1.0, -1.0] {
+            let mut world = World::default();
+            let e = world.spawn();
+            world.insert(e, Transform { scale: [side, 1.0, 3.0], ..Transform::default() });
+            let model = Some("house.glb".to_string());
+            world.insert(e, MeshRenderer { model, ..Default::default() });
+            let (friction, restitution, density) = (0.5, 0.0, 1.0);
+            let shape = Form::Model;
+            world.insert(e, Collider { shape, friction, restitution, density, sensor: false });
+            let mut rigs = Rigs::new(&dir);
+            let (mut physics, mut close) = (Physics3d::default(), Close::default());
+            close.step(&mut world, &mut rigs, &mut physics, true);
+            physics.step(&mut world, 1.0 / 60.0);
+            // The walls beside the door end at 2 m times 3, the door before.
+            for (x, far) in [(1.2, 4.0), (-1.2, 4.0), (0.0, 4.21)] {
+                let hit = physics.raycast([x, 1.4, 10.0], [0.0, 0.0, -1.0], 20.0).unwrap();
+                assert!((hit.distance - far).abs() < 0.02, "{side} {x}: {}", hit.distance);
+            }
+        }
         std::fs::remove_dir_all(&dir).ok();
     }
 

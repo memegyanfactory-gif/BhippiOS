@@ -271,6 +271,117 @@ fn good_id(s: &str) -> bool {
         && !s.starts_with('-')
 }
 
+/// What people ask for, and what the lists call it: who looks for a mailbox
+/// wants the letterbox.
+const ALSO: [(&str, &str); 52] = [
+    ("spaceship", "spacecraft"),
+    ("starship", "spacecraft"),
+    ("space ship", "spacecraft"),
+    ("aeroplane", "airplane"),
+    ("passenger plane", "airliner"),
+    ("chopper", "helicopter"),
+    ("motorbike", "motorcycle"),
+    ("quad bike", "quad"),
+    ("water bike", "jet ski"),
+    ("warship", "battleship"),
+    ("warship", "destroyer"),
+    ("warship", "frigate"),
+    ("cargo ship", "container ship"),
+    ("cargo ship", "bulk carrier"),
+    ("sailboat", "sailing"),
+    ("motorboat", "speedboat"),
+    ("tugboat", "tug"),
+    ("lorry", "truck"),
+    ("bin lorry", "garbage truck"),
+    ("cement mixer", "concrete mixer"),
+    ("digger", "excavator"),
+    ("go kart", "kart"),
+    ("gokart", "kart"),
+    ("cabriolet", "convertible"),
+    ("station wagon", "estate"),
+    ("armored", "armoured"),
+    ("artillery", "howitzer"),
+    ("intersection", "crossroads"),
+    ("highway", "motorway"),
+    ("freeway", "motorway"),
+    ("railroad", "railway"),
+    ("sidewalk", "footpath"),
+    ("street light", "street lamp"),
+    ("streetlight", "street lamp"),
+    ("lamppost", "street lamp"),
+    ("trash can", "bin"),
+    ("garbage can", "bin"),
+    ("trash", "bin"),
+    ("dustbin", "bin"),
+    ("mailbox", "letterbox"),
+    ("postbox", "letterbox"),
+    ("phone booth", "phone box"),
+    ("roadblock", "barrier"),
+    ("couch", "sofa"),
+    ("bookshelf", "bookcase"),
+    ("closet", "wardrobe"),
+    ("cupboard", "wardrobe"),
+    ("nightstand", "bedside table"),
+    ("tarmac", "asphalt"),
+    ("tire", "tyre"),
+    ("aluminum", "aluminium"),
+    ("gray", "grey"),
+];
+
+/// "chairs" finds "chair".
+fn one_of(word: &str) -> &str {
+    word.strip_suffix('s').filter(|s| s.len() > 2).unwrap_or(word)
+}
+
+/// The words of a search, and the same with what the lists call it.
+pub(crate) fn in_other_words(query: &str) -> Vec<Vec<String>> {
+    let words = query.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty());
+    let words: Vec<String> = words.map(str::to_lowercase).collect();
+    let mut ways = vec![words.clone()];
+    for (asked, called) in ALSO {
+        let asked: Vec<&str> = asked.split(' ').collect();
+        let there = |part: &[String]| part.iter().map(|w| one_of(w)).eq(asked.iter().copied());
+        let Some(at) = words.windows(asked.len()).position(there) else { continue };
+        let mut way = words.clone();
+        way.splice(at..at + asked.len(), called.split(' ').map(str::to_string));
+        ways.push(way);
+    }
+    ways
+}
+
+/// How well an item answers these words; every one must be in its name, a
+/// tag, the category or the kind.
+fn fits(p: &Loaded, i: &Item, words: &[String]) -> Option<u32> {
+    let name = i.name.to_lowercase();
+    let mut score = 0;
+    for w in words {
+        let one = one_of(w);
+        let tag = |t: &String| t.to_lowercase();
+        score += if name.split_whitespace().any(|n| n == w || n == one) {
+            8
+        } else if i.tags.iter().map(tag).any(|t| t == *w || t == one) {
+            5
+        } else if i.category.split(['/', '-']).any(|c| c == w || c == one) {
+            4
+        } else if p.id == "humans" && matches!(one, "male" | "man" | "men") {
+            // Substrings also match female, woman, women and human.
+            return None;
+        } else if name.contains(one) || i.id.contains(one) {
+            3
+        } else if one.len() > 3 && i.tags.iter().map(tag).any(|t| t.contains(one)) {
+            // Short words sit inside others: a rug is not rugged.
+            2
+        } else if i.kind.name() == one || p.pack.name.to_lowercase().contains(one) {
+            1
+        } else {
+            return None;
+        };
+    }
+    // "barrel" is the barrel before the barrel cactus.
+    let whole = |n: &str| n.split(|c: char| !c.is_alphanumeric()).eq(words.iter());
+    Some(score + u32::from(whole(&name) || whole(&i.id)))
+}
+
 /// "Oak Chair 2" → "oak-chair-2".
 fn id_of(name: &str) -> String {
     let mut out = String::new();
@@ -418,56 +529,24 @@ impl Library {
         out.into_iter().map(|(s, n)| (s.to_string(), n)).collect()
     }
 
-    /// The items that answer `query`, best first: every word must be in the
-    /// name, a tag, the category or the kind. An empty query lists all.
+    /// The items that answer `query`, best first: every word, or what the
+    /// lists call it, must be in the name, a tag, the category or the kind.
+    /// An empty query lists all.
     pub fn search(
         &self,
         query: &str,
         kind: Option<ItemKind>,
         source: Option<Source>,
     ) -> Vec<(&Loaded, &Item)> {
-        let words: Vec<String> = query
-            .split(|c: char| !c.is_alphanumeric())
-            .filter(|w| !w.is_empty())
-            .map(str::to_lowercase)
-            .collect();
+        let ways = in_other_words(query);
         let mut found: Vec<(u32, &Loaded, &Item)> = self
             .items()
             .filter(|(p, i)| {
                 kind.is_none_or(|k| k == i.kind) && source.is_none_or(|s| s == p.source)
             })
             .filter_map(|(p, i)| {
-                let name = i.name.to_lowercase();
-                let mut score = 0;
-                for w in &words {
-                    // "chairs" finds "chair".
-                    let one = w.strip_suffix('s').filter(|s| s.len() > 2).unwrap_or(w);
-                    let tag = |t: &String| t.to_lowercase();
-                    score += if name.split_whitespace().any(|n| n == w || n == one) {
-                        8
-                    } else if i.tags.iter().map(tag).any(|t| t == *w || t == one) {
-                        5
-                    } else if i.category.split(['/', '-']).any(|c| c == w || c == one) {
-                        4
-                    } else if p.id == "humans" && matches!(one, "male" | "man" | "men") {
-                        // Substrings also match female, woman, women and human.
-                        return None;
-                    } else if name.contains(one) || i.id.contains(one) {
-                        3
-                    } else if one.len() > 3 && i.tags.iter().map(tag).any(|t| t.contains(one)) {
-                        // Short words sit inside others: a rug is not rugged.
-                        2
-                    } else if i.kind.name() == one || p.pack.name.to_lowercase().contains(one) {
-                        1
-                    } else {
-                        return None;
-                    };
-                }
-                // "barrel" is the barrel before the barrel cactus.
-                if !words.is_empty() && name.split_whitespace().eq(words.iter()) {
-                    score += 1;
-                }
-                Some((score, p, i))
+                let best = ways.iter().filter_map(|words| fits(p, i, words)).max()?;
+                Some((best, p, i))
             })
             .collect();
         // As good a fit: what is here comes before what must be downloaded.

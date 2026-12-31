@@ -13,6 +13,7 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 use std::time::Duration;
 
 use bhippi_engine::land::{Land, Landscape, MAKING, WANTED};
+use bhippi_engine::world::SceneComponent as _;
 use bhippi_formats::far;
 
 use crate::library::Library;
@@ -49,8 +50,10 @@ pub fn make(id: &str, pictures: u32) -> Result<Vec<u8>, String> {
 /// A world of a project: its file, and the folder with its pieces.
 fn worlds(root: &Path) -> Vec<Landscape> {
     fn look(v: &serde_json::Value, out: &mut Vec<Landscape>) {
+        // One that names a folder outside the project is none.
         if let Some(found) = v.get("landscape")
-            && let Ok(found) = serde_json::from_value(found.clone())
+            && let Ok(found) = serde_json::from_value::<Landscape>(found.clone())
+            && found.check().is_ok()
             && !out.contains(&found)
         {
             out.push(found);
@@ -189,11 +192,8 @@ fn one(wanted: &Wanted, kept: Option<&Path>) -> Result<(), String> {
     let names = files(&wanted.id);
     let model = names.last().cloned().unwrap_or_default();
     if let Some(kept) = kept.filter(|k| k.join(&model).is_file()) {
-        let copied = names.iter().try_for_each(|name| {
-            let part = into.join(format!("{name}.part"));
-            std::fs::copy(kept.join(name), &part)?;
-            std::fs::rename(&part, into.join(name))
-        });
+        let copy = |name: &String| put(&std::fs::read(kept.join(name))?, &into.join(name));
+        let copied = names.iter().try_for_each(copy);
         if copied.is_ok() {
             return Ok(());
         }
@@ -368,6 +368,8 @@ impl Maker {
                 for (id, e) in wrong {
                     let _ = std::fs::write(told(&root, &id), format!("{id}: {e}\n"));
                 }
+                // What is left now somebody else is making (`finish`).
+                std::thread::sleep(Duration::from_millis(200));
             }
             clean(&of);
         };
@@ -395,13 +397,18 @@ fn whole(root: &Path) {
 }
 
 /// How many models the worlds of a project lack, wherever they stand, but for
-/// those that cannot be made. A game that goes to others needs them all, as
-/// nobody makes them there: if there are any they are made now, beside other
-/// work.
+/// those that cannot be made. A game that goes to others should have them all,
+/// or they come only while it is played: if there are any they are made now,
+/// beside other work.
 pub fn finish(root: &Path) -> usize {
     static AT_IT: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+    // What failed a while ago is tried again: this PC may be online by now.
+    let failed = |id: &str| {
+        let when = std::fs::metadata(told(root, id)).and_then(|m| m.modified());
+        when.is_ok_and(|t| t.elapsed().unwrap_or_default() < Duration::from_secs(600))
+    };
     let lacks = wanted(root, &worlds(root), true);
-    let left = lacks.iter().filter(|w| !told(root, &w.id).is_file()).count();
+    let left = lacks.iter().filter(|w| !failed(&w.id)).count();
     if left > 0 && lock(&AT_IT).insert(root.into()) {
         let root = root.to_path_buf();
         let work = move || {

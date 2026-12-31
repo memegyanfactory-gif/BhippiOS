@@ -148,7 +148,8 @@ pub fn stamp(root: &Path, file: &str) -> Option<(std::time::SystemTime, u64)> {
 
 /// The stamps of everything the game reads: not its plan, docs and tests.
 pub fn stamps(root: &Path) -> Stamps {
-    let folders = ["scenes/", "prefabs/", "scripts/", "ui/", "assets/", "materials/", "graphs/"];
+    let folders =
+        ["scenes/", "prefabs/", "world/", "scripts/", "ui/", "assets/", "materials/", "graphs/"];
     walk(root)
         .into_iter()
         .filter(|f| f == "game.json" || folders.iter().any(|d| f.starts_with(d)))
@@ -504,7 +505,11 @@ pub fn validate_project(root: &Path, registry: &Registry, migrations: &Migration
         let by_folder = is_font(path)
             && family.matches('/').count() > 1
             && mentioned.contains(&format!("\"{family}"));
-        if !mentioned.contains(path.as_str()) && !is_document(path) && !by_folder {
+        // So are the models of a world: its scene names their folder alone.
+        let piece = path.ends_with(".glb")
+            && mentioned.contains("\"landscape\"")
+            && (family == "assets/pieces" || mentioned.contains(&format!("\"{family}\"")));
+        if !mentioned.contains(path.as_str()) && !is_document(path) && !by_folder && !piece {
             errors.push(
                 EngineError::new(
                     "unused_asset",

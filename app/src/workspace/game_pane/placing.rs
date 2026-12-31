@@ -225,7 +225,12 @@ impl GamePane {
             (p.moved, p.waiting) = (false, true);
             let pixel = p.pixel;
             let ask = match p.what {
-                What::Look(_) => Command::SceneUnder { sequence, pixel },
+                What::Look(_) => {
+                    // Until its answer is here: the player may still be
+                    // painting the material before.
+                    self.awake_until = Instant::now() + SLOW;
+                    Command::SceneUnder { sequence, pixel }
+                }
                 _ => Command::PlacePreview { pixel: Some(pixel) },
             };
             self.send(ask, cx);
@@ -247,6 +252,7 @@ impl GamePane {
         p.on = id.map(|id| (id, named(id).unwrap_or_else(|| "this object".into())));
         p.at = [pixel[0] as f32 / w as f32, pixel[1] as f32 / h as f32];
         p.waiting = false;
+        self.awake_until = Instant::now() + SETTLE;
         if p.moved {
             self.ask_place(cx);
         } else if p.dropped {
