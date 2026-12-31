@@ -104,6 +104,10 @@ pub enum Shape {
         half_height: f32,
         radius: f32,
     },
+    /// As the entity's model is drawn (3D). What stands still is solid as it
+    /// is: a house one walks through, whose doors open, a road, a rock. With
+    /// a `rigid-body` it is the hull round the model.
+    Model,
 }
 
 /// The collision shape and surface of a body (or a fixed shape on its own).
@@ -139,6 +143,7 @@ impl SceneComponent for Collider {
             Shape::Capsule { half_height, radius } | Shape::Cylinder { half_height, radius } => {
                 vec![half_height, radius]
             }
+            Shape::Model => Vec::new(),
         };
         if dims.iter().any(|d| !d.is_finite() || *d <= 0.0) {
             return Err("every size must be a positive number".into());
@@ -216,10 +221,12 @@ pub fn register(registry: &mut Registry) {
     registry.register::<MoveIntent>("move-intent");
 }
 
-fn shape_of(shape: Shape, scale: [f32; 3]) -> SharedShape {
+/// None: it is as the model is, which `land::close` brings in.
+fn shape_of(shape: Shape, scale: [f32; 3]) -> Option<SharedShape> {
     let s = scale.map(f32::abs);
     let round = (s[0] + s[2]) * 0.5;
-    match shape {
+    Some(match shape {
+        Shape::Model => return None,
         Shape::Box { half_extents: h } => {
             SharedShape::cuboid(h[0] * s[0], h[1] * s[1], h[2] * s[2])
         }
@@ -230,7 +237,16 @@ fn shape_of(shape: Shape, scale: [f32; 3]) -> SharedShape {
         Shape::Cylinder { half_height, radius } => {
             SharedShape::cylinder(half_height * s[1], radius * round)
         }
-    }
+    })
+}
+
+fn built(c: &Collider, shape: SharedShape) -> rapier3d::prelude::Collider {
+    ColliderBuilder::new(shape)
+        .friction(c.friction)
+        .restitution(c.restitution)
+        .density(c.density)
+        .sensor(c.sensor)
+        .build()
 }
 
 fn pose_of(t: &Transform) -> Pose {
@@ -297,6 +313,34 @@ impl Physics3d {
         handle
     }
 
+    /// The same for an entity's own collider, whose shape is its model.
+    pub(crate) fn lay_own(
+        &mut self,
+        of: Entity,
+        own: &Collider,
+        shape: SharedShape,
+        at: Pose,
+    ) -> ColliderHandle {
+        let mut c = built(own, shape);
+        c.set_position(at);
+        let handle = self.world.colliders.insert(c);
+        self.by_collider.insert(handle, of);
+        handle
+    }
+
+    /// Gives a body its shape once its model is read; false: it has none.
+    pub(crate) fn fit(&mut self, e: Entity, own: &Collider, shape: &SharedShape) -> bool {
+        if self.colliders.contains_key(&e) {
+            return true;
+        }
+        let Some(&body) = self.bodies.get(&e) else { return false };
+        let c = built(own, shape.clone());
+        let handle = self.world.colliders.insert_with_parent(c, body, &mut self.world.bodies);
+        self.colliders.insert(e, handle);
+        self.by_collider.insert(handle, e);
+        true
+    }
+
     /// Moves such a shape.
     pub(crate) fn place(&mut self, handle: ColliderHandle, at: Pose) {
         if let Some(c) = self.world.colliders.get_mut(handle) {
@@ -359,14 +403,7 @@ impl Physics3d {
     fn build(&mut self, world: &World, e: Entity) {
         self.remove(e);
         let t = world.get::<Transform>(e).copied().unwrap_or_default();
-        let collider = world.get::<Collider>(e).map(|c| {
-            ColliderBuilder::new(shape_of(c.shape, t.scale))
-                .friction(c.friction)
-                .restitution(c.restitution)
-                .density(c.density)
-                .sensor(c.sensor)
-                .build()
-        });
+        let collider = world.get::<Collider>(e).and_then(|c| Some(built(c, shape_of(c.shape, t.scale)?)));
         let character = world.has::<Character>(e);
         match world.get::<RigidBody>(e) {
             Some(rb) => {

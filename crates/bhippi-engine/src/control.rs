@@ -342,6 +342,16 @@ pub enum Command {
         component: String,
         changes: Vec<crate::inspect::Change>,
     },
+    /// Lays a material of the library on an object as one undoable edit: on
+    /// one part of its model, or on all of it. Without `look` it takes away
+    /// what lies there. The host brings the material's pictures first.
+    SceneLay {
+        id: crate::world::StableId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        part: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        look: Option<String>,
+    },
     /// Asks for the scene's objects and the HUD's widgets (`SceneTree`).
     SceneTree,
     /// Selects an object or a HUD widget; neither clears.

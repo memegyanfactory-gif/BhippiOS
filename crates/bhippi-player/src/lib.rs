@@ -372,6 +372,7 @@ impl Player {
                 Command::SceneHistory { .. }
                 | Command::SceneInspect { .. }
                 | Command::SceneFields { .. }
+                | Command::SceneLay { .. }
                 | Command::Views { .. }
                 | Command::SceneFrame { .. }
                 | Command::SceneDrag { .. }

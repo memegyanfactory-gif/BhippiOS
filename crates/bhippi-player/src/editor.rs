@@ -28,6 +28,7 @@ impl Player {
             Command::SceneSelect { id: None, ids, .. } if ids.is_empty() => true,
             Command::SceneHistory { .. }
             | Command::SceneFields { .. }
+            | Command::SceneLay { .. }
             | Command::SceneFrame { .. }
             | Command::SceneDrag { .. }
             | Command::SceneCreate { .. }
@@ -129,6 +130,10 @@ impl Player {
                 game.preview.clear();
                 let files = game.edit_fields(registry, id, &component, &changes)?;
                 answer = (!files.is_empty()).then_some(Event::Unused { files });
+            }
+            Command::SceneLay { id, part, look } => {
+                game.preview.clear();
+                game.lay(registry, id, part.as_deref(), look.as_deref())?;
             }
             Command::SceneDuplicate { id } => {
                 game.preview.clear();

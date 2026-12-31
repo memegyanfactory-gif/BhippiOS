@@ -181,10 +181,10 @@ pub struct Item {
     /// Where it came from, or who made it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
-    /// Vehicles: what moves on it, by the names the component `moves` knows.
+    /// What is made: what moves on it, by the names the component `moves` knows.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub moves: Vec<String>,
-    /// Vehicles: places on it to look from.
+    /// What is made: places on it to look from.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub views: Vec<String>,
 }
@@ -336,15 +336,18 @@ impl Library {
     /// The packs built in, in `yours` and in the project at `root`.
     pub fn open(yours: Option<&Path>, root: Option<&Path>) -> Self {
         let mut out = Self {
-            packs: vec![
+            packs: [
                 crate::library_built_in::pack(),
                 crate::library_built_in::sample_props(),
                 crate::library_built_in::surfaces(),
                 crate::library_built_in::people(),
                 crate::library_built_in::humans(),
                 library_vehicles::pack(),
-                crate::library_built_in::scans(),
-            ],
+            ]
+            .into_iter()
+            .chain(crate::library_pieces::packs())
+            .chain([crate::materials::shelf(), crate::library_built_in::scans()])
+            .collect(),
             refused: Vec::new(),
         };
         let project = root.map(project_dir);
@@ -470,6 +473,8 @@ impl Library {
 
     /// The item called `pack/id`, or `id` when only one pack has it.
     pub fn find(&self, full: &str) -> Result<(&Loaded, &Item), EngineError> {
+        // Props of earlier versions: a better one has taken their place.
+        let full = crate::library_pieces::now(full);
         let found: Vec<_> = self
             .items()
             .filter(|(p, i)| match full.split_once('/') {
@@ -511,6 +516,11 @@ impl Loaded {
         Self { source: Source::BuiltIn, id: id.into(), pack, dir: None }
     }
 
+    /// Whether it is this pack of the program.
+    pub(crate) fn is_built_in(&self, id: &str) -> bool {
+        self.source == Source::BuiltIn && self.id == id
+    }
+
     pub fn licence<'a>(&'a self, item: &'a Item) -> &'a str {
         item.licence.as_deref().unwrap_or(&self.pack.licence)
     }
@@ -523,6 +533,8 @@ impl Loaded {
             None => crate::library_built_in::file(file)
                 .map(<[u8]>::to_vec)
                 .or_else(|| library_vehicles::file(file))
+                .or_else(|| crate::library_pieces::file(file))
+                .or_else(|| crate::materials::picture(file))
                 .ok_or_else(|| failed("It is not in the program.".into())),
         }
     }
@@ -565,11 +577,13 @@ struct Making<'a> {
     pictures: u32,
     /// Its own settings, when an agent changed it.
     own: Option<&'a str>,
+    /// Plants: the light version, for where many stand.
+    light: bool,
 }
 
 impl Default for Making<'_> {
     fn default() -> Self {
-        Self { pictures: *library_vehicles::PICTURES.end(), own: None }
+        Self { pictures: *library_vehicles::PICTURES.end(), own: None, light: false }
     }
 }
 
@@ -678,7 +692,7 @@ fn import_item(
         let bytes = if preview {
             Vec::new()
         } else {
-            library_made::glb_of(settings, making.own, making.pictures)?
+            library_made::glb_of(settings, making.own, making.pictures, making.light)?
         };
         files.insert(0, (glb.clone(), bytes));
     }
@@ -714,6 +728,17 @@ fn import_item(
     Ok(files.into_iter().map(|(f, _)| f).collect())
 }
 
+/// A material of the library is nothing to place: it is laid on a thing.
+fn lies_on_a_thing(pack: &Loaded, item: &Item) -> Result<(), EngineError> {
+    let Some(m) = crate::materials::of(pack, item) else { return Ok(()) };
+    let message =
+        format!("{} is a material: it goes on a thing in a scene, not in a file.", m.name);
+    Err(EngineError::new("goes_on_a_thing", full_id(pack, item), message).fix(format!(
+        "material_put {{ file, entity, part, material: \"{}\" }}; engine_docs `materials`.",
+        m.id
+    )))
+}
+
 /// An item's file to place in a scene, and the files written for it, each
 /// with its text before (none when it is new).
 pub type ToPlace = (String, Vec<(String, Option<String>)>);
@@ -723,6 +748,7 @@ pub type ToPlace = (String, Vec<(String, Option<String>)>);
 /// a number.
 pub fn add_to_place(root: &Path, library: &Library, id: &str) -> Result<ToPlace, EngineError> {
     let (pack, item) = library.find(id)?;
+    lies_on_a_thing(pack, item)?;
     let mut name = item.id.clone();
     let here = downloaded(root, item)?;
     let (pack, item) = here.as_ref().map_or((pack, item), |(p, i)| (p, i));
@@ -1271,7 +1297,7 @@ pub(crate) fn definitions() -> Vec<Value> {
         ),
         tool(
             "library_search",
-            "Finds ready assets (models, materials, textures, sprites, sounds) by words, category and style, with size, triangles, licence and pictures. Look here before making a prop yourself. An empty search lists the categories.",
+            "Finds ready assets (vehicles, houses, roads, furniture, trees, stones, props, materials, textures, sounds) by words, category and style, with size, triangles, licence and pictures. Look here before making a prop yourself. An empty search lists the categories.",
             json!({
                 "query": s("Words, such as \"wood chair\"; empty lists everything"),
                 "kind": s("model, material, texture, sprite, tiles, sound, font or graph"),
@@ -1284,7 +1310,7 @@ pub(crate) fn definitions() -> Vec<Value> {
         ),
         tool(
             "library_look",
-            "Shows a library vehicle before you take it: pictures from all sides and from its seats, size, moving parts, lamps, and what can be changed. With `changes` it shows the changed one. Takes some seconds.",
+            "Shows a vehicle, building, road, street thing, stone, piece of furniture or plant of the library before you take it: pictures from all sides and inside, size, moving parts, and what can be changed. With `changes` it shows the changed one. Takes some seconds.",
             json!({ "item": s("Its id from library_search"),
                 "changes": {"type":"object","description":"Only what differs; the answer says what there is and how"},
                 "pose": {"type":"object","description":"Moving parts elsewhere: { \"Turret\": 40 }"} }),
@@ -1294,8 +1320,9 @@ pub(crate) fn definitions() -> Vec<Value> {
             "library_add",
             "Copies a library item into the project and notes its licence in docs/credits.md. Models made with model_run stay editable.",
             json!({ "item": s("Its id from library_search"), "name": s("Its name in the project; default its own"),"dry_run":{"type":"boolean","description":"Preview paths, licence and conflicts without writing."},
-                "pictures":{"type":"integer","description":"Vehicles: pixels a side of the largest, 256 to 4096 (default); 1024 for traffic"},
-                "changes":{"type":"object","description":"Vehicles: what differs, as in library_look. With the name of one added before, that one changes."} }),
+                "pictures":{"type":"integer","description":"Vehicles and buildings: pixels a side of the largest, 256 to 4096 (default); 1024 for many"},
+                "light":{"type":"boolean","description":"Plants: under 8,000 triangles, for where many stand"},
+                "changes":{"type":"object","description":"What differs, as in library_look. With the name of one added before, that one changes."} }),
             &["item"],
         ),
         tool(
@@ -1355,7 +1382,7 @@ fn texture_maps(files: &[String]) -> Value {
     Value::Object(maps)
 }
 
-/// How large the pictures of a vehicle may be.
+/// How large the pictures of what is made may be.
 fn pictures_arg(args: &Value) -> Result<u32, EngineError> {
     let sizes = library_vehicles::PICTURES;
     let Some(v) = args.get("pictures") else { return Ok(*sizes.end()) };
@@ -1364,6 +1391,14 @@ fn pictures_arg(args: &Value) -> Result<u32, EngineError> {
             format!("Expected a whole number of pixels, {} to {}.", sizes.start(), sizes.end());
         EngineError::new("bad_argument", "pictures", message)
     })
+}
+
+fn bool_arg(args: &Value, name: &str) -> Result<bool, EngineError> {
+    match args.get(name) {
+        None => Ok(false),
+        Some(Value::Bool(v)) => Ok(*v),
+        _ => Err(EngineError::new("bad_argument", name, "Expected true or false.")),
+    }
 }
 
 /// The settings an agent's `changes` make, when it gave some.
@@ -1447,24 +1482,33 @@ pub(crate) fn call(
             let library = Library::open(yours, Some(root));
             search(&library, args)
         }
-        "library_look" => look(&Library::open(yours, Some(root)), args),
+        "library_look" => {
+            let library = Library::open(yours, Some(root));
+            let (pack, item) = library.find(need_str(args, "item")?)?;
+            match crate::materials::of(pack, item) {
+                Some(m) => crate::materials::shown(root, m, args.get("changes")),
+                None => look(&library, args),
+            }
+        }
         "library_add" => {
             let library = Library::open(yours, Some(root));
             let (pack, item) = library.find(need_str(args, "item")?)?;
+            lies_on_a_thing(pack, item)?;
             let name = args.get("name").and_then(Value::as_str).unwrap_or(&item.id);
-            let preview = match args.get("dry_run") {
-                None => false,
-                Some(Value::Bool(v)) => *v,
-                _ => {
-                    return Err(EngineError::new(
-                        "bad_argument",
-                        "dry_run",
-                        "Expected true or false.",
-                    ));
-                }
-            };
+            let preview = bool_arg(args, "dry_run")?;
             let own = changes_arg(pack, item, args)?;
-            let making = Making { pictures: pictures_arg(args)?, own: own.as_deref() };
+            let light = bool_arg(args, "light")?;
+            if light && !made(pack, item).is_some_and(|(_, m)| m == Maker::Plant) {
+                return Err(EngineError::new(
+                    "bad_argument",
+                    "light",
+                    "Only plants have a light version.",
+                )
+                .fix(
+                    "Leave it out. For vehicles and buildings, pictures: 1024 makes them lighter.",
+                ));
+            }
+            let making = Making { pictures: pictures_arg(args)?, own: own.as_deref(), light };
             if preview && item.online.is_some() {
                 return Ok(ok(
                     json!({"dry_run":true,"item":full_id(pack,item),"downloads_from":item.source,"credit_file":"docs/credits.md","licence":pack.licence(item)}),
@@ -1482,9 +1526,7 @@ pub(crate) fn call(
                 ));
             }
             let next = match item.kind {
-                ItemKind::Model if made(pack, item).is_some() => {
-                    "Use it in a scene: mesh { model: file }, and beside it wear, lamps and moves, {} is enough. engine_docs `vehicles` has the rest."
-                }
+                ItemKind::Model if let Some((_, maker)) = made(pack, item) => maker.use_it(),
                 ItemKind::Model => {
                     "Use it in a scene: mesh { model: file }. Change it with model_run and paint_run when it has those files."
                 }
@@ -1565,6 +1607,9 @@ fn search(library: &Library, args: &Value) -> Result<ToolOutput, EngineError> {
                 "source": p.source.name(), "origin":i.source.as_ref().or(p.pack.source.as_ref()),
                 "editable": i.files.iter().any(|f| f.ends_with(asset_tools::MODEL) || f.ends_with(asset_tools::PAINT)),
             });
+            if made(p, i).is_some() {
+                one["changeable"] = json!(true);
+            }
             for (key, names) in [("moves", &i.moves), ("views", &i.views)] {
                 if !names.is_empty() {
                     one[key] = json!(names);
@@ -1592,7 +1637,7 @@ fn search(library: &Library, args: &Value) -> Result<ToolOutput, EngineError> {
         }else if found.is_empty() {
             "Nothing fits. Try fewer words or one of the categories, or make it with model_run."
         } else if found.iter().take(FOUND).any(|(p, i)| made(p, i).is_some()) {
-            "library_look shows a vehicle from all sides and what can be changed; library_add puts one in the project."
+            "library_look shows one that has changeable: true from all sides, and what can be changed; library_add puts one in the project."
         } else {
             "Put one in the project with library_add."
         },

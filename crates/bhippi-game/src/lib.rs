@@ -20,6 +20,7 @@ pub mod guidance;
 pub mod library;
 mod library_built_in;
 mod library_made;
+mod library_pieces;
 mod library_vehicles;
 pub mod listen;
 pub mod materials;

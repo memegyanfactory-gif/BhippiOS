@@ -15,6 +15,7 @@ use bhippi_engine::files::kinds::{Anchor, Dimension, UiFile, UiNode};
 use bhippi_engine::files::prefab::{child_id, from_project, load, root_of, split_id};
 use bhippi_engine::hud::{Hud, reanchor};
 use bhippi_engine::inspect::{Change, apply, apply_widget, is_model};
+use bhippi_engine::render::components::MeshRenderer;
 use bhippi_engine::world::{
     EngineError, Entity, Registry, StableId, Transform, World, load_scene, save_scene,
 };
@@ -661,6 +662,44 @@ impl Game {
             return Ok(Vec::new());
         }
         Ok(self.unused(registry).into_iter().filter(|f| !before.contains(f)).collect())
+    }
+
+    /// Lays a material of the library on an object: on one part of its
+    /// model, or on all of it, in place of whatever lies there. Without
+    /// `look` what lies there goes.
+    pub(super) fn lay(
+        &mut self,
+        registry: &Registry,
+        id: StableId,
+        part: Option<&str>,
+        look: Option<&str>,
+    ) -> Result<(), EngineError> {
+        let world = &self.rt.sim.world;
+        if !world.entity(id).is_some_and(|e| world.get::<MeshRenderer>(e).is_some()) {
+            return Err(self.fail("This object has no shape that a material could lie on."));
+        }
+        self.change_entity(registry, id, "looks", |_, _, base, entity| {
+            let of = |v: &Value| v["looks"]["parts"].as_array().cloned();
+            let own = of(&entity["components"]);
+            let mut parts = own.or_else(|| base.and_then(of)).unwrap_or_default();
+            parts.retain(|p| part.is_some() && p["part"].as_str() != part);
+            if let Some(look) = look {
+                let mut laid = json!({ "look": look });
+                if let Some(part) = part {
+                    laid["part"] = part.into();
+                }
+                parts.push(laid);
+            }
+            let inherits = base.is_some_and(|b| b["looks"].is_object());
+            let components = &mut entity["components"];
+            match components.as_object_mut() {
+                Some(all) if parts.is_empty() && !inherits => {
+                    all.remove("looks");
+                }
+                _ => components["looks"] = json!({ "parts": parts }),
+            }
+            Ok(())
+        })
     }
 
     /// Assets no file of the project names.

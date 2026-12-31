@@ -15,6 +15,8 @@ use bhippi_mcp::rpc::{ToolOutput, tool_def as tool};
 use serde_json::{Map, Value, json};
 
 use crate::agent::{inside, need_str, ok};
+use crate::library::{Item, Loaded, Pack};
+use crate::packed::MATERIALS;
 
 /// So many materials in one answer.
 const PAGE: usize = 20;
@@ -66,6 +68,49 @@ pub(crate) fn definitions() -> Vec<Value> {
             &["file", "entity"],
         ),
     ]
+}
+
+/// The shelf of them in the library, with a small picture of each: the list
+/// is written by `tools/library/pieces.py`.
+const SHELF: &str = "materials";
+
+pub(crate) fn shelf() -> Loaded {
+    let pack = serde_json::from_str(include_str!("../library/materials.json"))
+        .unwrap_or_else(|_| Pack::empty("Materials"));
+    Loaded::built_in(SHELF, pack)
+}
+
+/// The small picture of one (`materials/gold-polished.jpg`).
+pub(crate) fn picture(name: &str) -> Option<Vec<u8>> {
+    MATERIALS.file(name)
+}
+
+/// The material that an item of the library is. It is laid on a thing of a
+/// scene ([`lay`]) and is no file that could stand in one.
+pub fn of(pack: &Loaded, item: &Item) -> Option<&'static Material> {
+    pack.is_built_in(SHELF).then(|| Library::built_in().materials.get(&item.id)).flatten()
+}
+
+/// How a material looks on a ball, and what can be set about it.
+pub(crate) fn shown(
+    root: &Path,
+    m: &Material,
+    set: Option<&Value>,
+) -> Result<ToolOutput, EngineError> {
+    read(root, &json!({ "material": m.id, "picture": true, "set": set }))
+}
+
+/// Lays a material on a thing of a scene's file, on one part of it or
+/// (`None`) on all of it, as `material_put` does for an AI.
+pub fn lay(
+    root: &Path,
+    file: &str,
+    entity: &str,
+    part: Option<&str>,
+    look: &str,
+) -> Result<(), EngineError> {
+    put(root, &json!({ "file": file, "entity": entity, "part": part, "material": look }))?;
+    Ok(())
 }
 
 pub(crate) fn call(root: &Path, name: &str, args: &Value) -> Result<ToolOutput, EngineError> {

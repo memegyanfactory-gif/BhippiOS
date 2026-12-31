@@ -1,0 +1,56 @@
+{
+  "format": "bhippi-pack",
+  "version": 1,
+  "name": "Recipes",
+  "licence": "Free to use",
+  "items": [
+    {
+      "id": "chair",
+      "name": "Chair",
+      "kind": "model",
+      "category": "furniture/seating/chairs",
+      "style": "stylized",
+      "tags": [
+        "furniture",
+        "wood",
+        "seat",
+        "indoor"
+      ],
+      "files": [
+        "chair.model.txt",
+        "chair.paint.txt"
+      ],
+      "thumbnail": "chair.png",
+      "triangles": 276,
+      "size_m": [
+        0.45,
+        0.94,
+        0.45
+      ]
+    },
+    {
+      "id": "stool",
+      "name": "Round stool",
+      "kind": "model",
+      "category": "furniture/seating/stools",
+      "style": "stylized",
+      "tags": [
+        "furniture",
+        "wood",
+        "seat",
+        "bar"
+      ],
+      "files": [
+        "stool.model.txt",
+        "stool.paint.txt"
+      ],
+      "thumbnail": "stool.png",
+      "triangles": 512,
+      "size_m": [
+        0.36,
+        0.647,
+        0.36
+      ]
+    }
+  ]
+}

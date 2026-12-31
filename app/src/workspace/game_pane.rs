@@ -1254,13 +1254,15 @@ impl GamePane {
         let place = match what {
             "library-shelf" => "vehicles",
             "library-cars" => "vehicles/cars",
+            "library-homes" => "buildings/homes",
+            "library-plants" => "plants",
             _ => "",
         };
         if let Some(p) = &self.library {
             p.update(cx, |p, cx| {
                 p.go_to(place, cx);
                 if what == "library-item" {
-                    p.choose("starter/chair", cx);
+                    p.choose("furniture/furniture-chair-slats", cx);
                 }
             });
         }
@@ -1319,7 +1321,8 @@ impl GamePane {
                 self.side = Some(Side::Plan);
                 self.reload_plan();
             }
-            "library" | "library-item" | "library-shelf" | "library-cars" => {
+            "library" | "library-item" | "library-shelf" | "library-cars" | "library-homes"
+            | "library-plants" => {
                 let what = what.to_string();
                 // The pane closes its panels when it turns to the chat's folder.
                 cx.spawn(async move |this, cx| {

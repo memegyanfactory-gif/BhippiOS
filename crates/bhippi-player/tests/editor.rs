@@ -619,6 +619,59 @@ fn prefab_edits_reach_every_instance_and_own_edits_stay_local() {
     e.end();
 }
 
+/// G3.55b: a material of the library is laid on an object by hand, on all of
+/// it or on one part, and each is one step that undo takes back whole.
+#[test]
+fn a_material_is_laid_on_an_object_and_undone() {
+    let post = r#"{ "version": 1, "entities": [
+      {"id":1,"name":"Post","components":{"transform":{},"mesh":{"primitive":"cube"},
+        "looks":{"parts":[{"look":"oak-oiled"}]}}}
+    ] }"#;
+    let scene = r#"{ "version": 1, "entities": [
+      {"id":1,"name":"Box","components":{"transform":{},"mesh":{"primitive":"cube"}}},
+      {"id":2,"name":"Lamp","components":{"transform":{"translation":[0,3,0]},"light":{}}},
+      {"id":3,"name":"Post","prefab":"prefabs/post.prefab.json","components":{"transform":{"translation":[2,0,0]}}}
+    ] }"#;
+    let mut e = Editor::new("lay", "3d", &[(SCENE, scene), ("prefabs/post.prefab.json", post)]);
+    let before = e.all();
+    let lay = |id: u64, part: Option<&str>, look: Option<&str>| Command::SceneLay {
+        id: StableId(id),
+        part: part.map(str::to_string),
+        look: look.map(str::to_string),
+    };
+    let on = |e: &Editor, at: usize| e.json(SCENE)["entities"][at]["components"]["looks"].clone();
+    e.ok(lay(1, None, Some("gold-polished")));
+    assert_eq!(on(&e, 0), json!({ "parts": [{ "look": "gold-polished" }] }));
+    e.ok(lay(1, Some("lid"), Some("steel-brushed")));
+    e.ok(lay(1, Some("lid"), Some("copper-polished")));
+    let both = json!({ "parts": [
+        { "look": "gold-polished" }, { "part": "lid", "look": "copper-polished" } ] });
+    assert_eq!(on(&e, 0), both, "the newest one is on the part");
+    e.ok(lay(1, None, Some("steel-brushed")));
+    assert_eq!(on(&e, 0), json!({ "parts": [{ "look": "steel-brushed" }] }), "all of it is all");
+    e.undo();
+    assert_eq!(on(&e, 0), both);
+    e.ok(lay(1, Some("lid"), None));
+    e.ok(lay(1, None, None));
+    assert_eq!(on(&e, 0), Value::Null, "nothing is left behind");
+    // A copy of a prefab has its own; the prefab keeps what it had.
+    e.ok(lay(3, None, Some("gold-polished")));
+    assert_eq!(on(&e, 2), json!({ "parts": [{ "look": "gold-polished" }] }));
+    e.ok(lay(3, None, None));
+    assert_eq!(on(&e, 2), json!({ "parts": [] }), "bare, where the prefab has one");
+    assert_eq!(e.read("prefabs/post.prefab.json"), post);
+    // A lamp has no shape.
+    let why = e.refused(lay(2, None, Some("gold-polished")));
+    assert!(why.message.contains("no shape"), "{why:?}");
+    for _ in 0..7 {
+        e.undo();
+    }
+    assert!(!e.undo.0, "no step is left");
+    assert_eq!(e.all(), before);
+    assert_eq!(e.problems(), []);
+    e.end();
+}
+
 /// Acceptance G4-D10 (engine part): a label, a platform and a mesh, then
 /// the validator and a run.
 #[test]

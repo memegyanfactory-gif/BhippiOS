@@ -491,9 +491,11 @@ Ready props and materials for any project. Three sources are searched together: 
   style (realistic, stylized, low_poly, flat2d, pixel); keep one scene to one style.
 - Items with download: true are detailed CC0 models of Poly Haven. library_add downloads them with their
   credit (needs the internet); look with dry_run: true first. They have no command list to edit.
-- Vehicles (category vehicles/cars, vehicles/jets ...) are made when they are added; topic `vehicles`.
+- Vehicles, buildings, roads, street things, stones, furniture and plants are made when they are added, and can
+  be changed before: another colour, one more floor, autumn. library_look shows them from all sides. Topics
+  `vehicles`, `buildings`, `plants`.
 - Materials for any part of any thing, in layers one can change, have tools of their own; topic `materials`.
-- library_add { item: \"starter/chair\", name: \"kitchen-chair\" }: copies it into assets/ and writes its
+- library_add { item: \"furniture/furniture-chair-slats\", name: \"kitchen-chair\" }: copies it into assets/ and writes its
   licence in docs/credits.md. Items with a .model.txt are recipes: change them with model_run and
   paint_run (keep_steps goes back to an earlier step), as if you had made them.
 - A material is a .paint.txt: run uv_unwrap and bake on your model, then its lines with paint_run.
@@ -687,10 +689,74 @@ it is the light's place in the round, 0 to 1: 0 and 0.5 take turns. The node `bo
 for real lights: { "dynamic": { "lights": [{ "kind": "beam", "group": "beam", "p": [[0.7, 0.66, 2.05]],
 "r": 0.03, "dir": [0, 0, 1] }] } }; kind is beam, spot or strip, group what it is for."##;
 
+/// Topic `buildings`: all that is put together from kits. What it shows is
+/// run by a test.
+const BUILDINGS: &str = r##"# Houses, roads, street things, stones and furniture
+
+These come with the engine, already finished, and are made when you add them. Shelves: buildings (homes, apartments,
+shops, offices, public, churches, industry, farm), street (roads, lamps and signs, city, fences and walls, goods,
+cover), stones (rocks, ground, cliffs), furniture (beds, sofas and chairs, tables, storage). Take one as it is,
+change it, or make your own: whatever suits the game.
+
+- library_search { category: "buildings/homes" }, or words: { query: "victorian house" }.
+- library_look { item: "buildings/house-victorian" } shows it from all sides and inside, with size, triangles,
+  what moves (doors, drawers) and what can be changed, each with its value now.
+- The same with changes shows the changed one; library_add with the same item and changes puts it into the project,
+  with its settings in <name>.building.json. The same name again changes that one. The library's own stays as it is.
+
+Changes are the paths of what differs. Some that work:
+```json
+{ "blocks.0.floors": [3.2, 3.0, 2.9, 2.7], "rows": { "front.3": ["window", "window", "window"] } }
+{ "mats": { "wall": "brick #8a4632/0.85" }, "wear": { "level": 0.3 } }
+{ "parts.0.with.w": 1.8 }
+```
+- blocks: size [across, deep] in metres; floors is how many, or the height of each. rows says what stands on a
+  face of a floor (front.0 is the ground floor's front, front.* every other one): window, door, blank, window* as
+  often as it fits, window*3. A new floor of a house whose rows name each floor needs its own row.
+- style (can_change lists them) changes walls, windows, roof and colours at once; mats one of them: surface, colour,
+  roughness. Furniture and street things have knobs and parts with their measures: a bed's width, a fence's length.
+- seed makes another one of its kind.
+
+In a scene:
+```json
+{ "format": "bhippi-scene", "version": 1, "entities": [
+  { "id": 1, "name": "house", "components": { "transform": { "translation": [0, 0, -12] },
+    "mesh": { "model": "assets/models/house.glb" },
+    "collider": { "shape": { "type": "model" } } } } ] }
+```
+- The front faces +Z, the middle is at x = 0, z = 0, the ground at y = 0. Roads lie on y = 0 and join end to end.
+- `collider` with shape model is solid just as it is drawn: one walks in through the door, up the stairs and round
+  the furniture. Its doors are shut: const d = engine.moves.at(eye, way) finds the one a player looks at, and
+  engine.moves.set(d.id, d.part, d.ends[1], 0.8) opens it (d.ends[0] shuts it). With a rigid-body it is the hull round the model, for what falls.
+- Many of them: pictures: 1024 or 512 in library_add makes a model smaller; one model may stand in many places.
+"##;
+
+/// Topic `plants`.
+const PLANTS: &str = r##"# Trees, bushes, flowers and grass
+
+They come with the engine and grow when you add them: library_search { category: "plants" } has the shelves
+broadleaf, fruit, conifers, palms, bushes, hedges, flowers, grasses, climbing, cacti, dead wood and mushrooms.
+library_look { item: "plants/oak" } shows one with all that can be changed; library_add takes it, with the same
+changes if you like. The library's own stays as it is.
+
+```json
+{ "season": "autumn" }
+{ "age": 0.3, "seed": 4 }
+{ "height": 9, "crown.width": 7, "bark": "birch" }
+```
+- season: spring, summer, autumn, winter. age: 0 a sapling, 1 as old as it gets. seed: another one of its kind, so
+  two or three seeds, turned and scaled a little, make a wood that does not repeat itself.
+- light: true gives one under 8,000 triangles. A full tree has some hundred thousand: good for the few one stands
+  before, light ones for the many behind.
+- They move in the wind by themselves. The foot of the trunk is at 0, 0, 0; climbing ones grow up a wall at z = 0.
+- To stop at the trunk but not at the leaves: "collider": { "shape": { "type": "model" } }, or a slim cylinder,
+  which costs less where many stand.
+"##;
+
 const INDEX: &str = "\
 engine_docs topics: editor (how the user looks, selects and moves things, with every key), components (every component), <component name> (its JSON schema), files,
 scripts (the script API as TypeScript), plan (the plan.json schema), scene, ui, game (file schemas),
-tests (acceptance tests), recipes, animation (characters that move), modelling and texturing (3D assets with model_run and paint_run), drawing and drawing_commands (2D art with draw_run), library (ready assets and packs), materials (metal, paint, wood, stone, cloth ... for any part of a thing, and how to change them), characters (people with hair, faces, clothes and movement), vehicles (cars, trucks, tanks, planes, ships: mud, scratches, dents, lamps, indicators, wheels, turrets, landing gear), graphs (node graphs), nodes (every node type), <node type>. Read the schema before writing a component; errors name the field and the fix.";
+tests (acceptance tests), recipes, animation (characters that move), modelling and texturing (3D assets with model_run and paint_run), drawing and drawing_commands (2D art with draw_run), library (ready assets and packs), materials (metal, paint, wood, stone, cloth ... for any part of a thing, and how to change them), buildings (houses one can walk into, roads, street things, stones, furniture), plants (trees, bushes, flowers, grass), characters (people with hair, faces, clothes and movement), vehicles (cars, trucks, tanks, planes, ships: mud, scratches, dents, lamps, indicators, wheels, turrets, landing gear), graphs (node graphs), nodes (every node type), <node type>. Read the schema before writing a component; errors name the field and the fix.";
 
 fn generator() -> SchemaGenerator {
     SchemaGenerator::new(SchemaSettings::draft2020_12())
@@ -831,6 +897,9 @@ pub fn topic(name: &str) -> String {
         "vehicles" | "vehicle" | "cars" | "car" | "blinkers" | "indicators" | "headlights" => {
             VEHICLES.to_string()
         }
+        "buildings" | "building" | "houses" | "house" | "furniture" | "roads" | "road" | "street"
+        | "stones" | "rocks" => BUILDINGS.to_string(),
+        "plants" | "plant" | "trees" | "tree" | "bushes" => PLANTS.to_string(),
         "characters" | "character" => crate::character_tools::guide(),
         "character-shapes" => crate::character_tools::shapes_guide(),
         "drawing" | "draw" => {
@@ -886,6 +955,8 @@ pub fn topic(name: &str) -> String {
                 "library",
                 "materials",
                 "vehicles",
+                "buildings",
+                "plants",
                 "characters",
                 "character-shapes",
                 "drawing",
@@ -993,6 +1064,36 @@ mod tests {
             assert!(api.contains(call), "{call}");
         }
         assert!(topic("animation").contains("\"looping\""), "its schema comes along");
+    }
+
+    /// The scene of the buildings topic loads, and every change that the two
+    /// topics show can be made to a piece it is meant for.
+    #[test]
+    fn the_examples_for_pieces_can_be_made() {
+        let blocks = |text: &'static str| -> Vec<&str> {
+            text.split("```json\n").skip(1).map(|b| b.split("```").next().unwrap()).collect()
+        };
+        let [changes, scene] = blocks(BUILDINGS)[..] else { panic!("two blocks") };
+        let registry = bhippi_engine::registry();
+        let w = bhippi_engine::world::load_scene(scene, &registry, "s").unwrap();
+        let (_, solid) = w.query::<bhippi_engine::physics::Collider>().next().unwrap();
+        assert_eq!(solid.shape, bhippi_engine::physics::Shape::Model);
+        let house = "buildings/house-victorian";
+        let pieces = [house, house, "furniture/furniture-bed-boards"];
+        let plants = blocks(PLANTS)[0].lines().map(|l| ("plants/oak", l));
+        let all: Vec<_> = pieces.into_iter().zip(changes.lines()).chain(plants).collect();
+        assert_eq!(all.len(), 6);
+        let library = crate::library::Library::open(None, None);
+        for (item, change) in all {
+            let (pack, item) = library.find(item).unwrap();
+            assert!(pack.is_made(item), "{}", item.id);
+            let change = serde_json::from_str(change).unwrap();
+            crate::library_made::can_be(&item.files[0], &change)
+                .unwrap_or_else(|e| panic!("{}: {e:?}", item.id));
+        }
+        for name in ["buildings", "plants"] {
+            assert!(INDEX.contains(&format!("{name} (")) && topic(name).len() < 16_000);
+        }
     }
 
     /// The vehicles topic's scene loads, and its script passes the checker

@@ -105,6 +105,18 @@ impl Tree {
 
     /// The first triangle a ray meets, from either side.
     pub fn ray(&self, o: V, d: V, far: f64) -> Option<Hit> {
+        self.ray_by(o, d, far, &|_, _| true)
+    }
+
+    /// The same, where a triangle may have holes: asked by its number in the
+    /// list the tree was made from, and the shares of its corners.
+    pub fn ray_by(
+        &self,
+        o: V,
+        d: V,
+        far: f64,
+        there: &dyn Fn(u32, [f64; 3]) -> bool,
+    ) -> Option<Hit> {
         let mut best: Option<Hit> = None;
         let mut limit = far;
         self.walk(
@@ -113,6 +125,7 @@ impl Tree {
             &mut |k, far| {
                 if let Some((t, w)) = meets(o, d, &self.tri[k as usize])
                     && t < limit
+                    && there(self.order[k as usize], w)
                 {
                     limit = t;
                     best = Some(Hit { t, tri: self.order[k as usize], w });
@@ -151,18 +164,18 @@ impl Tree {
 
     /// Whether anything is within `far` along a ray.
     pub fn blocked(&self, o: V, d: V, far: f64) -> bool {
-        self.blocked_by(o, d, far, &|_| true)
+        self.blocked_by(o, d, far, &|_, _| true)
     }
 
     /// The same, where only some triangles hold light back (asked by their
     /// numbers in the list the tree was made from).
-    pub fn blocked_by(&self, o: V, d: V, far: f64, solid: &dyn Fn(u32) -> bool) -> bool {
+    pub fn blocked_by(&self, o: V, d: V, far: f64, solid: &dyn Fn(u32, [f64; 3]) -> bool) -> bool {
         self.walk(
             o,
             d,
             &mut |k, _| {
-                solid(self.order[k as usize])
-                    && meets(o, d, &self.tri[k as usize]).is_some_and(|(t, _)| t < far)
+                meets(o, d, &self.tri[k as usize])
+                    .is_some_and(|(t, w)| t < far && solid(self.order[k as usize], w))
             },
             far,
         )
