@@ -201,7 +201,14 @@ fn search(args: &Value) -> Result<ToolOutput, EngineError> {
     let Some(query) = text(args, "query").or((!kind.is_empty()).then_some("")) else {
         return Ok(ok(json!({ "kinds": kinds, "next": "Search with words, a kind, or both." })));
     };
-    let found = library.find(query, &kind);
+    let mut found = Vec::new();
+    for words in crate::library::in_other_words(query) {
+        for m in library.find(&words.join(" "), &kind) {
+            if !found.iter().any(|f: &&Material| f.id == m.id) {
+                found.push(m);
+            }
+        }
+    }
     let from = args.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
     let shown: Vec<Value> = (found.iter().skip(from).take(PAGE))
         .map(|m| json!({ "material": m.id, "name": m.name, "kind": m.kind, "about": m.about }))
