@@ -14,6 +14,17 @@ Written 2026-11-27, updated 2026-12-29. Read this first, then `PLAN.md` (§11 st
 - `docs/vehicles/FLEET.md` — the 3D fleet: about 400 vehicles in fourteen groups, made by `crates/bhippi-vehicle`.
 - `AGENTS.md` — the short rules every agent follows.
 
+## This PC was formatted after 2026-12-31: how to go on
+
+- Everything the app is built from is on GitHub (`main`). Clone it to `D:\Projects\Bhippi OS` and build as in README.
+- A private backup was made on drive E, `E:\Bhippi-backup-2026-12-31`: `git/BhippiOS-all.bundle` (every branch, also the
+  ones never pushed; unfinished edits of old worktrees are under `refs/safety/format/`), `BhippiWebsite` (the website's
+  source, in no git), `BhippiBuild` (drafts, tools, the website's finished models in `website-3d`), `appdata` (chats
+  database, media, library) and `claude` (memory, skills). The repository is public: none of this belongs in it.
+- Not in the backup: the release signing key (`%USERPROFILE%\.bhippi\release-signing.key`). The owner copies it by hand.
+  Without it no update can be signed that installed copies accept.
+- Fonts (`D:\BhippiBuild\fonts`) are downloads and can be fetched again.
+
 ## START HERE: state on 2026-12-30, version 0.1.48
 
 0.1.48 brings the whole 3D library into the program (engine plan G3.48 to G3.56; section "The 3D library" below):
